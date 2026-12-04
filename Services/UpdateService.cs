@@ -154,7 +154,8 @@ public static class UpdateService
     {
         var result = new AppUpdateInfo
         {
-            DeviceArchitecture = RuntimeInformation.ProcessArchitecture.ToString()
+            DeviceArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
+            IsDevelopmentDevice = IsDevelopmentDevice
         };
 
         // 1. Determine Current Version & Package Model

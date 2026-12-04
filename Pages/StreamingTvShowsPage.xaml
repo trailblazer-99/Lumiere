@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:LumiereMediaPlayer.Models.Streaming"
     xmlns:services="using:LumiereMediaPlayer.Services.Streaming"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
     xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     Loaded="OnPageLoaded">
@@ -54,12 +55,12 @@
                 <FontIcon Glyph="&#xE7F4;" FontSize="24" VerticalAlignment="Center"/>
                 <TextBlock Text="TV Shows" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center"/>
             </StackPanel>
-            <TextBlock Text="Discover and stream the latest TV shows via Watchmode."
+            <TextBlock Text="Discover and stream the latest TV shows via TMDB &amp; Watchmode."
                        Style="{StaticResource PageSubtitleTextStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
 
-        <Pivot x:Name="MainPivot" Grid.Row="1" SelectionChanged="MainPivot_SelectionChanged">
+        <Pivot x:Name="MainPivot" Grid.Row="1" SelectedIndex="{x:Bind ViewModel.SelectedPivotIndex, Mode=TwoWay}" SelectionChanged="MainPivot_SelectionChanged">
             <!-- Discover Tab -->
             <PivotItem Header="Discover">
                 <Grid>
@@ -70,52 +71,50 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     
-                    <!-- Search & Filter Toolbar with Aligned Headers and Dimensions -->
-                    <!-- Search & Filter Toolbar with Aligned Headers and Dimensions -->
-                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" Margin="0,0,0,20">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="4" VerticalAlignment="Bottom">
-                                <TextBlock Text="Search" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <AutoSuggestBox x:Name="SearchBox"
-                                                    Style="{StaticResource PillAutoSuggestBoxStyle}"
-                                                    ItemTemplate="{StaticResource StreamingSearchSuggestionItemTemplate}"
-                                                    PlaceholderText="Search TV shows..."
-                                                    TextChanged="OnSearchBoxTextChanged"
-                                                    SuggestionChosen="OnSearchBoxSuggestionChosen"
-                                                    QuerySubmitted="OnSearchBoxQuerySubmitted"
-                                                    Width="260" Height="36">
-                                        <AutoSuggestBox.QueryIcon>
-                                            <AnimatedIcon x:Name="SearchAnimatedIcon">
-                                                <AnimatedIcon.Source>
-                                                    <animatedvisuals:AnimatedFindVisualSource />
-                                                </AnimatedIcon.Source>
-                                                <AnimatedIcon.FallbackIconSource>
-                                                    <SymbolIconSource Symbol="Find" />
-                                                </AnimatedIcon.FallbackIconSource>
-                                            </AnimatedIcon>
-                                        </AutoSuggestBox.QueryIcon>
-                                    </AutoSuggestBox>
-                                    <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" ToolTipService.ToolTip="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="8" helpers:SpringAnimationHelper.EnableHoverSpring="True">
-                                        <FontIcon FontSize="16" Glyph="&#xED37;" x:Name="AiSearchIcon" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
-                                    </ToggleButton>
-                                </StackPanel>
+                    <!-- Search & Filter Toolbar with Responsive Wrapping -->
+                    <controls:WrapPanel Grid.Row="0" HorizontalSpacing="12" VerticalSpacing="10" Margin="0,0,0,20">
+                        <StackPanel Spacing="4" VerticalAlignment="Bottom">
+                            <TextBlock Text="Search" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <AutoSuggestBox x:Name="SearchBox"
+                                                Style="{StaticResource PillAutoSuggestBoxStyle}"
+                                                ItemTemplate="{StaticResource StreamingSearchSuggestionItemTemplate}"
+                                                PlaceholderText="Search TV shows..."
+                                                TextChanged="OnSearchBoxTextChanged"
+                                                SuggestionChosen="OnSearchBoxSuggestionChosen"
+                                                QuerySubmitted="OnSearchBoxQuerySubmitted"
+                                                Width="240" Height="36">
+                                    <AutoSuggestBox.QueryIcon>
+                                        <AnimatedIcon x:Name="SearchAnimatedIcon">
+                                            <AnimatedIcon.Source>
+                                                <animatedvisuals:AnimatedFindVisualSource />
+                                            </AnimatedIcon.Source>
+                                            <AnimatedIcon.FallbackIconSource>
+                                                <SymbolIconSource Symbol="Find" />
+                                            </AnimatedIcon.FallbackIconSource>
+                                        </AnimatedIcon>
+                                    </AutoSuggestBox.QueryIcon>
+                                </AutoSuggestBox>
+                                <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" Click="OnAiSearchToggleClick" ToolTipService.ToolTip="Toggle AI Semantic Search" AutomationProperties.Name="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="8" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True">
+                                    <FontIcon FontSize="16" Glyph="&#xED37;" x:Name="AiSearchIcon" Foreground="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False"/>
+                                </ToggleButton>
                             </StackPanel>
-                            <ComboBox Header="Region" ItemsSource="{x:Bind ViewModel.RegionOptions, Mode=OneWay}" SelectedValuePath="Code" SelectedValue="{x:Bind ViewModel.SelectedRegion, Mode=TwoWay}" SelectionChanged="RegionComboBox_SelectionChanged" DropDownClosed="RegionComboBox_DropDownClosed" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Service" ItemsSource="{x:Bind ViewModel.ProviderOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedProvider, Mode=TwoWay}" Width="155" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Network" ItemsSource="{x:Bind ViewModel.NetworkOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedNetwork, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.GenreOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Access Type" ItemsSource="{x:Bind ViewModel.AccessTypeOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedAccessType, Mode=TwoWay}" Width="165" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Rating" ItemsSource="{x:Bind ViewModel.RatingOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRating, Mode=TwoWay}" Width="135" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Sort by" ItemsSource="{x:Bind ViewModel.SortOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedSortOrder, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
                         </StackPanel>
-                    </ScrollViewer>
+                        <ComboBox Header="Region" ItemsSource="{x:Bind ViewModel.RegionOptions, Mode=OneWay}" SelectedValuePath="Code" SelectedValue="{x:Bind ViewModel.SelectedRegion, Mode=TwoWay}" SelectionChanged="RegionComboBox_SelectionChanged" DropDownClosed="RegionComboBox_DropDownClosed" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Service" ItemsSource="{x:Bind ViewModel.ProviderOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedProvider, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Network" ItemsSource="{x:Bind ViewModel.NetworkOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedNetwork, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.GenreOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Access Type" ItemsSource="{x:Bind ViewModel.AccessTypeOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedAccessType, Mode=TwoWay}" Width="155" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Rating" ItemsSource="{x:Bind ViewModel.RatingOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRating, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Sort by" ItemsSource="{x:Bind ViewModel.SortOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedSortOrder, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                    </controls:WrapPanel>
 
                     <InfoBar Grid.Row="1"
                              Severity="Error"
-                             Title="Connection Failed"
+                             Title="{x:Bind ViewModel.ErrorTitle, Mode=OneWay}"
                              Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                             IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
+                             IsOpen="{x:Bind ViewModel.HasError, Mode=TwoWay}"
+                             CloseButtonClick="OnInfoBarCloseButtonClick"
                              Margin="0,0,0,16" />
 
                     <!-- GridView & State Views with Left Action Bar -->
@@ -126,28 +125,62 @@
                         </Grid.ColumnDefinitions>
 
                         <!-- Left Vertical Quick Action Rail -->
-                        <StackPanel x:Name="QuickActionRail" Grid.Column="0" Spacing="8" Margin="0,0,16,0" VerticalAlignment="Top" Width="146">
+                        <StackPanel x:Name="QuickActionRail" Grid.Column="0" Spacing="8" Margin="0,0,16,0" VerticalAlignment="Top" Width="146" Canvas.ZIndex="10" Background="Transparent" ManipulationMode="None">
                             <TextBlock x:Name="QuickActionsTitle" Text="Quick Actions" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="4,0,0,2"/>
                             
                             <!-- Reset Filters Button -->
-                            <Button x:Name="VerticalResetButton" Command="{x:Bind ViewModel.ResetFiltersCommand}" Click="OnResetFiltersClick" ToolTipService.ToolTip="Reset Search &amp; Filters" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="VerticalResetButton"
+                                    Click="OnResetFiltersClick"
+                                    Command="{x:Bind ViewModel.ResetFiltersCommand}"
+                                    ToolTipService.ToolTip="Reset Search &amp; Filters"
+                                    AutomationProperties.Name="Reset Filters"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Background="Transparent"
+                                    ManipulationMode="None"
+                                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                    Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False" ManipulationMode="None" Background="Transparent">
                                     <FontIcon FontSize="16" Glyph="&#xE777;" />
                                     <TextBlock x:Name="ResetButtonText" Text="Reset Filters" FontSize="14"/>
                                 </StackPanel>
                             </Button>
 
                             <!-- Surprise Me Button -->
-                            <Button x:Name="VerticalSurpriseButton" Command="{x:Bind ViewModel.SurpriseMeCommand}" ToolTipService.ToolTip="{x:Bind ViewModel.SurpriseMeActionToolTip, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="VerticalSurpriseButton"
+                                    Command="{x:Bind ViewModel.SurpriseMeCommand}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.SurpriseMeActionToolTip, Mode=OneWay}"
+                                    AutomationProperties.Name="Surprise Me"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Background="Transparent"
+                                    ManipulationMode="None"
+                                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                    Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False" ManipulationMode="None" Background="Transparent">
                                     <FontIcon FontSize="16" Glyph="&#xE8B1;" />
                                     <TextBlock x:Name="SurpriseButtonText" Text="Surprise Me" FontSize="14"/>
                                 </StackPanel>
                             </Button>
 
                             <!-- Refresh Feed Button -->
-                            <Button x:Name="VerticalRefreshButton" Command="{x:Bind ViewModel.RefreshFeedCommand}" ToolTipService.ToolTip="Refresh Feed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="VerticalRefreshButton"
+                                    Command="{x:Bind ViewModel.RefreshFeedCommand}"
+                                    ToolTipService.ToolTip="Refresh Feed"
+                                    AutomationProperties.Name="Refresh Feed"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Background="Transparent"
+                                    ManipulationMode="None"
+                                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                    Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False" ManipulationMode="None" Background="Transparent">
                                     <FontIcon FontSize="16" Glyph="&#xE72C;" />
                                     <TextBlock x:Name="RefreshButtonText" Text="Refresh" FontSize="14"/>
                                 </StackPanel>
@@ -158,16 +191,38 @@
                             <TextBlock x:Name="QuickFiltersTitle" Text="Quick Filters" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="4,0,0,2"/>
 
                             <!-- Top Rated Filter -->
-                            <Button x:Name="VerticalTopRatedButton" Command="{x:Bind ViewModel.QuickFilterTopRatedCommand}" ToolTipService.ToolTip="{x:Bind ViewModel.QuickFilterTopRatedToolTip, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="VerticalTopRatedButton"
+                                    Command="{x:Bind ViewModel.QuickFilterTopRatedCommand}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.QuickFilterTopRatedToolTip, Mode=OneWay}"
+                                    AutomationProperties.Name="Top Rated TV Shows"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Background="Transparent"
+                                    ManipulationMode="None"
+                                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                    Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False" ManipulationMode="None" Background="Transparent">
                                     <FontIcon FontSize="16" Glyph="&#xE735;" Foreground="#FFD700"/>
                                     <TextBlock x:Name="TopRatedButtonText" Text="{x:Bind ViewModel.QuickFilterTopRatedText, Mode=OneWay}" FontSize="14"/>
                                 </StackPanel>
                             </Button>
 
                             <!-- Free Shows Filter -->
-                            <Button x:Name="VerticalFreeButton" Command="{x:Bind ViewModel.QuickFilterFreeCommand}" ToolTipService.ToolTip="{x:Bind ViewModel.QuickFilterFreeToolTip, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="VerticalFreeButton"
+                                    Command="{x:Bind ViewModel.QuickFilterFreeCommand}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.QuickFilterFreeToolTip, Mode=OneWay}"
+                                    AutomationProperties.Name="Free TV Shows"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Background="Transparent"
+                                    ManipulationMode="None"
+                                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                    Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False" ManipulationMode="None" Background="Transparent">
                                     <FontIcon FontSize="16" Glyph="&#xE774;" />
                                     <TextBlock x:Name="FreeButtonText" Text="{x:Bind ViewModel.QuickFilterFreeText, Mode=OneWay}" FontSize="14"/>
                                 </StackPanel>
@@ -199,12 +254,12 @@
                                         <Grid CornerRadius="8">
                                             <FontIcon Glyph="&#xE7F4;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(PosterUrl, 220), Mode=OneWay}" Stretch="UniformToFill" />
-                                            <Border VerticalAlignment="Bottom" Height="104" CornerRadius="0,0,8,8">
+                                            <Border VerticalAlignment="Bottom" Height="84" CornerRadius="0,0,8,8">
                                                 <Border.Background>
                                                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                        <GradientStop Color="Transparent" Offset="0"/>
-                                                        <GradientStop Color="#B8000000" Offset="0.55"/>
-                                                        <GradientStop Color="#F2000000" Offset="1"/>
+                                                        <GradientStop Color="#00000000" Offset="0.0"/>
+                                                        <GradientStop Color="#50000000" Offset="0.50"/>
+                                                        <GradientStop Color="#D8000000" Offset="1.0"/>
                                                     </LinearGradientBrush>
                                                 </Border.Background>
                                                 <StackPanel VerticalAlignment="Bottom" Padding="16,8,16,16" Spacing="4">
@@ -234,14 +289,13 @@
 
                     <!-- Pagination Controls Aligned to 36px Geometry -->
                     <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12" Margin="0,20,0,16">
-                        <Button Content="Previous Page" Command="{x:Bind ViewModel.PreviousPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoPrevious, Mode=OneWay}" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
+                        <Button Content="Previous Page" Command="{x:Bind ViewModel.PreviousPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoPrevious, Mode=OneWay}" AutomationProperties.Name="Previous Page" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16,0" Height="36">
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Text="Page " Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14"/>
-                                <TextBlock Text="{x:Bind ViewModel.CurrentPage, Mode=OneWay}" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Text="{x:Bind ViewModel.PageSummary, Mode=OneWay}" FontWeight="SemiBold" FontSize="14"/>
                             </StackPanel>
                         </Border>
-                        <Button Content="Next Page" Command="{x:Bind ViewModel.NextPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoNext, Mode=OneWay}" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
+                        <Button Content="Next Page" Command="{x:Bind ViewModel.NextPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoNext, Mode=OneWay}" AutomationProperties.Name="Next Page" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
                     </StackPanel>
                 </Grid>
             </PivotItem>
@@ -290,12 +344,12 @@
                                         <Grid CornerRadius="8">
                                             <FontIcon Glyph="&#xE7F4;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(PosterUrl, 220), Mode=OneWay}" Stretch="UniformToFill" />
-                                            <Border VerticalAlignment="Bottom" Height="104" CornerRadius="0,0,8,8">
+                                            <Border VerticalAlignment="Bottom" Height="84" CornerRadius="0,0,8,8">
                                                 <Border.Background>
                                                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                        <GradientStop Color="Transparent" Offset="0"/>
-                                                        <GradientStop Color="#B8000000" Offset="0.55"/>
-                                                        <GradientStop Color="#F2000000" Offset="1"/>
+                                                        <GradientStop Color="#00000000" Offset="0.0"/>
+                                                        <GradientStop Color="#50000000" Offset="0.50"/>
+                                                        <GradientStop Color="#D8000000" Offset="1.0"/>
                                                     </LinearGradientBrush>
                                                 </Border.Background>
                                                 <StackPanel VerticalAlignment="Bottom" Padding="16,8,16,16" Spacing="4">
@@ -368,7 +422,7 @@
                                     </FlipView.Resources>
                                     <FlipView.ItemTemplate>
                                         <DataTemplate x:DataType="models:TmdbMedia">
-                                            <Grid CornerRadius="8">
+                                            <Grid CornerRadius="8" ToolTipService.ToolTip="View TV Show Details">
                                                 <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(BackdropUrl, 800), Mode=OneWay}" Stretch="UniformToFill" />
                                                 <!-- Directional Scrim Gradient -->
                                                 <Border CornerRadius="8">
@@ -394,10 +448,10 @@
                                                                 <TextBlock Text="View Details" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                                             </StackPanel>
                                                         </Button>
-                                                        <Button Click="OnHeroPlayTrailerClick" Height="36" CornerRadius="8" Padding="16,0" Background="#33FFFFFF" Foreground="White" BorderBrush="#30FFFFFF" BorderThickness="1">
+                                                        <Button Click="OnHeroPlayTrailerClick" Height="36" CornerRadius="8" Padding="16,0" Background="{ThemeResource ControlFillColorDefaultBrush}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="White" />
-                                                                <TextBlock Text="Play Trailer" Foreground="White" />
+                                                                <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                <TextBlock Text="Play Trailer" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                             </StackPanel>
                                                         </Button>
                                                     </StackPanel>
@@ -454,12 +508,12 @@
                                 <Grid CornerRadius="8">
                                     <FontIcon Glyph="&#xE7F4;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(PosterUrl, 300), Mode=OneWay}" Stretch="UniformToFill" />
-                                    <Border VerticalAlignment="Bottom" Height="104" CornerRadius="0,0,8,8">
+                                    <Border VerticalAlignment="Bottom" Height="84" CornerRadius="0,0,8,8">
                                         <Border.Background>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="Transparent" Offset="0"/>
-                                                <GradientStop Color="#B8000000" Offset="0.55"/>
-                                                <GradientStop Color="#F2000000" Offset="1"/>
+                                                <GradientStop Color="#00000000" Offset="0.0"/>
+                                                <GradientStop Color="#50000000" Offset="0.50"/>
+                                                <GradientStop Color="#D8000000" Offset="1.0"/>
                                             </LinearGradientBrush>
                                         </Border.Background>
                                         <StackPanel VerticalAlignment="Bottom" Padding="16,8,16,16" Spacing="4">

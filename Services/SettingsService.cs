@@ -48,8 +48,14 @@ public sealed class SettingsService : ISettingsService
     private const string ActiveThemePresetIdKey = "ActiveThemePresetId";
     private const string CustomThemePresetsKey = "CustomThemePresets";
     private const string AlwaysShowTransportBarKey = "AlwaysShowTransportBar";
-    private const string AcrylicTransportBarKey = "AcrylicTransportBar";
+    private const string FullscreenControlsSchemeKey = "FullscreenControlsScheme";
+    private const string LiquidGlassRefractionKey = "LiquidGlassRefraction";
+    private const string LiquidGlassBlurAmountKey = "LiquidGlassBlurAmount";
+    private const string LiquidGlassRefractionAmountKey = "LiquidGlassRefractionAmount";
+    private const string LiquidGlassPassThroughAmountKey = "LiquidGlassPassThroughAmount";
+    private const string LiquidGlassSheenAmountKey = "LiquidGlassSheenAmount";
     private const string AutoHideTransportBarInStreamingKey = "AutoHideTransportBarInStreaming";
+    private const string CardOrientationKey = "CardOrientation";
 
     // Controls & Interface
     private const string ShowOpenFilesOnHomeKey = "ShowOpenFilesOnHome";
@@ -147,6 +153,12 @@ public sealed class SettingsService : ISettingsService
 
         var settingsValues = values ?? new Windows.Foundation.Collections.PropertySet();
 
+        FullscreenControlsScheme loadedScheme = settingsValues.ContainsKey(FullscreenControlsSchemeKey)
+            ? ParseFullscreenControlsScheme(settingsValues, FullscreenControlsSchemeKey, FullscreenControlsScheme.Acrylic)
+            : (ReadBool(settingsValues, LiquidGlassRefractionKey, false)
+                ? FullscreenControlsScheme.Glassy
+                : FullscreenControlsScheme.Acrylic);
+
         Current = new AppSettings
         {
             Theme = ParseEnum(settingsValues, ThemeKey, AppThemeOption.Default),
@@ -194,8 +206,14 @@ public sealed class SettingsService : ISettingsService
                 ? DeserializeCustomThemePresets(sCtp)
                 : [],
             AlwaysShowTransportBar = ReadBool(settingsValues, AlwaysShowTransportBarKey, false),
-            AcrylicTransportBar = ReadBool(settingsValues, AcrylicTransportBarKey, false),
+            FullscreenControlsScheme = loadedScheme,
+            LiquidGlassRefraction = loadedScheme == FullscreenControlsScheme.Glassy,
+            LiquidGlassBlurAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassBlurAmountKey, Display.LiquidGlassVideoFrameService.DefaultBlurAmount), 0.0, 100.0),
+            LiquidGlassRefractionAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassRefractionAmountKey, Display.LiquidGlassVideoFrameService.DefaultRefractionAmount), 0.0, 100.0),
+            LiquidGlassPassThroughAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassPassThroughAmountKey, Display.LiquidGlassVideoFrameService.DefaultPassThroughAmount), 0.0, 100.0),
+            LiquidGlassSheenAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassSheenAmountKey, Display.LiquidGlassVideoFrameService.DefaultSheenAmount), 0.0, 100.0),
             AutoHideTransportBarInStreaming = ReadBool(settingsValues, AutoHideTransportBarInStreamingKey, true),
+            CardOrientation = ParseEnum(settingsValues, CardOrientationKey, CardOrientation.Vertical),
 
             // Controls & Interface
             ShowOpenFilesOnHome = ReadBool(settingsValues, ShowOpenFilesOnHomeKey, true),
@@ -441,8 +459,14 @@ public sealed class SettingsService : ISettingsService
         else values.Remove(ActiveThemePresetIdKey);
         values[CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets);
         values[AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar;
-        values[AcrylicTransportBarKey] = Current.AcrylicTransportBar;
+        values[FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString();
+        values[LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || Current.LiquidGlassRefraction;
+        values[LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount;
+        values[LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount;
+        values[LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount;
+        values[LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount;
         values[AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming;
+        values[CardOrientationKey] = Current.CardOrientation.ToString();
 
         // Controls & Interface
         values[ShowOpenFilesOnHomeKey] = Current.ShowOpenFilesOnHome;
@@ -550,8 +574,14 @@ public sealed class SettingsService : ISettingsService
                 [ActiveThemePresetIdKey] = Current.ActiveThemePresetId ?? string.Empty,
                 [CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets),
                 [AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar,
-                [AcrylicTransportBarKey] = Current.AcrylicTransportBar,
+                [FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString(),
+                [LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || Current.LiquidGlassRefraction,
+                [LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount,
+                [LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount,
+                [LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount,
+                [LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount,
                 [AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming,
+                [CardOrientationKey] = Current.CardOrientation.ToString(),
 
                 // Controls & Interface
                 [ShowOpenFilesOnHomeKey] = Current.ShowOpenFilesOnHome,
@@ -675,7 +705,7 @@ public sealed class SettingsService : ISettingsService
                     HdrModeKey, AutoBoostHdrBrightnessKey, ToneMappingModeKey, PeakBrightnessNitsKey, ShowHdrBadgeKey,
                     BackdropTypeKey, StudioWindowBaseKey, StudioNavRailKey, StudioCanvasKey, StudioTransportBarKey,
                     AccentColorKey, CustomAccentColorHexKey, ActiveThemePresetIdKey, CustomThemePresetsKey,
-                    AlwaysShowTransportBarKey, AcrylicTransportBarKey, AutoHideTransportBarInStreamingKey,
+                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, LiquidGlassBlurAmountKey, LiquidGlassRefractionAmountKey, LiquidGlassPassThroughAmountKey, LiquidGlassSheenAmountKey, AutoHideTransportBarInStreamingKey,
                     ShowOpenFilesOnHomeKey, OpenFilePositionCornerKey,
                     EnableSoundEffectsKey, AutomaticLibraryScanKey,
                     RememberPlaybackPositionPerTrackKey, EnableAppLockKey, AppLockWhenMinimizedKey,
@@ -812,6 +842,34 @@ public sealed class SettingsService : ISettingsService
     {
         if (s.TryGetValue(key, out var v) && v is string str && Enum.TryParse<T>(str, out var result))
             return result;
+        return defaultValue;
+    }
+
+    private static FullscreenControlsScheme ParseFullscreenControlsScheme(
+        Windows.Foundation.Collections.IPropertySet s,
+        string key,
+        FullscreenControlsScheme defaultValue) =>
+        ParseFullscreenControlsSchemeValue(s.TryGetValue(key, out var v) ? v : null, defaultValue);
+
+    internal static FullscreenControlsScheme ParseFullscreenControlsSchemeValue(
+        object? v,
+        FullscreenControlsScheme defaultValue)
+    {
+        if (v is string str)
+        {
+            if (string.Equals(str, "Win2D", StringComparison.OrdinalIgnoreCase))
+            {
+                return FullscreenControlsScheme.Glassy;
+            }
+            if (Enum.TryParse<FullscreenControlsScheme>(str, ignoreCase: true, out var result))
+            {
+                return result;
+            }
+        }
+        else if (v is int intVal && Enum.IsDefined(typeof(FullscreenControlsScheme), intVal))
+        {
+            return (FullscreenControlsScheme)intVal;
+        }
         return defaultValue;
     }
 

@@ -1,12 +1,12 @@
 ﻿# Lumiere Media Player - Codebase Health Report
-**Generated:** 2026-11-13 19:19:51  
+**Generated:** 2026-12-04 18:24:01  
 **Overall Status:** PASSED - ALL SYSTEMS HEALTHY  
 
 ### Summary Metrics
 | Metric | Count |
 |---|---|
-| **Total Checks** | 34 |
-| **Passed** | 34 |
+| **Total Checks** | 36 |
+| **Passed** | 36 |
 | **Warnings** | 0 |
 | **Failed** | 0 |
 
@@ -23,11 +23,13 @@
 | Memory | ViewModel Event Lifecycle: PlaylistsViewModel | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: QueueViewModel | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: SettingsViewModel | PASS | - | - |
+| Memory | ViewModel Event Lifecycle: StreamingCatalogViewModelBase | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: StreamingDetailsViewModel (Stateless/No Events) | PASS | - | - |
-| Memory | ViewModel Event Lifecycle: StreamingMoviesViewModel | PASS | - | - |
+| Memory | ViewModel Event Lifecycle: StreamingMoviesViewModel (Stateless/No Events) | PASS | - | - |
+| Memory | ViewModel Event Lifecycle: StreamingMusicDetailsViewModel (Stateless/No Events) | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: StreamingMusicViewModel (Stateless/No Events) | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: StreamingSportsViewModel (Stateless/No Events) | PASS | - | - |
-| Memory | ViewModel Event Lifecycle: StreamingTvShowsViewModel | PASS | - | - |
+| Memory | ViewModel Event Lifecycle: StreamingTvShowsViewModel (Stateless/No Events) | PASS | - | - |
 | Memory | ViewModel Event Lifecycle: VideoViewModel | PASS | - | - |
 | Memory | GlassContainer visual decoupling on disposal | PASS | - | - |
 | Memory | Composition Shadow recycling teardown in Pages/StreamingMoviesPage.xaml.cs | PASS | - | - |

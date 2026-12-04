@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class HomePage : Page
+public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 {
     public HomeViewModel ViewModel { get; } = AppServices.HomeViewModel;
 
@@ -22,6 +22,8 @@ public sealed partial class HomePage : Page
         HomeScrollViewer.ViewChanging += (s, e) => Controls.MediaCard.NotifyScrollActivity();
         HomeScrollViewer.ViewChanged += (s, e) => Controls.MediaCard.NotifyScrollActivity();
         HomeScrollViewer.PointerWheelChanged += (s, e) => Controls.MediaCard.NotifyScrollActivity();
+        this.Unloaded += OnPageUnloaded;
+        this.SizeChanged += OnPageSizeChanged;
     }
 
     private void OnHistoryLoaded(object? sender, EventArgs e)
@@ -37,6 +39,7 @@ public sealed partial class HomePage : Page
         AppIconHelper.RegisterBrandIcon(HomeBrandIcon);
         SetGreeting();
         UpdateOpenFileButtonVisibility();
+        UpdateCardOrientationLayout();
 
         AppServices.History.HistoryLoaded -= OnHistoryLoaded;
         AppServices.History.HistoryLoaded += OnHistoryLoaded;
@@ -71,6 +74,26 @@ public sealed partial class HomePage : Page
         AppServices.History.HistoryLoaded -= OnHistoryLoaded;
         AppServices.Settings.SettingsChanged -= OnSettingsChanged;
         ViewModel.RecentlyPlayed.CollectionChanged -= RecentlyPlayed_CollectionChanged;
+        ThemeHelper.UpdateHostLiquidGlassLens(FloatingOpenFileGlassHost, false);
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        ThemeHelper.UpdateHostLiquidGlassLens(FloatingOpenFileGlassHost, false);
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (FloatingOpenFileContainer?.Visibility == Visibility.Visible)
+        {
+            RefreshFloatingButtonGlassyChrome();
+        }
+    }
+
+    public void RefreshGlassyOverlays()
+    {
+        HomeSelectionRibbon?.RefreshBackdropTheming();
+        RefreshFloatingButtonGlassyChrome();
     }
 
     private void RecentlyPlayed_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -84,18 +107,64 @@ public sealed partial class HomePage : Page
         DispatcherQueue.TryEnqueue(() =>
         {
             UpdateOpenFileButtonVisibility();
+            UpdateCardOrientationLayout();
         });
+    }
+
+    private void OnMediaItemElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is Button btn && btn.Content is Controls.MediaCard card)
+        {
+            card.ApplyOrientation(AppServices.Settings.Current.CardOrientation);
+        }
+    }
+
+    private void UpdateCardOrientationLayout()
+    {
+        var orientation = AppServices.Settings.Current.CardOrientation;
+        bool isHorizontal = orientation == CardOrientation.Horizontal;
+        double minWidth = isHorizontal ? 280.0 : 150.0;
+        double minHeight = isHorizontal ? 225.0 : 290.0;
+
+        if (RecentGridLayout != null)
+        {
+            RecentGridLayout.MinItemWidth = minWidth;
+            RecentGridLayout.MinItemHeight = minHeight;
+        }
+
+        if (FavoritesGridLayout != null)
+        {
+            FavoritesGridLayout.MinItemWidth = minWidth;
+            FavoritesGridLayout.MinItemHeight = minHeight;
+        }
+
+        RefreshVisibleCardOrientations(RecentItemsRepeater, orientation);
+        RefreshVisibleCardOrientations(FavoritesItemsRepeater, orientation);
+    }
+
+    private static void RefreshVisibleCardOrientations(ItemsRepeater? repeater, CardOrientation orientation)
+    {
+        if (repeater == null || repeater.ItemsSourceView == null) return;
+        for (int i = 0; i < repeater.ItemsSourceView.Count; i++)
+        {
+            var element = repeater.TryGetElement(i);
+            if (element is Button btn && btn.Content is Controls.MediaCard card)
+            {
+                card.ApplyOrientation(orientation);
+            }
+        }
     }
 
     private void UpdateOpenFileButtonVisibility()
     {
-        if (OpenFileButton == null || FloatingOpenFileButton == null) return;
+        if (OpenFileButton == null || FloatingOpenFileContainer == null || FloatingOpenFileButton == null) return;
 
         var settings = AppServices.Settings.Current;
         if (!settings.ShowOpenFilesOnHome)
         {
             OpenFileButton.Visibility = Visibility.Collapsed;
-            FloatingOpenFileButton.Visibility = Visibility.Collapsed;
+            FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
+            RefreshFloatingButtonGlassyChrome();
             return;
         }
 
@@ -119,7 +188,7 @@ public sealed partial class HomePage : Page
                 OpenFileButton.Margin = new Thickness(0);
                 OpenFileButton.Visibility = Visibility.Visible;
 
-                FloatingOpenFileButton.Visibility = Visibility.Collapsed;
+                FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
                 break;
 
             case OpenFileCorner.TopLeft:
@@ -142,7 +211,7 @@ public sealed partial class HomePage : Page
                 OpenFileButton.Margin = new Thickness(0, 16, 0, 0);
                 OpenFileButton.Visibility = Visibility.Visible;
 
-                FloatingOpenFileButton.Visibility = Visibility.Collapsed;
+                FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
                 break;
 
             case OpenFileCorner.BottomLeft:
@@ -157,14 +226,15 @@ public sealed partial class HomePage : Page
 
                 OpenFileButton.Visibility = Visibility.Collapsed;
 
-                FloatingOpenFileButton.HorizontalAlignment = HorizontalAlignment.Left;
-                FloatingOpenFileButton.VerticalAlignment = VerticalAlignment.Bottom;
-                FloatingOpenFileButton.Margin = new Thickness(32, 0, 0, 24);
+                FloatingOpenFileContainer.HorizontalAlignment = HorizontalAlignment.Left;
+                FloatingOpenFileContainer.VerticalAlignment = VerticalAlignment.Bottom;
+                FloatingOpenFileContainer.Margin = new Thickness(32, 0, 0, 24);
                 if (FloatingOpenFileButton.Flyout is MenuFlyout flyoutLeft)
                 {
                     flyoutLeft.Placement = FlyoutPlacementMode.TopEdgeAlignedLeft;
                 }
                 FloatingOpenFileButton.Visibility = Visibility.Visible;
+                FloatingOpenFileContainer.Visibility = Visibility.Visible;
                 break;
 
             case OpenFileCorner.BottomRight:
@@ -179,15 +249,57 @@ public sealed partial class HomePage : Page
 
                 OpenFileButton.Visibility = Visibility.Collapsed;
 
-                FloatingOpenFileButton.HorizontalAlignment = HorizontalAlignment.Right;
-                FloatingOpenFileButton.VerticalAlignment = VerticalAlignment.Bottom;
-                FloatingOpenFileButton.Margin = new Thickness(0, 0, 32, 24);
+                FloatingOpenFileContainer.HorizontalAlignment = HorizontalAlignment.Right;
+                FloatingOpenFileContainer.VerticalAlignment = VerticalAlignment.Bottom;
+                FloatingOpenFileContainer.Margin = new Thickness(0, 0, 32, 24);
                 if (FloatingOpenFileButton.Flyout is MenuFlyout flyoutRight)
                 {
                     flyoutRight.Placement = FlyoutPlacementMode.TopEdgeAlignedRight;
                 }
                 FloatingOpenFileButton.Visibility = Visibility.Visible;
+                FloatingOpenFileContainer.Visibility = Visibility.Visible;
                 break;
+        }
+
+        RefreshFloatingButtonGlassyChrome();
+    }
+
+    private void RefreshFloatingButtonGlassyChrome()
+    {
+        if (FloatingOpenFileContainer == null || FloatingOpenFileButton == null || FloatingOpenFileGlassHost == null) return;
+
+        bool isVisible = this.IsLoaded && FloatingOpenFileContainer.Visibility == Visibility.Visible;
+        bool isLiquidGlass = isVisible && AppServices.Settings.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+
+        ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+            FloatingOpenFileButton,
+            FloatingOpenFileGlassHost,
+            isVisible: isLiquidGlass,
+            cornerRadius: 8.0);
+
+        if (isLiquidGlass)
+        {
+            bool isLight = FloatingOpenFileButton.RequestedTheme == ElementTheme.Light;
+            var hoverBg = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                isLight ? Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(26, 255, 255, 255));
+            var pressedBg = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                isLight ? Microsoft.UI.ColorHelper.FromArgb(34, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(40, 255, 255, 255));
+            FloatingOpenFileButton.Resources["SplitButtonBackground"] =
+                new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            FloatingOpenFileButton.Resources["SplitButtonBackgroundPointerOver"] = hoverBg;
+            FloatingOpenFileButton.Resources["SplitButtonBackgroundPressed"] = pressedBg;
+            FloatingOpenFileButton.Resources["SplitButtonBorderBrush"] = FloatingOpenFileButton.BorderBrush;
+            FloatingOpenFileButton.Resources["SplitButtonBorderBrushPointerOver"] = FloatingOpenFileButton.BorderBrush;
+            FloatingOpenFileButton.Resources["SplitButtonBorderBrushPressed"] = FloatingOpenFileButton.BorderBrush;
+        }
+        else
+        {
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBackground");
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBackgroundPointerOver");
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBackgroundPressed");
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBorderBrush");
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBorderBrushPointerOver");
+            FloatingOpenFileButton.Resources.Remove("SplitButtonBorderBrushPressed");
         }
     }
 
@@ -219,6 +331,22 @@ public sealed partial class HomePage : Page
         PageContent.Opacity = 1.0;
         RecentSection.Opacity = 1.0;
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (OpenFileButton != null && OpenFileButton.Visibility == Visibility.Visible)
+                {
+                    OpenFileButton.Focus(FocusState.Programmatic);
+                }
+                else if (FloatingOpenFileContainer != null && FloatingOpenFileContainer.Visibility == Visibility.Visible && FloatingOpenFileButton != null)
+                {
+                    FloatingOpenFileButton.Focus(FocusState.Programmatic);
+                }
+            }
+            catch { }
+        });
     }
 
     private void UpdateRecentEmptyState()
@@ -261,17 +389,12 @@ public sealed partial class HomePage : Page
     {
         try
         {
-            var dialog = new ContentDialog
-            {
-                Title = "Clear recently played?",
-                Content = "This will remove all items from your recently played history. This action cannot be undone.",
-                PrimaryButtonText = "Clear",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = this.XamlRoot
-            };
-
-            if (await MediaFlyoutHelper.ShowDialogSafeAsync(dialog) == ContentDialogResult.Primary)
+            if (await AppServices.Dialogs.ShowConfirmationAsync(
+                "Clear recently played?",
+                "This will remove all items from your recently played history. This action cannot be undone.",
+                "Clear",
+                "Cancel",
+                this.XamlRoot))
             {
                 ViewModel.ClearHistoryCommand.Execute(null);
                 UpdateRecentEmptyState();

@@ -7,6 +7,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Input;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
@@ -23,25 +25,44 @@ namespace LumiereMediaPlayer.Pages
         public string? CurrentTitleType => ViewModel.CurrentTitleType;
 
         private bool _isPersonDialogOpen;
+        private bool _isCleanedUp;
+        private RoutedEventHandler? _pendingOnLoaded;
+        private DataTemplate? _filmographyItemTemplate;
 
         public StreamingDetailsPage()
         {
             this.InitializeComponent();
             this.NavigationCacheMode = NavigationCacheMode.Disabled;
-            this.Loaded += (s, e) => ComboBoxHelper.ApplyBackdropToVisualTree(this);
-            this.Unloaded += OnUnloaded;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            if (EpisodesTreeView != null)
+            {
+                EpisodesTreeView.Expanding += EpisodesTreeView_Expanding;
+            }
         }
 
         private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(ViewModel.LocalMatch))
+            if (e.PropertyName == nameof(ViewModel.LocalMatch) || e.PropertyName == nameof(ViewModel.GroupedSources))
             {
                 DispatcherQueue?.TryEnqueue(() =>
                 {
                     try
                     {
                         BuildProvidersSection();
+                    }
+                    catch (Exception ex)
+                    {
+                        AntiGravityLogger.Log($"[StreamingDetailsPage.OnViewModelPropertyChanged] Error: {ex}");
+                    }
+                });
+            }
+            else if (e.PropertyName == nameof(ViewModel.IsSaved) || e.PropertyName == nameof(ViewModel.SavedWatchlistCategory))
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    try
+                    {
+                        UpdateLibraryButtonStatus();
                     }
                     catch (Exception ex)
                     {
@@ -57,13 +78,6 @@ namespace LumiereMediaPlayer.Pages
             CleanupResources();
         }
 
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-        {
-            this.Unloaded -= OnUnloaded;
-            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-            CleanupResources();
-        }
-
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             try
@@ -71,13 +85,24 @@ namespace LumiereMediaPlayer.Pages
                 base.OnNavigatedTo(e);
 
                 // Sweep for any orphaned Apple TV background remnants if previously closed
-                AppleTvLifecycleService.Instance.CleanupIfOrphaned();
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        AppleTvLifecycleService.Instance.CleanupIfOrphaned();
+                    }
+                    catch (Exception ex)
+                    {
+                        AntiGravityLogger.Log($"[StreamingDetailsPage.OnNavigatedTo] CleanupIfOrphaned error: {ex}");
+                    }
+                });
 
 
 
                 int watchmodeId = 0;
                 string selectedRegion = string.Empty;
                 string fallback = string.Empty;
+                string mediaTypeHint = string.Empty;
 
                 if (e.Parameter is int id)
                 {
@@ -88,9 +113,15 @@ namespace LumiereMediaPlayer.Pages
                     watchmodeId = tupleId;
                     selectedRegion = region;
                 }
+                else if (e.Parameter is (int tupleId3, string region3, string hint3))
+                {
+                    watchmodeId = tupleId3;
+                    selectedRegion = region3;
+                    mediaTypeHint = hint3;
+                }
                 else if (e.Parameter is (string tupleStr, string tupleReg))
                 {
-                    if (int.TryParse(tupleStr, out int parsedId) && !tupleStr.StartsWith("tmdb_"))
+                    if (int.TryParse(tupleStr, out int parsedId) && !tupleStr.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase))
                     {
                         watchmodeId = parsedId;
                     }
@@ -101,9 +132,23 @@ namespace LumiereMediaPlayer.Pages
                     }
                     selectedRegion = tupleReg;
                 }
+                else if (e.Parameter is (string tupleStr3, string tupleReg3, string tupleHint3))
+                {
+                    if (int.TryParse(tupleStr3, out int parsedId) && !tupleStr3.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        watchmodeId = parsedId;
+                    }
+                    else
+                    {
+                        fallback = tupleStr3;
+                        watchmodeId = -1;
+                    }
+                    selectedRegion = tupleReg3;
+                    mediaTypeHint = tupleHint3;
+                }
                 else if (e.Parameter is string tmdbStr)
                 {
-                    if (int.TryParse(tmdbStr, out int parsedId) && !tmdbStr.StartsWith("tmdb_"))
+                    if (int.TryParse(tmdbStr, out int parsedId) && !tmdbStr.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase))
                     {
                         watchmodeId = parsedId;
                     }
@@ -118,15 +163,24 @@ namespace LumiereMediaPlayer.Pages
 
                 try
                 {
-                    await ViewModel.LoadDetailsAsync(watchmodeId, selectedRegion, fallback);
-                    if (!this.IsLoaded)
+                    await ViewModel.LoadDetailsAsync(watchmodeId, selectedRegion, fallback, mediaTypeHint);
+                    if (!this.IsLoaded && this.Frame != null)
                     {
-                        RoutedEventHandler? onLoaded = null;
-                        onLoaded = (s, args) =>
+                        if (_pendingOnLoaded != null)
+                        {
+                            this.Loaded -= _pendingOnLoaded;
+                            _pendingOnLoaded = null;
+                        }
+
+                        _pendingOnLoaded = (s, args) =>
                         {
                             try
                             {
-                                this.Loaded -= onLoaded;
+                                if (_pendingOnLoaded != null)
+                                {
+                                    this.Loaded -= _pendingOnLoaded;
+                                    _pendingOnLoaded = null;
+                                }
                                 ApplyViewModelToUI();
                             }
                             catch (Exception ex)
@@ -134,9 +188,9 @@ namespace LumiereMediaPlayer.Pages
                                 AntiGravityLogger.Log($"[StreamingDetailsPage.onLoaded] Error: {ex}");
                             }
                         };
-                        this.Loaded += onLoaded;
+                        this.Loaded += _pendingOnLoaded;
                     }
-                    else
+                    else if (this.IsLoaded)
                     {
                         ApplyViewModelToUI();
                     }
@@ -162,9 +216,20 @@ namespace LumiereMediaPlayer.Pages
                 var details = ViewModel.Details;
                 if (details == null)
                 {
+                    AntiGravityLogger.Log($"[StreamingDetailsPage] ApplyViewModelToUI aborted: Details is null (ErrorMessage={ViewModel.ErrorMessage ?? "none"})");
                     TitleText.Text = ViewModel.ErrorMessage ?? "Failed to load details.";
+                    TypeText.Text = string.Empty;
+                    YearText.Text = string.Empty;
+                    RatingText.Text = string.Empty;
+                    RuntimeText.Text = string.Empty;
+                    GenresText.Text = string.Empty;
+                    OverviewText.Text = string.Empty;
+                    if (TypeBadge != null) TypeBadge.Visibility = Visibility.Collapsed;
+                    if (DetailsSelectorBar != null) DetailsSelectorBar.Visibility = Visibility.Collapsed;
                     return;
                 }
+
+                if (TypeBadge != null) TypeBadge.Visibility = Visibility.Visible;
 
                 // Populate text fields
                 TitleText.Text = details.Title ?? "Unknown Title";
@@ -172,10 +237,10 @@ namespace LumiereMediaPlayer.Pages
                 RatingText.Text = details.UserRating != null ? $"⭐ {details.UserRating:F1}" : "No Rating";
                 RuntimeText.Text = details.RuntimeMinutes != null ? $"{details.RuntimeMinutes} min" : string.Empty;
 
-                TypeText.Text = details.Type switch
+                TypeText.Text = details.Type?.ToLowerInvariant() switch
                 {
                     "movie" => "MOVIE",
-                    "tv_series" => "TV SHOW",
+                    "tv_series" or "tv" => "TV SHOW",
                     "tv_miniseries" => "MINISERIES",
                     _ => details.Type?.ToUpperInvariant() ?? "UNKNOWN"
                 };
@@ -204,8 +269,10 @@ namespace LumiereMediaPlayer.Pages
                 TrailerButton.Visibility = ViewModel.HasTrailer ? Visibility.Visible : Visibility.Collapsed;
 
                 // Region Detail Dropdown
-                RegionDetailComboBox.ItemsSource = RegionHelper.GetAllRegions();
-                RegionDetailComboBox.SelectedValue = ViewModel.SelectedRegion;
+                var regions = RegionHelper.GetAllRegions();
+                RegionDetailComboBox.ItemsSource = regions;
+                var matchedRegion = regions.FirstOrDefault(r => string.Equals(r.Code, ViewModel.SelectedRegion, StringComparison.OrdinalIgnoreCase));
+                RegionDetailComboBox.SelectedValue = matchedRegion?.Code ?? ViewModel.SelectedRegion?.ToUpperInvariant();
 
                 // Where to Watch section
                 BuildProvidersSection();
@@ -216,9 +283,14 @@ namespace LumiereMediaPlayer.Pages
 
                 bool hasCast = ViewModel.Cast != null && ViewModel.Cast.Count > 0;
                 bool hasCrew = ViewModel.Crew != null && ViewModel.Crew.Count > 0;
-                bool isTv = details.Type is "tv_series" or "tv_miniseries";
+                bool isTv = details.Type is "tv_series" or "tv_miniseries" or "tv";
                 bool hasSimilar = ViewModel.SimilarTitles != null && ViewModel.SimilarTitles.Count > 0;
                 bool hasReleases = ViewModel.Releases != null && ViewModel.Releases.Count > 0;
+
+                if (DetailsSelectorBar != null)
+                {
+                    DetailsSelectorBar.Visibility = (hasCast || hasCrew || isTv || hasSimilar || hasReleases) ? Visibility.Visible : Visibility.Collapsed;
+                }
 
                 if (CastSelectorItem != null) CastSelectorItem.Visibility = hasCast ? Visibility.Visible : Visibility.Collapsed;
                 if (CrewSelectorItem != null) CrewSelectorItem.Visibility = hasCrew ? Visibility.Visible : Visibility.Collapsed;
@@ -250,12 +322,16 @@ namespace LumiereMediaPlayer.Pages
                     var currentSelected = DetailsSelectorBar.SelectedItem;
                     if (currentSelected == null || currentSelected.Visibility == Visibility.Collapsed)
                     {
-                        DetailsSelectorBar.SelectedItem = hasCast ? CastSelectorItem
+                        var target = hasCast ? CastSelectorItem
                             : hasCrew ? CrewSelectorItem
                             : hasSimilar ? SimilarSelectorItem
                             : hasReleases ? ReleasesSelectorItem
                             : isTv ? EpisodesSelectorItem
                             : null;
+                        if (target != null)
+                        {
+                            DetailsSelectorBar.SelectedItem = target;
+                        }
                     }
                     UpdateSelectorBarPanels(DetailsSelectorBar.SelectedItem);
                 }
@@ -270,18 +346,29 @@ namespace LumiereMediaPlayer.Pages
 
         private void OnDetailsSelectorBarSelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
         {
-            UpdateSelectorBarPanels(sender.SelectedItem);
+            var selected = sender.SelectedItem;
+            if (selected == null && sender.Items.Count > 0)
+            {
+                selected = sender.Items.FirstOrDefault(item => item.Visibility == Visibility.Visible);
+            }
+            UpdateSelectorBarPanels(selected);
         }
 
         private void UpdateSelectorBarPanels(SelectorBarItem? selected)
         {
             try
             {
-                if (CastPanel != null) CastPanel.Visibility = (selected == CastSelectorItem) ? Visibility.Visible : Visibility.Collapsed;
-                if (CrewPanel != null) CrewPanel.Visibility = (selected == CrewSelectorItem) ? Visibility.Visible : Visibility.Collapsed;
-                if (EpisodesPanel != null) EpisodesPanel.Visibility = (selected == EpisodesSelectorItem) ? Visibility.Visible : Visibility.Collapsed;
-                if (SimilarPanel != null) SimilarPanel.Visibility = (selected == SimilarSelectorItem) ? Visibility.Visible : Visibility.Collapsed;
-                if (ReleasesPanel != null) ReleasesPanel.Visibility = (selected == ReleasesSelectorItem) ? Visibility.Visible : Visibility.Collapsed;
+                bool isCast = selected == CastSelectorItem || string.Equals(selected?.Text, "Cast", StringComparison.OrdinalIgnoreCase);
+                bool isCrew = selected == CrewSelectorItem || string.Equals(selected?.Text, "Crew", StringComparison.OrdinalIgnoreCase);
+                bool isEpisodes = selected == EpisodesSelectorItem || (selected?.Text != null && selected.Text.Contains("Episode", StringComparison.OrdinalIgnoreCase));
+                bool isSimilar = selected == SimilarSelectorItem || (selected?.Text != null && (selected.Text.Contains("Like", StringComparison.OrdinalIgnoreCase) || selected.Text.Contains("Recommend", StringComparison.OrdinalIgnoreCase)));
+                bool isReleases = selected == ReleasesSelectorItem || (selected?.Text != null && selected.Text.Contains("Release", StringComparison.OrdinalIgnoreCase));
+
+                if (CastPanel != null) CastPanel.Visibility = isCast ? Visibility.Visible : Visibility.Collapsed;
+                if (CrewPanel != null) CrewPanel.Visibility = isCrew ? Visibility.Visible : Visibility.Collapsed;
+                if (EpisodesPanel != null) EpisodesPanel.Visibility = isEpisodes ? Visibility.Visible : Visibility.Collapsed;
+                if (SimilarPanel != null) SimilarPanel.Visibility = isSimilar ? Visibility.Visible : Visibility.Collapsed;
+                if (ReleasesPanel != null) ReleasesPanel.Visibility = isReleases ? Visibility.Visible : Visibility.Collapsed;
             }
             catch (Exception ex)
             {
@@ -446,6 +533,9 @@ namespace LumiereMediaPlayer.Pages
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left
             };
+            SpringAnimationHelper.SetEnableHoverSpring(card, true);
+            ToolTipService.SetToolTip(card, $"Play local copy: {match.Title}");
+            AutomationProperties.SetName(card, $"Play local copy {match.Title}");
 
             var rowPanel = new StackPanel { Orientation = Orientation.Horizontal };
             rowPanel.Children.Add(new FontIcon
@@ -473,49 +563,71 @@ namespace LumiereMediaPlayer.Pages
                 Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
             });
 
+            rowPanel.IsHitTestVisible = false;
             rowPanel.Children.Add(textCol);
             card.Content = rowPanel;
 
             var capturedItem = match;
-            card.Click += (_, _) =>
+            void ExecutePlayLocalMedia()
             {
-                AppServices.PlaybackViewModel.PlayTrack(capturedItem);
-                // Navigate to VideoPage for video content so rendering is visible
-                if (capturedItem.IsVideo)
+                try
                 {
-                    App.MainWindowInstance?.NavigateTo(typeof(Pages.VideoPage));
+                    AppServices.PlaybackViewModel.PlayTrack(capturedItem);
+                    // Navigate to VideoPage for video content so rendering is visible
+                    if (capturedItem.IsVideo)
+                    {
+                        if (App.MainWindowInstance != null)
+                        {
+                            App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                        }
+                        else
+                        {
+                            Frame?.Navigate(typeof(Pages.VideoPage));
+                        }
+                    }
                 }
-            };
+                catch (Exception ex)
+                {
+                    AntiGravityLogger.Log($"[BuildLocalMediaCard.Click] Error: {ex.Message}");
+                }
+            }
+
+            card.Click += (_, _) => ExecutePlayLocalMedia();
 
             return card;
         }
 
         private FrameworkElement BuildProviderWrapPanel(List<WatchmodeSource> sourcesList, string labelType)
         {
-            var panel = new VariableSizedWrapGrid
+            var panel = new LumiereMediaPlayer.Controls.WrapPanel
             {
-                Orientation = Orientation.Horizontal,
-                ItemWidth = 155,
-                ItemHeight = 125
+                HorizontalSpacing = 8,
+                VerticalSpacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Left
             };
 
             foreach (var source in sourcesList)
             {
-                var resolvedUrl = StreamingProviderHelper.ResolveProviderUrl(source, ViewModel.Details);
-                if (string.IsNullOrEmpty(resolvedUrl)) continue;
+                var initialResolvedUrl = StreamingProviderHelper.ResolveProviderUrl(source, ViewModel.Details);
+                if (string.IsNullOrEmpty(initialResolvedUrl) && string.IsNullOrEmpty(source.WebUrl) && string.IsNullOrEmpty(source.Name)) continue;
 
                 var btn = new Button
                 {
-                    Padding = new Thickness(8),
+                    Width = 158,
+                    MinHeight = 140,
+                    Padding = new Thickness(10),
                     CornerRadius = new CornerRadius(12),
                     Background = ThemeResourceHelper.GetThemeBrush("CardBackgroundFillColorDefaultBrush"),
                     BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"),
                     BorderThickness = new Thickness(1),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Stretch
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    ManipulationMode = ManipulationModes.None
                 };
+                SpringAnimationHelper.SetEnableHoverSpring(btn, true);
 
-                var contentPanel = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+                var contentPanel = new StackPanel { Spacing = 4, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false, ManipulationMode = ManipulationModes.None };
 
                 var iconUrl = StreamingProviderHelper.GetProviderIconUrl(source);
                 if (!string.IsNullOrEmpty(iconUrl) && Uri.TryCreate(iconUrl, UriKind.Absolute, out var iconUri))
@@ -538,34 +650,42 @@ namespace LumiereMediaPlayer.Pages
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center
                 };
                 contentPanel.Children.Add(text);
 
-                string typeLabel = source.Type switch
+                string typeLabel = (source.Type ?? string.Empty).ToLowerInvariant() switch
                 {
                     "rent" => "Rent",
-                    "purchase" => "Buy",
+                    "purchase" or "buy" => "Buy",
                     "sub" => "Stream",
-                    "free" => "Free",
+                    "sub_addon" or "addon" => "Add-on",
+                    "free" or "free_with_ads" => "Free",
                     _ => source.Type?.ToUpperInvariant() ?? ""
                 };
                 string formatText = !string.IsNullOrEmpty(source.Format) ? $" {source.Format}" : "";
                 var typeFormatText = new TextBlock
                 {
                     Text = $"{typeLabel}{formatText}",
-                    FontSize = 10,
+                    FontSize = 11,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Opacity = 0.6
+                    Opacity = 0.72
                 };
                 contentPanel.Children.Add(typeFormatText);
 
-                string currencySymbol = StreamingProviderHelper.GetCurrencySymbol(ViewModel.SelectedRegion);
+                string priceRegion = !string.IsNullOrWhiteSpace(source.Region) ? source.Region : ViewModel.SelectedRegion;
+                string currencySymbol = StreamingProviderHelper.GetCurrencySymbol(priceRegion);
                 string priceLabel = source.Price != null ? $"{currencySymbol}{source.Price:F2}" : labelType;
                 var priceText = new TextBlock
                 {
                     Text = priceLabel,
-                    FontSize = 10,
+                    FontSize = 11,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Opacity = 0.9
@@ -574,50 +694,41 @@ namespace LumiereMediaPlayer.Pages
 
                 btn.Content = contentPanel;
 
-                var targetUrl = resolvedUrl;
-                if (!string.IsNullOrEmpty(targetUrl) && !targetUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !targetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    targetUrl = "https://" + targetUrl;
-                }
+                ToolTipService.SetToolTip(btn, $"Watch on {source.Name} ({typeLabel})");
+                AutomationProperties.SetName(btn, $"{source.Name} {typeLabel}");
 
-                btn.Tag = targetUrl;
-                btn.Click += async (s, args) =>
+                btn.Tag = initialResolvedUrl;
+
+                bool isLaunching = false;
+                async Task LaunchProviderAsync(object? s)
                 {
+                    if (isLaunching) return;
+                    isLaunching = true;
+
+                    var clickBtn = btn;
                     try
                     {
-                        if (s is not Button clickBtn || clickBtn.Tag is not string url || string.IsNullOrEmpty(url))
+                        clickBtn.Opacity = 0.6;
+
+                        // Dynamically invoke Watchmode provider URL resolver at click time without debouncing lockouts
+                        string url = StreamingProviderHelper.ResolveProviderUrl(source, ViewModel.Details);
+                        if (string.IsNullOrEmpty(url))
+                        {
+                            url = clickBtn.Tag as string ?? source.WebUrl ?? "";
+                        }
+
+                        if (!string.IsNullOrEmpty(url) && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            url = "https://" + url;
+                        }
+
+                        if (string.IsNullOrEmpty(url))
                             return;
+
+                        string cleanUrl = await ResolveLaunchFallbackUrlAsync(source, url);
 
                         try
                         {
-                            string cleanUrl = StreamingRouter.CleanFallbackUrl(url);
-
-                            bool isPrimeProvider = source.Name != null &&
-                                (source.Name.Contains("prime", StringComparison.OrdinalIgnoreCase) ||
-                                 source.Name.Contains("amazon", StringComparison.OrdinalIgnoreCase));
-
-                            if (isPrimeProvider)
-                            {
-                                if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
-                                    cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase) ||
-                                    string.IsNullOrWhiteSpace(cleanUrl))
-                                {
-                                    string title = ViewModel.Details?.Title?.Trim() ?? "";
-                                    cleanUrl = !string.IsNullOrEmpty(title)
-                                        ? $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={Uri.EscapeDataString(title)}"
-                                        : "https://www.primevideo.com";
-                                }
-                            }
-                            else if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) || cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string targetRegion = !string.IsNullOrEmpty(ViewModel.SelectedRegion)
-                                    ? ViewModel.SelectedRegion.ToLowerInvariant()
-                                    : AppleTvDeepLinkHelper.GetCurrentRegion();
-                                string mediaType = (CurrentTitleType?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movie" : "tvShow";
-                                cleanUrl = await AppleTvDeepLinkHelper.ResolveAppleTvUrlAsync(ViewModel.Details?.Title ?? "", mediaType, cleanUrl, targetRegion);
-                                AntiGravityLogger.Log($"Apple TV URL resolved to canonical deep link: {cleanUrl}");
-                            }
-
                             var nativeUri = StreamingRouter.GetNativeUri(cleanUrl);
                             AntiGravityLogger.Log($"Launching provider URI (Native): {nativeUri}, Fallback: {cleanUrl}");
 
@@ -628,33 +739,15 @@ namespace LumiereMediaPlayer.Pages
                             AntiGravityLogger.Log($"Failed to launch URI: {ex.Message}");
                             try
                             {
-                                string cleanUrl = StreamingRouter.CleanFallbackUrl(url);
-                                bool isPrimeProvider = source.Name != null &&
-                                    (source.Name.Contains("prime", StringComparison.OrdinalIgnoreCase) ||
-                                     source.Name.Contains("amazon", StringComparison.OrdinalIgnoreCase));
-
-                                if (isPrimeProvider)
+                                if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
+                                    cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
-                                        cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase) ||
-                                        string.IsNullOrWhiteSpace(cleanUrl))
-                                    {
-                                        string title = ViewModel.Details?.Title?.Trim() ?? "";
-                                        cleanUrl = !string.IsNullOrEmpty(title)
-                                            ? $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={Uri.EscapeDataString(title)}"
-                                            : "https://www.primevideo.com";
-                                    }
-                                }
-                                else if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) || cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    string targetRegion = !string.IsNullOrEmpty(ViewModel.SelectedRegion)
-                                        ? ViewModel.SelectedRegion.ToLowerInvariant()
-                                        : AppleTvDeepLinkHelper.GetCurrentRegion();
-                                    string mediaType = (CurrentTitleType?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movie" : "tvShow";
-                                    cleanUrl = await AppleTvDeepLinkHelper.ResolveAppleTvUrlAsync(ViewModel.Details?.Title ?? "", mediaType, cleanUrl, targetRegion);
                                     AppleTvLifecycleService.Instance.NotifyAppleTvLaunched();
                                 }
-                                await Windows.System.Launcher.LaunchUriAsync(new Uri(cleanUrl));
+                                if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out var fbUri))
+                                {
+                                    await Windows.System.Launcher.LaunchUriAsync(fbUri);
+                                }
                             }
                             catch (Exception fallbackEx)
                             {
@@ -666,12 +759,60 @@ namespace LumiereMediaPlayer.Pages
                     {
                         AntiGravityLogger.Log($"Provider click error: {outerEx.Message}");
                     }
+                    finally
+                    {
+                        clickBtn.Opacity = 1.0;
+                        isLaunching = false;
+                    }
+                }
+
+                btn.Click += async (s, args) =>
+                {
+                    try
+                    {
+                        await LaunchProviderAsync(s);
+                    }
+                    catch { }
                 };
 
                 panel.Children.Add(btn);
             }
 
             return panel;
+        }
+
+        private async Task<string> ResolveLaunchFallbackUrlAsync(WatchmodeSource source, string url)
+        {
+            string cleanUrl = StreamingRouter.CleanFallbackUrl(url);
+
+            bool isPrimeProvider = source.Name != null &&
+                (source.Name.Contains("prime", StringComparison.OrdinalIgnoreCase) ||
+                 source.Name.Contains("amazon", StringComparison.OrdinalIgnoreCase));
+
+            if (isPrimeProvider)
+            {
+                if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
+                    cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(cleanUrl))
+                {
+                    string title = ViewModel.Details?.Title?.Trim() ?? "";
+                    cleanUrl = !string.IsNullOrEmpty(title)
+                        ? $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={Uri.EscapeDataString(title)}"
+                        : "https://www.primevideo.com";
+                }
+            }
+            else if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
+                     cleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase))
+            {
+                string targetRegion = !string.IsNullOrEmpty(ViewModel.SelectedRegion)
+                    ? ViewModel.SelectedRegion.ToLowerInvariant()
+                    : AppleTvDeepLinkHelper.GetCurrentRegion();
+                string mediaType = (CurrentTitleType?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movie" : "tvShow";
+                cleanUrl = await AppleTvDeepLinkHelper.ResolveAppleTvUrlAsync(ViewModel.Details?.Title ?? "", mediaType, cleanUrl, targetRegion);
+                AntiGravityLogger.Log($"Apple TV URL resolved to canonical deep link: {cleanUrl}");
+            }
+
+            return cleanUrl;
         }
 
         private void PopulateEpisodesTree(List<WatchmodeSeason> seasons, List<WatchmodeEpisode> episodes)
@@ -689,15 +830,25 @@ namespace LumiereMediaPlayer.Pages
                     var seasonContent = new TreeViewItemContent
                     {
                         Title = season.Name ?? $"Season {season.Number}",
-                        Subtitle = $"{season.EpisodeCount} Episodes"
+                        Subtitle = $"{season.EpisodeCount} Episodes",
+                        SeasonNumber = season.Number
                     };
-
-                    var seasonNode = new TreeViewNode { Content = seasonContent };
 
                     var seasonEpisodes = episodes
                         .Where(e => e.SeasonNumber == season.Number || e.SeasonId == season.Id)
                         .OrderBy(e => e.EpisodeNumber)
                         .ToList();
+
+                    var seasonNode = new TreeViewNode
+                    {
+                        Content = seasonContent,
+                        HasUnrealizedChildren = seasonEpisodes.Count == 0 && season.EpisodeCount > 0 && ViewModel.Details?.TmdbId > 0
+                    };
+
+                    if (sortedSeasons.IndexOf(season) == 0)
+                    {
+                        seasonNode.IsExpanded = true;
+                    }
 
                     foreach (var ep in seasonEpisodes)
                     {
@@ -717,7 +868,169 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage] PopulateEpisodesTree Exception: {ex}");
+                AntiGravityLogger.Log($"[PopulateEpisodesTree] Exception: {ex}");
+            }
+        }
+
+        private async void EpisodesTreeView_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
+        {
+            try
+            {
+                if (args.Node.HasUnrealizedChildren &&
+                    args.Item is TreeViewItemContent content &&
+                    content.SeasonNumber.HasValue)
+                {
+                    args.Node.HasUnrealizedChildren = false;
+                    var loaded = await ViewModel.LoadSeasonEpisodesAsync(content.SeasonNumber.Value);
+                    foreach (var ep in loaded.OrderBy(e => e.EpisodeNumber))
+                    {
+                        var epContent = new TreeViewItemContent
+                        {
+                            Title = $"{ep.EpisodeNumber}. {ep.Name ?? "Episode"}",
+                            Subtitle = ep.ReleaseDate ?? string.Empty,
+                            Description = ep.Overview ?? "No description available.",
+                            Episode = ep
+                        };
+                        args.Node.Children.Add(new TreeViewNode { Content = epContent });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[EpisodesTreeView_Expanding] Error: {ex.Message}");
+            }
+        }
+
+        private async void EpisodesTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
+        {
+            try
+            {
+                if (args.InvokedItem is TreeViewNode node)
+                {
+                    if (node.HasUnrealizedChildren || node.Children.Count > 0)
+                    {
+                        node.IsExpanded = !node.IsExpanded;
+                    }
+                    else if (node.Content is TreeViewItemContent content && content.Episode != null)
+                    {
+                        await ShowEpisodeDetailsDialogAsync(content.Episode);
+                    }
+                }
+                else if (args.InvokedItem is TreeViewItemContent content)
+                {
+                    if (content.Episode != null)
+                    {
+                        await ShowEpisodeDetailsDialogAsync(content.Episode);
+                    }
+                    else
+                    {
+                        var matchingNode = EpisodesTreeView.RootNodes.FirstOrDefault(n => n.Content == content);
+                        if (matchingNode != null && (matchingNode.HasUnrealizedChildren || matchingNode.Children.Count > 0))
+                        {
+                            matchingNode.IsExpanded = !matchingNode.IsExpanded;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[EpisodesTreeView_ItemInvoked] Error: {ex.Message}");
+            }
+        }
+
+        private async Task ShowEpisodeDetailsDialogAsync(WatchmodeEpisode ep)
+        {
+            try
+            {
+                var container = new StackPanel { Spacing = 12, MaxWidth = 460 };
+
+                if (!string.IsNullOrEmpty(ep.ThumbnailUrl) && Uri.TryCreate(ep.ThumbnailUrl, UriKind.Absolute, out var thumbUri))
+                {
+                    var imgBorder = new Border
+                    {
+                        CornerRadius = new CornerRadius(8),
+                        BorderThickness = new Thickness(1),
+                        BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"),
+                        Height = 160,
+                        Child = new Image
+                        {
+                            Source = new BitmapImage { UriSource = thumbUri, DecodePixelWidth = 460 },
+                            Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill
+                        }
+                    };
+                    container.Children.Add(imgBorder);
+                }
+
+                var metaPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+                if (ep.SeasonNumber > 0 && ep.EpisodeNumber > 0)
+                {
+                    metaPanel.Children.Add(new TextBlock
+                    {
+                        Text = $"Season {ep.SeasonNumber}, Episode {ep.EpisodeNumber}",
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        FontSize = 13,
+                        Foreground = ThemeResourceHelper.GetThemeBrush("AccentTextFillColorPrimaryBrush")
+                    });
+                }
+                if (!string.IsNullOrEmpty(ep.ReleaseDate))
+                {
+                    metaPanel.Children.Add(new TextBlock
+                    {
+                        Text = ep.ReleaseDate,
+                        FontSize = 13,
+                        Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
+                    });
+                }
+                if (ep.RuntimeMinutes.HasValue && ep.RuntimeMinutes.Value > 0)
+                {
+                    metaPanel.Children.Add(new TextBlock
+                    {
+                        Text = $"{ep.RuntimeMinutes.Value} min",
+                        FontSize = 13,
+                        Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
+                    });
+                }
+                if (metaPanel.Children.Count > 0)
+                {
+                    container.Children.Add(metaPanel);
+                }
+
+                if (!string.IsNullOrWhiteSpace(ep.Overview))
+                {
+                    container.Children.Add(new TextBlock
+                    {
+                        Text = ep.Overview,
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = 14,
+                        LineHeight = 20,
+                        Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorPrimaryBrush")
+                    });
+                }
+                else
+                {
+                    container.Children.Add(new TextBlock
+                    {
+                        Text = "No description available for this episode.",
+                        FontStyle = Windows.UI.Text.FontStyle.Italic,
+                        FontSize = 13,
+                        Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
+                    });
+                }
+
+                var dialog = new ContentDialog
+                {
+                    Title = ep.Name ?? $"Episode {ep.EpisodeNumber}",
+                    Content = container,
+                    CloseButtonText = "Close",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                ThemeHelper.ApplyThemeToContentDialog(dialog);
+                await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[ShowEpisodeDetailsDialogAsync] Error: {ex.Message}");
             }
         }
 
@@ -780,9 +1093,26 @@ namespace LumiereMediaPlayer.Pages
         {
             try
             {
-                var trailer = ViewModel.Details?.Trailer;
+                var trailer = ViewModel.Details?.Trailer?.Trim();
                 if (!string.IsNullOrEmpty(trailer))
                 {
+                    if (!trailer.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                        !trailer.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (trailer.Contains("youtube.com") || trailer.Contains("youtu.be"))
+                        {
+                            trailer = "https://" + trailer.TrimStart('/');
+                        }
+                        else if (!trailer.Contains('/') && !trailer.Contains('.'))
+                        {
+                            trailer = $"https://www.youtube.com/watch?v={trailer}";
+                        }
+                        else
+                        {
+                            trailer = "https://" + trailer;
+                        }
+                    }
+
                     if (Uri.TryCreate(trailer, UriKind.Absolute, out var trailerUri) &&
                         (string.Equals(trailerUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(trailerUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
@@ -801,6 +1131,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
+                AntiGravityLogger.Log($"[StreamingDetailsPage.OnTrailerButtonClick] Error: {ex.Message}");
                 System.Diagnostics.Debug.WriteLine($"Exception in OnTrailerButtonClick: {ex.Message}");
             }
         }
@@ -816,7 +1147,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (RegionDetailComboBox.SelectedValue is string newRegion && !string.IsNullOrEmpty(newRegion))
                 {
-                    if (newRegion != ViewModel.SelectedRegion)
+                    if (!string.Equals(newRegion, ViewModel.SelectedRegion, StringComparison.OrdinalIgnoreCase))
                     {
                         if (AppServices.StreamingMoviesViewModel != null)
                             AppServices.StreamingMoviesViewModel.SelectedRegion = newRegion;
@@ -845,44 +1176,188 @@ namespace LumiereMediaPlayer.Pages
             }
         }
 
+        private static readonly System.Reflection.PropertyInfo? _protectedCursorProp =
+            typeof(UIElement).GetProperty("ProtectedCursor", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+
+        private static void SetHandCursor(UIElement? element)
+        {
+            if (element == null) return;
+            try
+            {
+                _protectedCursorProp?.SetValue(element, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand));
+            }
+            catch { }
+        }
+
+        private void OnPersonCardLoaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is UIElement element)
+            {
+                SetHandCursor(element);
+            }
+        }
+
+        private async void OnPersonCardClicked(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is FrameworkElement fe && fe.DataContext is WatchmodeCastCrew person)
+                {
+                    AntiGravityLogger.Log($"[OnPersonCardClicked] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
+                    await ShowPersonFilmographyDialogAsync(person);
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[OnPersonCardClicked] Error: {ex.Message}");
+            }
+        }
+
+        private async void OnPersonCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is FrameworkElement fe && fe.DataContext is WatchmodeCastCrew person)
+                {
+                    AntiGravityLogger.Log($"[OnPersonCardTapped] Person tapped: {person.FullName} (PersonId: {person.PersonId})");
+                    await ShowPersonFilmographyDialogAsync(person);
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[OnPersonCardTapped] Error: {ex.Message}");
+            }
+        }
+
+        private void OnSimilarCardLoaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is UIElement element)
+            {
+                SetHandCursor(element);
+            }
+        }
+
+        private void OnSimilarCardClicked(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is FrameworkElement fe && fe.DataContext is WatchmodeTitle clickedTitle)
+                {
+                    AntiGravityLogger.Log($"[OnSimilarCardClicked] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    NavigateToTitle(clickedTitle);
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[OnSimilarCardClicked] Error: {ex.Message}");
+            }
+        }
+
+        private void OnSimilarCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is FrameworkElement fe && fe.DataContext is WatchmodeTitle clickedTitle)
+                {
+                    AntiGravityLogger.Log($"[OnSimilarCardTapped] Title tapped: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    NavigateToTitle(clickedTitle);
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[OnSimilarCardTapped] Error: {ex.Message}");
+            }
+        }
+
+        private DateTime _lastSimilarClickTime = DateTime.MinValue;
+
+        private void NavigateToTitle(WatchmodeTitle clickedTitle)
+        {
+            if (clickedTitle == null) return;
+            if ((DateTime.UtcNow - _lastSimilarClickTime).TotalMilliseconds < 500) return;
+            _lastSimilarClickTime = DateTime.UtcNow;
+
+            AntiGravityLogger.Log($"[NavigateToTitle] Navigating to title: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id}, TmdbId: {clickedTitle.TmdbId})");
+            string hint = (clickedTitle.Type is "tv" or "tv_series" or "tv_miniseries") ? "tv" : "movie";
+            if (clickedTitle.TmdbId.HasValue && clickedTitle.TmdbId.Value > 0 &&
+                (clickedTitle.Id == 0 || clickedTitle.Id == clickedTitle.TmdbId.Value))
+            {
+                string prefix = hint == "tv" ? "tmdb_tv-" : "tmdb_movie-";
+                Frame?.Navigate(typeof(StreamingDetailsPage), ($"{prefix}{clickedTitle.TmdbId.Value}", ViewModel.SelectedRegion, hint));
+            }
+            else if (clickedTitle.Id > 0)
+            {
+                Frame?.Navigate(typeof(StreamingDetailsPage), (clickedTitle.Id, ViewModel.SelectedRegion, hint));
+            }
+            else if (clickedTitle.TmdbId.HasValue && clickedTitle.TmdbId.Value > 0)
+            {
+                string prefix = hint == "tv" ? "tmdb_tv-" : "tmdb_movie-";
+                Frame?.Navigate(typeof(StreamingDetailsPage), ($"{prefix}{clickedTitle.TmdbId.Value}", ViewModel.SelectedRegion, hint));
+            }
+        }
+
         private void SimilarTitlesGridView_ItemClick(object sender, ItemClickEventArgs e)
         {
-            if (e.ClickedItem is WatchmodeTitle clickedTitle)
+            try
             {
-                if (clickedTitle.TmdbId.HasValue && (clickedTitle.Id == 0 || clickedTitle.Id == clickedTitle.TmdbId.Value))
+                if (e.ClickedItem is WatchmodeTitle clickedTitle)
                 {
-                    string prefix = (clickedTitle.Type is "tv" or "tv_series" or "tv_miniseries") ? "tmdb_tv-" : "tmdb_movie-";
-                    Frame.Navigate(typeof(StreamingDetailsPage), ($"{prefix}{clickedTitle.TmdbId.Value}", ViewModel.SelectedRegion));
+                    AntiGravityLogger.Log($"[SimilarTitlesGridView_ItemClick] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    NavigateToTitle(clickedTitle);
                 }
-                else
-                {
-                    Frame.Navigate(typeof(StreamingDetailsPage), (clickedTitle.Id, ViewModel.SelectedRegion));
-                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[SimilarTitlesGridView_ItemClick] Error: {ex.Message}");
             }
         }
 
         private async void CastGridView_ItemClick(object sender, ItemClickEventArgs e)
         {
+            try
+            {
+                if (e.ClickedItem is WatchmodeCastCrew person)
+                {
+                    AntiGravityLogger.Log($"[CastGridView_ItemClick] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
+                    await ShowPersonFilmographyDialogAsync(person);
+                }
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[CastGridView_ItemClick] Error: {ex.Message}");
+            }
+        }
+
+        private DateTime _lastPersonDialogTime = DateTime.MinValue;
+
+        private async Task ShowPersonFilmographyDialogAsync(WatchmodeCastCrew person)
+        {
+            if ((DateTime.UtcNow - _lastPersonDialogTime).TotalMilliseconds < 500) return;
+            _lastPersonDialogTime = DateTime.UtcNow;
+
             bool acquiredLock = false;
             try
             {
-                if (_isPersonDialogOpen || !(e.ClickedItem is WatchmodeCastCrew person))
+                if (_isPersonDialogOpen || person == null)
                     return;
 
                 _isPersonDialogOpen = true;
                 acquiredLock = true;
 
+                AntiGravityLogger.Log($"[ShowPersonFilmographyDialogAsync] Opening filmography dialog for {person.FullName} (PersonId: {person.PersonId})");
+
                 var progressRing = new ProgressRing { IsActive = true, HorizontalAlignment = HorizontalAlignment.Center, Width = 36, Height = 36, Margin = new Thickness(0, 24, 0, 24) };
                 var container = new StackPanel { Spacing = 12 };
                 container.Children.Add(progressRing);
 
+                var targetRoot = this.XamlRoot ?? App.MainWindowInstance?.Content?.XamlRoot ?? App.MainWindowContent?.XamlRoot;
                 var dialog = new ContentDialog
                 {
                     Title = $"{person.FullName} — Filmography",
                     Content = container,
                     CloseButtonText = "Close",
                     DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = this.XamlRoot
+                    XamlRoot = targetRoot
                 };
                 ThemeHelper.ApplyThemeToContentDialog(dialog);
 
@@ -891,20 +1366,116 @@ namespace LumiereMediaPlayer.Pages
                     try
                     {
                         var details = await ViewModel.GetPersonDetailsAsync(person.PersonId, person.FullName);
-                        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                         {
                             try
                             {
                                 var theme = ThemeHelper.GetEffectiveElementTheme();
                                 container.RequestedTheme = theme;
                                 container.Children.Clear();
+                                container.MaxWidth = 520;
+
+                                if (details != null)
+                                {
+                                    var headerGrid = new Grid { ColumnSpacing = 14, Margin = new Thickness(0, 0, 0, 4) };
+                                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                                    headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                                    string? headshot = !string.IsNullOrWhiteSpace(details.HeadshotUrl)
+                                        ? details.HeadshotUrl
+                                        : person.ProfileImageUrl;
+                                    if (!string.IsNullOrWhiteSpace(headshot) && Uri.TryCreate(headshot, UriKind.Absolute, out var headshotUri))
+                                    {
+                                        var avatarBorder = new Border
+                                        {
+                                            Width = 72,
+                                            Height = 72,
+                                            CornerRadius = new CornerRadius(36),
+                                            BorderThickness = new Thickness(1),
+                                            BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"),
+                                            Child = new Image
+                                            {
+                                                Source = new BitmapImage { UriSource = headshotUri, DecodePixelWidth = 144 },
+                                                Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill
+                                            }
+                                        };
+                                        Grid.SetColumn(avatarBorder, 0);
+                                        headerGrid.Children.Add(avatarBorder);
+                                    }
+
+                                    var bioCol = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                                    if (!string.IsNullOrWhiteSpace(details.KnownForDepartment))
+                                    {
+                                        bioCol.Children.Add(new TextBlock
+                                        {
+                                            Text = details.KnownForDepartment,
+                                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                                            FontSize = 13,
+                                            Foreground = ThemeResourceHelper.GetThemeBrush("AccentTextFillColorPrimaryBrush")
+                                        });
+                                    }
+
+                                    var metaParts = new List<string>();
+                                    if (!string.IsNullOrWhiteSpace(details.Birthday)) metaParts.Add($"Born {details.Birthday}");
+                                    if (!string.IsNullOrWhiteSpace(details.PlaceOfBirth)) metaParts.Add(details.PlaceOfBirth);
+                                    if (metaParts.Count > 0)
+                                    {
+                                        bioCol.Children.Add(new TextBlock
+                                        {
+                                            Text = string.Join(" \u2022 ", metaParts),
+                                            FontSize = 12,
+                                            TextWrapping = TextWrapping.Wrap,
+                                            Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
+                                        });
+                                    }
+
+                                    Grid.SetColumn(bioCol, 1);
+                                    headerGrid.Children.Add(bioCol);
+                                    container.Children.Add(headerGrid);
+
+                                    if (!string.IsNullOrWhiteSpace(details.Biography))
+                                    {
+                                        string fullBio = details.Biography.Trim();
+                                        bool isLongBio = fullBio.Length > 260;
+                                        var bioText = new TextBlock
+                                        {
+                                            Text = fullBio,
+                                            FontSize = 13,
+                                            LineHeight = 19,
+                                            TextWrapping = TextWrapping.Wrap,
+                                            TextTrimming = TextTrimming.CharacterEllipsis,
+                                            MaxLines = isLongBio ? 3 : 0,
+                                            Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorPrimaryBrush")
+                                        };
+                                        container.Children.Add(bioText);
+
+                                        if (isLongBio)
+                                        {
+                                            bool expanded = false;
+                                            var toggleBio = new HyperlinkButton
+                                            {
+                                                Content = "Show full bio",
+                                                Padding = new Thickness(0),
+                                                FontSize = 12
+                                            };
+                                            toggleBio.Click += (_, _) =>
+                                            {
+                                                expanded = !expanded;
+                                                bioText.MaxLines = expanded ? 0 : 3;
+                                                toggleBio.Content = expanded ? "Show less" : "Show full bio";
+                                            };
+                                            container.Children.Add(toggleBio);
+                                        }
+                                    }
+                                }
+
                                 if (details?.KnownFor != null && details.KnownFor.Count > 0)
                                 {
                                     var titleBlock = new TextBlock
                                     {
                                         Text = $"Known for ({details.KnownFor.Count} titles):",
                                         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                                        Margin = new Thickness(0, 0, 0, 8),
+                                        Margin = new Thickness(0, 4, 0, 4),
                                         Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
                                     };
                                     container.Children.Add(titleBlock);
@@ -913,26 +1484,26 @@ namespace LumiereMediaPlayer.Pages
                                     {
                                         SelectionMode = ListViewSelectionMode.None,
                                         IsItemClickEnabled = true,
-                                        MaxHeight = 350,
+                                        MaxHeight = 320,
                                         RequestedTheme = theme,
                                         ItemTemplate = CreateFilmographyItemTemplate(),
                                         ItemsSource = details.KnownFor
                                     };
 
-                                    listView.ItemClick += (s, args) =>
+                                    listView.ItemClick += async (s, args) =>
                                     {
-                                        if (args.ClickedItem is WatchmodeTitle clickedTitle)
+                                        try
                                         {
-                                            dialog.Hide();
-                                            if (clickedTitle.TmdbId.HasValue && (clickedTitle.Id == 0 || clickedTitle.Id == clickedTitle.TmdbId.Value))
+                                            if (args.ClickedItem is WatchmodeTitle clickedTitle)
                                             {
-                                                string prefix = (clickedTitle.Type is "tv" or "tv_series" or "tv_miniseries") ? "tmdb_tv-" : "tmdb_movie-";
-                                                Frame.Navigate(typeof(StreamingDetailsPage), ($"{prefix}{clickedTitle.TmdbId.Value}", ViewModel.SelectedRegion));
+                                                dialog.Hide();
+                                                await Task.Yield();
+                                                NavigateToTitle(clickedTitle);
                                             }
-                                            else
-                                            {
-                                                Frame.Navigate(typeof(StreamingDetailsPage), (clickedTitle.Id, ViewModel.SelectedRegion));
-                                            }
+                                        }
+                                        catch (Exception navEx)
+                                        {
+                                            AntiGravityLogger.Log($"[CastGridView_ItemClick.FilmographyNavigate] Error: {navEx.Message}");
                                         }
                                     };
 
@@ -959,11 +1530,18 @@ namespace LumiereMediaPlayer.Pages
                     }
                 });
 
-                await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
+                if (AppServices.Dialogs != null)
+                {
+                    await AppServices.Dialogs.ShowDialogAsync(dialog, targetRoot);
+                }
+                else
+                {
+                    await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
+                }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"CastGridView_ItemClick Error: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"ShowPersonFilmographyDialogAsync Error: {ex.Message}");
             }
             finally
             {
@@ -973,17 +1551,13 @@ namespace LumiereMediaPlayer.Pages
 
         private DataTemplate CreateFilmographyItemTemplate()
         {
-            var xaml = @"<DataTemplate xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"">
-                            <Grid Padding=""8,6"" Margin=""0,0,0,4"" CornerRadius=""6"" Background=""Transparent"">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width=""*"" />
-                                    <ColumnDefinition Width=""Auto"" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text=""{Binding DisplayTitle}"" FontWeight=""SemiBold"" FontSize=""14"" VerticalAlignment=""Center"" Foreground=""{ThemeResource TextFillColorPrimaryBrush}"" TextTrimming=""CharacterEllipsis"" />
-                                <TextBlock Grid.Column=""1"" Text=""{Binding DisplayYear}"" FontSize=""12"" Foreground=""{ThemeResource TextFillColorSecondaryBrush}"" VerticalAlignment=""Center"" Margin=""12,0,0,0"" />
-                            </Grid>
-                         </DataTemplate>";
-            return (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(xaml);
+            if (_filmographyItemTemplate != null) return _filmographyItemTemplate;
+            if (Resources.TryGetValue("FilmographyItemTemplate", out var template) && template is DataTemplate dt)
+            {
+                _filmographyItemTemplate = dt;
+                return dt;
+            }
+            return (DataTemplate)Resources["FilmographyItemTemplate"];
         }
 
         private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -993,15 +1567,29 @@ namespace LumiereMediaPlayer.Pages
 
         private void CleanupResources()
         {
+            if (_isCleanedUp) return;
+            _isCleanedUp = true;
+
             try
             {
+                ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+                if (_pendingOnLoaded != null)
+                {
+                    this.Loaded -= _pendingOnLoaded;
+                    _pendingOnLoaded = null;
+                }
+                _isPersonDialogOpen = false;
                 if (PosterImage != null) PosterImage.Source = null;
                 if (CastGridView != null) CastGridView.ItemsSource = null;
                 if (CrewGridView != null) CrewGridView.ItemsSource = null;
                 if (SimilarTitlesGridView != null) SimilarTitlesGridView.ItemsSource = null;
                 if (ReleasesListView != null) ReleasesListView.ItemsSource = null;
                 if (ProvidersContainer != null) ProvidersContainer.Children.Clear();
-                if (EpisodesTreeView != null) EpisodesTreeView.RootNodes.Clear();
+                if (EpisodesTreeView != null)
+                {
+                    EpisodesTreeView.Expanding -= EpisodesTreeView_Expanding;
+                    EpisodesTreeView.RootNodes.Clear();
+                }
                 ViewModel.Cleanup();
 
                 try

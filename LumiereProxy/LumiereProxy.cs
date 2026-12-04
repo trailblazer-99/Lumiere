@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
@@ -16,7 +19,24 @@ namespace Lumiere.Proxy
 {
     public class ApiProxyFunction
     {
+        private const string LumiereProxyUserAgent = "LumiereMediaPlayer/1.0 (+https://github.com/trailblazer-99/Lumiere)";
         private static readonly Regex SafeEndpointRegex = new(@"^[a-zA-Z0-9_\-\.\/:]+$", RegexOptions.Compiled);
+
+        private sealed class MissingProxyConfigurationException : Exception
+        {
+            public MissingProxyConfigurationException(string message) : base(message) { }
+        }
+
+        private sealed class OAuthTokenState
+        {
+            public readonly SemaphoreSlim Lock = new(1, 1);
+            public string? Token;
+            public DateTimeOffset ExpiresAt = DateTimeOffset.MinValue;
+        }
+
+        private static readonly OAuthTokenState _spotifyTokenState = new();
+        private static readonly OAuthTokenState _tidalTokenState = new();
+
         private readonly ILogger<ApiProxyFunction> _logger;
         private readonly HttpClient _httpClient;
 
@@ -35,7 +55,7 @@ namespace Lumiere.Proxy
             // 0. Version endpoint for troubleshooting deployment
             if (service.Equals("version", StringComparison.OrdinalIgnoreCase))
             {
-                return new OkObjectResult(new { Version = "2.0.3", Status = "Gemini and MusicAPI Enhanced" });
+                return new OkObjectResult(new { Version = "2.2.0", Status = "TMDB, Watchmode, Gemini, MusicAPI, Spotify, YouTube, TIDAL, Discogs, Genius Proxy" });
             }
 
             // 1. Verify Secret App Token using constant-time comparison (prevents timing attacks and unauthorized proxy abuse)
@@ -132,7 +152,7 @@ namespace Lumiere.Proxy
                 combinedQuery = reqQuery;
             }
 
-            const int MaxGeminiBodyBytes = 1024 * 1024; // 1 MB cap
+            const int MaxRequestBodyBytes = 1024 * 1024; // 1 MB cap
             if (endpointPath.Contains("..", StringComparison.Ordinal) || endpointPath.Contains("://", StringComparison.Ordinal))
             {
                 return new BadRequestObjectResult("Invalid upstream endpoint path.");
@@ -140,6 +160,7 @@ namespace Lumiere.Proxy
 
             string targetUrl;
             HttpResponseMessage? response = null;
+            bool usedMusicJwt = false;
 
             try
             {
@@ -148,7 +169,7 @@ namespace Lumiere.Proxy
                     case "tmdb":
                         string tmdbKey = Environment.GetEnvironmentVariable("TMDB_API_KEY") ?? "";
                         targetUrl = BuildTargetUrl("https://api.themoviedb.org/3", endpointPath, combinedQuery, "api_key", tmdbKey);
-                        response = await _httpClient.GetAsync(targetUrl);
+                        response = await _httpClient.GetAsync(targetUrl, req.HttpContext.RequestAborted);
                         break;
 
                     case "watchmode":
@@ -156,17 +177,53 @@ namespace Lumiere.Proxy
                         targetUrl = BuildTargetUrl("https://api.watchmode.com/v1", endpointPath, combinedQuery, "apiKey", watchmodeKey);
                         using (var watchmodeReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
                         {
-                            response = await _httpClient.SendAsync(watchmodeReq);
+                            response = await _httpClient.SendAsync(watchmodeReq, req.HttpContext.RequestAborted);
                         }
                         break;
 
                     case "musicapi":
-                        targetUrl = BuildTargetUrl("https://api.musicapi.com/public", endpointPath, combinedQuery);
-                        using (var musicReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                        bool isUserScopedRoute = endpointPath.StartsWith("api/", StringComparison.OrdinalIgnoreCase);
+                        string musicBaseUrl = isUserScopedRoute ? "https://api.musicapi.com" : "https://api.musicapi.com/public";
+                        targetUrl = BuildTargetUrl(musicBaseUrl, endpointPath, combinedQuery);
+                        var musicMethod = req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase)
+                            ? HttpMethod.Post
+                            : HttpMethod.Get;
+
+                        using (var musicReq = new HttpRequestMessage(musicMethod, targetUrl))
                         {
-                            string devToken = GenerateMusicApiJwt();
-                            musicReq.Headers.Add("Authorization", $"Bearer {devToken}");
-                            response = await _httpClient.SendAsync(musicReq);
+                            if (isUserScopedRoute)
+                            {
+                                usedMusicJwt = true;
+                                string devToken = GenerateMusicApiJwt();
+                                musicReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {devToken}");
+                            }
+                            else
+                            {
+                                string musicClientId = Environment.GetEnvironmentVariable("MUSIC_CLIENT_ID")
+                                                       ?? Environment.GetEnvironmentVariable("MUSIC_API_KEY")
+                                                       ?? "";
+                                if (string.IsNullOrWhiteSpace(musicClientId))
+                                {
+                                    throw new InvalidOperationException("MUSIC_CLIENT_ID environment variable is not configured.");
+                                }
+                                musicReq.Headers.TryAddWithoutValidation("Authorization", $"Token {musicClientId}");
+                            }
+
+                            if (musicMethod == HttpMethod.Post)
+                            {
+                                var (tooLarge, requestBody) = await ReadBoundedBodyAsync(req, MaxRequestBodyBytes);
+                                if (tooLarge)
+                                {
+                                    return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
+                                }
+                                musicReq.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+                            }
+
+                            response = await _httpClient.SendAsync(musicReq, req.HttpContext.RequestAborted);
+                            if (usedMusicJwt && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                            {
+                                InvalidateMusicApiJwtCache();
+                            }
                         }
                         break;
 
@@ -175,32 +232,96 @@ namespace Lumiere.Proxy
                         targetUrl = BuildTargetUrl("https://generativelanguage.googleapis.com", endpointPath, combinedQuery, "key", geminiKey);
                         if (req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (req.ContentLength.HasValue && req.ContentLength.Value > MaxGeminiBodyBytes)
+                            var (tooLarge, requestBody) = await ReadBoundedBodyAsync(req, MaxRequestBodyBytes);
+                            if (tooLarge)
                             {
-                                return new StatusCodeResult(413);
+                                return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
                             }
 
-                            using var buffer = new MemoryStream();
-                            var chunk = new byte[16384];
-                            int totalRead = 0;
-                            int read;
-                            while ((read = await req.Body.ReadAsync(chunk, 0, chunk.Length)) > 0)
-                            {
-                                totalRead += read;
-                                if (totalRead > MaxGeminiBodyBytes)
-                                {
-                                    return new StatusCodeResult(413);
-                                }
-                                buffer.Write(chunk, 0, read);
-                            }
-
-                            string requestBody = Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
                             using var postContent = new StringContent(requestBody, Encoding.UTF8, "application/json");
-                            response = await _httpClient.PostAsync(targetUrl, postContent);
+                            response = await _httpClient.PostAsync(targetUrl, postContent, req.HttpContext.RequestAborted);
                         }
                         else
                         {
-                            response = await _httpClient.GetAsync(targetUrl);
+                            response = await _httpClient.GetAsync(targetUrl, req.HttpContext.RequestAborted);
+                        }
+                        break;
+
+                    case "spotify":
+                        EnsureGetMethod(req);
+                        targetUrl = BuildTargetUrl("https://api.spotify.com/v1", endpointPath, combinedQuery);
+                        response = await SendOAuthBearerGetAsync(
+                            targetUrl,
+                            "https://accounts.spotify.com/api/token",
+                            "SPOTIFY_CLIENT_ID",
+                            "SPOTIFY_CLIENT_SECRET",
+                            _spotifyTokenState,
+                            acceptHeader: "application/json",
+                            req.HttpContext.RequestAborted);
+                        break;
+
+                    case "youtube":
+                        EnsureGetMethod(req);
+                        if (!endpointPath.Equals("search", StringComparison.OrdinalIgnoreCase) &&
+                            !endpointPath.Equals("videos", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return new BadRequestObjectResult("Only YouTube Data API v3 'search' and 'videos' endpoints are permitted.");
+                        }
+
+                        string youtubeKey = Environment.GetEnvironmentVariable("YOUTUBE_API_KEY") ?? "";
+                        if (string.IsNullOrWhiteSpace(youtubeKey))
+                        {
+                            throw new MissingProxyConfigurationException("YOUTUBE_API_KEY is not configured.");
+                        }
+
+                        targetUrl = BuildTargetUrl("https://www.googleapis.com/youtube/v3", endpointPath, combinedQuery, "key", youtubeKey);
+                        response = await _httpClient.GetAsync(targetUrl, req.HttpContext.RequestAborted);
+                        break;
+
+                    case "tidal":
+                        EnsureGetMethod(req);
+                        targetUrl = BuildTargetUrl("https://openapi.tidal.com/v2", endpointPath, combinedQuery);
+                        response = await SendOAuthBearerGetAsync(
+                            targetUrl,
+                            "https://auth.tidal.com/v1/oauth2/token",
+                            "TIDAL_CLIENT_ID",
+                            "TIDAL_CLIENT_SECRET",
+                            _tidalTokenState,
+                            acceptHeader: "application/vnd.api+json",
+                            req.HttpContext.RequestAborted);
+                        break;
+
+                    case "discogs":
+                        EnsureGetMethod(req);
+                        string discogsToken = Environment.GetEnvironmentVariable("DISCOGS_TOKEN") ?? "";
+                        if (string.IsNullOrWhiteSpace(discogsToken))
+                        {
+                            throw new MissingProxyConfigurationException("DISCOGS_TOKEN is not configured.");
+                        }
+
+                        targetUrl = BuildTargetUrl("https://api.discogs.com", endpointPath, combinedQuery);
+                        using (var discogsReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                        {
+                            discogsReq.Headers.TryAddWithoutValidation("Authorization", $"Discogs token={discogsToken}");
+                            discogsReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
+                            response = await _httpClient.SendAsync(discogsReq, req.HttpContext.RequestAborted);
+                        }
+                        break;
+
+                    case "genius":
+                        EnsureGetMethod(req);
+                        string geniusToken = Environment.GetEnvironmentVariable("GENIUS_ACCESS_TOKEN") ?? "";
+                        if (string.IsNullOrWhiteSpace(geniusToken))
+                        {
+                            throw new MissingProxyConfigurationException("GENIUS_ACCESS_TOKEN is not configured.");
+                        }
+
+                        targetUrl = BuildTargetUrl("https://api.genius.com", endpointPath, combinedQuery);
+                        using (var geniusReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                        {
+                            geniusReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {geniusToken}");
+                            geniusReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
+                            response = await _httpClient.SendAsync(geniusReq, req.HttpContext.RequestAborted);
                         }
                         break;
 
@@ -209,7 +330,9 @@ namespace Lumiere.Proxy
                         return new NotFoundObjectResult("Service Route Not Found");
                 }
 
-                var content = await response.Content.ReadAsStringAsync();
+                ForwardSafeResponseHeaders(response, req.HttpContext.Response.Headers);
+
+                var content = await response.Content.ReadAsStringAsync(req.HttpContext.RequestAborted);
                 var result = new ContentResult
                 {
                     Content = content,
@@ -218,14 +341,87 @@ namespace Lumiere.Proxy
                 };
                 return result;
             }
+            catch (MissingProxyConfigurationException ex)
+            {
+                _logger.LogInformation("Optional upstream configuration absent for service '{Service}': {Message}", service, ex.Message);
+                return new StatusCodeResult(StatusCodes.Status412PreconditionFailed);
+            }
+            catch (ArgumentException ex)
+            {
+                return new BadRequestObjectResult(ex.Message);
+            }
+            catch (OperationCanceledException ex)
+            {
+                _logger.LogWarning(ex, "Upstream proxy request timed out or was cancelled for service '{Service}'.", service);
+                return new StatusCodeResult(StatusCodes.Status504GatewayTimeout);
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError(ex, "Upstream HTTP transport error for service '{Service}': {ErrorMessage}", service, ex.Message);
+                return new StatusCodeResult(StatusCodes.Status502BadGateway);
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogError(ex, "Proxy configuration error for service '{Service}': {ErrorMessage}", service, ex.Message);
+                return new StatusCodeResult(StatusCodes.Status500InternalServerError);
+            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Proxy Error: {ErrorMessage}", ex.Message);
-                return new BadRequestObjectResult("Proxy request failed.");
+                _logger.LogError(ex, "Unhandled proxy error for service '{Service}': {ErrorMessage}", service, ex.Message);
+                return new StatusCodeResult(StatusCodes.Status500InternalServerError);
             }
             finally
             {
                 response?.Dispose();
+            }
+        }
+
+        private static async Task<(bool TooLarge, string Body)> ReadBoundedBodyAsync(HttpRequest req, int maxBytes)
+        {
+            if (req.ContentLength.HasValue && req.ContentLength.Value > maxBytes)
+            {
+                return (true, string.Empty);
+            }
+
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16384];
+            int totalRead = 0;
+            int read;
+            while ((read = await req.Body.ReadAsync(chunk, 0, chunk.Length, req.HttpContext.RequestAborted)) > 0)
+            {
+                totalRead += read;
+                if (totalRead > maxBytes)
+                {
+                    return (true, string.Empty);
+                }
+                buffer.Write(chunk, 0, read);
+            }
+
+            return (false, Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+        }
+
+        private static void ForwardSafeResponseHeaders(HttpResponseMessage upstream, IHeaderDictionary downstreamHeaders)
+        {
+            string[] safeHeaders =
+            [
+                "Retry-After",
+                "Cache-Control",
+                "ETag",
+                "X-RateLimit-Limit",
+                "X-RateLimit-Remaining",
+                "X-RateLimit-Reset"
+            ];
+
+            foreach (var headerName in safeHeaders)
+            {
+                if (upstream.Headers.TryGetValues(headerName, out var values))
+                {
+                    downstreamHeaders[headerName] = values.ToArray();
+                }
+                else if (upstream.Content.Headers.TryGetValues(headerName, out var contentValues))
+                {
+                    downstreamHeaders[headerName] = contentValues.ToArray();
+                }
             }
         }
 
@@ -282,7 +478,9 @@ namespace Lumiere.Proxy
 
                 string clientId = Environment.GetEnvironmentVariable("MUSIC_CLIENT_ID") ?? "";
                 string keyId = Environment.GetEnvironmentVariable("MUSIC_KEY_ID") ?? "";
-                string privateKeyPem = Environment.GetEnvironmentVariable("MUSIC_PRIVATE_KEY_PEM") ?? "";
+                string privateKeyPem = (Environment.GetEnvironmentVariable("MUSIC_PRIVATE_KEY_PEM") ?? "")
+                    .Replace("\\n", "\n")
+                    .Replace("\\r", "");
 
                 if (string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(keyId) || string.IsNullOrEmpty(privateKeyPem))
                 {
@@ -321,12 +519,133 @@ namespace Lumiere.Proxy
             }
         }
 
+        private static void InvalidateMusicApiJwtCache()
+        {
+            lock (_jwtLock)
+            {
+                _cachedMusicJwt = null;
+                _musicJwtExpiry = DateTimeOffset.MinValue;
+            }
+        }
+
         private static string Base64UrlEncode(byte[] input)
         {
             return Convert.ToBase64String(input)
                 .Replace("=", "")
                 .Replace("+", "-")
                 .Replace("/", "_");
+        }
+
+        private static void EnsureGetMethod(HttpRequest req)
+        {
+            if (!req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Only HTTP GET requests are permitted on this route.");
+            }
+        }
+
+        private async Task<HttpResponseMessage> SendOAuthBearerGetAsync(
+            string targetUrl,
+            string tokenEndpoint,
+            string clientIdEnvName,
+            string clientSecretEnvName,
+            OAuthTokenState tokenState,
+            string acceptHeader,
+            CancellationToken cancellationToken)
+        {
+            string token = await GetClientCredentialsTokenAsync(
+                tokenEndpoint,
+                clientIdEnvName,
+                clientSecretEnvName,
+                tokenState,
+                forceRefresh: false,
+                cancellationToken);
+
+            HttpResponseMessage resp = await ExecuteBearerGetAsync(targetUrl, token, acceptHeader, cancellationToken);
+            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                resp.Dispose();
+                token = await GetClientCredentialsTokenAsync(
+                    tokenEndpoint,
+                    clientIdEnvName,
+                    clientSecretEnvName,
+                    tokenState,
+                    forceRefresh: true,
+                    cancellationToken);
+                resp = await ExecuteBearerGetAsync(targetUrl, token, acceptHeader, cancellationToken);
+            }
+
+            return resp;
+        }
+
+        private async Task<HttpResponseMessage> ExecuteBearerGetAsync(
+            string targetUrl,
+            string token,
+            string acceptHeader,
+            CancellationToken cancellationToken)
+        {
+            using var upstreamReq = new HttpRequestMessage(HttpMethod.Get, targetUrl);
+            upstreamReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+            upstreamReq.Headers.TryAddWithoutValidation("Accept", acceptHeader);
+            upstreamReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
+            return await _httpClient.SendAsync(upstreamReq, cancellationToken);
+        }
+
+        private async Task<string> GetClientCredentialsTokenAsync(
+            string tokenEndpoint,
+            string clientIdEnvName,
+            string clientSecretEnvName,
+            OAuthTokenState state,
+            bool forceRefresh,
+            CancellationToken cancellationToken)
+        {
+            string clientId = Environment.GetEnvironmentVariable(clientIdEnvName) ?? "";
+            string clientSecret = Environment.GetEnvironmentVariable(clientSecretEnvName) ?? "";
+            if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
+            {
+                throw new MissingProxyConfigurationException($"{clientIdEnvName}/{clientSecretEnvName} environment variables are not configured.");
+            }
+
+            await state.Lock.WaitAsync(cancellationToken);
+            try
+            {
+                if (!forceRefresh && !string.IsNullOrEmpty(state.Token) && DateTimeOffset.UtcNow < state.ExpiresAt)
+                {
+                    return state.Token;
+                }
+
+                string encodedCreds = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}"));
+                using var tokenReq = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint);
+                tokenReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", encodedCreds);
+                tokenReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
+                tokenReq.Content = new StringContent("grant_type=client_credentials", Encoding.UTF8, "application/x-www-form-urlencoded");
+
+                using var tokenResp = await _httpClient.SendAsync(tokenReq, cancellationToken);
+                if (!tokenResp.IsSuccessStatusCode)
+                {
+                    throw new InvalidOperationException($"OAuth token request to {tokenEndpoint} returned {(int)tokenResp.StatusCode}.");
+                }
+
+                string body = await tokenResp.Content.ReadAsStringAsync(cancellationToken);
+                using var doc = JsonDocument.Parse(body);
+                string? accessToken = doc.RootElement.TryGetProperty("access_token", out var atEl) ? atEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(accessToken))
+                {
+                    throw new InvalidOperationException($"OAuth token response from {tokenEndpoint} omitted access_token.");
+                }
+
+                int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var expEl) && expEl.TryGetInt32(out int sec)
+                    ? Math.Max(120, sec)
+                    : 3600;
+
+                state.Token = accessToken;
+                state.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(expiresIn - 60);
+                return accessToken;
+            }
+            finally
+            {
+                state.Lock.Release();
+            }
         }
     }
 }

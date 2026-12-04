@@ -81,10 +81,21 @@ public sealed class AppSettings
     /// <summary>Whether the user has consented to creating shell shortcuts (Desktop, Start Menu).</summary>
     public bool CreateShellShortcuts { get; set; } = false;
     public bool AlwaysShowTransportBar { get; set; } = false;
-    public bool AcrylicTransportBar { get; set; } = false;
+    /// <summary>Controls the active visual architecture for fullscreen player chrome (Acrylic, Transparent, or Glassy).</summary>
+    public FullscreenControlsScheme FullscreenControlsScheme { get; set; } = FullscreenControlsScheme.Acrylic;
+    /// <summary>Enables Glassy Frame-Server Liquid Glass optical refraction inside fullscreen menus and transport controls (disables direct HDR overlay passthrough while active).</summary>
+    public bool LiquidGlassRefraction { get; set; } = false;
+    /// <summary>Gaussian blur intensity (0-100) applied inside Liquid Glass refraction surfaces when enabled.</summary>
+    public double LiquidGlassBlurAmount { get; set; } = 30.0;
+    /// <summary>Optical displacement intensity (0-100) applied along curved Liquid Glass edges when enabled.</summary>
+    public double LiquidGlassRefractionAmount { get; set; } = 50.0;
+    /// <summary>Pass-through translucency (0-100) controlling how clearly underlying Mica Alt or content shines through glass surfaces.</summary>
+    public double LiquidGlassPassThroughAmount { get; set; } = 65.0;
+    /// <summary>Specular sheen and Fresnel rim highlight intensity (0-100) across Liquid Glass edges and pills.</summary>
+    public double LiquidGlassSheenAmount { get; set; } = 55.0;
     public bool AutoHideTransportBarInStreaming { get; set; } = true;
-    /// <summary>Translucency percentage for fullscreen transport bar, flyouts, and overlays (0 = pure transparent, 100 = deep frosted acrylic).</summary>
-    public int FullscreenControlsTranslucency { get; set; } = 0;
+    /// <summary>Display orientation and aspect ratio for media cards (Vertical 2:3 or Horizontal 16:9).</summary>
+    public CardOrientation CardOrientation { get; set; } = CardOrientation.Vertical;
     public string PreferredStreamingRegion { get; set; } = "";
     /// <summary>Use Windows location services to automatically detect the streaming region.</summary>
     public bool UseLocationForRegion { get; set; } = false;

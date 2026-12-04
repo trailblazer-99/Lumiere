@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace LumiereMediaPlayer.Tests.Helpers;
@@ -82,7 +83,7 @@ public class AnimationAndMotionTests
         var transportBarCsPath = Path.Combine(projectRoot, "Controls", "TransportBar.xaml.cs");
         Assert.IsTrue(File.Exists(transportBarCsPath), $"TransportBar.xaml.cs must exist at {transportBarCsPath}");
 
-        var content = File.ReadAllText(transportBarCsPath);
+        var content = string.Concat(Directory.GetFiles(Path.Combine(projectRoot, "Controls"), "TransportBar*.cs").Select(File.ReadAllText));
         Assert.IsTrue(content.Contains("TimeSpan.FromMilliseconds(33)"), "TransportBar must use 33ms throttle interval for smooth 30-60fps scrubbing");
     }
 
@@ -107,5 +108,6 @@ public class AnimationAndMotionTests
 
         var content = File.ReadAllText(sliderHelperCsPath);
         Assert.IsTrue(content.Contains("Math.Abs(thumb.Width - thumbDiameter) > 0.01"), "SliderHelper must guard thumb width/height to avoid layout cycles");
+        Assert.IsTrue(content.Contains("el.Width > thumbDiameter"), "SliderHelper must clamp oversized child elements inside Thumb so circles are not square-clipped");
     }
 }

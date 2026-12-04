@@ -46,8 +46,8 @@ namespace LumiereMediaPlayer.Tests.Helpers
             var path2 = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Midnights", "album", "Taylor Swift");
             Assert.AreEqual("album/151w1FgRZfnKZA9FEcg9Z3", path2);
 
-            var path3 = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Thriller", "album", "Michael Jackson");
-            Assert.AreEqual("album/20KAgAvbt1elijj09Kj23M", path3);
+            var path3 = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Abbey Road", "album", "The Beatles");
+            Assert.AreEqual("album/0ETFjACtuP2ADo6LFhL6HN", path3);
         }
 
         [TestMethod]
@@ -124,8 +124,8 @@ namespace LumiereMediaPlayer.Tests.Helpers
 
             Assert.IsNotNull(nativeUri);
             Assert.IsFalse(nativeUri.ToString().Contains(":search:"), "Should be a true deep link, not a search fallback");
-            Assert.AreEqual("spotify:track:0yLq0bOOCvxRInP5iTXSIB", nativeUri.ToString());
-            Assert.AreEqual("https://open.spotify.com/track/0yLq0bOOCvxRInP5iTXSIB", webUrl);
+            Assert.AreEqual("spotify:track:4DHcnVTT87F0zZhRPYmZ3B", nativeUri.ToString());
+            Assert.AreEqual("https://open.spotify.com/track/4DHcnVTT87F0zZhRPYmZ3B", webUrl);
         }
 
         [TestMethod]
@@ -138,8 +138,8 @@ namespace LumiereMediaPlayer.Tests.Helpers
                 "Billie Eilish");
 
             Assert.IsNotNull(nativeUri1);
-            Assert.AreEqual("spotify:track:6dOtVTDmmpgnemIRdn92io", nativeUri1.ToString());
-            Assert.AreEqual("https://open.spotify.com/track/6dOtVTDmmpgnemIRdn92io", webUrl1);
+            Assert.AreEqual("spotify:track:6dOtVTDdiauQNBQEDOtlAB", nativeUri1.ToString());
+            Assert.AreEqual("https://open.spotify.com/track/6dOtVTDdiauQNBQEDOtlAB", webUrl1);
             Assert.IsFalse(nativeUri1.ToString().Contains("artist"), "Track query must NEVER return an artist link!");
 
             // Test canonical spelling "Birds of a Feather"
@@ -149,8 +149,8 @@ namespace LumiereMediaPlayer.Tests.Helpers
                 "Billie Eilish");
 
             Assert.IsNotNull(nativeUri2);
-            Assert.AreEqual("spotify:track:6dOtVTDmmpgnemIRdn92io", nativeUri2.ToString());
-            Assert.AreEqual("https://open.spotify.com/track/6dOtVTDmmpgnemIRdn92io", webUrl2);
+            Assert.AreEqual("spotify:track:6dOtVTDdiauQNBQEDOtlAB", nativeUri2.ToString());
+            Assert.AreEqual("https://open.spotify.com/track/6dOtVTDdiauQNBQEDOtlAB", webUrl2);
 
             // Test uppercase
             var (nativeUri3, _) = await SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
@@ -159,7 +159,7 @@ namespace LumiereMediaPlayer.Tests.Helpers
                 "Billie Eilish");
 
             Assert.IsNotNull(nativeUri3);
-            Assert.AreEqual("spotify:track:6dOtVTDmmpgnemIRdn92io", nativeUri3.ToString());
+            Assert.AreEqual("spotify:track:6dOtVTDdiauQNBQEDOtlAB", nativeUri3.ToString());
 
             // Test with video/audio parenthetical
             var (nativeUri4, _) = await SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
@@ -168,7 +168,7 @@ namespace LumiereMediaPlayer.Tests.Helpers
                 "Billie Eilish");
 
             Assert.IsNotNull(nativeUri4);
-            Assert.AreEqual("spotify:track:6dOtVTDmmpgnemIRdn92io", nativeUri4.ToString());
+            Assert.AreEqual("spotify:track:6dOtVTDdiauQNBQEDOtlAB", nativeUri4.ToString());
         }
 
         [TestMethod]
@@ -186,16 +186,20 @@ namespace LumiereMediaPlayer.Tests.Helpers
         }
 
         [TestMethod]
-        public void GetKnownCanonicalPath_ContemporaryHits_ResolvesCorrectly()
+        public void GetKnownCanonicalPath_ContemporaryHits_AndArtistIsolation_ResolveCorrectly()
         {
-            var espresso = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Espresso", "track", "Sabrina Carpenter");
-            Assert.AreEqual("track/2qSk1gOKZwArrWn75i874D", espresso);
-
             var goodLuck = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Good Luck, Babe!", "track", "Chappell Roan");
-            Assert.AreEqual("track/0GNI8K3El5GgKLGQi5hhTI", goodLuck);
+            Assert.AreEqual("track/0WbMK4wrZ1wFSty9F7FCgu", goodLuck);
 
-            var album = SpotifyDeepLinkHelper.GetKnownCanonicalPath("HIT ME HARD AND SOFT", "album", "Billie Eilish");
-            Assert.AreEqual("album/7aJuG4My1L0E4agLQY9CQ4", album);
+            var duaLipa = SpotifyDeepLinkHelper.GetKnownCanonicalPath("Dua Lipa", "artist");
+            Assert.AreEqual("artist/6M2wZ9GZgrQXHCFfjv46we", duaLipa);
+
+            var album = SpotifyDeepLinkHelper.GetKnownCanonicalPath("After Hours", "album", "The Weeknd");
+            Assert.AreEqual("album/1wSmi4DMuPu5fG7xtyspT2", album);
+
+            // Same-title songs by different artists must NEVER collide with verified tracks
+            Assert.IsNull(SpotifyDeepLinkHelper.GetKnownCanonicalPath("Flowers", "track", "Lauren Spencer Smith"));
+            Assert.IsNull(SpotifyDeepLinkHelper.GetKnownCanonicalPath("Bed Chem", "track", "Sabrina Carpenter"));
         }
     }
 }

@@ -12,12 +12,12 @@ namespace LumiereMediaPlayer.Services.Streaming
         private static string? _cachedCountryCode;
         private static long _cacheExpirationTicks;
 
-        // Ordered list of free geo-IP services to try
+        // Ordered list of HTTPS geo-IP services to try
         private static readonly (string Url, string Key)[] GeoProviders = new[]
         {
             ("https://ipwho.is/", "country_code"),
-            ("https://ip-api.com/json/?fields=countryCode", "countryCode"),
             ("https://ipapi.co/json/", "country_code"),
+            ("https://ipinfo.io/json", "country"),
         };
 
         public static async Task<string> GetCountryCodeAsync()

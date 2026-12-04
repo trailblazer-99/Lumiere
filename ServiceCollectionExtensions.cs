@@ -1,8 +1,11 @@
 using System;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
+using LumiereMediaPlayer.Services.Hardware;
+using LumiereMediaPlayer.Services.Search;
 using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.ViewModels;
+using LumiereMediaPlayer.ViewModels.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -45,6 +48,23 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDisplayManager>(sp => sp.GetRequiredService<AdvancedColorDisplayManager>());
 
         services.AddSingleton<WatchmodeService>();
+        services.AddSingleton<IWatchmodeService>(sp => sp.GetRequiredService<WatchmodeService>());
+
+        services.AddSingleton<MusicStreamingService>();
+        services.AddSingleton<IMusicStreamingService>(sp => sp.GetRequiredService<MusicStreamingService>());
+
+        services.AddSingleton<MusicEnrichmentService>();
+        services.AddSingleton<IMusicEnrichmentService>(sp => sp.GetRequiredService<MusicEnrichmentService>());
+
+        services.AddSingleton<MusicKeyedProvidersService>();
+        services.AddSingleton<IMusicKeyedProvidersService>(sp => sp.GetRequiredService<MusicKeyedProvidersService>());
+
+        services.AddSingleton<MusicApiService>();
+        services.AddSingleton<IMusicApiService>(sp => sp.GetRequiredService<MusicApiService>());
+
+        services.AddSingleton<TmdbService>();
+        services.AddSingleton<ITmdbService>(sp => sp.GetRequiredService<TmdbService>());
+
         services.AddSingleton<StreamingLibraryService>();
         services.AddSingleton<IStreamingLibraryService>(sp => sp.GetRequiredService<StreamingLibraryService>());
 
@@ -66,8 +86,31 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AppleTvLifecycleService>();
         services.AddSingleton<IAppleTvLifecycleService>(sp => sp.GetRequiredService<AppleTvLifecycleService>());
 
+        services.AddSingleton<DialogService>();
+        services.AddSingleton<IDialogService>(sp => sp.GetRequiredService<DialogService>());
+
+        services.AddSingleton<FilePickerService>();
+        services.AddSingleton<IFilePickerService>(sp => sp.GetRequiredService<FilePickerService>());
+
+        services.AddSingleton<UiDispatcherQueue>();
+        services.AddSingleton<IUiDispatcherQueue>(sp => sp.GetRequiredService<UiDispatcherQueue>());
+
+        services.AddSingleton<NativeDisplayHAL>();
+        services.AddSingleton<INativeDisplayHAL>(sp => sp.GetRequiredService<NativeDisplayHAL>());
+
+        services.AddSingleton<SearchSuggestionController>();
+        services.AddSingleton<ISearchSuggestionController>(sp => sp.GetRequiredService<SearchSuggestionController>());
+
+        services.AddSingleton<VideoSurfaceController>();
+        services.AddSingleton<IVideoSurfaceController>(sp => sp.GetRequiredService<VideoSurfaceController>());
+
         // ── ViewModels (Singletons matching AppServices Lazy singletons) ───
         services.AddSingleton<PlaybackViewModel>();
+        services.AddSingleton<AudioSettingsViewModel>();
+        services.AddSingleton<VideoHdrSettingsViewModel>();
+        services.AddSingleton<StreamingSettingsViewModel>();
+        services.AddSingleton<AppearanceSettingsViewModel>();
+        services.AddSingleton<GeneralSettingsViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<HomeViewModel>();
         services.AddSingleton<MusicLibraryViewModel>();
@@ -79,7 +122,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<StreamingTvShowsViewModel>();
         services.AddSingleton<StreamingMusicViewModel>();
         services.AddSingleton<StreamingSportsViewModel>();
-        services.AddSingleton<StreamingDetailsViewModel>();
+        // Transient per StreamingDetailsPage so chained Filmography/Similar navigations never share or cancel each other's load state.
+        services.AddTransient<StreamingDetailsViewModel>();
+        services.AddTransient<StreamingMusicDetailsViewModel>();
 
         return services;
     }

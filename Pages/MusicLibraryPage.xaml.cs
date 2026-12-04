@@ -287,18 +287,11 @@ public sealed partial class MusicLibraryPage : Page
 
                 await MediaLibraryService.CreatePlaylistAsync(playlistName, description, ViewModel.Tracks.ToList());
 
-                var dialog = new ContentDialog
-                {
-                    Title = "AI Playlist Created",
-                    Content = $"Successfully generated smart playlist \"{playlistName}\" with {ViewModel.Tracks.Count} tracks.",
-                    CloseButtonText = "OK",
-                    XamlRoot = this.XamlRoot
-                };
-                try
-                {
-                    await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
-                }
-                catch { }
+                await AppServices.Dialogs.ShowMessageAsync(
+                    "AI Playlist Created",
+                    $"Successfully generated smart playlist \"{playlistName}\" with {ViewModel.Tracks.Count} tracks.",
+                    "OK",
+                    this.XamlRoot);
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Error: {ex.Message}"); }
         }

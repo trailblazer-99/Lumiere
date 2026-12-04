@@ -25,7 +25,7 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
 
         try
         {
-            if (DesktopAcrylicController.IsSupported() && connectedTarget != null && xamlRoot != null)
+            if (DesktopAcrylicController.IsSupported() && connectedTarget != null)
             {
                 // Safely clean up any existing controller before creating a new one
                 if (_acrylicController != null)
@@ -45,11 +45,15 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
                 _target = connectedTarget;
                 _xamlRoot = xamlRoot;
 
-                var config = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
-                if (config != null)
+                var xr = xamlRoot ?? App.MainWindowContent?.XamlRoot;
+                if (xr != null)
                 {
-                    _acrylicController.SetSystemBackdropConfiguration(config);
-                    UpdateControllerConfiguration(config);
+                    var config = GetDefaultSystemBackdropConfiguration(connectedTarget, xr);
+                    if (config != null)
+                    {
+                        _acrylicController.SetSystemBackdropConfiguration(config);
+                        UpdateControllerConfiguration(config);
+                    }
                 }
             }
         }
@@ -66,13 +70,17 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
         // when custom controllers manage their own SystemBackdropConfiguration.
         try
         {
-            if (_acrylicController != null && target != null && xamlRoot != null && xamlRoot.Content != null)
+            if (_acrylicController != null && target != null)
             {
-                var config = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
-                if (config != null)
+                var xr = xamlRoot ?? _xamlRoot ?? App.MainWindowContent?.XamlRoot;
+                if (xr != null && xr.Content != null)
                 {
-                    _acrylicController.SetSystemBackdropConfiguration(config);
-                    UpdateControllerConfiguration(config);
+                    var config = GetDefaultSystemBackdropConfiguration(target, xr);
+                    if (config != null)
+                    {
+                        _acrylicController.SetSystemBackdropConfiguration(config);
+                        UpdateControllerConfiguration(config);
+                    }
                 }
             }
         }
@@ -88,30 +96,29 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
 
         try
         {
-            bool isLight = false;
+            bool isLight = !ThemeHelper.IsFullscreenPresentationActive &&
+                           ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
             if (config != null)
             {
-                isLight = config.Theme == SystemBackdropTheme.Light;
-            }
-            else
-            {
-                isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+                config.Theme = isLight ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark;
             }
 
             _acrylicController.Kind = DesktopAcrylicKind.Base;
+            var accent = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
             if (isLight)
             {
-                _acrylicController.TintColor = Windows.UI.Color.FromArgb(255, 245, 245, 248);
-                _acrylicController.TintOpacity = 0.35f;
-                _acrylicController.LuminosityOpacity = 0.55f;
-                _acrylicController.FallbackColor = Windows.UI.Color.FromArgb(255, 240, 240, 244);
+                _acrylicController.TintColor = Windows.UI.Color.FromArgb(255, 248, 248, 252);
+                _acrylicController.TintOpacity = 0.28f;
+                _acrylicController.LuminosityOpacity = 0.48f;
+                _acrylicController.FallbackColor = Windows.UI.Color.FromArgb(242, 240, 240, 244);
             }
             else
             {
-                _acrylicController.TintColor = Windows.UI.Color.FromArgb(255, 18, 18, 22);
-                _acrylicController.TintOpacity = 0.50f;
-                _acrylicController.LuminosityOpacity = 0.70f;
-                _acrylicController.FallbackColor = Windows.UI.Color.FromArgb(255, 24, 24, 28);
+                var tint = ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28), accent, 0.03);
+                _acrylicController.TintColor = Windows.UI.Color.FromArgb(255, tint.R, tint.G, tint.B);
+                _acrylicController.TintOpacity = 0.22f;
+                _acrylicController.LuminosityOpacity = 0.56f;
+                _acrylicController.FallbackColor = Windows.UI.Color.FromArgb(240, 28, 28, 32);
             }
         }
         catch (Exception ex)

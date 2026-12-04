@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
@@ -79,7 +80,7 @@ public class AccessibilityAndTransportBarTests
         var mainWindowCsPath = Path.Combine(projectRoot, "MainWindow.xaml.cs");
         Assert.IsTrue(File.Exists(mainWindowCsPath), $"MainWindow.xaml.cs must exist at {mainWindowCsPath}");
 
-        var content = File.ReadAllText(mainWindowCsPath);
+        var content = string.Concat(Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(File.ReadAllText));
         Assert.IsTrue(content.Contains("AccessibilityHelper.ApplyToPage"), "MainWindow must apply accessibility settings to newly navigated pages");
     }
 
@@ -91,14 +92,19 @@ public class AccessibilityAndTransportBarTests
         Assert.IsTrue(File.Exists(transportBarCsPath), $"TransportBar.xaml.cs must exist at {transportBarCsPath}");
 
         var content = File.ReadAllText(transportBarCsPath);
-        Assert.IsTrue(content.Contains("AppServices.Settings.Current.AcrylicTransportBar"), "TransportBar must check AcrylicTransportBar explicit override");
+        Assert.IsFalse(content.Contains("AcrylicTransportBar"), "TransportBar must not depend on the retired AcrylicTransportBar toggle");
         Assert.IsTrue(content.Contains("AppServices.Settings.Current.BackdropType"), "TransportBar must inspect active window BackdropType");
         Assert.IsTrue(content.Contains("AppThemeBackdrop.Mica"), "TransportBar must handle Mica backdrop reflection");
         Assert.IsTrue(content.Contains("AppThemeBackdrop.MicaAlt"), "TransportBar must handle MicaAlt backdrop reflection");
         Assert.IsTrue(content.Contains("AppThemeBackdrop.Acrylic"), "TransportBar must handle Acrylic backdrop reflection");
+        Assert.IsTrue(content.Contains("AppThemeBackdrop.Fluent"), "TransportBar must handle Fluent backdrop reflection");
+        Assert.IsTrue(content.Contains("AppThemeBackdrop.CinematicAdaptive"), "TransportBar must handle CinematicAdaptive backdrop reflection");
         Assert.IsTrue(content.Contains("AppThemeBackdrop.Solid"), "TransportBar must handle Solid backdrop reflection");
         Assert.IsTrue(content.Contains("ApplyMicaBar"), "TransportBar must implement ApplyMicaBar for authentic Mica reflection");
         Assert.IsTrue(content.Contains("ApplyMicaAltBar"), "TransportBar must implement ApplyMicaAltBar for authentic MicaAlt reflection");
+        Assert.IsTrue(content.Contains("ApplyDesktopAcrylicBar"), "TransportBar must implement ApplyDesktopAcrylicBar so DesktopAcrylicBackdrop shines through");
+        Assert.IsTrue(content.Contains("ApplyFluentBar"), "TransportBar must implement ApplyFluentBar matching Fluent 2 layered chrome");
+        Assert.IsTrue(content.Contains("ApplyCinematicAdaptiveBar"), "TransportBar must implement ApplyCinematicAdaptiveBar matching active/idle cinema surfaces");
     }
 
     [TestMethod]
@@ -110,25 +116,244 @@ public class AccessibilityAndTransportBarTests
         var mainWindowCsPath = Path.Combine(projectRoot, "MainWindow.xaml.cs");
         var mainWindowXamlPath = Path.Combine(projectRoot, "MainWindow.xaml");
 
+        var transportBarAudioRoutingPath = Path.Combine(projectRoot, "Controls", "TransportBar.AudioRouting.cs");
+        var lensCsPath = Path.Combine(projectRoot, "Controls", "LiquidGlassRefractionLens.cs");
+
         var xaml = File.ReadAllText(transportBarXamlPath);
         Assert.IsTrue(xaml.Contains("x:Name=\"BarGrid\"") && xaml.Contains("Background=\"Transparent\""),
             "TransportBar BarGrid must declare transparent background in XAML to avoid opaque black flash on load");
+        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneButton\"") && xaml.Contains("x:Name=\"LiquidGlassBlurSlider\"") && xaml.Contains("x:Name=\"LiquidGlassRefractionSlider\""),
+            "TransportBar must host conditional LiquidGlassTuneButton with blur and refraction strength sliders");
+        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassBlurSlider\"") && xaml.Contains("Maximum=\"100\"") && !xaml.Contains("Maximum=\"24\"") && !xaml.Contains("Maximum=\"64\""),
+            "TransportBar blur and refraction sliders must range from 0 to 100");
+        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneIcon\"") && xaml.Contains("Glyph=\"&#xE81E;\"") && !xaml.Contains("Glyph=\"&#xE7B3;\""),
+            "LiquidGlassTuneIcon must use the layer glass glyph (&#xE81E;) instead of the eye glyph");
+        Assert.IsTrue(xaml.Contains("x:Name=\"PlayPauseGlassHost\"") && xaml.Contains("x:Name=\"HoverButtonGlassHost\""),
+            "TransportBar must declare PlayPauseGlassHost and HoverButtonGlassHost for circle & hover refraction");
 
         var cs = File.ReadAllText(transportBarCsPath);
         Assert.IsTrue(cs.Contains("ApplyInAppFrostedAcrylic"),
             "TransportBar must implement ApplyInAppFrostedAcrylic");
-        Assert.IsTrue(cs.Contains("DividerStrokeColorDefaultBrush"),
-            "TransportBar must use DividerStrokeColorDefaultBrush for specular top border");
+        Assert.IsTrue(cs.Contains("ThemeHelper.GetUnifiedAcrylicSurfaceBrush") && cs.Contains("ThemeHelper.GetUnifiedAcrylicBorderBrush"),
+            "TransportBar must use unified Gaussian Acrylic surface and border brushes across Light/Dark themes");
+        Assert.IsFalse(cs.Contains(".ClearValue(Border.CornerRadiusProperty)") || cs.Contains(".ClearValue(Grid.CornerRadiusProperty)"),
+            "TransportBar must never call ClearValue(CornerRadiusProperty) on Play/Pause or icon button templates");
+        Assert.IsTrue(cs.Contains("RestoreTransportIconButtonChrome"),
+            "TransportBar must restore circular pill geometry cleanly via RestoreTransportIconButtonChrome");
+        Assert.IsTrue(cs.Contains("UpdatePlayPauseLiquidGlassHost") && cs.Contains("ShowHoverButtonGlass"),
+            "TransportBar must wire Liquid Glass refraction for PlayPauseButton and hovered transport buttons");
 
+        var audioRoutingCs = File.ReadAllText(transportBarAudioRoutingPath);
+        Assert.IsTrue(audioRoutingCs.Contains("LiquidGlassTuneFlyout?.IsOpen != true") && audioRoutingCs.Contains("SaveImmediate()"),
+            "TransportBar Liquid Glass sliders must ignore init ValueChanged before flyout open and flush via SaveImmediate");
+
+        var lensCs = File.ReadAllText(lensCsPath);
+        Assert.IsTrue(lensCs.Contains("CanvasEdgeBehavior.Clamp") && !lensCs.Contains("DrawRoundedRectangle("),
+            "LiquidGlassRefractionLens must clamp sampling edges and avoid drawing duplicate inner rounded borders");
+        Assert.IsTrue(lensCs.Contains("AutoActivateFullscreen"),
+            "LiquidGlassRefractionLens must support AutoActivateFullscreen so menus and flyouts refract on their first render pass");
+        var lensType = typeof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens);
+        Assert.AreEqual(typeof(double), lensType.GetProperty(nameof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens.LensCornerRadius))?.PropertyType,
+            "LensCornerRadius must be double so WinUI XAML parser does not throw Single conversion XamlParseException");
+        Assert.AreEqual(typeof(double), lensType.GetProperty(nameof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens.BlurScale))?.PropertyType,
+            "BlurScale must be double so WinUI XAML parser does not throw Single conversion XamlParseException");
+        Assert.AreEqual(typeof(double), lensType.GetProperty(nameof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens.RefractionScale))?.PropertyType,
+            "RefractionScale must be double so WinUI XAML parser does not throw Single conversion XamlParseException");
+
+        var stylesXaml = File.ReadAllText(Path.Combine(projectRoot, "Styles", "MediaPlayerStyles.xaml"));
+        Assert.IsTrue(stylesXaml.Contains("AutoActivateFullscreen=\"True\""),
+            "Flyout and menu presenter templates must embed auto-activating LiquidGlassRefractionLens from template instantiation");
+        Assert.IsTrue(stylesXaml.Contains("x:Key=\"LiquidGlassMenuFlyoutPresenterStyle\"") && stylesXaml.Contains("x:Key=\"LiquidGlassFlyoutPresenterStyle\""),
+            "MediaPlayerStyles.xaml must define LiquidGlass menu and flyout presenter styles for Glassy + Acrylic mode");
+
+        var uiBackdropServiceCs = File.ReadAllText(Path.Combine(projectRoot, "Services", "Display", "LiquidGlassUiBackdropService.cs"));
+        Assert.IsTrue(uiBackdropServiceCs.Contains("RenderTargetBitmap") && uiBackdropServiceCs.Contains("CanvasBitmap.CreateFromBytes"),
+            "LiquidGlassUiBackdropService must capture in-app UI into a Glassy CanvasBitmap for windowed optical refraction");
+
+        var frameServiceCs = File.ReadAllText(Path.Combine(projectRoot, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        Assert.IsTrue(frameServiceCs.Contains("_uiFrontGeneration != currentGen") && frameServiceCs.Contains("sizeHost.ActualWidth"),
+            "LiquidGlassVideoFrameService must retire stale frames on generation changes and compute live host video rects on the first pass");
+
+        var themeHelperCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "ThemeHelper.cs"))
+            + File.ReadAllText(Path.Combine(projectRoot, "Services", "Theme", "SystemBackdropFactory.cs"))
+            + File.ReadAllText(Path.Combine(projectRoot, "Services", "Theme", "FullscreenPopupTracker.cs"));
         var mainCs = File.ReadAllText(mainWindowCsPath);
         Assert.IsTrue(mainCs.Contains("if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.Solid)"),
             "MainWindow RootGrid_SizeChanged must only set SolidBackgroundFillColorBaseBrush when backdrop is Solid");
-        Assert.IsTrue(mainCs.Contains("FullscreenMetadataOverlay.RequestedTheme = ElementTheme.Dark;"),
-            "FullscreenMetadataOverlay must remain in ElementTheme.Dark for legibility over video frames");
+        Assert.IsTrue(mainCs.Contains("ThemeHelper.ApplyMetadataOverlayTheming(FullscreenMetadataOverlay, FullscreenMetadataRefractionHost, isFullscreenVideo: true,") &&
+                      themeHelperCs.Contains("overlay.RequestedTheme = ElementTheme.Dark;"),
+            "FullscreenMetadataOverlay must apply Dark theme during fullscreen video for legibility over video frames");
+        Assert.IsTrue(mainCs.Contains("UpdateFullscreenMetadataGlassState()") && mainCs.Contains("FullscreenBackGlassHost"),
+            "MainWindow must wire Liquid Glass lenses for FullscreenMetadataOverlay and FullscreenBackButton");
 
         var mainXaml = File.ReadAllText(mainWindowXamlPath);
         Assert.IsTrue(mainXaml.Contains("x:Name=\"FullscreenMetadataOverlay\"") && mainXaml.Contains("Background=\"#E610141C\""),
             "FullscreenMetadataOverlay must declare high contrast dark backing in XAML");
+        Assert.IsTrue(mainXaml.Contains("x:Name=\"FullscreenMetadataRefractionHost\"") && mainXaml.Contains("x:Name=\"FullscreenBackGlassHost\""),
+            "MainWindow.xaml must declare FullscreenMetadataRefractionHost and FullscreenBackGlassHost");
+        Assert.IsTrue(mainCs.Contains("OnFullscreenMediaOpened") && mainCs.Contains("FullscreenBackGlassHost.BorderBrush"),
+            "MainWindow must keep FullscreenBackGlassHost border & refraction active continuously regardless of hover");
+
+        // Regression guards for Windowed Liquid Glass (Glassy) mode
+        var flyoutHelperCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "FlyoutHelper.cs"));
+        var backdropMgrCs = File.ReadAllText(Path.Combine(projectRoot, "Services", "Theme", "WindowBackdropManager.cs"));
+        var transportBarXaml = File.ReadAllText(transportBarXamlPath);
+        Assert.IsFalse(themeHelperCs.Contains("UpdatePresenterLiquidGlassRefraction(presenter, false);"),
+            "ApplyPresenterInstanceTheme must not unconditionally disable LiquidGlassRefractionHost in windowed mode");
+        Assert.IsTrue(flyoutHelperCs.Contains("ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter,") &&
+                      cs.Contains("ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter,"),
+            "FlyoutHelper and TransportBar must synchronize presenter LiquidGlassRefractionHost in windowed mode");
+        Assert.IsTrue(themeHelperCs.Contains("backdrop == AppThemeBackdrop.LiquidGlass") &&
+                      stylesXaml.Contains("<Setter Property=\"Template\" Value=\"{StaticResource CinematicFlyoutPresenterTemplate}\" />") &&
+                      transportBarXaml.Contains("<Setter Property=\"Template\" Value=\"{StaticResource CinematicFlyoutPresenterTemplate}\" />") &&
+                      mainXaml.Contains("<Setter Property=\"Template\" Value=\"{StaticResource CinematicFlyoutPresenterTemplate}\" />"),
+            "Windowed Liquid Glass flyouts must preserve translucent AcrylicBrush surfaces and include CinematicFlyoutPresenterTemplate");
+        Assert.IsTrue(lensCs.Contains("ResolveLensOriginInMainRoot") && lensCs.Contains("ClientToScreen"),
+            "LiquidGlassRefractionLens must resolve popup origins across XamlRoot boundaries into MainWindow coordinates");
+        Assert.IsTrue(backdropMgrCs.Contains("ApplyLiquidGlassSurfaceStyling(") &&
+                      backdropMgrCs.Contains("RegisterScrollViewerCapture(") &&
+                      mainCs.Contains("UpdateNavigationPaneLiquidGlassLens(") &&
+                      mainCs.Contains("UpdateActivePageBottomScrollClearance("),
+            "WindowBackdropManager and MainWindow must apply card glass surfaces, scroll capture, nav drawer lens, and transport bar overlap cleanly");
+
+        // Regression guards for ComboBoxes, HoverPreviewPopup, ContentDialog, Netflix card bottom, and Option A/B nav rail
+        var comboBoxHelperCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "ComboBoxHelper.cs"));
+        var scrubberCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TransportBar.Scrubber.cs"));
+        var previewHostXaml = File.ReadAllText(Path.Combine(projectRoot, "Controls", "VideoHoverPreviewHost.xaml"));
+        var previewHostCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+        Assert.IsTrue(themeHelperCs.Contains("if (backdrop == AppThemeBackdrop.LiquidGlass)") &&
+                      comboBoxHelperCs.Contains("UpdateComboBoxPopupLiquidGlassHost("),
+            "ComboBox dropdown popups must render translucent Acrylic and Glassy LiquidGlassRefractionLens in Liquid Glass mode");
+        Assert.IsTrue(themeHelperCs.Contains("UpdateContentDialogLiquidGlassHost(") &&
+                      transportBarXaml.Contains("x:Name=\"HoverPreviewGlassHost\"") &&
+                      cs.Contains("UpdateHoverPreviewLiquidGlassHost(") &&
+                      scrubberCs.Contains("UpdateHoverPreviewLiquidGlassHost("),
+            "ContentDialog and seekbar HoverPreviewPopup must wire LiquidGlassRefractionLens hosts");
+        Assert.IsTrue(previewHostXaml.Contains("x:Name=\"BottomGlassRefractionHost\"") &&
+                      previewHostCs.Contains("UpdateBottomGlassRefractionHost(") &&
+                      previewHostCs.Contains("CreateLiquidGlassPreviewAcrylicBrush("),
+            "VideoHoverPreviewHost Netflix card bottom must apply Glassy optical refraction + lighter Acrylic in compact and expanded modes");
+        Assert.IsTrue(mainCs.Contains("IsWindowedOptionARailActive(") &&
+                      mainCs.Contains("UpdateSplitViewOptionAPlacement(") &&
+                      mainCs.Contains("UpdateNavigationRailItemPills("),
+            "Navigation rail must apply Option A overlay refraction when windowed and Option B split rail + glass pills in maximized/fullscreen");
+
+        // Regression guards for MicaAlt canvas, ContentFrameHost non-self capture, GPU frosted sharing, and universal sliders
+        Assert.IsTrue(backdropMgrCs.Contains("AppThemeBackdrop.LiquidGlass => new MicaBackdrop") &&
+                      backdropMgrCs.Contains("Kind = MicaKind.BaseAlt") &&
+                      backdropMgrCs.Contains("sv.ViewChanging +=") &&
+                      backdropMgrCs.Contains("NotifyInteractionMoving(") &&
+                      backdropMgrCs.Contains("NotifyScrollSettled("),
+            "Liquid Glass backdrop must use MicaAlt canvas and use stall-free interaction tracking across scroll transitions");
+        Assert.IsTrue(uiBackdropServiceCs.Contains("AcquireFrostedUiSnapshotAndRect") &&
+                      uiBackdropServiceCs.Contains("NotifyEnvironmentChanged") &&
+                      uiBackdropServiceCs.Contains("NotifyInteractionMoving") &&
+                      uiBackdropServiceCs.Contains("SetPixelBytes"),
+            "LiquidGlassUiBackdropService must use GPU frosted cache, settle-based interaction notifications, and pooled pixel updates");
+        Assert.IsTrue(themeHelperCs.Contains("CreateLiquidGlassAcrylicBrush(") &&
+                      themeHelperCs.Contains("CreateLiquidGlassFresnelRimBrush(") &&
+                      !themeHelperCs.Contains("FromArgb(64, 0, 0, 0)") &&
+                      backdropMgrCs.Contains("ThemeHelper.CreateLiquidGlassFresnelRimBrush"),
+            "ThemeHelper and WindowBackdropManager must unify Acrylic pass-through and Light/Dark Fresnel rims");
+        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"LiquidGlassPassThroughSlider\"") &&
+                      transportBarXaml.Contains("x:Name=\"LiquidGlassSheenSlider\"") &&
+                      transportBarXaml.Contains("x:Name=\"PreviousGlassHost\"") &&
+                      transportBarXaml.Contains("x:Name=\"NextGlassHost\"") &&
+                      transportBarXaml.Contains("x:Name=\"ProgressCapsuleGlassHost\"") &&
+                      transportBarXaml.Contains("x:Name=\"RightControlsCapsuleGlassHost\""),
+            "TransportBar must expose universal Pass-through/Sheen sliders and floating droplet/capsule glass hosts");
+        Assert.IsTrue(lensCs.Contains("PixelShaderEffect") &&
+                      lensCs.Contains("SamplerCoordinateMapping.Offset") &&
+                      lensCs.Contains("MaxSamplerOffset") &&
+                      lensCs.Contains("IsNestedInGlassSurface") &&
+                      themeHelperCs.Contains("passFactor >= 0.96") &&
+                      themeHelperCs.Contains("sheen <= 0.01"),
+            "LiquidGlassRefractionLens must run a single-pass compiled HLSL PixelShaderEffect with offset sampling, nested clarity, Pass-through, and Sheen support");
+        Assert.IsTrue(cs.Contains("UpdateFloatingGlassBarChrome(") &&
+                      cs.Contains("LiquidGlassRefractionHost.Visibility = Visibility.Collapsed"),
+            "TransportBar must render unobstructed floating circular buttons and capsules rather than a full-width dark bar slab");
+
+        var shaderHlslPath = Path.Combine(projectRoot, "Shaders", "LiquidGlass.hlsl");
+        var shaderCsoPath = Path.Combine(projectRoot, "Shaders", "LiquidGlass.cso");
+        Assert.IsTrue(File.Exists(shaderHlslPath), $"Compiled shader source must exist at {shaderHlslPath}");
+        Assert.IsTrue(File.Exists(shaderCsoPath), $"Compiled D2D pixel shader must exist at {shaderCsoPath}");
+        var shaderBytes = File.ReadAllBytes(shaderCsoPath);
+        Assert.IsTrue(shaderBytes.Length > 1024, "LiquidGlass.cso bytecode must contain compiled DXBC shader instructions");
+        Assert.AreEqual("DXBC", System.Text.Encoding.ASCII.GetString(shaderBytes, 0, 4),
+            "LiquidGlass.cso must begin with a valid DXBC bytecode container header");
+        using (var embeddedStream = typeof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens).Assembly
+            .GetManifestResourceStream("LumiereMediaPlayer.Shaders.LiquidGlass.cso"))
+        {
+            Assert.IsNotNull(embeddedStream, "LumiereMediaPlayer.Shaders.LiquidGlass.cso must be embedded in the app assembly");
+            Assert.AreEqual(shaderBytes.Length, (int)embeddedStream!.Length,
+                "Embedded shader resource size must match compiled LiquidGlass.cso");
+        }
+        var shaderHlsl = File.ReadAllText(shaderHlslPath);
+        Assert.IsTrue(shaderHlsl.Contains("D2D_INPUT0_COMPLEX") &&
+                      shaderHlsl.Contains("D2D_REQUIRES_SCENE_POSITION") &&
+                      shaderHlsl.Contains("D2DSampleInputAtOffset") &&
+                      shaderHlsl.Contains("MaterializeProgress") &&
+                      shaderHlsl.Contains("DpiScale"),
+            "LiquidGlass.hlsl must use complex offset D2D sampling, materialize progression, and DPI-normalized scene coordinates");
+
+        // Regression guards for Apple Liquid Glass -> Windows/Glassy translation architecture
+        Assert.IsFalse(backdropMgrCs.Contains("\"MediaCardStyle\"") || backdropMgrCs.Contains("\"MediaCardSecondaryStyle\""),
+            "WindowBackdropManager must reserve glass styling for navigation/control chrome and keep media content cards crisp on MicaAlt");
+        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"CenterClusterGlassHost\"") &&
+                      cs.Contains("EnsureCenterClusterAttached(") &&
+                      File.ReadAllText(Path.Combine(projectRoot, "Controls", "LiquidGlassContainerCanvas.cs")).Contains("LiquidGlassCluster.cso"),
+            "TransportBar must host a unified GlassEffectContainer (LiquidGlassContainerCanvas) for center droplets");
+
+        var accentProviderCs = File.ReadAllText(Path.Combine(projectRoot, "Services", "Theme", "SystemAccentProvider.cs"));
+        Assert.IsTrue(accentProviderCs.Contains("AdvancedEffectsEnabledChanged") &&
+                      accentProviderCs.Contains("IsTransparencyEnabled") &&
+                      frameServiceCs.Contains("ResolveEffectiveParameters("),
+            "SystemAccentProvider and LiquidGlassVideoFrameService must enforce Windows Reduced Transparency and High Contrast accessibility fallbacks");
+
+        var clusterHlslPath = Path.Combine(projectRoot, "Shaders", "LiquidGlassCluster.hlsl");
+        var clusterCsoPath = Path.Combine(projectRoot, "Shaders", "LiquidGlassCluster.cso");
+        Assert.IsTrue(File.Exists(clusterHlslPath) && File.Exists(clusterCsoPath), "LiquidGlassCluster shader source and DXBC bytecode must exist");
+        var clusterBytes = File.ReadAllBytes(clusterCsoPath);
+        Assert.IsTrue(clusterBytes.Length > 1024, "LiquidGlassCluster.cso must contain compiled DXBC shader instructions");
+        Assert.AreEqual("DXBC", System.Text.Encoding.ASCII.GetString(clusterBytes, 0, 4),
+            "LiquidGlassCluster.cso must begin with a valid DXBC header");
+        using (var clusterStream = typeof(LumiereMediaPlayer.Controls.LiquidGlassRefractionLens).Assembly
+            .GetManifestResourceStream("LumiereMediaPlayer.Shaders.LiquidGlassCluster.cso"))
+        {
+            Assert.IsNotNull(clusterStream, "LumiereMediaPlayer.Shaders.LiquidGlassCluster.cso must be embedded in the app assembly");
+            Assert.AreEqual(clusterBytes.Length, (int)clusterStream!.Length,
+                "Embedded cluster shader resource size must match compiled LiquidGlassCluster.cso");
+        }
+        var clusterHlsl = File.ReadAllText(clusterHlslPath);
+        Assert.IsTrue(clusterHlsl.Contains("PolySmin") && clusterHlsl.Contains("lumaProtect") && clusterHlsl.Contains("BackdropBounds"),
+            "LiquidGlassCluster.hlsl must support smooth polynomial container bridging, bounds clipping, and luminance contrast protection");
+        Assert.IsTrue(lensCs.Contains("IsOverlappingRect(") && lensCs.Contains("BackdropBounds"),
+            "LiquidGlassRefractionLens must check spatial backdrop overlap and pass BackdropBounds to prevent out-of-bounds clamping smears");
+
+        // Regression guards for crash safety, shared Glassy device affinity, and fullscreen .clear buttons
+        var containerCanvasCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "LiquidGlassContainerCanvas.cs"));
+        Assert.IsTrue(frameServiceCs.Contains("_videoBlurScale") &&
+                      frameServiceCs.Contains("_frostedLock") &&
+                      !frameServiceCs.Contains("transform.Dispose()"),
+            "LiquidGlassVideoFrameService must cache ScaleEffect safely outside CreateDrawingSession to avoid native 0xC0000005 Dispose crashes");
+        var mainPresenterCs = mainCs + File.ReadAllText(Path.Combine(projectRoot, "Services", "Display", "FrameServerPresenterController.cs"));
+        Assert.IsTrue(lensCs.Contains("UseSharedDevice = true") &&
+                      lensCs.Contains("ReferenceEquals(sourceBitmap.Device, device)") &&
+                      containerCanvasCs.Contains("UseSharedDevice = true") &&
+                      containerCanvasCs.Contains("RehookTrackedElements()") &&
+                      mainCs.Contains("UseSharedDevice = true") &&
+                      mainPresenterCs.Contains("CanvasSwapChainPanel") &&
+                      mainPresenterCs.Contains("ReferenceEquals(frame.Device, _frameServerVideoSwapChain.Device)"),
+            "Glassy Liquid Glass canvases and video swapchain must share a single CanvasDevice and validate device affinity + draw exceptions cleanly");
+        Assert.IsTrue(flyoutHelperCs.Contains("SetPresenterTranslationEnabled(") &&
+                      flyoutHelperCs.Contains("_translationEnabledPresenters"),
+            "FlyoutHelper must track translation enablement before calling StopAnimation(Translation) to avoid ArgumentException");
+        Assert.IsTrue(mainCs.Contains("LiquidGlassVariant.Clear") &&
+                      mainXaml.Contains("x:Name=\"FullscreenBackButtonContainer\"") &&
+                      mainCs.Contains("FullscreenTopBar.Background = glassActive") &&
+                      cs.Contains("UpdateRightClusterButtonGlassChrome(") &&
+                      cs.Contains("isNestedInRightCapsule"),
+            "Fullscreen Liquid Glass controls must use circular .clear droplets, clear top bar scrim, and circular right-cluster chrome");
     }
 
     [TestMethod]
@@ -160,11 +385,28 @@ public class AccessibilityAndTransportBarTests
         Assert.IsTrue(content.Contains("x:Name=\"AiProviderExpander\""), "SettingsPage must contain AiProviderExpander");
         Assert.IsTrue(content.Contains("x:Name=\"KeyboardShortcutsExpander\""), "SettingsPage must contain KeyboardShortcutsExpander");
 
-        // Verify that the Acrylic toggle binds to AcrylicTransportBarEffective and IsAcrylicTransportBarOptionEnabled
-        Assert.IsTrue(content.Contains("IsOn=\"{x:Bind ViewModel.AcrylicTransportBarEffective, Mode=TwoWay}\""),
-            "Acrylic toggle must bind IsOn to AcrylicTransportBarEffective");
-        Assert.IsTrue(content.Contains("IsEnabled=\"{x:Bind ViewModel.IsAcrylicTransportBarOptionEnabled, Mode=OneWay}\""),
-            "Acrylic toggle must bind IsEnabled to IsAcrylicTransportBarOptionEnabled");
+        // Verify that the redundant Acrylic material toggle has been removed cleanly
+        Assert.IsFalse(content.Contains("\"Acrylic material\""), "SettingsPage must not show the retired Acrylic material option");
+        Assert.IsFalse(content.Contains("AcrylicTransportBarEffective") || content.Contains("IsAcrylicTransportBarOptionEnabled"),
+            "SettingsPage must not bind to retired AcrylicTransportBar properties");
+        Assert.IsTrue(content.Contains("<controls:FullscreenSchemeControl CompactLayout=\"False\" />"),
+            "SettingsPage must embed modular FullscreenSchemeControl (Acrylic / Transparent / Glassy)");
+        var schemeControlXaml = File.ReadAllText(Path.Combine(projectRoot, "Controls", "FullscreenSchemeControl.xaml"));
+        Assert.IsTrue(schemeControlXaml.Contains("x:Name=\"FullAcrylicButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullTransparentButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullGlassyButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactAcrylicButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactTransparentButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactGlassyButton\""),
+            "FullscreenSchemeControl must declare both Settings full layout and compact switcher layout for all 3 schemes");
+        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}\""),
+            "SettingsPage must expose Blur strength slider bound to LiquidGlassBlurAmount");
+        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}\""),
+            "SettingsPage must expose Refraction strength slider bound to LiquidGlassRefractionAmount");
+        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}\""),
+            "SettingsPage must expose Pass-through clarity slider bound to LiquidGlassPassThroughAmount");
+        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}\""),
+            "SettingsPage must expose Specular sheen slider bound to LiquidGlassSheenAmount");
     }
 
     [TestMethod]
@@ -177,15 +419,26 @@ public class AccessibilityAndTransportBarTests
         var stylesXaml = File.ReadAllText(stylesPath);
         var glassXaml = File.ReadAllText(glassStylesPath);
 
-        // 1. TransportIconButtonStyle Pressed visual state sets ContentPresenter Foreground to AccentFillColorDefaultBrush
+        // 1. TransportIconButtonStyle uses modern rounded-square hover/press borders without archaic square PressedShadow
         Assert.IsTrue(stylesXaml.Contains("x:Key=\"TransportIconButtonStyle\""), "MediaPlayerStyles.xaml must define TransportIconButtonStyle");
+        Assert.IsTrue(stylesXaml.Contains("x:Name=\"ButtonContentBackground\"") &&
+                      stylesXaml.Contains("Width=\"32\"") &&
+                      stylesXaml.Contains("Height=\"32\"") &&
+                      stylesXaml.Contains("CornerRadius=\"7\""),
+            "TransportIconButtonStyle must render sleek 32x32 rounded-square borders on hover/press");
+        Assert.IsFalse(stylesXaml.Contains("x:Name=\"PressedShadow\""),
+            "TransportIconButtonStyle must remove the archaic square PressedShadow outline");
         Assert.IsTrue(stylesXaml.Contains("Storyboard.TargetName=\"ContentPresenter\" Storyboard.TargetProperty=\"Foreground\""),
             "TransportIconButtonStyle must animate ContentPresenter Foreground in Pressed visual state");
         Assert.IsTrue(stylesXaml.Contains("DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"{ThemeResource AccentFillColorDefaultBrush}\""),
             "ContentPresenter Foreground must transition to AccentFillColorDefaultBrush when pressed");
 
-        // 2. CleanPlayPauseButtonStyle defines named ContentPresenter and transitions Foreground to AccentFillColorDefaultBrush on press
+        // 2. CleanPlayPauseButtonStyle uses squircle InnerCircle Border with transparent rest background and named ContentPresenter
         Assert.IsTrue(stylesXaml.Contains("x:Key=\"CleanPlayPauseButtonStyle\""), "MediaPlayerStyles.xaml must define CleanPlayPauseButtonStyle");
+        Assert.IsTrue(stylesXaml.Contains("<Border x:Name=\"InnerCircle\"") &&
+                      stylesXaml.Contains("CornerRadius=\"11\"") &&
+                      stylesXaml.Contains("Background=\"Transparent\""),
+            "CleanPlayPauseButtonStyle must use a squircle InnerCircle Border with Transparent resting fill (no circle)");
         Assert.IsTrue(stylesXaml.Contains("x:Name=\"ContentPresenter\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" Foreground=\"{TemplateBinding Foreground}\""),
             "CleanPlayPauseButtonStyle must declare named ContentPresenter with template-bound foreground");
 
@@ -225,6 +478,7 @@ public class AccessibilityAndTransportBarTests
         Assert.IsTrue(cs.Contains("RegisterTransportButton(FullscreenButton, FullscreenIcon);"), "Fullscreen button/icon must be registered");
         Assert.IsTrue(cs.Contains("RegisterTransportButton(PipButton, PipIcon);"), "Pip button/icon must be registered");
         Assert.IsTrue(cs.Contains("RegisterTransportButton(TvEpisodeQueueButton, TvEpisodeQueueIcon);"), "TvEpisodeQueue button/icon must be registered");
+        Assert.IsTrue(cs.Contains("RegisterTransportButton(LiquidGlassTuneButton, LiquidGlassTuneIcon);"), "LiquidGlassTune button/icon must be registered");
         Assert.IsTrue(cs.Contains("RegisterTransportButton(MoreButton, MoreIcon);"), "More button/icon must be registered");
 
         // 3. UpdateShuffleVisual and UpdateRepeatVisual accurately reflect active toggle state with theme accent
@@ -237,6 +491,90 @@ public class AccessibilityAndTransportBarTests
         Assert.IsTrue(cs.Contains("AudioMenuFlyout.Closed +="), "AudioMenuFlyout must restore icon foreground on close");
         Assert.IsTrue(cs.Contains("SubtitlesMenuFlyout.Closed +="), "SubtitlesMenuFlyout must restore icon foreground on close");
         Assert.IsTrue(cs.Contains("MoreMenuFlyout.Closed +="), "MoreMenuFlyout must restore icon foreground on close");
+    }
+
+    [TestMethod]
+    public void TransportBar_HidesRedundantGlassySwitcherInFullscreen_UsesPopHoverSpring_And_AntiAliasesIconsAndBorders()
+    {
+        var projectRoot = GetProjectRoot();
+        var tbCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TransportBar.xaml.cs"));
+        var stylesXaml = File.ReadAllText(Path.Combine(projectRoot, "Styles", "MediaPlayerStyles.xaml"));
+        var springCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "SpringAnimationHelper.cs"));
+        var mainXaml = File.ReadAllText(Path.Combine(projectRoot, "MainWindow.xaml"));
+        var shaderHlsl = File.ReadAllText(Path.Combine(projectRoot, "Shaders", "LiquidGlass.hlsl"));
+        var clusterHlsl = File.ReadAllText(Path.Combine(projectRoot, "Shaders", "LiquidGlassCluster.hlsl"));
+        var mediaCardXaml = File.ReadAllText(Path.Combine(projectRoot, "Controls", "MediaCard.xaml"));
+
+        Assert.IsTrue(tbCs.Contains("bool isFullscreen = IsActiveFullscreenVideo || ThemeHelper.IsFullscreenPresentationActive;") &&
+                      tbCs.Contains("bool shouldShow = isFeatureOn && !isFullscreen && _currentLayoutState != TransportBarLayoutState.Compact;"),
+            "TransportBar must hide redundant LiquidGlassTuneButton in fullscreen where top-right FullscreenSchemeButton hosts the Glassy controls");
+
+        Assert.IsFalse(stylesXaml.Contains("Storyboard.TargetName=\"ButtonScale\""),
+            "TransportIconButtonStyle and CleanPlayPauseButtonStyle must not run competing XAML ButtonScale animations alongside SpringAnimationHelper");
+        Assert.IsTrue(stylesXaml.Contains("<Style TargetType=\"FontIcon\">") &&
+                      stylesXaml.Contains("SymbolThemeFontFamily"),
+            "MediaPlayerStyles.xaml must enforce crisp vector SymbolThemeFontFamily and layout rounding globally on FontIcon");
+
+        Assert.IsTrue(springCs.Contains("CompanionTargetProperty") &&
+                      springCs.Contains("SetElevatedZIndex") &&
+                      tbCs.Contains("SpringAnimationHelper.SetCompanionTarget(button, HoverButtonGlassHost);") &&
+                      tbCs.Contains("SnapDip("),
+            "SpringAnimationHelper and TransportBar must synchronize forward pop springs with companion glass lenses and snap hover coordinates to physical pixels");
+
+        Assert.IsTrue(mainXaml.Contains("UseLayoutRounding=\"True\"") &&
+                      !mediaCardXaml.Contains("BorderThickness=\"2.5\""),
+            "MainWindow and cards must use integer pixel-rounded layout & borders for crisp multi-DPI rendering");
+
+        Assert.IsTrue(shaderHlsl.Contains("aaInset") && clusterHlsl.Contains("aaInset"),
+            "LiquidGlass shaders must inset SDF bounds for smooth anti-aliasing without quad-edge clipping");
+    }
+
+    [TestMethod]
+    public void MainWindow_FullscreenTransitions_PreserveFrameContinuityBridgeAcrossModeAndReparent()
+    {
+        var projectRoot = GetProjectRoot();
+        var mainCs = File.ReadAllText(Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+        var frameServiceCs = File.ReadAllText(Path.Combine(projectRoot, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+
+        Assert.IsTrue(frameServiceCs.Contains("IsVideoFrameServerNeededForPresentation") &&
+                      frameServiceCs.Contains("CloneCurrentUiFrameOnUiThread"),
+            "LiquidGlassVideoFrameService must compute target presentation frame-server state and support GPU frame snapshot cloning");
+
+        Assert.IsTrue(mainCs.Contains("CaptureAndAttachTransitionFreezeAsync") &&
+                      mainCs.Contains("AttachTransitionFreezeToHost") &&
+                      mainCs.Contains("WaitForPlaybackSurfaceReadyAndDismissFreezeAsync"),
+            "MainWindow must maintain a continuity freeze frame overlay across fullscreen enter/exit presenter switches, source reloads, and VideoPlayerHost reparenting");
+
+        Assert.IsFalse(mainCs.Contains("_ = ApplyLiquidGlassRefractionPreferenceAsync(LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo, refreshUiTheming: false);") ||
+                       mainCs.Contains("_ = ApplyLiquidGlassRefractionPreferenceAsync(LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);"),
+            "Fullscreen enter/exit must overlap frame-server switching with the morph animation rather than deferring an unawaited source reset to finally");
+    }
+
+    [TestMethod]
+    public void MediaControls_UseSquircles_CenteredHoverGlass_And_StrideAwareMfThumbnails()
+    {
+        var projectRoot = GetProjectRoot();
+        var tbCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TransportBar.xaml.cs"));
+        var tbXaml = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TransportBar.xaml"));
+        var clusterCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "LiquidGlassContainerCanvas.cs"));
+        var mfCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "MediaFoundationThumbnailExtractor.cs"));
+
+        Assert.IsTrue(tbCs.Contains("AddSlot(ShuffleButton, 10.0);") &&
+                      tbCs.Contains("AddSlot(PreviousButton, 12.0);") &&
+                      tbCs.Contains("AddSlot(PlayPauseButton, 14.0, semanticWeight: 1.0);") &&
+                      tbXaml.Contains("CornerRadius=\"14\"") &&
+                      tbCs.Contains("Math.Min(targetW, targetH) * 0.30"),
+            "Transport media control droplets & hover lenses must use squircle corner radii (~0.30 ratio) instead of circles");
+
+        Assert.IsTrue(tbCs.Contains("PlayPauseButton.Resources[\"SubtleFillColorSecondaryBrush\"] = _transparentGlassBrush;") &&
+                      clusterCs.Contains("xform.TransformPoint(new Point(ew, eh))"),
+            "Glassy Play/Pause hover must suppress InnerCircle gray fill and cluster canvas must transform full scaled bounds symmetrically around button center");
+
+        Assert.IsTrue(mfCs.Contains("IMF2DBuffer") &&
+                      mfCs.Contains("MF_MT_DEFAULT_STRIDE") &&
+                      mfCs.Contains("MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED") &&
+                      mfCs.Contains("DownsampleScanlinesToBgra"),
+            "MediaFoundationThumbnailExtractor must read IMF2DBuffer Lock2D pitch and MF_MT_DEFAULT_STRIDE so non-mod16 / hardware-aligned videos never render diagonally sheared");
     }
 
     [TestMethod]
@@ -253,7 +591,8 @@ public class AccessibilityAndTransportBarTests
         var csPath = Path.Combine(projectRoot, "MainWindow.xaml.cs");
 
         var xaml = File.ReadAllText(xamlPath);
-        var cs = File.ReadAllText(csPath);
+        var cs = string.Concat(Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(File.ReadAllText))
+            + File.ReadAllText(Path.Combine(projectRoot, "Services", "WindowBoundsPersistenceService.cs"));
 
         // 1. All side pane navigation icons declare theme accent fill and canonical glyphs evenly in XAML
         Assert.IsTrue(xaml.Contains("x:Name=\"HomeNavIcon\""), "HomeNavIcon must be declared");
@@ -318,17 +657,20 @@ public class AccessibilityAndTransportBarTests
         var csPath = Path.Combine(projectRoot, "MainWindow.xaml.cs");
 
         var xaml = File.ReadAllText(xamlPath);
-        var cs = File.ReadAllText(csPath);
+        var cs = string.Concat(Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(File.ReadAllText))
+            + File.ReadAllText(Path.Combine(projectRoot, "Services", "WindowBoundsPersistenceService.cs"));
 
         // 1. StreamingNavItem has Tapped handler attached
         Assert.IsTrue(xaml.Contains("x:Name=\"StreamingNavItem\"") && xaml.Contains("Tapped=\"OnStreamingNavItemTapped\""),
             "StreamingNavItem must declare Tapped=\"OnStreamingNavItemTapped\" to reliably open compact flyout");
 
-        // 2. OnStreamingNavItemTapped shows compact flyout when pane is collapsed
+        // 2. OnStreamingNavItemTapped shows compact flyout aligned beside the compact icon grid when collapsed
         Assert.IsTrue(cs.Contains("private void OnStreamingNavItemTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)"),
             "MainWindow must implement OnStreamingNavItemTapped");
-        Assert.IsTrue(cs.Contains("StreamingCompactFlyout.ShowAt(StreamingNavItem"),
-            "OnStreamingNavItemTapped must show StreamingCompactFlyout anchored to StreamingNavItem");
+        Assert.IsTrue(
+            cs.Contains("ShowStreamingCompactFlyout(") &&
+            cs.Contains("StreamingCompactFlyout.ShowAt(placementTarget, showOptions)"),
+            "OnStreamingNavItemTapped must show StreamingCompactFlyout via ShowStreamingCompactFlyout");
 
         // 3. NavigateForNavItem handles sports routing
         Assert.IsTrue(cs.Contains("case \"streamSports\":"),
@@ -356,7 +698,8 @@ public class AccessibilityAndTransportBarTests
         var tbCsPath = Path.Combine(projectRoot, "Controls", "TransportBar.xaml.cs");
 
         var xaml = File.ReadAllText(xamlPath);
-        var cs = File.ReadAllText(csPath);
+        var cs = string.Concat(Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(File.ReadAllText))
+            + File.ReadAllText(Path.Combine(projectRoot, "Services", "WindowBoundsPersistenceService.cs"));
         var tbCs = File.ReadAllText(tbCsPath);
 
         // 1. MiniPlayer visual layout declarations
@@ -385,7 +728,41 @@ public class AccessibilityAndTransportBarTests
             "IsMuted change must trigger UpdateMiniVolumeIcon in CompactOverlay mode");
 
         // 6. Pre-PiP bounds preservation on close
-        Assert.IsTrue(cs.Contains("SaveWindowBounds") && cs.Contains("_prePipWindowSize.HasValue"),
+        Assert.IsTrue(cs.Contains("SaveWindowBounds") && (cs.Contains("_prePipWindowSize.HasValue") || cs.Contains("prePipWindowSize is")),
             "SaveWindowBounds must persist pre-pip window bounds when closed in CompactOverlay");
+    }
+
+    [TestMethod]
+    public void Glassy_RemovesSpecularBorder_AndWindowedTransportBarHeightIs120()
+    {
+        var projectRoot = GetProjectRoot();
+        string themeHelperCs = File.ReadAllText(Path.Combine(projectRoot, "Helpers", "ThemeHelper.cs"));
+        string transportCs = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TransportBar.xaml.cs"));
+        string mainWindowCs = File.ReadAllText(Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+        string mainWindowXaml = File.ReadAllText(Path.Combine(projectRoot, "MainWindow.xaml"));
+        string stylesXaml = File.ReadAllText(Path.Combine(projectRoot, "Styles", "MediaPlayerStyles.xaml"));
+        string queueOverlayXaml = File.ReadAllText(Path.Combine(projectRoot, "Controls", "TvEpisodeQueueOverlay.xaml"));
+        string shaderHlsl = File.ReadAllText(Path.Combine(projectRoot, "Shaders", "LiquidGlass.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(projectRoot, "Shaders", "LiquidGlassCluster.hlsl"));
+
+        Assert.IsTrue(themeHelperCs.Contains("FullscreenControlsScheme.Glassy => CreateFullscreenTransparentSpecularBackgroundBrush()") &&
+                      themeHelperCs.Contains("FullscreenControlsScheme.Glassy => new Thickness(0.0)") &&
+                      themeHelperCs.Contains("GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent"),
+            "ThemeHelper must suppress XAML specular borders for FullscreenControlsScheme.Glassy while preserving Transparent scheme.");
+        Assert.IsTrue(transportCs.Contains("if (ThemeHelper.GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent)"),
+            "TransportBar must avoid applying FullscreenSpecularBorderBrush styles in fullscreen Glassy menus.");
+        Assert.IsTrue(mainWindowCs.Contains("if (!FullscreenSchemeFlyout.IsOpen)") &&
+                      !mainWindowCs.Contains("!FullscreenSchemeFlyout.IsOpen && !IsFullscreenLiquidGlassEnabled"),
+            "MainWindow must style FullscreenSchemeFlyout without inheriting FullscreenSpecularBorderBrush in Glassy mode.");
+        Assert.IsFalse(shaderHlsl.Contains("outerRimThread") || clusterHlsl.Contains("outerRimThread"),
+            "Glassy Liquid Glass pixel shaders must not draw a crisp outer white specular border thread.");
+
+        Assert.IsTrue(stylesXaml.Contains("<x:Double x:Key=\"TransportBarHeight\">120</x:Double>"),
+            "TransportBarHeight resource must be 120 DIPs.");
+        Assert.IsTrue(mainWindowXaml.Contains("x:Name=\"ContentFrameHost\" x:FieldModifier=\"public\" Margin=\"0,0,0,120\"") &&
+                      mainWindowCs.Contains("TransportControls.ActualHeight > 10 ? TransportControls.ActualHeight : 120.0;") &&
+                      queueOverlayXaml.Contains("Margin=\"0,0,0,120\"") &&
+                      queueOverlayXaml.Contains("Margin=\"16,0,16,140\""),
+            "MainWindow and TvEpisodeQueueOverlay margins and fallback clearance must synchronize with the 120 DIP TransportBar height.");
     }
 }

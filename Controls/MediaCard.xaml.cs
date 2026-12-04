@@ -36,6 +36,18 @@ public sealed partial class MediaCard : UserControl
         DependencyProperty.Register(nameof(PosterUrl), typeof(string), typeof(MediaCard),
             new PropertyMetadata(null, (d, e) => ((MediaCard)d).UpdateDisplayImage()));
 
+    public static readonly DependencyProperty BackdropUrlProperty =
+        DependencyProperty.Register(nameof(BackdropUrl), typeof(string), typeof(MediaCard),
+            new PropertyMetadata(null, (d, e) => ((MediaCard)d).UpdateDisplayImage()));
+
+    public static readonly DependencyProperty LogoUrlProperty =
+        DependencyProperty.Register(nameof(LogoUrl), typeof(string), typeof(MediaCard),
+            new PropertyMetadata(null, (d, e) => ((MediaCard)d).UpdateLogoVisuals()));
+
+    public static readonly DependencyProperty CardOrientationProperty =
+        DependencyProperty.Register(nameof(CardOrientation), typeof(CardOrientation), typeof(MediaCard),
+            new PropertyMetadata(CardOrientation.Vertical, (d, e) => ((MediaCard)d).OnCardOrientationPropertyChanged((CardOrientation)e.NewValue)));
+
     public static readonly DependencyProperty IsSelectedProperty =
         DependencyProperty.Register(nameof(IsSelected), typeof(bool), typeof(MediaCard),
             new PropertyMetadata(false, (d, e) => ((MediaCard)d).OnIsSelectedChanged((bool)e.NewValue)));
@@ -53,7 +65,7 @@ public sealed partial class MediaCard : UserControl
 
     private void RefreshLocationBindings()
     {
-        try { this.Bindings.Update(); } catch { }
+        try { this.Bindings?.Update(); } catch { }
     }
 
     public bool IsSelected
@@ -72,6 +84,61 @@ public sealed partial class MediaCard : UserControl
     {
         get => (string?)GetValue(LocationRepProperty);
         set => SetValue(LocationRepProperty, value);
+    }
+
+    public CardOrientation CardOrientation
+    {
+        get => (CardOrientation)GetValue(CardOrientationProperty);
+        set => SetValue(CardOrientationProperty, value);
+    }
+
+    public string? BackdropUrl
+    {
+        get => (string?)GetValue(BackdropUrlProperty);
+        set => SetValue(BackdropUrlProperty, value);
+    }
+
+    public string? LogoUrl
+    {
+        get => (string?)GetValue(LogoUrlProperty);
+        set => SetValue(LogoUrlProperty, value);
+    }
+
+    public string? EffectiveLogoUrl => !string.IsNullOrWhiteSpace(LogoUrl) ? LogoUrl : Item?.LogoUrl;
+
+    public void ApplyOrientation(CardOrientation orientation)
+    {
+        CardOrientation = orientation;
+        if (orientation == CardOrientation.Horizontal)
+        {
+            CardWidth = 280.0;
+            CardHeight = 158.0;
+        }
+        else
+        {
+            CardWidth = 150.0;
+            CardHeight = 225.0;
+        }
+        UpdateDisplayImage();
+        UpdateLogoVisuals();
+        try { this.Bindings?.Update(); } catch { }
+    }
+
+    private void OnCardOrientationPropertyChanged(CardOrientation newOrientation)
+    {
+        if (newOrientation == CardOrientation.Horizontal)
+        {
+            if (CardWidth == 150.0 || CardWidth == 260.0) CardWidth = 280.0;
+            if (CardHeight == 225.0 || CardHeight == 146.0) CardHeight = 158.0;
+        }
+        else
+        {
+            if (CardWidth == 280.0 || CardWidth == 260.0) CardWidth = 150.0;
+            if (CardHeight == 158.0 || CardHeight == 146.0) CardHeight = 225.0;
+        }
+        UpdateDisplayImage();
+        UpdateLogoVisuals();
+        try { this.Bindings?.Update(); } catch { }
     }
 
     public Visibility LocationRepVisibility => VisibilityHelper.FromBoolean(!string.IsNullOrWhiteSpace(LocationRep) || (Item?.HasLocationRep == true));
@@ -117,6 +184,8 @@ public sealed partial class MediaCard : UserControl
             LocationRep = null;
         }
         RefreshLocationBindings();
+        UpdateLogoVisuals();
+        UpdateDisplayImage();
     }
 
     private void OnSubscribedItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -139,6 +208,30 @@ public sealed partial class MediaCard : UserControl
                         IsSelected = mi.IsSelected;
                     }
                 });
+            }
+        }
+        else if (e.PropertyName == nameof(MediaItem.BackdropUrl) ||
+                 e.PropertyName == nameof(MediaItem.PosterUrl) ||
+                 e.PropertyName == nameof(MediaItem.Artwork))
+        {
+            if (DispatcherQueue?.HasThreadAccess == true)
+            {
+                UpdateDisplayImage();
+            }
+            else
+            {
+                DispatcherQueue?.TryEnqueue(UpdateDisplayImage);
+            }
+        }
+        else if (e.PropertyName == nameof(MediaItem.LogoUrl))
+        {
+            if (DispatcherQueue?.HasThreadAccess == true)
+            {
+                UpdateLogoVisuals();
+            }
+            else
+            {
+                DispatcherQueue?.TryEnqueue(UpdateLogoVisuals);
             }
         }
     }
@@ -197,12 +290,48 @@ public sealed partial class MediaCard : UserControl
     {
         get
         {
-            if (Artwork != null) return Artwork;
-            if (!string.IsNullOrWhiteSpace(PosterUrl))
+            if (CardOrientation == CardOrientation.Horizontal)
             {
-                return ImageBindHelper.SafeImageFromUrl(PosterUrl, 300);
+                if (!string.IsNullOrWhiteSpace(BackdropUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(BackdropUrl, 600);
+                }
+                if (Item != null && !string.IsNullOrWhiteSpace(Item.BackdropUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(Item.BackdropUrl, 600);
+                }
+                if (Artwork != null) return Artwork;
+                if (!string.IsNullOrWhiteSpace(PosterUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(PosterUrl, 600);
+                }
+                if (Item != null && !string.IsNullOrWhiteSpace(Item.PosterUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(Item.PosterUrl, 600);
+                }
+                return null;
             }
-            return null;
+            else
+            {
+                if (Artwork != null) return Artwork;
+                if (!string.IsNullOrWhiteSpace(PosterUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(PosterUrl, 300);
+                }
+                if (Item != null && !string.IsNullOrWhiteSpace(Item.PosterUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(Item.PosterUrl, 300);
+                }
+                if (!string.IsNullOrWhiteSpace(BackdropUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(BackdropUrl, 300);
+                }
+                if (Item != null && !string.IsNullOrWhiteSpace(Item.BackdropUrl))
+                {
+                    return ImageBindHelper.SafeImageFromUrl(Item.BackdropUrl, 300);
+                }
+                return null;
+            }
         }
     }
 
@@ -215,11 +344,60 @@ public sealed partial class MediaCard : UserControl
             {
                 PosterImageElement.Source = src;
             }
+            if (CardPlaceholderIcon != null)
+            {
+                bool isVideo = (Item != null && Item.Kind == MediaKind.Video) ||
+                               (DataContext is MediaItem ctxItem && ctxItem.Kind == MediaKind.Video);
+                CardPlaceholderIcon.Glyph = isVideo ? "\uE714" : "\uE8D6";
+                CardPlaceholderIcon.Visibility = (src == null) ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+        catch { }
+    }
+
+    public void UpdateLogoVisuals()
+    {
+        try
+        {
+            if (LogoImageElement == null || LogoGradientScrim == null) return;
+
+            var effLogo = EffectiveLogoUrl;
+            if (CardOrientation == CardOrientation.Horizontal)
+            {
+                LogoGradientScrim.Visibility = Visibility.Visible;
+                if (!string.IsNullOrWhiteSpace(effLogo))
+                {
+                    LogoImageElement.Source = ImageBindHelper.SafeImageFromUrl(effLogo, 500);
+                    LogoImageElement.Visibility = Visibility.Visible;
+                    if (InCardTypographyContainer != null) InCardTypographyContainer.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    LogoImageElement.Visibility = Visibility.Collapsed;
+                    LogoImageElement.Source = null;
+                    if (InCardTypographyContainer != null) InCardTypographyContainer.Visibility = Visibility.Visible;
+                }
+            }
+            else
+            {
+                LogoGradientScrim.Visibility = Visibility.Collapsed;
+                LogoImageElement.Visibility = Visibility.Collapsed;
+                LogoImageElement.Source = null;
+                if (InCardTypographyContainer != null) InCardTypographyContainer.Visibility = Visibility.Collapsed;
+            }
         }
         catch { }
     }
 
     public FrameworkElement TitleContainerElement => TitleContainer;
+
+    internal void SetHoveredTitleHidden(bool hidden)
+    {
+        if (TitleContainer != null)
+        {
+            TitleContainer.Opacity = hidden ? 0.0 : 1.0;
+        }
+    }
 
     public static DateTime LastScrollActivityTime => ScrollDebounceHelper.LastScrollActivityTime;
 
@@ -235,6 +413,23 @@ public sealed partial class MediaCard : UserControl
     public MediaCard()
     {
         InitializeComponent();
+        if (PosterImageElement != null)
+        {
+            PosterImageElement.ImageOpened += (s, e) =>
+            {
+                if (CardPlaceholderIcon != null) CardPlaceholderIcon.Visibility = Visibility.Collapsed;
+            };
+            PosterImageElement.ImageFailed += (s, e) =>
+            {
+                if (CardPlaceholderIcon != null)
+                {
+                    bool isVideo = (Item != null && Item.Kind == MediaKind.Video) ||
+                                   (DataContext is MediaItem ctxItem && ctxItem.Kind == MediaKind.Video);
+                    CardPlaceholderIcon.Glyph = isVideo ? "\uE714" : "\uE8D6";
+                    CardPlaceholderIcon.Visibility = Visibility.Visible;
+                }
+            };
+        }
         this.PointerWheelChanged += (s, e) => NotifyScrollActivity();
         this.DataContextChanged += (s, e) =>
         {
@@ -250,6 +445,7 @@ public sealed partial class MediaCard : UserControl
             InitializeShadow();
             EnsureCardImageClip();
             UpdateDisplayImage();
+            UpdateLogoVisuals();
             ApplyAccent(AccentColor);
 
             var effectiveItem = Item ?? (DataContext as MediaItem);
@@ -334,6 +530,15 @@ public sealed partial class MediaCard : UserControl
         catch { }
     }
 
+    private static void DisposeCompositionObject<T>(ref T? obj) where T : class, IDisposable
+    {
+        if (obj != null)
+        {
+            try { obj.Dispose(); } catch { }
+            obj = null;
+        }
+    }
+
     private void CleanupShadow()
     {
         try
@@ -342,31 +547,11 @@ public sealed partial class MediaCard : UserControl
             {
                 ElementCompositionPreview.SetElementChildVisual(ShadowHost, null);
             }
-            if (_bindSizeAnimation != null)
-            {
-                try { _bindSizeAnimation.Dispose(); } catch { }
-                _bindSizeAnimation = null;
-            }
-            if (_dropShadow != null)
-            {
-                try { _dropShadow.Dispose(); } catch { }
-                _dropShadow = null;
-            }
-            if (_shadowVisual != null)
-            {
-                try { _shadowVisual.Dispose(); } catch { }
-                _shadowVisual = null;
-            }
-            if (_springAnimation != null)
-            {
-                try { _springAnimation.Dispose(); } catch { }
-                _springAnimation = null;
-            }
-            if (_liftSpringAnimation != null)
-            {
-                try { _liftSpringAnimation.Dispose(); } catch { }
-                _liftSpringAnimation = null;
-            }
+            DisposeCompositionObject(ref _bindSizeAnimation);
+            DisposeCompositionObject(ref _dropShadow);
+            DisposeCompositionObject(ref _shadowVisual);
+            DisposeCompositionObject(ref _springAnimation);
+            DisposeCompositionObject(ref _liftSpringAnimation);
         }
         catch { }
     }
@@ -564,7 +749,7 @@ public sealed partial class MediaCard : UserControl
         bool isFullscreen = mainWindow?.AppWindow?.Presenter?.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
         if (!isFullscreen)
         {
-            int dwellMs = (previewControl != null && previewControl.IsPreviewActive) ? 50 : 300;
+            int dwellMs = (previewControl != null && (previewControl.IsPreviewActive || previewControl.IsClosingAnimated)) ? 45 : 260;
             if (_previewDwellTimer == null)
             {
                 _previewDwellTimer = new DispatcherTimer();
@@ -636,7 +821,7 @@ public sealed partial class MediaCard : UserControl
                 // Pointer is over the thumbnail
                 _isDwellSuppressedUntilExit = false;
 
-                if (previewControl != null && ReferenceEquals(previewControl.ActiveSourceCard, this))
+                if (previewControl != null && !previewControl.IsClosingAnimated && ReferenceEquals(previewControl.ActiveSourceCard, this))
                 {
                     previewControl.OnSourceCardPointerEntered(this);
                     return;
@@ -804,6 +989,11 @@ public sealed partial class MediaCard : UserControl
             var mediaItem = GetAssociatedMediaItem();
             if (_isHovered && mediaItem?.IsVideo == true && AppServices.Settings.Current.EnableHoverVideoPreview)
             {
+                if (previewControl != null && !previewControl.IsCursorOverCardThumbnail(this))
+                {
+                    _isHovered = false;
+                    return;
+                }
                 previewControl?.ShowPreview(this, mediaItem);
             }
         }
@@ -880,8 +1070,8 @@ public sealed partial class MediaCard : UserControl
 
             if (!ThemeHelper.IsAnimationEnabled)
             {
-                artVisual.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, targetLiftY, 0));
-                selectionVisual?.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0, targetLiftY, 0));
+                artVisual.Offset = new System.Numerics.Vector3(0, targetLiftY, 0);
+                if (selectionVisual != null) selectionVisual.Offset = new System.Numerics.Vector3(0, targetLiftY, 0);
                 return;
             }
 
@@ -891,15 +1081,15 @@ public sealed partial class MediaCard : UserControl
             if (_liftSpringAnimation == null)
             {
                 _liftSpringAnimation = compositor.CreateSpringVector3Animation();
-                _liftSpringAnimation.Target = "Translation";
+                _liftSpringAnimation.Target = "Offset";
                 _liftSpringAnimation.DampingRatio = 0.68f;
                 _liftSpringAnimation.Period = TimeSpan.FromMilliseconds(160);
             }
 
             _liftSpringAnimation.FinalValue = new System.Numerics.Vector3(0, targetLiftY, 0);
 
-            artVisual.StartAnimation("Translation", _liftSpringAnimation);
-            selectionVisual?.StartAnimation("Translation", _liftSpringAnimation);
+            artVisual.StartAnimation("Offset", _liftSpringAnimation);
+            selectionVisual?.StartAnimation("Offset", _liftSpringAnimation);
         }
         catch { }
     }

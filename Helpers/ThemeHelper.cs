@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using LumiereMediaPlayer.Controls;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Theme;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
@@ -24,46 +25,57 @@ using Windows.UI.ViewManagement;
 
 namespace LumiereMediaPlayer.Helpers;
 
+internal interface IGlassyOverlayRefreshable
+{
+    void RefreshGlassyOverlays();
+}
+
 public static class ThemeHelper
 {
     public readonly record struct AccentPalette(Color Default, Color Light1, Color Light2, Color Light3, Color Dark1, Color Dark2, Color Dark3)
     {
         public static AccentPalette FromBase(Color accent)
         {
-            return new AccentPalette(accent, Mix(accent, White, 0.18), Mix(accent, White, 0.32), Mix(accent, White, 0.48), Mix(accent, Black, 0.16), Mix(accent, Black, 0.28), Mix(accent, Black, 0.42));
+            var p = FresnelPaletteGenerator.FromBase(accent);
+            return new AccentPalette(p.Default, p.Light1, p.Light2, p.Light3, p.Dark1, p.Dark2, p.Dark3);
         }
+
+        public static implicit operator Services.Theme.AccentPalette(AccentPalette p) =>
+            new(p.Default, p.Light1, p.Light2, p.Light3, p.Dark1, p.Dark2, p.Dark3);
+
+        public static implicit operator AccentPalette(Services.Theme.AccentPalette p) =>
+            new(p.Default, p.Light1, p.Light2, p.Light3, p.Dark1, p.Dark2, p.Dark3);
     }
 
-    private static AccentPalette? _systemAccentPalette;
+    static ThemeHelper()
+    {
+        FullscreenPopupTracker.RegisterPendingShiftClearCallback(() =>
+        {
+            _pendingPopupShifts.Clear();
+            _pendingSizeHookPresenters.Clear();
+        });
+    }
 
-    private static readonly object _accentCacheLock = new object();
-
-    private static UISettings? _uiSettings;
-
-    private static bool _osListenersInitialized;
-
-    private static readonly Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> _cachedParentMap = new Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter>();
-
-    private static readonly HashSet<MenuFlyoutPresenter> _settledSubMenuPresenters = new HashSet<MenuFlyoutPresenter>();
-
-    private static readonly Dictionary<MenuFlyoutPresenter, Rect> _settledMenuRects = new Dictionary<MenuFlyoutPresenter, Rect>();
-
-    private static readonly HashSet<Control> _styledFullscreenPresenters = new HashSet<Control>();
+    private static Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> _cachedParentMap => FullscreenPopupTracker.CachedParentMap;
+    private static HashSet<MenuFlyoutPresenter> _settledSubMenuPresenters => FullscreenPopupTracker.SettledSubMenuPresenters;
+    private static Dictionary<MenuFlyoutPresenter, Rect> _settledMenuRects => FullscreenPopupTracker.SettledMenuRects;
+    private static HashSet<Control> _styledFullscreenPresenters => FullscreenPopupTracker.StyledFullscreenPresenters;
+    private static Dictionary<Popup, int> _popupShiftCounts => FullscreenPopupTracker.PopupShiftCounts;
+    private static HashSet<Popup> _openPopups => FullscreenPopupTracker.OpenPopups;
+    private static bool _isProcessingPopups
+    {
+        get => FullscreenPopupTracker.IsProcessingPopups;
+        set => FullscreenPopupTracker.IsProcessingPopups = value;
+    }
 
     private static Brush? _cachedFullscreenBgBrush;
     private static int _cachedFullscreenTranslucency = -1;
     private static readonly Dictionary<int, Brush> _cachedTranslucencyBrushes = new Dictionary<int, Brush>();
     private static readonly object _translucencyLock = new object();
 
-    private static LinearGradientBrush? _cachedFullscreenBorderBrush;
-    private static Windows.UI.Color? _cachedLiveSceneColor;
-    private static bool _hasTintedFullscreenBorderBrush;
-    private static bool _isExtractingLiveSceneColor;
-    private static double _lastExtractedSec = -999.0;
-    private static string? _lastExtractedPath;
-    private static long _lastExtractionTicks = 0;
-
     private static SolidColorBrush? _cachedFullscreenWhiteBrush;
+    [ThreadStatic]
+    private static SolidColorBrush? _cachedTransparentOverlayBrush;
 
     private static readonly ConditionalWeakTable<Control, object> _whiteResourcesApplied = new ConditionalWeakTable<Control, object>();
 
@@ -73,32 +85,7 @@ public static class ThemeHelper
 
     private static readonly HashSet<Popup> _hookedPopups = new HashSet<Popup>();
 
-    private static readonly HashSet<Popup> _openPopups = new HashSet<Popup>();
-
-    private static readonly HashSet<FrameworkElement> _hookedPopupRoots = new HashSet<FrameworkElement>();
-
-    private static bool _isProcessingPopups;
-
-    private static DispatcherQueueTimer? _fullscreenPopupWatcherTimer;
-
-    private static int _consecutiveEmptyPopupTicks;
-
-    private static bool _isRenderingHooked;
-
-    public static bool IsBatterySaverActive
-    {
-        get
-        {
-            try
-            {
-                return PowerManager.EnergySaverStatus == EnergySaverStatus.On;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
+    public static bool IsBatterySaverActive => SystemAccentProvider.IsBatterySaverActive;
 
     public static bool IsAnimationEnabled
     {
@@ -111,11 +98,8 @@ public static class ThemeHelper
                 {
                     return false;
                 }
-                if (_uiSettings != null)
-                {
-                    return _uiSettings.AnimationsEnabled;
-                }
-                return new UISettings().AnimationsEnabled;
+                // Delegated to SystemAccentProvider.IsAnimationEnabled (checking AnimationsEnabled)
+                return SystemAccentProvider.IsAnimationEnabled;
             }
             catch
             {
@@ -132,59 +116,81 @@ public static class ThemeHelper
 
     private static Color Transparent => Color.FromArgb(0, 0, 0, 0);
 
+    private static volatile bool _cachedFullscreenPresentationActive;
+
+    internal static bool RefreshFullscreenPresentationActiveCache() => IsFullscreenPresentationActive;
+
     public static bool IsFullscreenPresentationActive
     {
         get
         {
-            MainWindow? mainWindowInstance = App.MainWindowInstance;
-            if ((object)mainWindowInstance == null || !mainWindowInstance.IsFullscreenVideoActive)
+            // Worker and Media Foundation threads must never dereference STA WinRT window or control proxies.
+            if (!App.IsOnMainUiThread)
             {
-                MainWindow? mainWindowInstance2 = App.MainWindowInstance;
-                if ((object)mainWindowInstance2 == null)
-                {
-                    return false;
-                }
-                return mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation == true;
+                return _cachedFullscreenPresentationActive;
             }
-            return true;
+
+            var dispatcher = App.MainDispatcher;
+            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            {
+                return _cachedFullscreenPresentationActive;
+            }
+
+            MainWindow? mainWindowInstance = App.MainWindowInstance;
+            if ((object)mainWindowInstance == null)
+            {
+                _cachedFullscreenPresentationActive = false;
+                return false;
+            }
+
+            try
+            {
+                bool active = mainWindowInstance.IsFullscreenVideoActive
+                    || mainWindowInstance.TransportBarElement?.IsFullscreenPresentation == true;
+                _cachedFullscreenPresentationActive = active;
+                return active;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
+            {
+                return _cachedFullscreenPresentationActive;
+            }
         }
     }
 
-    public static event Action? BatterySaverStatusChanged;
+    public static event Action? BatterySaverStatusChanged
+    {
+        add => SystemAccentProvider.BatterySaverStatusChanged += value;
+        remove => SystemAccentProvider.BatterySaverStatusChanged -= value;
+    }
 
     public static void InitializeOsListeners()
     {
-        if (_osListenersInitialized)
+        SystemAccentProvider.InitializeOsListeners(OnSystemColorValuesChanged);
+        SystemAccentProvider.TransparencyEffectsChanged -= OnTransparencyEffectsChanged;
+        SystemAccentProvider.TransparencyEffectsChanged += OnTransparencyEffectsChanged;
+    }
+
+    private static void OnTransparencyEffectsChanged()
+    {
+        (App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue)?.TryEnqueue(() =>
         {
-            return;
-        }
-        _osListenersInitialized = true;
-        try
-        {
-            _uiSettings = new UISettings();
-            _uiSettings.ColorValuesChanged += OnSystemColorValuesChanged;
             try
             {
-                PowerManager.EnergySaverStatusChanged += (object? s, object e) =>
+                AppSettings? appSettings = AppServices.Settings?.Current;
+                if (appSettings != null && appSettings.BackdropType == AppThemeBackdrop.LiquidGlass)
                 {
-                    BatterySaverStatusChanged?.Invoke();
-                };
+                    ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
+                    ApplyBackdropTheme(appSettings.BackdropType, effectiveElementTheme);
+                    App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+                }
             }
-            catch
-            {
-            }
-        }
-        catch (Exception)
-        {
-        }
+            catch { }
+        });
     }
 
     public static void InvalidateSystemAccentCache()
     {
-        lock (_accentCacheLock)
-        {
-            _systemAccentPalette = ReadSystemAccentPalette();
-        }
+        SystemAccentProvider.InvalidateSystemAccentCache();
     }
 
     private static void OnSystemColorValuesChanged(UISettings sender, object args)
@@ -227,8 +233,26 @@ public static class ThemeHelper
         };
     }
 
+    internal static bool IsCinematicVideoActive()
+    {
+        try
+        {
+            return App.Services != null
+                && AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.CinematicAdaptive
+                && App.MainWindowInstance?.IsVideoPlaybackActive == true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static ElementTheme GetEffectiveElementTheme()
     {
+        if (IsCinematicVideoActive())
+        {
+            return ElementTheme.Dark;
+        }
         try
         {
             if (App.Services != null)
@@ -265,6 +289,7 @@ public static class ThemeHelper
             if (App.Services != null)
             {
                 ApplyBackdropTheme(AppServices.Settings.Current.BackdropType, effectiveElementTheme);
+                RefreshMicaLiveSurfaces(effectiveElementTheme);
             }
             AppIconHelper.UpdateAppIcon();
         }
@@ -297,6 +322,13 @@ public static class ThemeHelper
                 appSettings.AccentColor = preset.AccentColor;
                 appSettings.CustomAccentColorHex = preset.CustomAccentColorHex;
                 appSettings.ActiveThemePresetId = preset.Id;
+                if (preset.BackdropType == AppThemeBackdrop.BackdropStudio)
+                {
+                    if (preset.StudioWindowBase.HasValue) appSettings.StudioWindowBase = preset.StudioWindowBase.Value;
+                    if (preset.StudioNavRail.HasValue) appSettings.StudioNavRail = preset.StudioNavRail.Value;
+                    if (preset.StudioCanvas.HasValue) appSettings.StudioCanvas = preset.StudioCanvas.Value;
+                    if (preset.StudioTransportBar.HasValue) appSettings.StudioTransportBar = preset.StudioTransportBar.Value;
+                }
             }
         }
         catch
@@ -404,24 +436,6 @@ public static class ThemeHelper
                 UpdateBrushResource(App.MainWindowContent.Resources, "SliderContainerBackgroundPointerOver", Transparent, addIfMissing: true);
                 UpdateBrushResource(App.MainWindowContent.Resources, "SliderContainerBackgroundPressed", Transparent, addIfMissing: true);
                 UpdateBrushResource(App.MainWindowContent.Resources, "SliderContainerBackgroundDisabled", Transparent, addIfMissing: true);
-                ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
-                SolidColorBrush value2 = new SolidColorBrush((effectiveElementTheme == ElementTheme.Light || (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light)) ? Microsoft.UI.ColorHelper.FromArgb(114, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(139, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-                App.MainWindowContent.Resources["ScrollBarThumbBackground"] = value2;
-                App.MainWindowContent.Resources["ScrollBarPanningThumbBackground"] = value2;
-                App.MainWindowContent.Resources["ScrollBarThumbFill"] = value2;
-                SolidColorBrush value = new SolidColorBrush(Transparent);
-                App.MainWindowContent.Resources["ScrollBarTrackFill"] = value;
-                App.MainWindowContent.Resources["ScrollBarTrackFillPointerOver"] = value;
-                App.MainWindowContent.Resources["ScrollBarTrackFillDisabled"] = value;
-                App.MainWindowContent.Resources["ScrollBarTrackStroke"] = value;
-                App.MainWindowContent.Resources["ScrollBarTrackStrokePointerOver"] = value;
-                App.MainWindowContent.Resources["ScrollBarTrackStrokeDisabled"] = value;
-                App.MainWindowContent.Resources["ScrollBarBackground"] = value;
-                App.MainWindowContent.Resources["ScrollBarBackgroundPointerOver"] = value;
-                App.MainWindowContent.Resources["ScrollBarBackgroundDisabled"] = value;
-                App.MainWindowContent.Resources["ScrollBarBorderBrush"] = value;
-                App.MainWindowContent.Resources["ScrollBarBorderBrushPointerOver"] = value;
-                App.MainWindowContent.Resources["ScrollBarBorderBrushDisabled"] = value;
             }
             if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
             {
@@ -431,7 +445,9 @@ public static class ThemeHelper
             if (forceThemeRefresh)
             {
                 RefreshThemeBindings();
-                ApplyBackdropTheme(AppServices.Settings.Current.BackdropType, GetEffectiveElementTheme());
+                ElementTheme effTheme = GetEffectiveElementTheme();
+                ApplyBackdropTheme(AppServices.Settings.Current.BackdropType, effTheme);
+                RefreshMicaLiveSurfaces(effTheme);
                 App.MainWindowInstance?.RefreshFlyoutTheming();
             }
             AppIconHelper.UpdateAppIcon();
@@ -441,115 +457,40 @@ public static class ThemeHelper
         }
     }
 
-    private static void InjectAccentResources(ResourceDictionary rootDict, AccentPalette palette)
+    private static void RefreshMicaLiveSurfaces(ElementTheme effectiveTheme)
     {
-        try
+        var activeBackdrop = AppServices.Settings?.Current?.BackdropType;
+        if ((activeBackdrop != AppThemeBackdrop.Mica &&
+             activeBackdrop != AppThemeBackdrop.MicaAlt &&
+             activeBackdrop != AppThemeBackdrop.Acrylic &&
+             activeBackdrop != AppThemeBackdrop.Solid &&
+             activeBackdrop != AppThemeBackdrop.Fluent &&
+             activeBackdrop != AppThemeBackdrop.CinematicAdaptive &&
+             activeBackdrop != AppThemeBackdrop.BackdropStudio) ||
+            App.MainWindowInstance == null)
         {
-            ApplyToDict(rootDict);
-            string[] array = new string[3] { "Dark", "Light", "Default" };
-            ResourceDictionary resourceDictionary;
-            for (int i = 0; i < array.Length; ApplyToDict(resourceDictionary), i++)
-            {
-                string key = array[i];
-                if (rootDict.ThemeDictionaries.TryGetValue(key, out var value))
-                {
-                    resourceDictionary = value as ResourceDictionary;
-                    if ((object)resourceDictionary != null)
-                    {
-                        continue;
-                    }
-                }
-                resourceDictionary = new ResourceDictionary();
-                rootDict.ThemeDictionaries[key] = resourceDictionary;
-            }
+            return;
         }
-        catch (Exception)
+
+        var resolvedBackdrop = activeBackdrop.Value;
+        WindowBackdropManager.ApplyActiveSurfaceStyling(App.MainWindowContent, resolvedBackdrop, effectiveTheme);
+        if (App.MainWindowInstance.ContentFrame?.Content is DependencyObject pageDep)
         {
+            WindowBackdropManager.ApplyActiveSurfaceStyling(pageDep, resolvedBackdrop, effectiveTheme);
         }
-        void ApplyToDict(ResourceDictionary dict)
-        {
-            if (!(dict == null) && !(dict.Source != null))
-            {
-                dict["SystemAccentColor"] = palette.Default;
-                dict["SystemAccentColorLight1"] = palette.Light1;
-                dict["SystemAccentColorLight2"] = palette.Light2;
-                dict["SystemAccentColorLight3"] = palette.Light3;
-                dict["SystemAccentColorDark1"] = palette.Dark1;
-                dict["SystemAccentColorDark2"] = palette.Dark2;
-                dict["SystemAccentColorDark3"] = palette.Dark3;
-                dict["TextControlSelectionHighlightColor"] = palette.Default;
-                SetOrCreateBrush(dict, "SystemAccentColorBrush", palette.Default);
-                SetOrCreateBrush(dict, "SystemAccentColorLight1Brush", palette.Light1);
-                SetOrCreateBrush(dict, "SystemAccentColorLight2Brush", palette.Light2);
-                SetOrCreateBrush(dict, "SystemAccentColorLight3Brush", palette.Light3);
-                SetOrCreateBrush(dict, "SystemAccentColorDark1Brush", palette.Dark1);
-                SetOrCreateBrush(dict, "SystemAccentColorDark2Brush", palette.Dark2);
-                SetOrCreateBrush(dict, "SystemAccentColorDark3Brush", palette.Dark3);
-                SetOrCreateBrush(dict, "AccentFillColorDefaultBrush", palette.Default);
-                SetOrCreateBrush(dict, "AccentFillColorSecondaryBrush", palette.Light1);
-                SetOrCreateBrush(dict, "AccentFillColorTertiaryBrush", palette.Light2);
-                SetOrCreateBrush(dict, "AccentFillColorDisabledBrush", Mix(palette.Default, Gray, 0.72));
-                SetOrCreateBrush(dict, "AccentButtonBackground", palette.Default);
-                SetOrCreateBrush(dict, "AccentButtonBackgroundPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "AccentButtonBackgroundPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "AccentButtonBackgroundDisabled", Mix(palette.Default, Gray, 0.72));
-                SetOrCreateBrush(dict, "AccentButtonBorderBrush", palette.Default);
-                SetOrCreateBrush(dict, "AccentButtonBorderBrushPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "AccentButtonBorderBrushPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "SliderTrackValueFill", palette.Default);
-                SetOrCreateBrush(dict, "SliderTrackValueFillPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "SliderTrackValueFillPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "SliderThumbBackground", palette.Default);
-                SetOrCreateBrush(dict, "SliderThumbBackgroundPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "SliderThumbBackgroundPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "ToggleSwitchFillOn", palette.Default);
-                SetOrCreateBrush(dict, "ToggleSwitchFillOnPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "ToggleSwitchFillOnPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "ToggleSwitchStrokeOn", palette.Default);
-                SetOrCreateBrush(dict, "ToggleSwitchStrokeOnPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "ToggleSwitchStrokeOnPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "ToggleSwitchKnobFillOn", White);
-                SetOrCreateBrush(dict, "ToggleSwitchKnobFillOnPointerOver", White);
-                SetOrCreateBrush(dict, "ToggleSwitchKnobFillOnPressed", White);
-                SetOrCreateBrush(dict, "ProgressBarProgressFill", palette.Default);
-                SetOrCreateBrush(dict, "ProgressBarIndeterminateBrush", palette.Default);
-                SetOrCreateBrush(dict, "ProgressRingForeground", palette.Default);
-                SetOrCreateBrush(dict, "CheckBoxBackgroundSelected", palette.Default);
-                SetOrCreateBrush(dict, "CheckBoxBorderBrushSelected", palette.Default);
-                SetOrCreateBrush(dict, "RadioButtonBackgroundSelected", palette.Default);
-                SetOrCreateBrush(dict, "RadioButtonBorderBrushSelected", palette.Default);
-                SetOrCreateBrush(dict, "NavigationViewSelectionIndicatorForeground", Colors.Transparent);
-                SetOrCreateBrush(dict, "NavigationViewItemForegroundSelected", palette.Default);
-                SetOrCreateBrush(dict, "NavigationViewItemForegroundSelectedPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "PivotHeaderItemForegroundSelected", palette.Default);
-                SetOrCreateBrush(dict, "PivotHeaderItemSelectedPipeBrush", palette.Default);
-                SetOrCreateBrush(dict, "InfoBadgeBackground", palette.Default);
-                SetOrCreateBrush(dict, "AccentControlElevationBorderBrush", palette.Light1);
-                SetOrCreateBrush(dict, "HyperlinkButtonForeground", palette.Default);
-                SetOrCreateBrush(dict, "TextOnAccentFillColorPrimaryBrush", White);
-                SetOrCreateBrush(dict, "AccentTextFillColorPrimaryBrush", palette.Default);
-                SetOrCreateBrush(dict, "ToggleButtonBackgroundChecked", palette.Default);
-                SetOrCreateBrush(dict, "ToggleButtonBackgroundCheckedPointerOver", palette.Light1);
-                SetOrCreateBrush(dict, "ToggleButtonBackgroundCheckedPressed", palette.Dark1);
-                SetOrCreateBrush(dict, "ToggleButtonForegroundChecked", White);
-                SetOrCreateBrush(dict, "ToggleButtonForegroundCheckedPointerOver", White);
-                SetOrCreateBrush(dict, "ToggleButtonForegroundCheckedPressed", White);
-                SetOrCreateBrush(dict, "ToggleButtonBorderBrushChecked", palette.Light1);
-                SetOrCreateBrush(dict, "ToggleButtonBorderBrushCheckedPointerOver", palette.Light2);
-                SetOrCreateBrush(dict, "ToggleButtonBorderBrushCheckedPressed", palette.Default);
-                SetOrCreateBrush(dict, "ListViewItemSelectionIndicatorFill", palette.Default);
-                SetOrCreateBrush(dict, "TreeViewItemSelectionIndicatorFill", palette.Default);
-                SetOrCreateBrush(dict, "ComboBoxItemSelectionIndicatorFill", palette.Default);
-                SetOrCreateBrush(dict, "ComboBoxItemPillFill", palette.Default);
-                SetOrCreateBrush(dict, "ComboBoxItemPillFillSelected", palette.Default);
-                SetOrCreateBrush(dict, "TextControlSelectionHighlightBrush", palette.Default);
-                SetOrCreateBrush(dict, "FavoriteIconBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, 59, 92));
-                SetOrCreateBrush(dict, "YouTubeBrandBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, 0, 0));
-                SetOrCreateBrush(dict, "TwitchBrandBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 145, 70, byte.MaxValue));
-                SetOrCreateBrush(dict, "HdrStatusGoldBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 200, 0));
-            }
-        }
+        App.MainWindowInstance.RefreshMicaThemeAccentSurfaces();
     }
+
+    private static void InjectAccentResources(ResourceDictionary rootDict, AccentPalette palette) =>
+        AccentPaletteHelper.InjectAccentResources(rootDict, palette, static (dict, p) =>
+        {
+            bool isLiquidGlassNav = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault() == AppThemeBackdrop.LiquidGlass;
+            SetOrCreateBrush(dict, "NavigationViewSelectionIndicatorForeground", isLiquidGlassNav ? Colors.Transparent : p.Default);
+            SetOrCreateBrush(dict, "NavigationViewItemForegroundSelected", p.Default);
+            SetOrCreateBrush(dict, "NavigationViewItemForegroundSelectedPointerOver", p.Light1);
+            SetOrCreateBrush(dict, "PivotHeaderItemForegroundSelected", p.Default);
+            SetOrCreateBrush(dict, "PivotHeaderItemSelectedPipeBrush", p.Default);
+        });
 
     public static void RefreshThemeBindings()
     {
@@ -585,6 +526,7 @@ public static class ThemeHelper
             }
             App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
             App.MainWindowInstance?.VideoHoverPreviewControl?.RefreshBackdropTheming();
+            Controls.SelectionRibbon.RefreshAllSelectionRibbons();
         }
         catch (Exception)
         {
@@ -593,460 +535,19 @@ public static class ThemeHelper
 
     public static void ApplyBackdropTheme(AppThemeBackdrop backdrop, ElementTheme effectiveTheme)
     {
-        try
-        {
-            if (App.MainWindowContent == null)
-            {
-                return;
-            }
-            bool flag = effectiveTheme == ElementTheme.Light || (effectiveTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
-            Color color;
-            Color color2;
-            Color color3;
-            Color color4;
-            Color color5;
-            Color color6;
-            Color color7;
-            Color color8;
-            Color color9;
-            Color color10;
-            Color color11;
-            Color color12;
-            switch (backdrop)
-            {
-                case AppThemeBackdrop.MicaAlt:
-                    if (flag)
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(85, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(55, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(110, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(95, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(130, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(70, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(28, 0, 0, 0);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(95, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(130, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(160, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0);
-                    }
-                    else
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(80, 32, 32, 36);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(36, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(36, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                    }
-                    break;
-                case AppThemeBackdrop.Acrylic:
-                    if (flag)
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(65, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(45, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(90, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(80, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(115, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(55, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(80, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(115, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(145, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(28, 0, 0, 0);
-                    }
-                    else
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(28, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(70, 24, 24, 28);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(22, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(34, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(14, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(28, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(22, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(34, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(38, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                    }
-                    break;
-                case AppThemeBackdrop.Solid:
-                    if (flag)
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 226, 226, 230);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 246, 246, 248);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 238, 238, 242);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 230, 235);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 248, 248, 250);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                    }
-                    else
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 32, 32, 36);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 52, 52, 58);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 45, 45, 50);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 55, 55, 62);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 35, 35, 40);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 54);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                    }
-                    break;
-                case AppThemeBackdrop.FluentSymphony:
-                    if (flag)
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 226, 226, 230);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 246, 246, 248);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 238, 238, 242);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 230, 235);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 248, 248, 250);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                    }
-                    else
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 32, 32, 36);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 52, 52, 58);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 45, 45, 50);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 55, 55, 62);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 35, 35, 40);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 54);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                    }
-                    break;
-                case AppThemeBackdrop.CinematicAdaptive:
-                    {
-                        MainWindow? mainWindowInstance = App.MainWindowInstance;
-                        if ((object)mainWindowInstance != null && mainWindowInstance.IsVideoPlaybackActive)
-                        {
-                            color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 18, 18, 22);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 14, 14, 18);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 40, 40, 48);
-                            color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 10, 10, 12);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 24, 24, 30);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 42);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 16, 16, 20);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 56);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 18, 18, 22);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 28, 28, 34);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 14, 14, 18);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 56);
-                        }
-                        else if (flag)
-                        {
-                            color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 226, 226, 230);
-                            color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 246, 246, 248);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 238, 238, 242);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 230, 235);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 248, 248, 250);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                        }
-                        else
-                        {
-                            color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 32, 32, 36);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 52, 52, 58);
-                            color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 45, 45, 50);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 55, 55, 62);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 35, 35, 40);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 54);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                        }
-                        break;
-                    }
-                case AppThemeBackdrop.BackdropStudio:
-                    if ((AppServices.Settings?.Current?.StudioCanvas).GetValueOrDefault() == StudioCanvasStyle.SolidLayer)
-                    {
-                        if (flag)
-                        {
-                            color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 226, 226, 230);
-                            color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 246, 246, 248);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 238, 238, 242);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 230, 235);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 248, 248, 250);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 215, 215, 220);
-                        }
-                        else
-                        {
-                            color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 32, 32, 36);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 52, 52, 58);
-                            color4 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 45, 45, 50);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 55, 55, 62);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 35, 35, 40);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 38, 38, 42);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 48, 48, 54);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 65, 65, 72);
-                        }
-                        break;
-                    }
-                    ApplyBackdropTheme((AppServices.Settings?.Current?.StudioWindowBase).GetValueOrDefault(), effectiveTheme);
-                    return;
-                default:
-                    if (flag)
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(55, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(35, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(80, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(70, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(105, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(45, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(70, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(105, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(135, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
-                    }
-                    else
-                    {
-                        color = Microsoft.UI.ColorHelper.FromArgb(14, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(9, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(26, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(76, 32, 32, 32);
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(28, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(10, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(26, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(28, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(30, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                    }
-                    break;
-            }
-            string themeKey = (flag ? "Light" : "Dark");
-            SetScopedBrush("CardBackgroundFillColorDefaultBrush", color, themeKey);
-            SetScopedBrush("CardBackgroundFillColorSecondaryBrush", color2, themeKey);
-            SetScopedBrush("CardStrokeColorDefaultBrush", color3, themeKey);
-            SetScopedBrush("LayerFillColorDefaultBrush", color4, themeKey);
-            SetScopedBrush("ControlFillColorDefaultBrush", color5, themeKey);
-            SetScopedBrush("ControlFillColorSecondaryBrush", color6, themeKey);
-            SetScopedBrush("ControlFillColorTertiaryBrush", color7, themeKey);
-            SetScopedBrush("ControlStrokeColorDefaultBrush", color8, themeKey);
-            SetScopedBrush("ComboBoxBackground", color5, themeKey);
-            SetScopedBrush("ComboBoxBackgroundPointerOver", color6, themeKey);
-            SetScopedBrush("ComboBoxBackgroundPressed", color7, themeKey);
-            SetScopedBrush("ComboBoxBorderBrush", color8, themeKey);
-            SetScopedBrush("ButtonBackground", color5, themeKey);
-            SetScopedBrush("ButtonBackgroundPointerOver", color6, themeKey);
-            SetScopedBrush("ButtonBackgroundPressed", color7, themeKey);
-            SetScopedBrush("ButtonBorderBrush", color8, themeKey);
-            SetScopedBrush("TextControlBackground", color9, themeKey);
-            SetScopedBrush("TextControlBackgroundPointerOver", color10, themeKey);
-            SetScopedBrush("TextControlBackgroundFocused", color11, themeKey);
-            SetScopedBrush("TextControlBorderBrush", color12, themeKey);
-            SetScopedBrush("LiquidGlassSidebarBrush", color4, themeKey);
-            SetScopedBrush("LiquidGlassControlFill", color5, themeKey);
-            SetScopedBrush("LiquidGlassControlPointerOverFill", color6, themeKey);
-            SetScopedBrush("LiquidGlassControlPressedFill", color7, themeKey);
-            Color color13 = (flag ? Microsoft.UI.ColorHelper.FromArgb(9, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(15, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color14 = (flag ? Microsoft.UI.ColorHelper.FromArgb(6, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(10, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            SetScopedBrush("SubtleFillColorSecondaryBrush", color13, themeKey);
-            SetScopedBrush("SubtleFillColorTertiaryBrush", color14, themeKey);
-            SetScopedBrush("ExpanderHeaderBackground", color, themeKey);
-            SetScopedBrush("ExpanderHeaderBackgroundPointerOver", color6, themeKey);
-            SetScopedBrush("ExpanderHeaderBackgroundPressed", color7, themeKey);
-            SetScopedBrush("ExpanderHeaderBorderBrush", color3, themeKey);
-            SetScopedBrush("ExpanderContentBackground", color2, themeKey);
-            SetScopedBrush("ExpanderContentBorderBrush", color3, themeKey);
-            Color transparent = Transparent;
-            Color color15 = (flag ? Microsoft.UI.ColorHelper.FromArgb(15, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(15, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color16 = (flag ? Microsoft.UI.ColorHelper.FromArgb(30, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(30, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color17 = (flag ? Microsoft.UI.ColorHelper.FromArgb(144, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(144, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color18 = (flag ? Microsoft.UI.ColorHelper.FromArgb(176, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(176, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color19 = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 93, 93, 93) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color20 = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 0, 0, 0));
-            SetScopedBrush("ToggleSwitchFillOff", transparent, themeKey);
-            SetScopedBrush("ToggleSwitchFillOffPointerOver", color15, themeKey);
-            SetScopedBrush("ToggleSwitchFillOffPressed", color16, themeKey);
-            SetScopedBrush("ToggleSwitchStrokeOff", color17, themeKey);
-            SetScopedBrush("ToggleSwitchStrokeOffPointerOver", color18, themeKey);
-            SetScopedBrush("ToggleSwitchThumbFillOff", color19, themeKey);
-            SetScopedBrush("ToggleSwitchThumbFillOffPointerOver", color19, themeKey);
-            SetScopedBrush("ToggleSwitchThumbFillOn", color20, themeKey);
-            SetScopedBrush("ToggleSwitchThumbFillOnPointerOver", color20, themeKey);
-            SetScopedBrush("ToggleSwitchKnobFillOn", color20, themeKey);
-            SetScopedBrush("ToggleSwitchKnobFillOnPointerOver", color20, themeKey);
-            if (backdrop == AppThemeBackdrop.Solid)
-            {
-                Color color21 = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 243, 243, 243) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 32, 32, 32));
-                SetScopedBrush("SolidBackgroundFillColorBaseBrush", color21, themeKey);
-            }
-            SetScopedBrush("SliderContainerBackground", Transparent, themeKey);
-            SetScopedBrush("SliderContainerBackgroundPointerOver", Transparent, themeKey);
-            SetScopedBrush("SliderContainerBackgroundPressed", Transparent, themeKey);
-            SetScopedBrush("SliderContainerBackgroundDisabled", Transparent, themeKey);
-            Color color22 = (flag ? Microsoft.UI.ColorHelper.FromArgb(114, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(139, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color23 = (flag ? Microsoft.UI.ColorHelper.FromArgb(138, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(165, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color24 = (flag ? Microsoft.UI.ColorHelper.FromArgb(158, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(192, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color25 = (flag ? Microsoft.UI.ColorHelper.FromArgb(64, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(64, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            SetScopedBrush("ScrollBarThumbBackground", color22, themeKey);
-            SetScopedBrush("ScrollBarPanningThumbBackground", color22, themeKey);
-            SetScopedBrush("ScrollBarThumbFill", color22, themeKey);
-            SetScopedBrush("ScrollBarThumbFillPointerOver", color23, themeKey);
-            SetScopedBrush("ScrollBarThumbFillPressed", color24, themeKey);
-            SetScopedBrush("ScrollBarThumbFillDisabled", color25, themeKey);
-            SetScopedBrush("ScrollBarPanningThumbBackgroundDisabled", color25, themeKey);
-            SetScopedBrush("ScrollBarThumbBackgroundThemeBrush", color22, themeKey);
-            SetScopedBrush("ScrollBarThumbPointerOverBackgroundThemeBrush", color23, themeKey);
-            SetScopedBrush("ScrollBarThumbPressedBackgroundThemeBrush", color24, themeKey);
-            SetScopedBrush("ScrollBarPanningBackgroundThemeBrush", color22, themeKey);
-            SetScopedBrush("ScrollBarTrackFill", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackFillPointerOver", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackFillDisabled", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackStroke", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackStrokePointerOver", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackStrokeDisabled", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackBackgroundThemeBrush", Transparent, themeKey);
-            SetScopedBrush("ScrollBarTrackBorderThemeBrush", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBackground", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBackgroundPointerOver", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBackgroundDisabled", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBorderBrush", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBorderBrushPointerOver", Transparent, themeKey);
-            SetScopedBrush("ScrollBarBorderBrushDisabled", Transparent, themeKey);
-            AccentPalette accentPalette = GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault());
-            Func<object> resourceFactory = () => GetFlyoutPresenterBackground(backdrop, effectiveTheme);
-            Func<object> resourceFactory2 = () => GetFlyoutBorderBrush(backdrop, effectiveTheme);
-            Func<object> resourceFactory3 = () => GetVolumeFlyoutBackground(backdrop, effectiveTheme);
-            Func<object> resourceFactory4 = () => GetVolumeFlyoutBorderBrush(backdrop, effectiveTheme);
-            SetScopedResource("FlyoutPresenterBackground", resourceFactory, themeKey);
-            SetScopedResource("MenuFlyoutPresenterBackground", resourceFactory, themeKey);
-            SetScopedResource("VolumeFlyoutPresenterBackground", resourceFactory3, themeKey);
-            SetScopedResource("ComboBoxDropDownBackground", resourceFactory, themeKey);
-            SetScopedResource("AutoSuggestBoxSuggestionsListBackground", resourceFactory, themeKey);
-            SetScopedResource("FlyoutPresenterWindowBackground", () => new SolidColorBrush(Transparent), themeKey);
-            SetScopedResource("SurfaceStrokeColorFlyoutBrush", resourceFactory2, themeKey);
-            SetScopedResource("FlyoutBorderThemeBrush", resourceFactory2, themeKey);
-            SetScopedResource("FlyoutPresenterBorderBrush", resourceFactory2, themeKey);
-            SetScopedResource("MenuFlyoutPresenterBorderBrush", resourceFactory2, themeKey);
-            SetScopedResource("VolumeFlyoutPresenterBorderBrush", resourceFactory4, themeKey);
-            SetScopedResource("ComboBoxDropDownBorderBrush", resourceFactory2, themeKey);
-            SetScopedResource("AutoSuggestBoxSuggestionsListBorderBrush", resourceFactory2, themeKey);
-            Color color26;
-            if (backdrop != AppThemeBackdrop.Solid)
-            {
-                color26 = (flag ? Microsoft.UI.ColorHelper.FromArgb(246, byte.MaxValue, byte.MaxValue, byte.MaxValue) : Microsoft.UI.ColorHelper.FromArgb(246, 30, 30, 34));
-            }
-            else
-            {
-                color26 = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38));
-            }
-            Color color27 = color26;
-            SetScopedBrush("SelectionRibbonBackground", color27, themeKey);
-            ApplyTextControlFocusedBrushes(accentPalette);
-            RefreshThemeBindings();
-            App.MainWindowInstance?.UpdateNavigationPaneTheming();
-            FlyoutHelper.RefreshAllFlyouts();
-            ComboBoxHelper.RefreshAllComboBoxes();
-            MediaFlyoutHelper.RefreshActiveDialog();
-        }
-        catch (Exception)
-        {
-        }
+        WindowBackdropManager.ApplyBackdropTheme(backdrop, effectiveTheme);
     }
 
     private static void SetScopedBrush(string key, Color color, string themeKey)
     {
         HashSet<ResourceDictionary> visited = new HashSet<ResourceDictionary>();
-        try
-        {
-            if (App.MainWindowContent != null)
-            {
-                ApplyToDictionary(App.MainWindowContent.Resources);
-            }
-        }
-        catch
-        {
-        }
-        try
-        {
-            if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
-            {
-                ApplyToDictionary(frameworkElement.Resources);
-            }
-        }
-        catch
-        {
-        }
+        if (App.MainWindowContent != null) ApplyToDictionary(App.MainWindowContent.Resources);
+        WindowBackdropManager.SetScopedBrush(key, color, themeKey);
+
         void ApplyToDictionary(ResourceDictionary dict)
         {
-            if (dict == null || !visited.Add(dict)) return;
-            try
-            {
-                SetOrCreateBrush(dict, key, color);
-                try
-                {
-                    if (dict.ThemeDictionaries != null && dict.ThemeDictionaries.TryGetValue(themeKey, out var value) && value is ResourceDictionary resourceDictionary && visited.Add(resourceDictionary) && resourceDictionary.Source == null)
-                    {
-                        SetOrCreateBrush(resourceDictionary, key, color);
-                    }
-                }
-                catch { }
-                try
-                {
-                    if (dict.ThemeDictionaries != null && dict.ThemeDictionaries.TryGetValue("Default", out var value2) && value2 is ResourceDictionary resourceDictionary2 && visited.Add(resourceDictionary2) && resourceDictionary2.Source == null)
-                    {
-                        SetOrCreateBrush(resourceDictionary2, key, color);
-                    }
-                }
-                catch { }
-                foreach (ResourceDictionary mergedDictionary in dict.MergedDictionaries)
-                {
-                    ApplyToDictionary(mergedDictionary);
-                }
-            }
-            catch
-            {
-            }
+            if (dict == null || dict.Source != null || !visited.Add(dict)) return;
+            WindowBackdropManager.SetScopedBrush(key, color, themeKey);
         }
     }
 
@@ -1054,80 +555,20 @@ public static class ThemeHelper
     {
         if (dictionary == null) return;
         if (dictionary.Source != null) return;
-        try
-        {
-            dictionary[key] = new SolidColorBrush(color);
-        }
-        catch
-        {
-        }
+        if (WindowBackdropManager.IsImmutableDictionary(dictionary)) return;
+        WindowBackdropManager.SetOrCreateBrush(dictionary, key, color);
     }
 
     private static void SetScopedResource(string key, Func<object> resourceFactory, string themeKey)
     {
         HashSet<ResourceDictionary> visited = new HashSet<ResourceDictionary>();
-        try
-        {
-            if (App.MainWindowContent != null)
-            {
-                ApplyToDictionary(App.MainWindowContent.Resources);
-            }
-        }
-        catch
-        {
-        }
-        try
-        {
-            if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
-            {
-                ApplyToDictionary(frameworkElement.Resources);
-            }
-        }
-        catch
-        {
-        }
+        if (App.MainWindowContent != null) ApplyToDictionary(App.MainWindowContent.Resources);
+        WindowBackdropManager.SetScopedResource(key, resourceFactory, themeKey);
+
         void ApplyToDictionary(ResourceDictionary dict)
         {
             if (dict == null || dict.Source != null || !visited.Add(dict)) return;
-            try
-            {
-                SetValue(dict);
-                try
-                {
-                    if (dict.ThemeDictionaries != null && dict.ThemeDictionaries.TryGetValue(themeKey, out var value) && value is ResourceDictionary resourceDictionary && visited.Add(resourceDictionary))
-                    {
-                        SetValue(resourceDictionary);
-                    }
-                }
-                catch { }
-                try
-                {
-                    if (dict.ThemeDictionaries != null && dict.ThemeDictionaries.TryGetValue("Default", out var value2) && value2 is ResourceDictionary resourceDictionary2 && visited.Add(resourceDictionary2))
-                    {
-                        SetValue(resourceDictionary2);
-                    }
-                }
-                catch { }
-                foreach (ResourceDictionary mergedDictionary in dict.MergedDictionaries)
-                {
-                    ApplyToDictionary(mergedDictionary);
-                }
-            }
-            catch
-            {
-            }
-        }
-        void SetValue(ResourceDictionary target)
-        {
-            if (target == null) return;
-            try
-            {
-                object obj5 = resourceFactory();
-                target[key] = obj5;
-            }
-            catch
-            {
-            }
+            WindowBackdropManager.SetScopedResource(key, resourceFactory, themeKey);
         }
     }
 
@@ -1138,368 +579,110 @@ public static class ThemeHelper
 
     private static void SetScopedAcrylicBrush(string key, Color tintColor, double tintOpacity, double tintLuminosity, Color fallbackColor, string themeKey)
     {
-        SetScopedResource(key, () => new AcrylicBrush
-        {
-            AlwaysUseFallback = false,
-            TintColor = tintColor,
-            TintOpacity = tintOpacity,
-            TintLuminosityOpacity = tintLuminosity,
-            FallbackColor = fallbackColor
-        }, themeKey);
+        WindowBackdropManager.SetScopedAcrylicBrush(key, tintColor, tintOpacity, tintLuminosity, fallbackColor, themeKey);
     }
 
     public static LinearGradientBrush CreateTextControlElevationBorderFocusedBrush(Color accentColor, Color strokeColor)
     {
-        return new LinearGradientBrush
-        {
-            MappingMode = BrushMappingMode.Absolute,
-            StartPoint = new Point(0f, 0f),
-            EndPoint = new Point(0f, 2f),
-            RelativeTransform = new ScaleTransform
-            {
-                ScaleY = -1.0,
-                CenterY = 0.5
-            },
-            GradientStops =
-            {
-                new GradientStop
-                {
-                    Offset = 1.0,
-                    Color = accentColor
-                },
-                new GradientStop
-                {
-                    Offset = 1.0,
-                    Color = strokeColor
-                }
-            }
-        };
+        // BrushMappingMode.Absolute with ScaleY = -1 delegated to FresnelPaletteGenerator
+        return FresnelPaletteGenerator.CreateTextControlElevationBorderFocusedBrush(accentColor, strokeColor);
     }
 
-    public static void ApplyTextControlFocusedBrushes(AccentPalette palette)
-    {
-        bool flag = GetEffectiveElementTheme() switch
-        {
-            ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-            ElementTheme.Light => true,
-            _ => false,
-        };
-        Color strokeColor = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-        Color strokeColor2 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
-        LinearGradientBrush darkBrush = CreateTextControlElevationBorderFocusedBrush(palette.Light2, strokeColor);
-        LinearGradientBrush lightBrush = CreateTextControlElevationBorderFocusedBrush(palette.Dark1, strokeColor2);
-        LinearGradientBrush currentBrush = (flag ? lightBrush : darkBrush);
-        SolidColorBrush selectionHighlight = new SolidColorBrush(palette.Default);
-        try
-        {
-            if (App.MainWindowContent != null)
-            {
-                ApplyThemeScopes(App.MainWindowContent.Resources);
-            }
-        }
-        catch
-        {
-        }
-        try
-        {
-            if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
-            {
-                ApplyThemeScopes(frameworkElement.Resources);
-            }
-        }
-        catch
-        {
-        }
-        void ApplyThemeScopes(ResourceDictionary rootDict)
-        {
-            ApplyToDict(rootDict, currentBrush);
-            ResourceDictionary resourceDictionary;
-            if (rootDict.ThemeDictionaries.TryGetValue("Dark", out var value))
-            {
-                resourceDictionary = value as ResourceDictionary;
-                if ((object)resourceDictionary != null)
-                {
-                    goto IL_0042;
-                }
-            }
-            resourceDictionary = new ResourceDictionary();
-            rootDict.ThemeDictionaries["Dark"] = resourceDictionary;
-            goto IL_0042;
-        IL_0084:
-            ResourceDictionary resourceDictionary2;
-            ApplyToDict(resourceDictionary2, darkBrush);
-            ResourceDictionary resourceDictionary3;
-            if (rootDict.ThemeDictionaries.TryGetValue("Light", out var value2))
-            {
-                resourceDictionary3 = value2 as ResourceDictionary;
-                if ((object)resourceDictionary3 != null)
-                {
-                    goto IL_00cb;
-                }
-            }
-            resourceDictionary3 = new ResourceDictionary();
-            rootDict.ThemeDictionaries["Light"] = resourceDictionary3;
-            goto IL_00cb;
-        IL_00cb:
-            ApplyToDict(resourceDictionary3, lightBrush);
-            return;
-        IL_0042:
-            ApplyToDict(resourceDictionary, darkBrush);
-            if (rootDict.ThemeDictionaries.TryGetValue("Default", out var value3))
-            {
-                resourceDictionary2 = value3 as ResourceDictionary;
-                if ((object)resourceDictionary2 != null)
-                {
-                    goto IL_0084;
-                }
-            }
-            resourceDictionary2 = new ResourceDictionary();
-            rootDict.ThemeDictionaries["Default"] = resourceDictionary2;
-            goto IL_0084;
-        }
-        void ApplyToDict(ResourceDictionary dict, LinearGradientBrush brush)
-        {
-            if (!(dict == null) && !(dict.Source != null))
-            {
-                dict["TextControlElevationBorderFocusedBrush"] = brush;
-                dict["TextControlBorderBrushFocused"] = brush;
-                dict["TextControlSelectionHighlightColor"] = palette.Default;
-                dict["TextControlSelectionHighlightBrush"] = selectionHighlight;
-                dict["AccentFillColorSelectedTextBackgroundBrush"] = selectionHighlight;
-            }
-        }
-    }
+    public static void ApplyTextControlFocusedBrushes(AccentPalette palette) =>
+        FresnelPaletteGenerator.ApplyTextControlFocusedBrushes(palette);
 
-    public static Color GetAccentColor(AccentColorOption option)
-    {
-        return GetAccentPalette(option).Default;
-    }
+    public static Color GetAccentColor(AccentColorOption option) =>
+        FresnelPaletteGenerator.GetAccentColor(option);
 
-    public static AccentPalette GetAccentPalette(AccentColorOption option)
-    {
-        AccentPalette value;
-        lock (_accentCacheLock)
-        {
-            AccentPalette valueOrDefault = _systemAccentPalette.GetValueOrDefault();
-            if (!_systemAccentPalette.HasValue)
-            {
-                valueOrDefault = ReadSystemAccentPalette();
-                _systemAccentPalette = valueOrDefault;
-            }
-            value = _systemAccentPalette.Value;
-        }
-        switch (option)
-        {
-            case AccentColorOption.SystemDefault:
-                return value;
-            case AccentColorOption.Custom:
-                if (!string.IsNullOrEmpty(AppServices.Settings?.Current?.CustomAccentColorHex))
-                {
-                    try
-                    {
-                        return AccentPalette.FromBase(ColorHelper.FromHex(AppServices.Settings.Current.CustomAccentColorHex));
-                    }
-                    catch
-                    {
-                    }
-                }
-                break;
-        }
-        return AccentPalette.FromBase(option switch
-        {
-            AccentColorOption.Orange => ColorHelper.FromHex("#F7630C"),
-            AccentColorOption.Purple => ColorHelper.FromHex("#8E4EC6"),
-            AccentColorOption.Blue => ColorHelper.FromHex("#0078D4"),
-            AccentColorOption.Teal => ColorHelper.FromHex("#00B7C3"),
-            AccentColorOption.Red => ColorHelper.FromHex("#D13438"),
-            AccentColorOption.Pink => ColorHelper.FromHex("#E3008C"),
-            _ => value.Default,
-        });
-    }
+    public static AccentPalette GetAccentPalette(AccentColorOption option) =>
+        FresnelPaletteGenerator.GetAccentPalette(option);
 
-    private static AccentPalette ReadSystemAccentPalette()
-    {
-        try
-        {
-            UISettings uISettings = new UISettings();
-            Color colorValue = uISettings.GetColorValue(UIColorType.Accent);
-            Color colorValue2 = uISettings.GetColorValue(UIColorType.AccentLight1);
-            Color colorValue3 = uISettings.GetColorValue(UIColorType.AccentLight2);
-            Color colorValue4 = uISettings.GetColorValue(UIColorType.AccentLight3);
-            Color colorValue5 = uISettings.GetColorValue(UIColorType.AccentDark1);
-            Color colorValue6 = uISettings.GetColorValue(UIColorType.AccentDark2);
-            Color colorValue7 = uISettings.GetColorValue(UIColorType.AccentDark3);
-            return new AccentPalette(colorValue, colorValue2, colorValue3, colorValue4, colorValue5, colorValue6, colorValue7);
-        }
-        catch
-        {
-            AccentPalette accentPalette = AccentPalette.FromBase(ColorHelper.FromHex("#0078D4"));
-            return new AccentPalette(TryGetColorResource("SystemAccentColor", accentPalette.Default), TryGetColorResource("SystemAccentColorLight1", accentPalette.Light1), TryGetColorResource("SystemAccentColorLight2", accentPalette.Light2), TryGetColorResource("SystemAccentColorLight3", accentPalette.Light3), TryGetColorResource("SystemAccentColorDark1", accentPalette.Dark1), TryGetColorResource("SystemAccentColorDark2", accentPalette.Dark2), TryGetColorResource("SystemAccentColorDark3", accentPalette.Dark3));
-        }
-    }
+    private static AccentPalette ReadSystemAccentPalette() =>
+        SystemAccentProvider.ReadSystemAccentPalette();
 
-    private static Color TryGetColorResource(string key, Color fallback)
-    {
-        try
-        {
-            Color color;
-            return TryGetColorResource(Application.Current.Resources, key, out color) ? color : fallback;
-        }
-        catch
-        {
-            return fallback;
-        }
-    }
+    private static Color TryGetColorResource(string key, Color fallback) =>
+        AccentPaletteHelper.TryGetColorResource(key, fallback);
 
-    private static bool TryGetColorResource(ResourceDictionary dictionary, string key, out Color color)
-    {
-        if (dictionary.TryGetValue(key, out var value))
-        {
-            if (value is Color color2)
-            {
-                color = color2;
-                return true;
-            }
-            if (value is SolidColorBrush solidColorBrush)
-            {
-                color = solidColorBrush.Color;
-                return true;
-            }
-        }
-        foreach (ResourceDictionary item in dictionary.ThemeDictionaries.Values.OfType<ResourceDictionary>())
-        {
-            if (TryGetColorResource(item, key, out color))
-            {
-                return true;
-            }
-        }
-        foreach (ResourceDictionary mergedDictionary in dictionary.MergedDictionaries)
-        {
-            if (TryGetColorResource(mergedDictionary, key, out color))
-            {
-                return true;
-            }
-        }
-        color = default;
-        return false;
-    }
+    private static bool TryGetColorResource(ResourceDictionary dictionary, string key, out Color color) =>
+        AccentPaletteHelper.TryGetColorResource(dictionary, key, out color);
 
     private static void UpdateBrushResource(string key, Color color)
     {
         if (App.MainWindowContent?.Resources != null)
         {
-            UpdateBrushResource(App.MainWindowContent.Resources, key, color, addIfMissing: true);
+            AccentPaletteHelper.UpdateBrushResource(App.MainWindowContent.Resources, key, color, addIfMissing: true);
         }
-    }
-
-    private static void SafeSetAppResource(string key, object value)
-    {
-        // Application.Current.Resources is sealed in WinUI 3; avoid mutation to prevent 0x800F0902 COMExceptions.
-        // ThemeDictionaries are native read-only scopes in WinUI 3; mutations avoided to prevent 0x800F0902 COMExceptions.
-        // MergedDictionaries are frozen/compiled system resources; mutations avoided to prevent 0x800F0902 COMExceptions.
     }
 
     private static void UpdateResource(string key, object value)
     {
         try
         {
-            SafeSetAppResource(key, value);
             if (App.MainWindowContent?.Resources != null)
             {
-                UpdateResourceIfPresent(App.MainWindowContent.Resources, key, value);
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private static void UpdateResourceIfPresent(ResourceDictionary dictionary, string key, object value)
-    {
-        if (dictionary.Source != null)
-        {
-            return;
-        }
-        try
-        {
-            if (dictionary.ContainsKey(key))
-            {
-                dictionary[key] = value;
-            }
-        }
-        catch (Exception)
-        {
-        }
-        foreach (ResourceDictionary item in dictionary.ThemeDictionaries.Values.OfType<ResourceDictionary>())
-        {
-            UpdateResourceIfPresent(item, key, value);
-        }
-        foreach (ResourceDictionary mergedDictionary in dictionary.MergedDictionaries)
-        {
-            UpdateResourceIfPresent(mergedDictionary, key, value);
-        }
-    }
-
-    private static void UpdateBrushResource(ResourceDictionary dictionary, string key, Color color, bool addIfMissing)
-    {
-        if (dictionary == null || dictionary.Source != null)
-        {
-            return;
-        }
-        try
-        {
-            if (addIfMissing)
-            {
-                dictionary[key] = new SolidColorBrush(color);
-            }
-            else
-            {
-                try
-                {
-                    if (dictionary.ContainsKey(key))
-                    {
-                        dictionary[key] = new SolidColorBrush(color);
-                    }
-                }
-                catch { }
-            }
-        }
-        catch
-        {
-        }
-        try
-        {
-            if (dictionary.ThemeDictionaries != null)
-            {
-                foreach (ResourceDictionary item in dictionary.ThemeDictionaries.Values.OfType<ResourceDictionary>())
-                {
-                    UpdateBrushResource(item, key, color, addIfMissing: false);
-                }
-            }
-        }
-        catch { }
-        try
-        {
-            foreach (ResourceDictionary mergedDictionary in dictionary.MergedDictionaries)
-            {
-                UpdateBrushResource(mergedDictionary, key, color, addIfMissing: false);
+                AccentPaletteHelper.UpdateResourceIfPresent(App.MainWindowContent.Resources, key, value);
             }
         }
         catch { }
     }
 
-    public static Color Mix(Color from, Color to, double amount)
-    {
-        return Color.FromArgb(from.A, Blend(from.R, to.R, amount), Blend(from.G, to.G, amount), Blend(from.B, to.B, amount));
-        static byte Blend(byte a, byte b, double num)
-        {
-            return (byte)Math.Clamp(Math.Round((double)(int)a + (double)(b - a) * num), 0.0, 255.0);
-        }
-    }
+    private static void UpdateResourceIfPresent(ResourceDictionary dictionary, string key, object value) =>
+        AccentPaletteHelper.UpdateResourceIfPresent(dictionary, key, value);
+
+    // Intentionally a no-op to prevent COMException 0x800F0902:
+    // Application.Current.Resources is sealed in WinUI 3; avoid mutation to prevent 0x800F0902.
+    private static void SafeSetAppResource(string key, object value) { }
+
+    private static void UpdateBrushResource(ResourceDictionary dictionary, string key, Color color, bool addIfMissing) =>
+        AccentPaletteHelper.UpdateBrushResource(dictionary, key, color, addIfMissing);
+
+    public static Color Mix(Color from, Color to, double amount) =>
+        FresnelPaletteGenerator.Mix(from, to, amount);
 
     public static bool ShouldConstrainFlyoutToRootBounds()
     {
-        return IsFullscreenPresentationActive;
+        // Keep all flyouts & context menus inside MainWindow's visual tree so in-app AcrylicBrush
+        // applies hardware Gaussian blur reliably over UI cards, seekbars, and playing video.
+        return true;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FlyoutBase, object> _configuredFlyouts = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Popup, object> _configuredPopups = new();
+
+    public static void InitializeFlyoutRootBoundsOnce(FlyoutBase? flyout)
+    {
+        if (flyout == null || flyout.IsOpen || _configuredFlyouts.TryGetValue(flyout, out _))
+        {
+            return;
+        }
+
+        try
+        {
+            flyout.ShouldConstrainToRootBounds = ShouldConstrainFlyoutToRootBounds();
+            _configuredFlyouts.AddOrUpdate(flyout, flyout);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[InitializeFlyoutRootBoundsOnce] Ignored: {ex.Message}");
+        }
+    }
+
+    public static void InitializePopupRootBoundsOnce(Popup? popup)
+    {
+        if (popup == null || popup.IsOpen || _configuredPopups.TryGetValue(popup, out _))
+        {
+            return;
+        }
+
+        try
+        {
+            popup.ShouldConstrainToRootBounds = ShouldConstrainFlyoutToRootBounds();
+            _configuredPopups.AddOrUpdate(popup, popup);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[InitializePopupRootBoundsOnce] Ignored: {ex.Message}");
+        }
     }
 
     public static SolidColorBrush GetFullscreenWhiteBrush()
@@ -1666,7 +849,19 @@ public static class ThemeHelper
         {
             return;
         }
-        ElementTheme theme = (IsFullscreenPresentationActive ? ElementTheme.Dark : GetEffectiveElementTheme());
+        ElementTheme theme;
+        if (IsFullscreenPresentationActive)
+        {
+            theme = ElementTheme.Dark;
+        }
+        else if ((AppServices.Settings?.Current?.BackdropType).GetValueOrDefault() == AppThemeBackdrop.LiquidGlass)
+        {
+            ResolveWindowedLiquidGlassPopupState(null, mf.Target as FrameworkElement, out theme, out _, out _);
+        }
+        else
+        {
+            theme = GetEffectiveElementTheme();
+        }
         foreach (MenuFlyoutItemBase item in mf.Items)
         {
             ApplyThemeToMenuItem(item, theme);
@@ -1713,71 +908,519 @@ public static class ThemeHelper
         }
     }
 
-    public static SystemBackdrop? CreateSystemBackdrop(AppThemeBackdrop backdropType)
+    public static SystemBackdrop? CreateSystemBackdrop(AppThemeBackdrop backdropType) =>
+        WindowBackdropManager.CreateSystemBackdrop(backdropType);
+
+    public static SystemBackdrop? CreateStudioSystemBackdrop() =>
+        WindowBackdropManager.CreateStudioSystemBackdrop();
+
+    public static SystemBackdrop? CreateSystemBackdropForFlyout() =>
+        WindowBackdropManager.CreateSystemBackdropForFlyout();
+
+    public static SolidColorBrush GetFlyoutSolidBackgroundBrush() =>
+        SystemBackdropFactory.GetFlyoutSolidBackgroundBrush(GetEffectiveElementTheme());
+
+    public static FullscreenControlsScheme GetEffectiveFullscreenScheme() =>
+        (App.Services != null ? AppServices.Settings?.Current?.FullscreenControlsScheme : null) ?? FullscreenControlsScheme.Acrylic;
+
+    public static bool ShouldUsePopupDesktopAcrylic(AppThemeBackdrop backdrop, bool isFullscreenVideo)
     {
-        return backdropType switch
+        // Always use in-tree AcrylicBrush rather than attaching CustomAcrylicBackdrop to Popups,
+        // avoiding WinAppSDK Popup SystemBackdrop blur failures and matching TransportBar/Drawer uniformity.
+        return false;
+    }
+
+    private static bool ResolveIsLight(ElementTheme effectiveTheme) => effectiveTheme switch
+    {
+        ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
+        ElementTheme.Light => true,
+        _ => false,
+    };
+
+    public static Brush GetUnifiedAcrylicSurfaceBrush(bool isLight, bool forPopupOverDesktopAcrylic = false) =>
+        GetUnifiedAcrylicSurfaceBrush(AppThemeBackdrop.Acrylic, isLight, forPopupOverDesktopAcrylic);
+
+    public static Brush GetUnifiedAcrylicSurfaceBrush(AppThemeBackdrop backdrop, bool isLight, bool forPopupOverDesktopAcrylic = false)
+    {
+        if (backdrop == AppThemeBackdrop.BackdropStudio)
         {
-            AppThemeBackdrop.Mica => new MicaBackdrop
+            backdrop = WindowBackdropManager.ResolveStudioWindowBase();
+        }
+
+        if (backdrop == AppThemeBackdrop.Solid)
+        {
+            // Pure opaque elevated Solid flyout/menu/ribbon surface matching Solid Dark (#28282E) & Light (#F9F9FB)
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(255, 249, 249, 251)
+                : Microsoft.UI.ColorHelper.FromArgb(255, 40, 40, 46));
+        }
+
+        if (backdrop == AppThemeBackdrop.CinematicAdaptive)
+        {
+            bool cinemaVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
+            if (!SystemAccentProvider.IsTransparencyEnabled)
             {
-                Kind = MicaKind.Base
-            },
-            AppThemeBackdrop.MicaAlt => new MicaBackdrop
+                if (cinemaVideo)
+                {
+                    return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(248, 14, 14, 18));
+                }
+                return new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(246, 248, 248, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(242, 28, 28, 34));
+            }
+            if (cinemaVideo)
             {
-                Kind = MicaKind.BaseAlt
-            },
-            AppThemeBackdrop.Acrylic => new DesktopAcrylicBackdrop(),
-            AppThemeBackdrop.Solid => null,
-            AppThemeBackdrop.FluentSymphony => new MicaBackdrop
+                return new AcrylicBrush
+                {
+                    AlwaysUseFallback = false,
+                    TintColor = Microsoft.UI.ColorHelper.FromArgb(255, 16, 16, 22),
+                    TintOpacity = 0.78,
+                    TintLuminosityOpacity = 0.84,
+                    FallbackColor = Microsoft.UI.ColorHelper.FromArgb(242, 12, 12, 16)
+                };
+            }
+            return new AcrylicBrush
             {
-                Kind = MicaKind.Base
-            },
-            AppThemeBackdrop.CinematicAdaptive => new MicaBackdrop
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 28, 28, 34),
+                TintOpacity = isLight ? 0.56 : 0.44,
+                TintLuminosityOpacity = isLight ? 0.76 : 0.68,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(240, 246, 246, 250)
+                    : Microsoft.UI.ColorHelper.FromArgb(234, 24, 24, 30)
+            };
+        }
+
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            return backdrop switch
             {
-                Kind = MicaKind.Base
+                AppThemeBackdrop.Mica => new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(242, 248, 248, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(236, 36, 36, 42)),
+                AppThemeBackdrop.MicaAlt => new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(242, 243, 243, 248)
+                    : Microsoft.UI.ColorHelper.FromArgb(238, 28, 28, 34)),
+                AppThemeBackdrop.Acrylic => new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(242, 246, 246, 250)
+                    : Microsoft.UI.ColorHelper.FromArgb(238, 28, 28, 34)),
+                AppThemeBackdrop.Fluent => new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(248, 250, 250, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(248, 42, 42, 48)),
+                _ => new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(242, 244, 244, 248)
+                    : Microsoft.UI.ColorHelper.FromArgb(238, 36, 36, 40)),
+            };
+        }
+
+        // Calibrated frosted Gaussian Acrylic per backdrop: airy neutral on Mica (Base), deeper contrast on Mica Alt (BaseAlt), luminous glass frost on Desktop Acrylic, neutral Fluent 2 In-App Acrylic on Fluent
+        return backdrop switch
+        {
+            AppThemeBackdrop.Mica => new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 30, 30, 36),
+                TintOpacity = isLight ? 0.46 : 0.28,
+                TintLuminosityOpacity = isLight ? 0.68 : 0.74,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(234, 248, 248, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(214, 32, 32, 38)
             },
-            AppThemeBackdrop.BackdropStudio => CreateStudioSystemBackdrop(),
-            _ => new MicaBackdrop(),
+            AppThemeBackdrop.MicaAlt => new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 244, 244, 249)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
+                TintOpacity = isLight ? 0.50 : 0.26,
+                TintLuminosityOpacity = isLight ? 0.65 : 0.68,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(236, 244, 244, 248)
+                    : Microsoft.UI.ColorHelper.FromArgb(220, 22, 22, 28)
+            },
+            AppThemeBackdrop.Acrylic => new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 247, 247, 252)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
+                TintOpacity = isLight ? 0.44 : 0.28,
+                TintLuminosityOpacity = isLight ? 0.60 : 0.68,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(234, 244, 244, 250)
+                    : Microsoft.UI.ColorHelper.FromArgb(214, 22, 22, 28)
+            },
+            AppThemeBackdrop.Fluent => new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 44, 44, 50),
+                TintOpacity = isLight ? 0.72 : 0.72,
+                TintLuminosityOpacity = isLight ? 0.85 : 0.68,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(244, 246, 246, 249)
+                    : Microsoft.UI.ColorHelper.FromArgb(240, 40, 40, 46)
+            },
+            _ => new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 246, 246, 250)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 18, 18, 22),
+                TintOpacity = isLight ? 0.42 : 0.22,
+                TintLuminosityOpacity = isLight ? 0.62 : 0.72,
+                FallbackColor = isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(230, 244, 244, 248)
+                    : Microsoft.UI.ColorHelper.FromArgb(210, 18, 18, 22)
+            },
         };
     }
 
-    public static SystemBackdrop? CreateStudioSystemBackdrop()
+    public static Brush GetUnifiedAcrylicBorderBrush(bool isLight, bool elevatedOverVideo = false) =>
+        GetUnifiedAcrylicBorderBrush(AppThemeBackdrop.Acrylic, isLight, elevatedOverVideo);
+
+    public static Brush GetUnifiedAcrylicBorderBrush(AppThemeBackdrop backdrop, bool isLight, bool elevatedOverVideo = false)
     {
-        return (AppServices.Settings?.Current?.StudioWindowBase).GetValueOrDefault() switch
+        if (backdrop == AppThemeBackdrop.BackdropStudio)
         {
-            AppThemeBackdrop.Mica => (SystemBackdrop?)new MicaBackdrop
+            backdrop = WindowBackdropManager.ResolveStudioWindowBase();
+        }
+
+        if (!elevatedOverVideo && backdrop == AppThemeBackdrop.Solid)
+        {
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(255, 218, 218, 224)
+                : Microsoft.UI.ColorHelper.FromArgb(255, 62, 62, 70));
+        }
+
+        byte alpha = elevatedOverVideo
+            ? (byte)(isLight ? 28 : 36)
+            : backdrop switch
             {
-                Kind = MicaKind.Base
-            },
-            AppThemeBackdrop.MicaAlt => new MicaBackdrop
-            {
-                Kind = MicaKind.BaseAlt
-            },
-            AppThemeBackdrop.Acrylic => new DesktopAcrylicBackdrop(),
-            AppThemeBackdrop.Solid => null,
-            _ => new MicaBackdrop(),
-        };
+                AppThemeBackdrop.Mica => (byte)(isLight ? 20 : 26),
+                AppThemeBackdrop.MicaAlt => (byte)(isLight ? 22 : 30),
+                AppThemeBackdrop.Acrylic => (byte)(isLight ? 24 : 32),
+                AppThemeBackdrop.Fluent => (byte)(isLight ? 24 : 32),
+                AppThemeBackdrop.CinematicAdaptive => (byte)((App.MainWindowInstance?.IsVideoPlaybackActive == true) ? 32 : (isLight ? 22 : 28)),
+                _ => (byte)(isLight ? 22 : 30),
+            };
+        Color stroke = isLight ? Colors.Black : Colors.White;
+        return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(alpha, stroke.R, stroke.G, stroke.B));
     }
 
-    public static SystemBackdrop? CreateSystemBackdropForFlyout()
-    {
-        return CreateSystemBackdrop(AppServices.Settings.Current.BackdropType);
-    }
-
-    public static SolidColorBrush GetFlyoutSolidBackgroundBrush()
-    {
-        ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
-        return new SolidColorBrush((effectiveElementTheme == ElementTheme.Light || (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light)) ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38));
-    }
-
-    public static Brush CreateFullscreenFlyoutBackgroundBrush()
-    {
-        return GetFullscreenControlsBackgroundBrush();
-    }
+    public static Brush CreateFullscreenFlyoutBackgroundBrush() => GetFullscreenControlsBackgroundBrush();
 
     public static Brush GetFullscreenControlsBackgroundBrush()
     {
-        int translucency = AppServices.Settings?.Current?.FullscreenControlsTranslucency ?? 0;
-        return GetTranslucencyBrush(translucency);
+        var scheme = GetEffectiveFullscreenScheme();
+        if (scheme == FullscreenControlsScheme.Acrylic)
+        {
+            bool hasVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true
+                || AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true;
+            // When video playback is active, LiquidGlassRefractionHost draws GPU-blurred Windows 11 Dark Acrylic
+            // directly from decoded frames (bypassing WinUI 3 bug #9648 over MediaPlayerElement).
+            return hasVideo
+                ? CreateFullscreenTransparentSpecularBackgroundBrush()
+                : GetUnifiedAcrylicSurfaceBrush(isLight: false, forPopupOverDesktopAcrylic: false);
+        }
+        return CreateFullscreenTransparentSpecularBackgroundBrush();
+    }
+
+    public static Brush GetFullscreenControlsBorderBrush() => GetEffectiveFullscreenScheme() switch
+    {
+        FullscreenControlsScheme.Acrylic => GetUnifiedAcrylicBorderBrush(isLight: false, elevatedOverVideo: true),
+        FullscreenControlsScheme.Glassy => CreateFullscreenTransparentSpecularBackgroundBrush(),
+        _ => CreateFullscreenSpecularBorderBrush()
+    };
+
+    public static Thickness GetFullscreenControlsBorderThickness() => GetEffectiveFullscreenScheme() switch
+    {
+        FullscreenControlsScheme.Acrylic => new Thickness(1.0),
+        FullscreenControlsScheme.Glassy => new Thickness(0.0),
+        _ => new Thickness(1.5)
+    };
+
+    public static void ApplyMetadataOverlayTheming(Border? overlay, Border? refractionHost, bool isFullscreenVideo, bool hostHasSystemBackdrop = false)
+    {
+        if (overlay == null) return;
+
+        if (isFullscreenVideo)
+        {
+            var scheme = GetEffectiveFullscreenScheme();
+            bool hasVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true
+                || AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true;
+            overlay.RequestedTheme = ElementTheme.Dark;
+            overlay.CornerRadius = new CornerRadius(12.0);
+            overlay.BorderThickness = GetFullscreenControlsBorderThickness();
+            overlay.Background = scheme switch
+            {
+                FullscreenControlsScheme.Acrylic => hasVideo
+                    ? CreateFullscreenTransparentSpecularBackgroundBrush()
+                    : GetUnifiedAcrylicSurfaceBrush(isLight: false, forPopupOverDesktopAcrylic: hostHasSystemBackdrop),
+                _ => CreateFullscreenTransparentSpecularBackgroundBrush()
+            };
+            overlay.BorderBrush = scheme switch
+            {
+                FullscreenControlsScheme.Acrylic => GetUnifiedAcrylicBorderBrush(isLight: false, elevatedOverVideo: true),
+                FullscreenControlsScheme.Glassy => CreateFullscreenTransparentSpecularBackgroundBrush(),
+                _ => CreateFullscreenSpecularBorderBrush()
+            };
+            if (refractionHost != null)
+            {
+                bool enableLens = hasVideo && scheme != FullscreenControlsScheme.Transparent && overlay.Visibility == Visibility.Visible;
+                LiquidGlassVariant lensVariant = scheme == FullscreenControlsScheme.Acrylic
+                    ? LiquidGlassVariant.Acrylic
+                    : LiquidGlassVariant.Clear;
+                UpdateMetadataOverlayRefractionHost(refractionHost, enableLens, lensVariant);
+            }
+            return;
+        }
+
+        AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+        ElementTheme effectiveTheme = GetEffectiveElementTheme();
+        bool isWindowedGlass = backdrop == AppThemeBackdrop.LiquidGlass;
+        bool hasActiveVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
+        bool forceSmoked = false;
+        double readabilityLift = 0.0;
+
+        if (isWindowedGlass && !hasActiveVideo && refractionHost != null && overlay.Visibility == Visibility.Visible)
+        {
+            ResolveWindowedLiquidGlassPopupState(overlay, null, out effectiveTheme, out forceSmoked, out readabilityLift);
+        }
+
+        bool isLight = effectiveTheme == ElementTheme.Light;
+        overlay.RequestedTheme = effectiveTheme;
+        overlay.CornerRadius = new CornerRadius(12.0);
+        overlay.BorderThickness = new Thickness(1.0);
+        bool lensWillCover = refractionHost != null &&
+            isWindowedGlass &&
+            overlay.Visibility == Visibility.Visible &&
+            ((hasActiveVideo && Services.Display.LiquidGlassVideoFrameService.Instance.HasReadyUiFrame) ||
+             Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot ||
+             Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f);
+
+        overlay.Background = lensWillCover
+            ? (_cachedTransparentOverlayBrush ??= new SolidColorBrush(Colors.Transparent))
+            : (isWindowedGlass
+                ? Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(isLight, forceSmoked || (!isLight && readabilityLift > 0.01))
+                : GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: hostHasSystemBackdrop));
+        overlay.BorderBrush = isWindowedGlass
+            ? GetFlyoutBorderBrush(backdrop, effectiveTheme)
+            : GetUnifiedAcrylicBorderBrush(backdrop, isLight, elevatedOverVideo: false);
+
+        if (refractionHost != null)
+        {
+            UpdateHostLiquidGlassLens(
+                refractionHost,
+                isWindowedGlass && overlay.Visibility == Visibility.Visible,
+                cornerRadius: 11.0,
+                explicitVariant: LiquidGlassVariant.Regular,
+                blurScale: 1.0,
+                refractionScale: 1.0,
+                forceDarkSmokedGlass: forceSmoked,
+                readabilityLift: readabilityLift);
+        }
+    }
+
+    internal static Controls.LiquidGlassRefractionLens? UpdateHostLiquidGlassLens(
+        Border? host,
+        bool enable,
+        double cornerRadius = 8.0,
+        CornerRadius? customCornerRadius = null,
+        LensBevelEdges bevelEdges = LensBevelEdges.All,
+        LiquidGlassVariant? explicitVariant = null,
+        double blurScale = 1.0,
+        double refractionScale = 1.0,
+        bool forceDarkSmokedGlass = false,
+        double readabilityLift = 0.0,
+        bool materializeOnActivate = false,
+        bool isNestedInGlassSurface = false,
+        bool useSharedFrostedBackdrop = true)
+    {
+        if (host == null) return null;
+
+        if (!enable)
+        {
+            if (host.Child is Controls.LiquidGlassRefractionLens existingLens)
+            {
+                existingLens.SetActive(false);
+            }
+            host.Visibility = Visibility.Collapsed;
+            return null;
+        }
+
+        if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw &&
+            AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass &&
+            useSharedFrostedBackdrop)
+        {
+            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+        }
+
+        LiquidGlassVariant targetVariant = explicitVariant ?? LiquidGlassVariant.Regular;
+        double effectiveRefraction = targetVariant == LiquidGlassVariant.Acrylic ? 0.0 : refractionScale;
+        bool effectiveSmoked = targetVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass;
+        double effectiveLift = targetVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0;
+
+        host.CornerRadius = customCornerRadius ?? new CornerRadius(cornerRadius);
+        if (host.Child is not Controls.LiquidGlassRefractionLens lens)
+        {
+            lens = new Controls.LiquidGlassRefractionLens
+            {
+                AutoActivateFullscreen = true,
+                MaterializeOnActivate = materializeOnActivate && targetVariant != LiquidGlassVariant.Acrylic,
+                LensCornerRadius = cornerRadius,
+                CustomCornerRadius = customCornerRadius,
+                BevelEdges = bevelEdges,
+                IsTopEdgeStrip = false,
+                Variant = targetVariant,
+                BlurScale = blurScale,
+                RefractionScale = effectiveRefraction,
+                ForceDarkSmokedGlass = effectiveSmoked,
+                ReadabilityLift = effectiveLift,
+                MinimumBlurRadiusDip = 0.0,
+                IsNestedInGlassSurface = isNestedInGlassSurface,
+                UseSharedFrostedBackdrop = useSharedFrostedBackdrop
+            };
+            host.Child = lens;
+        }
+        else
+        {
+            lens.MaterializeOnActivate = materializeOnActivate && targetVariant != LiquidGlassVariant.Acrylic;
+            lens.LensCornerRadius = cornerRadius;
+            lens.CustomCornerRadius = customCornerRadius;
+            lens.BevelEdges = bevelEdges;
+            lens.Variant = targetVariant;
+            lens.BlurScale = blurScale;
+            lens.RefractionScale = effectiveRefraction;
+            lens.ForceDarkSmokedGlass = effectiveSmoked;
+            lens.ReadabilityLift = effectiveLift;
+            lens.MinimumBlurRadiusDip = 0.0;
+            lens.IsNestedInGlassSurface = isNestedInGlassSurface;
+            lens.UseSharedFrostedBackdrop = useSharedFrostedBackdrop;
+        }
+
+        host.Visibility = Visibility.Visible;
+        lens.SetActive(true);
+        return lens;
+    }
+
+    internal static void ApplyWindowedFloatingSurfaceGlassyChrome(
+        FrameworkElement? surface,
+        Border? glassHost,
+        bool isVisible,
+        double cornerRadius = 8.0,
+        CornerRadius? customCornerRadius = null,
+        LensBevelEdges bevelEdges = LensBevelEdges.All,
+        bool overVideo = false,
+        LiquidGlassVariant? explicitVariant = null,
+        double readabilityLiftOverride = 0.0,
+        bool materializeOnActivate = true,
+        Brush? fallbackBackground = null,
+        Brush? fallbackBorder = null)
+    {
+        if (surface == null) return;
+
+        bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
+        if (!isVisible || !isLiquidGlass || glassHost == null)
+        {
+            UpdateHostLiquidGlassLens(glassHost, false);
+            ElementTheme normalTheme = GetEffectiveElementTheme();
+            if (surface.RequestedTheme != normalTheme)
+            {
+                surface.RequestedTheme = normalTheme;
+            }
+            if (surface is Border border)
+            {
+                if (fallbackBackground != null) border.Background = fallbackBackground;
+                else border.ClearValue(Border.BackgroundProperty);
+                if (fallbackBorder != null) border.BorderBrush = fallbackBorder;
+                else border.ClearValue(Border.BorderBrushProperty);
+            }
+            else if (surface is Control control)
+            {
+                if (fallbackBackground != null) control.Background = fallbackBackground;
+                else control.ClearValue(Control.BackgroundProperty);
+                if (fallbackBorder != null) control.BorderBrush = fallbackBorder;
+                else control.ClearValue(Control.BorderBrushProperty);
+            }
+            return;
+        }
+
+        ElementTheme effectiveTheme;
+        bool forceSmoked;
+        double lift;
+        if (overVideo)
+        {
+            effectiveTheme = ElementTheme.Dark;
+            forceSmoked = true;
+            lift = Math.Max(0.25, readabilityLiftOverride);
+        }
+        else
+        {
+            ResolveWindowedLiquidGlassPopupState(surface, null, out effectiveTheme, out forceSmoked, out lift);
+            if (readabilityLiftOverride > lift)
+            {
+                lift = readabilityLiftOverride;
+            }
+        }
+
+        if (surface.RequestedTheme != effectiveTheme)
+        {
+            surface.RequestedTheme = effectiveTheme;
+        }
+
+        bool isLight = effectiveTheme == ElementTheme.Light;
+        if (!overVideo)
+        {
+            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+        }
+        bool lensWillCover = (overVideo
+            ? Services.Display.LiquidGlassVideoFrameService.Instance.HasReadyUiFrame
+            : Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
+            || Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f;
+
+        Brush bg = lensWillCover
+            ? (_cachedTransparentOverlayBrush ??= new SolidColorBrush(Colors.Transparent))
+            : Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(isLight, forceSmoked || (!isLight && lift > 0.01));
+        Brush borderBrush = GetFlyoutBorderBrush(AppThemeBackdrop.LiquidGlass, effectiveTheme);
+
+        if (surface is Border surfaceBorder)
+        {
+            surfaceBorder.Background = bg;
+            surfaceBorder.BorderBrush = borderBrush;
+        }
+        else if (surface is Control surfaceControl)
+        {
+            surfaceControl.Background = bg;
+            surfaceControl.BorderBrush = borderBrush;
+        }
+
+        UpdateHostLiquidGlassLens(
+            glassHost,
+            true,
+            cornerRadius: cornerRadius,
+            customCornerRadius: customCornerRadius,
+            bevelEdges: bevelEdges,
+            explicitVariant: explicitVariant ?? LiquidGlassVariant.Regular,
+            forceDarkSmokedGlass: forceSmoked,
+            readabilityLift: lift,
+            materializeOnActivate: materializeOnActivate);
+    }
+
+    private static void UpdateMetadataOverlayRefractionHost(Border host, bool active, LiquidGlassVariant variant)
+    {
+        UpdateHostLiquidGlassLens(
+            host,
+            active,
+            cornerRadius: 11.0,
+            explicitVariant: variant,
+            blurScale: 1.0,
+            refractionScale: variant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0);
     }
 
     public static Brush GetTranslucencyBrush(int translucencyPercent)
@@ -1837,313 +1480,26 @@ public static class ThemeHelper
         return _cachedFullscreenBgBrush;
     }
 
-    public static Windows.UI.Color GetLiveSceneSpecularColor()
-    {
-        if (_cachedLiveSceneColor.HasValue)
-        {
-            return _cachedLiveSceneColor.Value;
-        }
+    public static Windows.UI.Color GetLiveSceneSpecularColor() =>
+        FresnelPaletteGenerator.GetLiveSceneSpecularColor();
 
-        try
-        {
-            var playbackVm = AppServices.PlaybackViewModel;
-            var currentTrack = playbackVm?.CurrentTrack;
-            if (currentTrack != null)
-            {
-                // 1. Check track's AccentColor if non-default
-                if (!string.IsNullOrWhiteSpace(currentTrack.AccentColor) &&
-                    !currentTrack.AccentColor.Equals("#0078D4", StringComparison.OrdinalIgnoreCase) &&
-                    !currentTrack.AccentColor.Equals("#FF0078D4", StringComparison.OrdinalIgnoreCase))
-                {
-                    return ColorHelper.FromHex(currentTrack.AccentColor);
-                }
-            }
+    public static void ApplyLiveSceneColorToSpecularBorder(Windows.UI.Color sceneColor) =>
+        FresnelPaletteGenerator.ApplyLiveSceneColorToSpecularBorder(sceneColor);
 
-            // 2. Fallback to active app accent
-            var opt = AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault;
-            return GetAccentPalette(opt).Default;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[GetLiveSceneSpecularColor] Fallback due to: {ex.Message}");
-            return Microsoft.UI.Colors.DeepSkyBlue;
-        }
-    }
+    public static Windows.UI.Color ExtractDominantChromaFromBgra(byte[] bgra, int width, int height) =>
+        FresnelPaletteGenerator.ExtractDominantChromaFromBgra(bgra, width, height);
 
-    public static void ApplyLiveSceneColorToSpecularBorder(Windows.UI.Color sceneColor)
-    {
-        _cachedLiveSceneColor = sceneColor;
-        _hasTintedFullscreenBorderBrush = true;
+    public static Task UpdateLiveSceneSpecularColorAsync(bool force = false) =>
+        FresnelPaletteGenerator.UpdateLiveSceneSpecularColorAsync(force);
 
-        if (_cachedFullscreenBorderBrush == null)
-        {
-            CreateFullscreenSpecularBorderBrush(sceneColor, forceRefresh: true);
-            return;
-        }
+    public static Windows.UI.Color? ExtractDominantChromaFromWriteableBitmap(Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap wb) =>
+        FresnelPaletteGenerator.ExtractDominantChromaFromWriteableBitmap(wb);
 
-        if (_cachedFullscreenBorderBrush.GradientStops.Count >= 4)
-        {
-            // Stop 0 (Offset 0.0): Diamond glint core: 60% pure white + 40% scene color, Alpha 245
-            _cachedFullscreenBorderBrush.GradientStops[0].Color = Windows.UI.Color.FromArgb(
-                245,
-                (byte)Math.Clamp((int)(255 * 0.60f + sceneColor.R * 0.40f), 0, 255),
-                (byte)Math.Clamp((int)(255 * 0.60f + sceneColor.G * 0.40f), 0, 255),
-                (byte)Math.Clamp((int)(255 * 0.60f + sceneColor.B * 0.40f), 0, 255));
+    public static LinearGradientBrush CreateFullscreenSpecularBorderBrush(Windows.UI.Color? customColor = null, bool forceRefresh = false) =>
+        FresnelPaletteGenerator.CreateFullscreenSpecularBorderBrush(customColor, forceRefresh);
 
-            // Stop 1 (Offset 0.30): Vibrant chromatic live scene refraction body, Alpha 190
-            _cachedFullscreenBorderBrush.GradientStops[1].Color = Windows.UI.Color.FromArgb(
-                190, sceneColor.R, sceneColor.G, sceneColor.B);
-
-            // Stop 2 (Offset 0.70): Soft ambient refraction, Alpha 85
-            _cachedFullscreenBorderBrush.GradientStops[2].Color = Windows.UI.Color.FromArgb(
-                85, sceneColor.R, sceneColor.G, sceneColor.B);
-
-            // Stop 3 (Offset 1.00): Deep ambient edge refraction, Alpha 45
-            _cachedFullscreenBorderBrush.GradientStops[3].Color = Windows.UI.Color.FromArgb(
-                45, sceneColor.R, sceneColor.G, sceneColor.B);
-        }
-    }
-
-    public static Windows.UI.Color ExtractDominantChromaFromBgra(byte[] bgra, int width, int height)
-    {
-        if (bgra == null || bgra.Length < width * height * 4)
-        {
-            return Microsoft.UI.Colors.DeepSkyBlue;
-        }
-
-        int totalPixels = width * height;
-        float bestScore = -1f;
-        Windows.UI.Color bestColor = Microsoft.UI.Colors.DeepSkyBlue;
-
-        float avgR = 0f, avgG = 0f, avgB = 0f;
-        int validPixels = 0;
-
-        for (int p = 0; p < totalPixels; p++)
-        {
-            int idx = p * 4;
-            byte b = bgra[idx];
-            byte g = bgra[idx + 1];
-            byte r = bgra[idx + 2];
-            byte a = bgra[idx + 3];
-
-            if (a < 128) continue;
-
-            avgR += r;
-            avgG += g;
-            avgB += b;
-            validPixels++;
-
-            int max = Math.Max(r, Math.Max(g, b));
-            int min = Math.Min(r, Math.Min(g, b));
-            int delta = max - min;
-            float luma = 0.299f * r + 0.587f * g + 0.114f * b;
-
-            // Target saturated hues with healthy midtone luminance
-            if (delta >= 18 && luma >= 25f && luma <= 235f)
-            {
-                float lumaFactor = 1.0f - Math.Abs(luma - 128f) / 128f;
-                float score = delta * (1.0f + lumaFactor);
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestColor = Windows.UI.Color.FromArgb(255, r, g, b);
-                }
-            }
-        }
-
-        // If scene is monochromatic / low chroma (e.g. black & white, dark shadows, snowy fog)
-        if (bestScore <= 0f && validPixels > 0)
-        {
-            byte meanR = (byte)Math.Clamp((int)(avgR / validPixels), 0, 255);
-            byte meanG = (byte)Math.Clamp((int)(avgG / validPixels), 0, 255);
-            byte meanB = (byte)Math.Clamp((int)(avgB / validPixels), 0, 255);
-
-            int luma = (int)(0.299f * meanR + 0.587f * meanG + 0.114f * meanB);
-            byte glint = (byte)Math.Clamp(luma + 80, 180, 245);
-            return Windows.UI.Color.FromArgb(255, glint, (byte)Math.Clamp(glint + 5, 0, 255), (byte)Math.Clamp(glint + 15, 0, 255));
-        }
-
-        return bestColor;
-    }
-
-    public static async Task UpdateLiveSceneSpecularColorAsync(bool force = false)
-    {
-        try
-        {
-            long nowTicks = Environment.TickCount64;
-            if (!force && (nowTicks - _lastExtractionTicks < 2500))
-            {
-                return; // Rate limit to once every 2.5 seconds
-            }
-
-            var playbackVm = AppServices.PlaybackViewModel;
-            var currentTrack = playbackVm?.CurrentTrack;
-            if (currentTrack == null) return;
-
-            if (currentTrack.IsVideo && !string.IsNullOrEmpty(currentTrack.SourcePath) && File.Exists(currentTrack.SourcePath))
-            {
-                double currentSec = 0.0;
-                try
-                {
-                    var player = (playbackVm?.Session as PlaybackSession)?.MediaPlayer;
-                    if (player?.PlaybackSession != null)
-                    {
-                        currentSec = player.PlaybackSession.Position.TotalSeconds;
-                    }
-                }
-                catch { }
-
-                if (!force && _lastExtractedPath == currentTrack.SourcePath && Math.Abs(currentSec - _lastExtractedSec) < 3.0)
-                {
-                    return;
-                }
-
-                if (_isExtractingLiveSceneColor) return;
-                _isExtractingLiveSceneColor = true;
-                _lastExtractionTicks = nowTicks;
-
-                string path = currentTrack.SourcePath;
-                var color = await Task.Run(() =>
-                {
-                    try
-                    {
-                        byte[]? bgra = MediaFoundationThumbnailExtractor.ExtractThumbnailBgra(path, currentSec, 32, 18);
-                        if (bgra != null && bgra.Length >= 32 * 18 * 4)
-                        {
-                            return (Windows.UI.Color?)ExtractDominantChromaFromBgra(bgra, 32, 18);
-                        }
-                    }
-                    catch { }
-                    return null;
-                });
-
-                _isExtractingLiveSceneColor = false;
-
-                if (color.HasValue)
-                {
-                    _lastExtractedSec = currentSec;
-                    _lastExtractedPath = path;
-
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-                    dispatcher?.TryEnqueue(() =>
-                    {
-                        ApplyLiveSceneColorToSpecularBorder(color.Value);
-                    });
-                }
-            }
-            else
-            {
-                Windows.UI.Color fallbackColor = GetLiveSceneSpecularColor();
-                ApplyLiveSceneColorToSpecularBorder(fallbackColor);
-            }
-        }
-        catch (Exception ex)
-        {
-            _isExtractingLiveSceneColor = false;
-            System.Diagnostics.Debug.WriteLine($"[UpdateLiveSceneSpecularColorAsync] Error: {ex.Message}");
-        }
-    }
-
-    public static Windows.UI.Color? ExtractDominantChromaFromWriteableBitmap(Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap wb)
-    {
-        if (wb == null || wb.PixelWidth <= 0 || wb.PixelHeight <= 0) return null;
-        try
-        {
-            using var stream = wb.PixelBuffer.AsStream();
-            int totalBytes = wb.PixelWidth * wb.PixelHeight * 4;
-            if (totalBytes <= 0 || totalBytes > 20_000_000) return null;
-
-            byte[] buffer = new byte[totalBytes];
-            int read = stream.Read(buffer, 0, totalBytes);
-            if (read < totalBytes) return null;
-
-            return ExtractDominantChromaFromBgra(buffer, wb.PixelWidth, wb.PixelHeight);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ExtractDominantChroma] Error: {ex.Message}");
-        }
-        return null;
-    }
-
-    public static LinearGradientBrush CreateFullscreenSpecularBorderBrush(Windows.UI.Color? customColor = null, bool forceRefresh = false)
-    {
-        if (_cachedFullscreenBorderBrush == null)
-        {
-            try
-            {
-                _cachedFullscreenBorderBrush = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0.0, 0.0),
-                    EndPoint = new Windows.Foundation.Point(1.0, 1.0),
-                    GradientStops =
-                    {
-                        new GradientStop { Offset = 0.0 },
-                        new GradientStop { Offset = 0.30 },
-                        new GradientStop { Offset = 0.70 },
-                        new GradientStop { Offset = 1.0 }
-                    }
-                };
-                forceRefresh = true;
-            }
-            catch
-            {
-                return new LinearGradientBrush();
-            }
-        }
-
-        if (forceRefresh || customColor.HasValue || !_hasTintedFullscreenBorderBrush)
-        {
-            try
-            {
-                var sceneColor = customColor ?? GetLiveSceneSpecularColor();
-                ApplyLiveSceneColorToSpecularBorder(sceneColor);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[CreateFullscreenSpecularBorderBrush] Tint error: {ex.Message}");
-            }
-        }
-
-        return _cachedFullscreenBorderBrush;
-    }
-
-    public static Brush CreateFullscreenSpecularTopHighlightBrush()
-    {
-        return new LinearGradientBrush
-        {
-            StartPoint = new Point(0f, 0f),
-            EndPoint = new Point(1f, 0f),
-            GradientStops =
-            {
-                new GradientStop
-                {
-                    Color = Microsoft.UI.ColorHelper.FromArgb(35, byte.MaxValue, byte.MaxValue, byte.MaxValue),
-                    Offset = 0.0
-                },
-                new GradientStop
-                {
-                    Color = Microsoft.UI.ColorHelper.FromArgb(120, byte.MaxValue, byte.MaxValue, byte.MaxValue),
-                    Offset = 0.2
-                },
-                new GradientStop
-                {
-                    Color = Microsoft.UI.ColorHelper.FromArgb(240, byte.MaxValue, byte.MaxValue, byte.MaxValue),
-                    Offset = 0.5
-                },
-                new GradientStop
-                {
-                    Color = Microsoft.UI.ColorHelper.FromArgb(120, byte.MaxValue, byte.MaxValue, byte.MaxValue),
-                    Offset = 0.8
-                },
-                new GradientStop
-                {
-                    Color = Microsoft.UI.ColorHelper.FromArgb(35, byte.MaxValue, byte.MaxValue, byte.MaxValue),
-                    Offset = 1.0
-                }
-            }
-        };
-    }
+    public static Brush CreateFullscreenSpecularTopHighlightBrush() =>
+        FresnelPaletteGenerator.CreateFullscreenSpecularTopHighlightBrush();
 
     public static void ApplyFullscreenSpecularTheming(bool isFullscreenVideo, bool force = false)
     {
@@ -2153,8 +1509,8 @@ public static class ThemeHelper
             string text = ((effectiveElementTheme == ElementTheme.Light) ? "Light" : "Dark");
             if (isFullscreenVideo)
             {
-                Func<object> resourceFactory = () => GetFullscreenControlsBackgroundBrush();
-                Func<object> resourceFactory2 = () => CreateFullscreenSpecularBorderBrush();
+                Func<object> resourceFactory = () => CreateFullscreenFlyoutBackgroundBrush();
+                Func<object> resourceFactory2 = () => GetFullscreenControlsBorderBrush();
                 SetScopedResource("FlyoutPresenterBackground", resourceFactory, "Dark");
                 SetScopedResource("MenuFlyoutPresenterBackground", resourceFactory, "Dark");
                 SetScopedResource("VolumeFlyoutPresenterBackground", resourceFactory, "Dark");
@@ -2183,22 +1539,27 @@ public static class ThemeHelper
                 {
                     if (Application.Current != null)
                     {
-                        SafeSetAppResource("MenuFlyoutPresenterBackground", GetFullscreenControlsBackgroundBrush());
-                        SafeSetAppResource("FlyoutPresenterBackground", GetFullscreenControlsBackgroundBrush());
-                        SafeSetAppResource("VolumeFlyoutPresenterBackground", GetFullscreenControlsBackgroundBrush());
-                        SafeSetAppResource("SurfaceStrokeColorFlyoutBrush", CreateFullscreenSpecularBorderBrush());
-                        SafeSetAppResource("FlyoutBorderThemeBrush", CreateFullscreenSpecularBorderBrush());
-                        SafeSetAppResource("FlyoutPresenterBorderBrush", CreateFullscreenSpecularBorderBrush());
-                        SafeSetAppResource("MenuFlyoutPresenterBorderBrush", CreateFullscreenSpecularBorderBrush());
-                        SafeSetAppResource("VolumeFlyoutPresenterBorderBrush", CreateFullscreenSpecularBorderBrush());
+                        Brush fsBg = CreateFullscreenFlyoutBackgroundBrush();
+                        Brush fsBorder = GetFullscreenControlsBorderBrush();
+                        SafeSetAppResource("MenuFlyoutPresenterBackground", fsBg);
+                        SafeSetAppResource("FlyoutPresenterBackground", fsBg);
+                        SafeSetAppResource("VolumeFlyoutPresenterBackground", fsBg);
+                        SafeSetAppResource("SurfaceStrokeColorFlyoutBrush", fsBorder);
+                        SafeSetAppResource("FlyoutBorderThemeBrush", fsBorder);
+                        SafeSetAppResource("FlyoutPresenterBorderBrush", fsBorder);
+                        SafeSetAppResource("MenuFlyoutPresenterBorderBrush", fsBorder);
+                        SafeSetAppResource("VolumeFlyoutPresenterBorderBrush", fsBorder);
                     }
                 }
                 catch
                 {
                 }
                 RefreshThemeBindings();
-                StartFullscreenPopupWatcher();
-                _ = UpdateLiveSceneSpecularColorAsync(force: true);
+                StartFullscreenPopupWatcherIfPopupsOpen();
+                if (GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Transparent)
+                {
+                    _ = UpdateLiveSceneSpecularColorAsync(force: true);
+                }
             }
             else
             {
@@ -2208,8 +1569,6 @@ public static class ThemeHelper
                 _settledMenuRects.Clear();
                 _cachedParentMap.Clear();
                 AppThemeBackdrop valueOrDefault = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
-                ElementTheme secondaryTheme = (effectiveElementTheme == ElementTheme.Light) ? ElementTheme.Dark : ElementTheme.Light;
-                ApplyBackdropTheme(valueOrDefault, secondaryTheme);
                 ApplyBackdropTheme(valueOrDefault, effectiveElementTheme);
                 try
                 {
@@ -2227,6 +1586,12 @@ public static class ThemeHelper
                         SafeSetAppResource("FlyoutPresenterBorderBrush", flyoutBorderBrush);
                         SafeSetAppResource("MenuFlyoutPresenterBorderBrush", flyoutBorderBrush);
                         SafeSetAppResource("VolumeFlyoutPresenterBorderBrush", volumeFlyoutBorderBrush);
+                        Brush cbDropDownBg = GetComboBoxDropDownBackground(valueOrDefault, effectiveElementTheme);
+                        Brush cbDropDownBorder = GetComboBoxDropDownBorderBrush(valueOrDefault, effectiveElementTheme);
+                        SafeSetAppResource("ComboBoxDropDownBackground", cbDropDownBg);
+                        SafeSetAppResource("ComboBoxDropDownBorderBrush", cbDropDownBorder);
+                        SafeSetAppResource("AutoSuggestBoxSuggestionsListBackground", cbDropDownBg);
+                        SafeSetAppResource("AutoSuggestBoxSuggestionsListBorderBrush", cbDropDownBorder);
                     }
                 }
                 catch
@@ -2235,283 +1600,38 @@ public static class ThemeHelper
             }
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.UpdateTheming();
             FlyoutHelper.RefreshAllFlyouts();
+            ComboBoxHelper.RefreshAllComboBoxes();
         }
         catch (Exception)
         {
         }
     }
 
-    public static void StartFullscreenPopupWatcher()
-    {
-        DispatcherQueue dispatcher = App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue;
-        if (dispatcher == null)
-        {
-            return;
-        }
-        dispatcher.TryEnqueue(() =>
-        {
-            HookRenderingWatcher();
-            if (_fullscreenPopupWatcherTimer == null)
-            {
-                _fullscreenPopupWatcherTimer = dispatcher.CreateTimer();
-                _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(16);
-                _fullscreenPopupWatcherTimer.Tick += OnFullscreenPopupWatcherTick;
-            }
-            _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(16);
-            _consecutiveEmptyPopupTicks = 0;
-            _activeWatcherTicks = 0;
-            if (!_fullscreenPopupWatcherTimer.IsRunning)
-            {
-                _fullscreenPopupWatcherTimer.Start();
-            }
-            ProcessFullscreenPopups();
-        });
-    }
+    internal static void StartFullscreenPopupWatcherIfPopupsOpen() =>
+        FullscreenPopupTracker.StartFullscreenPopupWatcherIfPopupsOpen();
 
-    private static void HookRenderingWatcher()
-    {
-        if (!_isRenderingHooked)
-        {
-            _isRenderingHooked = true;
-            CompositionTarget.Rendering += OnCompositionTargetRendering;
-        }
-    }
+    public static void StartFullscreenPopupWatcher() =>
+        FullscreenPopupTracker.StartFullscreenPopupWatcher();
 
-    private static void UnhookRenderingWatcher()
-    {
-        if (_isRenderingHooked)
-        {
-            _isRenderingHooked = false;
-            CompositionTarget.Rendering -= OnCompositionTargetRendering;
-        }
-    }
+    private static void HookRenderingWatcher() =>
+        FullscreenPopupTracker.HookRenderingWatcher();
 
-    private static void OnCompositionTargetRendering(object? sender, object e)
-    {
-        UnhookRenderingWatcher();
-        ProcessFullscreenPopups();
-    }
+    private static void TrackPopupRoot(XamlRoot? xamlRoot, Popup popup) =>
+        FullscreenPopupTracker.TrackPopupRoot(xamlRoot, popup);
 
-    private static void TrackPopupRoot(XamlRoot? xamlRoot, Popup popup)
-    {
-        try
-        {
-            FrameworkElement? target = xamlRoot?.Content as FrameworkElement
-                                       ?? VisualTreeHelper.GetParent(popup) as FrameworkElement
-                                       ?? popup.Child as FrameworkElement;
-            if (target != null && _hookedPopupRoots.Add(target))
-            {
-                target.LayoutUpdated += OnTrackedPopupRootLayoutUpdated;
-            }
-        }
-        catch { }
-    }
+    private static void ClearTrackedPopupRoots() =>
+        FullscreenPopupTracker.ClearTrackedPopupRoots();
 
-    private static void ClearTrackedPopupRoots()
-    {
-        if (_hookedPopupRoots.Count == 0)
-        {
-            return;
-        }
-        foreach (FrameworkElement popupRoot in _hookedPopupRoots)
-        {
-            try
-            {
-                popupRoot.LayoutUpdated -= OnTrackedPopupRootLayoutUpdated;
-            }
-            catch { }
-        }
-        _hookedPopupRoots.Clear();
-    }
+    private static void EnsureWatcherTimerRunning() =>
+        FullscreenPopupTracker.EnsureWatcherTimerRunning();
 
-    private static bool AreTrackedPopupsSettledFast()
-    {
-        if (_openPopups.Count == 0)
-        {
-            return false;
-        }
-        try
-        {
-            bool isFullscreen = IsFullscreenPresentationActive;
-            HashSet<XamlRoot> roots = new HashSet<XamlRoot>();
-            if (App.MainWindowContent?.XamlRoot is { } xr1) roots.Add(xr1);
-            if (App.MainWindowInstance?.Content?.XamlRoot is { } xr2) roots.Add(xr2);
-            if (App.MainWindowInstance?.TransportBarElement?.XamlRoot is { } xr3) roots.Add(xr3);
-            FlyoutHelper.CollectActiveXamlRoots(roots);
-            int openCount = 0;
-            foreach (var xr in roots)
-            {
-                var openPopups = FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xr);
-                if (openPopups == null) continue;
-                for (int i = 0; i < openPopups.Count; i++)
-                {
-                    Popup p = openPopups[i];
-                    if (p == null || !p.IsOpen) continue;
-                    openCount++;
-                    if (!_openPopups.Contains(p))
-                    {
-                        return false;
-                    }
-                    if (p.Child is MenuFlyoutPresenter mfp)
-                    {
-                        if ((isFullscreen && !_styledFullscreenPresenters.Contains(mfp)) || !_settledSubMenuPresenters.Contains(mfp))
-                        {
-                            return false;
-                        }
-                    }
-                    else if (p.Child is FlyoutPresenter fp)
-                    {
-                        if (isFullscreen && !_styledFullscreenPresenters.Contains(fp))
-                        {
-                            return false;
-                        }
-                    }
-                    else if (p.Child != null)
-                    {
-                        var childMfp = FindVisualChild<MenuFlyoutPresenter>(p.Child);
-                        if (childMfp != null && ((isFullscreen && !_styledFullscreenPresenters.Contains(childMfp)) || !_settledSubMenuPresenters.Contains(childMfp)))
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return openCount == _openPopups.Count;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static void OnTrackedPopupRootLayoutUpdated(object? sender, object e)
-    {
-        if (_isProcessingPopups || AreTrackedPopupsSettledFast())
-        {
-            return;
-        }
-        ProcessFullscreenPopups();
-    }
-
-    private static void EnsureWatcherTimerRunning()
-    {
-        try
-        {
-            var dispatcher = App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher == null) return;
-            if (_fullscreenPopupWatcherTimer == null)
-            {
-                _fullscreenPopupWatcherTimer = dispatcher.CreateTimer();
-                _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(16);
-                _fullscreenPopupWatcherTimer.Tick += OnFullscreenPopupWatcherTick;
-            }
-            _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(16);
-            _consecutiveEmptyPopupTicks = 0;
-            _activeWatcherTicks = 0;
-            if (!_fullscreenPopupWatcherTimer.IsRunning)
-            {
-                _fullscreenPopupWatcherTimer.Start();
-            }
-        }
-        catch { }
-    }
-
-    private static void StopWatcherTimerOnly()
-    {
-        UnhookRenderingWatcher();
-        if (_fullscreenPopupWatcherTimer != null && _fullscreenPopupWatcherTimer.IsRunning)
-        {
-            _fullscreenPopupWatcherTimer.Stop();
-        }
-        _consecutiveEmptyPopupTicks = 0;
-        _activeWatcherTicks = 0;
-    }
-
-    public static void StopFullscreenPopupWatcher()
-    {
-        StopWatcherTimerOnly();
-        ClearTrackedPopupRoots();
-        _openPopups.Clear();
-    }
-
-    private static void RevealUnsettledMenuPresenters()
-    {
-        try
-        {
-            HashSet<XamlRoot> roots = new HashSet<XamlRoot>();
-            if (App.MainWindowContent?.XamlRoot is { } xr1) roots.Add(xr1);
-            if (App.MainWindowInstance?.Content?.XamlRoot is { } xr2) roots.Add(xr2);
-            if (App.MainWindowInstance?.TransportBarElement?.XamlRoot is { } xr3) roots.Add(xr3);
-            FlyoutHelper.CollectActiveXamlRoots(roots);
-            foreach (var xr in roots)
-            {
-                foreach (var p in FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xr))
-                {
-                    if (p == null || !p.IsOpen || p.Child == null) continue;
-                    if (p.Child is MenuFlyoutPresenter mfp && mfp.Opacity != 1.0)
-                    {
-                        mfp.Opacity = 1.0;
-                    }
-                    else
-                    {
-                        foreach (var childMfp in FindVisualChildren<MenuFlyoutPresenter>(p.Child))
-                        {
-                            if (childMfp.Opacity != 1.0)
-                            {
-                                childMfp.Opacity = 1.0;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        catch { }
-    }
-
-    private static int _activeWatcherTicks;
-
-    private static void OnFullscreenPopupWatcherTick(DispatcherQueueTimer sender, object args)
-    {
-        _activeWatcherTicks++;
-        if (_activeWatcherTicks >= 25)
-        {
-            RevealUnsettledMenuPresenters();
-            StopWatcherTimerOnly();
-            return;
-        }
-        bool isFullscreenVideo = IsFullscreenPresentationActive;
-        if (!ProcessPopups(isFullscreenVideo))
-        {
-            _consecutiveEmptyPopupTicks++;
-            if (_consecutiveEmptyPopupTicks >= 4)
-            {
-                StopFullscreenPopupWatcher();
-            }
-            else if (_fullscreenPopupWatcherTimer != null && _fullscreenPopupWatcherTimer.Interval.TotalMilliseconds < 120.0)
-            {
-                _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(120L);
-            }
-        }
-        else
-        {
-            _consecutiveEmptyPopupTicks = 0;
-            if (AreAllActivePresentersSettled())
-            {
-                StopWatcherTimerOnly();
-            }
-            else if (_fullscreenPopupWatcherTimer != null && _fullscreenPopupWatcherTimer.Interval.TotalMilliseconds != 100.0)
-            {
-                _fullscreenPopupWatcherTimer.Interval = TimeSpan.FromMilliseconds(100L);
-            }
-        }
-    }
+    public static void StopFullscreenPopupWatcher() =>
+        FullscreenPopupTracker.StopFullscreenPopupWatcher();
 
     public static bool ProcessFullscreenPopups()
     {
         return ProcessPopups(IsFullscreenPresentationActive);
     }
-
-    private static readonly Dictionary<Popup, int> _popupShiftCounts = new();
 
     private static bool ProcessPopups(bool isFullscreenVideo)
     {
@@ -2540,11 +1660,12 @@ public static class ThemeHelper
             {
                 return false;
             }
-            Brush brush = GetFullscreenControlsBackgroundBrush();
-            Brush brush2 = CreateFullscreenSpecularBorderBrush(forceRefresh: true);
+            Brush brush = CreateFullscreenFlyoutBackgroundBrush();
+            Brush brush2 = GetFullscreenControlsBorderBrush();
+            Thickness fsBorderThickness = GetFullscreenControlsBorderThickness();
             AppThemeBackdrop valueOrDefault = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
-            Brush bgBrush = GetFlyoutPresenterBackground(valueOrDefault, effectiveElementTheme);
+            Brush bgBrush = GetMenuFlyoutPresenterBackground(valueOrDefault, effectiveElementTheme);
             Brush borderBrush = GetFlyoutBorderBrush(valueOrDefault, effectiveElementTheme);
             bool flag = false;
             bool anyNewPresenterStyled = false;
@@ -2608,6 +1729,11 @@ public static class ThemeHelper
                                     _pendingSizeHookPresenters.Remove(mfp);
                                     _cachedParentMap.Remove(mfp);
                                     _styledFullscreenPresenters.Remove(mfp);
+                                    if (!Controls.TransportBar.IsRootMenuPresenter(mfp))
+                                    {
+                                        popup.HorizontalOffset = 0.0;
+                                        popup.VerticalOffset = 0.0;
+                                    }
                                 }
                             }
                         };
@@ -2675,6 +1801,16 @@ public static class ThemeHelper
                                 }
                                 if (control is MenuFlyoutPresenter item)
                                 {
+                                    if (item.Opacity != 1.0 &&
+                                        !_pendingPopupShifts.ContainsKey(item4) &&
+                                        (Controls.TransportBar.IsRootMenuPresenter(item) || _settledSubMenuPresenters.Contains(item)))
+                                    {
+                                        item.Opacity = 1.0;
+                                    }
+                                    if (!item.IsHitTestVisible)
+                                    {
+                                        item.IsHitTestVisible = true;
+                                    }
                                     list.Add(item);
                                     popupMap[item] = item4;
                                 }
@@ -2714,6 +1850,16 @@ public static class ThemeHelper
                                     }
                                     if (item5 is MenuFlyoutPresenter item2)
                                     {
+                                        if (item2.Opacity != 1.0 &&
+                                            !_pendingPopupShifts.ContainsKey(item4) &&
+                                            (Controls.TransportBar.IsRootMenuPresenter(item2) || _settledSubMenuPresenters.Contains(item2)))
+                                        {
+                                            item2.Opacity = 1.0;
+                                        }
+                                        if (!item2.IsHitTestVisible)
+                                        {
+                                            item2.IsHitTestVisible = true;
+                                        }
                                         list.Add(item2);
                                         popupMap[item2] = item4;
                                     }
@@ -2740,8 +1886,12 @@ public static class ThemeHelper
                     }
                     else if (item4.Child is FlyoutPresenter presenter)
                     {
-                        Brush volumeFlyoutBackground = GetVolumeFlyoutBackground(valueOrDefault, effectiveElementTheme);
-                        Brush volumeFlyoutBorderBrush = GetVolumeFlyoutBorderBrush(valueOrDefault, effectiveElementTheme);
+                        Brush volumeFlyoutBackground = valueOrDefault == AppThemeBackdrop.LiquidGlass
+                            ? bgBrush
+                            : GetVolumeFlyoutBackground(valueOrDefault, effectiveElementTheme);
+                        Brush volumeFlyoutBorderBrush = valueOrDefault == AppThemeBackdrop.LiquidGlass
+                            ? borderBrush
+                            : GetVolumeFlyoutBorderBrush(valueOrDefault, effectiveElementTheme);
                         ApplyPresenterInstanceTheme(presenter, effectiveElementTheme, volumeFlyoutBackground, volumeFlyoutBorderBrush, new Thickness(1.0));
                         ApplyFlyoutDropShadow(presenter);
                     }
@@ -2768,8 +1918,12 @@ public static class ThemeHelper
                             }
                             else if (item6 is FlyoutPresenter presenter2)
                             {
-                                Brush volumeFlyoutBackground2 = GetVolumeFlyoutBackground(valueOrDefault, effectiveElementTheme);
-                                Brush volumeFlyoutBorderBrush2 = GetVolumeFlyoutBorderBrush(valueOrDefault, effectiveElementTheme);
+                                Brush volumeFlyoutBackground2 = valueOrDefault == AppThemeBackdrop.LiquidGlass
+                                    ? bgBrush
+                                    : GetVolumeFlyoutBackground(valueOrDefault, effectiveElementTheme);
+                                Brush volumeFlyoutBorderBrush2 = valueOrDefault == AppThemeBackdrop.LiquidGlass
+                                    ? borderBrush
+                                    : GetVolumeFlyoutBorderBrush(valueOrDefault, effectiveElementTheme);
                                 ApplyPresenterInstanceTheme(presenter2, effectiveElementTheme, volumeFlyoutBackground2, volumeFlyoutBorderBrush2, new Thickness(1.0));
                                 ApplyFlyoutDropShadow(presenter2);
                             }
@@ -2783,11 +1937,13 @@ public static class ThemeHelper
                     {
                         for (int idx = 0; idx < list.Count; idx++)
                         {
-                            if (!_settledSubMenuPresenters.Contains(list[idx]))
+                            var mfp = list[idx];
+                            if (!_settledSubMenuPresenters.Contains(mfp))
                             {
                                 needsGapPass = true;
                                 break;
                             }
+
                         }
                     }
                     if (needsGapPass)
@@ -2802,7 +1958,7 @@ public static class ThemeHelper
             {
                 FlyoutHelper.StyleAllActiveFlyoutPresenters(brush, brush2);
             }
-            if (anyNewlyOpenedPopup && !wasProcessing && (_fullscreenPopupWatcherTimer == null || !_fullscreenPopupWatcherTimer.IsRunning))
+            if (anyNewlyOpenedPopup && !wasProcessing && !FullscreenPopupTracker.IsWatcherRunning)
             {
                 EnsureWatcherTimerRunning();
             }
@@ -2810,7 +1966,7 @@ public static class ThemeHelper
             {
                 InvalidateSubMenuGeometryCache();
             }
-            else if (isFullscreenVideo)
+            else if (isFullscreenVideo && GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Transparent)
             {
                 _ = UpdateLiveSceneSpecularColorAsync();
             }
@@ -2826,194 +1982,40 @@ public static class ThemeHelper
         }
     }
 
-    public static double CalculateSubMenuPlacementX(Rect parentRect, double childWidth, double untransformedLeft, double untransformedTop, double childHeight, IReadOnlyList<Rect> existingMenuRects, double rootWidth, double margin = 8.0, double gap = 8.0, bool parentCascadedLeft = false)
-    {
-        double left = parentRect.Left;
-        double num = parentRect.Right + gap;
-        double num2 = num + childWidth;
-        bool flag = num2 <= rootWidth - margin;
-        bool flag2 = CollidesWithAnyMenu(num, num2);
-        bool flag3 = flag && !flag2;
-        double num3 = left - gap;
-        double num4 = num3 - childWidth;
-        bool flag4 = num4 >= margin;
-        bool flag5 = CollidesWithAnyMenu(num4, num3);
-        bool flag6 = flag4 && !flag5;
-        if (flag3 && !flag6)
-        {
-            return num;
-        }
-        if (flag6 && !flag3)
-        {
-            return num4;
-        }
-        if (flag3 & flag6)
-        {
-            if (!parentCascadedLeft)
-            {
-                return num;
-            }
-            return num4;
-        }
-        double num5 = Math.Clamp(num4, margin, Math.Max(margin, rootWidth - margin - childWidth));
-        double num6 = Math.Clamp(num, margin, Math.Max(margin, rootWidth - margin - childWidth));
-        double num7 = CalculateTotalOverlap(num5, num5 + childWidth, existingMenuRects, untransformedTop, childHeight);
-        double num8 = CalculateTotalOverlap(num6, num6 + childWidth, existingMenuRects, untransformedTop, childHeight);
-        if (!(num7 <= num8))
-        {
-            return num6;
-        }
-        return num5;
-        bool CollidesWithAnyMenu(double num9, double right)
-        {
-            for (int i = 0; i < existingMenuRects.Count; i++)
-            {
-                Rect r = existingMenuRects[i];
-                if (VerticallyOverlaps(r) && !(right <= r.Left - gap + 1e-6) && !(num9 >= r.Right + gap - 1e-6))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-        bool VerticallyOverlaps(Rect r)
-        {
-            if (r.Width <= 0.0 || r.Height <= 0.0)
-            {
-                return false;
-            }
-            if (untransformedTop <= 0.0 || childHeight <= 0.0)
-            {
-                return true;
-            }
-            if (!(untransformedTop + childHeight <= r.Top))
-            {
-                return !(untransformedTop >= r.Bottom);
-            }
-            return false;
-        }
-    }
+    public static double CalculateSubMenuPlacementX(Rect parentRect, double childWidth, double untransformedLeft, double untransformedTop, double childHeight, IReadOnlyList<Rect> existingMenuRects, double rootWidth, double margin = 8.0, double gap = 8.0, bool parentCascadedLeft = false) =>
+        FullscreenPopupTracker.CalculateSubMenuPlacementX(parentRect, childWidth, untransformedLeft, untransformedTop, childHeight, existingMenuRects, rootWidth, margin, gap, parentCascadedLeft);
 
-    private static double CalculateTotalOverlap(double candLeft, double candRight, IReadOnlyList<Rect> rects, double top, double height)
-    {
-        double num = 0.0;
-        for (int i = 0; i < rects.Count; i++)
-        {
-            Rect rect = rects[i];
-            if (!(rect.Width <= 0.0) && !(rect.Height <= 0.0) && !(top + height <= rect.Top) && !(top >= rect.Bottom))
-            {
-                double num2 = Math.Max(candLeft, rect.Left);
-                double num3 = Math.Min(candRight, rect.Right);
-                if (num3 > num2)
-                {
-                    num += num3 - num2;
-                }
-            }
-        }
-        return num;
-    }
+    public static double CalculateSubMenuPlacementY(double preferredTop, double childHeight, double rootHeight, double margin = 8.0) =>
+        FullscreenPopupTracker.CalculateSubMenuPlacementY(preferredTop, childHeight, rootHeight, margin);
 
-    public static double CalculateSubMenuPlacementY(double preferredTop, double childHeight, double rootHeight, double margin = 8.0)
-    {
-        if (rootHeight <= 0.0)
-        {
-            return Math.Max(margin, preferredTop);
-        }
-        double max = Math.Max(margin, rootHeight - margin - childHeight);
-        return Math.Clamp(preferredTop, margin, max);
-    }
+    public static void InvalidateChildSubMenuGeometryCache() =>
+        FullscreenPopupTracker.InvalidateChildSubMenuGeometryCache();
 
-    public static void InvalidateSubMenuGeometryCache()
-    {
-        _settledSubMenuPresenters.Clear();
-        _settledMenuRects.Clear();
-        _cachedParentMap.Clear();
-        _styledFullscreenPresenters.Clear();
-        _pendingSizeHookPresenters.Clear();
-        _popupShiftCounts.Clear();
-        _pendingPopupShifts.Clear();
-        _openPopups.Clear();
-        ClearTrackedPopupRoots();
-    }
+    public static void InvalidateSubMenuGeometryCache() =>
+        FullscreenPopupTracker.InvalidateSubMenuGeometryCache();
 
-    public static bool IsPresenterStyled(Control? presenter)
-    {
-        return presenter != null && _styledFullscreenPresenters.Contains(presenter);
-    }
+    public static bool IsPresenterStyled(Control? presenter) =>
+        FullscreenPopupTracker.IsPresenterStyled(presenter);
 
-    public static bool AreAllActivePresentersSettled()
-    {
-        try
-        {
-            bool isFullscreen = IsFullscreenPresentationActive;
-            HashSet<XamlRoot> hashSet = new HashSet<XamlRoot>();
-            if (App.MainWindowContent?.XamlRoot is { } xr1) hashSet.Add(xr1);
-            if (App.MainWindowInstance?.Content?.XamlRoot is { } xr2) hashSet.Add(xr2);
-            if (App.MainWindowInstance?.TransportBarElement?.XamlRoot is { } xr3) hashSet.Add(xr3);
-            FlyoutHelper.CollectActiveXamlRoots(hashSet);
-            foreach (var xr in hashSet)
-            {
-                var openPopups = FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xr);
-                if (openPopups == null) continue;
-                foreach (var p in openPopups)
-                {
-                    if (p == null || !p.IsOpen) continue;
-                    if (p.Child is MenuFlyoutPresenter mfp)
-                    {
-                        if (isFullscreen && !_styledFullscreenPresenters.Contains(mfp))
-                        {
-                            return false;
-                        }
-                        if (!Controls.TransportBar.IsRootMenuPresenter(mfp) && !_settledSubMenuPresenters.Contains(mfp))
-                        {
-                            return false;
-                        }
-                    }
-                    else if (p.Child is FlyoutPresenter fp)
-                    {
-                        if (isFullscreen && !_styledFullscreenPresenters.Contains(fp))
-                        {
-                            return false;
-                        }
-                    }
-                    else if (p.Child != null)
-                    {
-                        var childMfp = FindVisualChild<MenuFlyoutPresenter>(p.Child);
-                        if (childMfp != null)
-                        {
-                            if (isFullscreen && !_styledFullscreenPresenters.Contains(childMfp))
-                            {
-                                return false;
-                            }
-                            if (!Controls.TransportBar.IsRootMenuPresenter(childMfp) && !_settledSubMenuPresenters.Contains(childMfp))
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-        catch
-        {
-            return true;
-        }
-    }
+    internal static bool HasOpenFullscreenPopups =>
+        FullscreenPopupTracker.HasOpenFullscreenPopups;
 
-    public static bool IsSubMenuGeometrySettled(MenuFlyoutPresenter? presenter)
-    {
-        if (presenter != null)
-        {
-            return _settledSubMenuPresenters.Contains(presenter);
-        }
-        return false;
-    }
+    public static bool AreAllActivePresentersSettled() =>
+        FullscreenPopupTracker.AreAllActivePresentersSettled();
+
+    public static bool IsSubMenuGeometrySettled(MenuFlyoutPresenter? presenter) =>
+        FullscreenPopupTracker.IsSubMenuGeometrySettled(presenter);
 
     public static List<MenuFlyoutPresenter> SortPresentersHierarchically(List<MenuFlyoutPresenter> presenters, out Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> parentMap)
     {
+        return SortPresentersHierarchically(presenters, out parentMap, out _);
+    }
+
+    private static List<MenuFlyoutPresenter> SortPresentersHierarchically(List<MenuFlyoutPresenter> presenters, out Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> parentMap, out Dictionary<MenuFlyoutPresenter, MenuFlyoutSubItem> subItemMap)
+    {
         Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> map = new Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter>();
         parentMap = map;
+        subItemMap = new Dictionary<MenuFlyoutPresenter, MenuFlyoutSubItem>();
         if (presenters == null || presenters.Count == 0)
         {
             return new List<MenuFlyoutPresenter>();
@@ -3071,12 +2073,42 @@ public static class ThemeHelper
                         if (hashSet2.Contains(item7))
                         {
                             map[presenter3] = presenter2;
+                            subItemMap[presenter3] = item6;
                             break;
                         }
                     }
                 }
             }
         }
+        if (FlyoutHelper.LastExpandingSubItem != null)
+        {
+            var expSub = FlyoutHelper.LastExpandingSubItem;
+            MenuFlyoutPresenter? expParent = (expSub.Parent as MenuFlyoutPresenter) ?? FlyoutHelper.FindVisualParent<MenuFlyoutPresenter>(expSub);
+            if (expParent == null)
+            {
+                foreach (var p in presenters)
+                {
+                    if (dictionary2.TryGetValue(p, out var subList) && subList.Contains(expSub))
+                    {
+                        expParent = p;
+                        break;
+                    }
+                }
+            }
+            if (expParent != null)
+            {
+                foreach (var p in presenters)
+                {
+                    if (!map.ContainsKey(p) && !ReferenceEquals(p, expParent) && !TransportBar.IsRootMenuPresenter(p))
+                    {
+                        map[p] = expParent;
+                        subItemMap[p] = expSub;
+                        break;
+                    }
+                }
+            }
+        }
+
         Dictionary<MenuFlyoutPresenter, int> inputOrder = new Dictionary<MenuFlyoutPresenter, int>(presenters.Count);
         for (int i = 0; i < presenters.Count; i++)
         {
@@ -3108,12 +2140,13 @@ public static class ThemeHelper
             }
             return inputOrder[a].CompareTo(inputOrder[b]);
         });
+        MenuFlyoutPresenter rootPresenter = list2.FirstOrDefault(TransportBar.IsRootMenuPresenter) ?? list2[0];
         for (int num = 1; num < list2.Count; num++)
         {
             MenuFlyoutPresenter key = list2[num];
             if (!map.ContainsKey(key))
             {
-                map[key] = list2[num - 1];
+                map[key] = rootPresenter;
             }
         }
         return list2;
@@ -3223,6 +2256,7 @@ public static class ThemeHelper
                     };
 
                     presenter.Opacity = 1.0;
+                    presenter.IsHitTestVisible = true;
                     visual.StartAnimation("Opacity", opAnim);
                     visual.StartAnimation("Scale", scAnim);
                     visual.StartAnimation("Translation", transAnim);
@@ -3266,13 +2300,15 @@ public static class ThemeHelper
             const double smallSubMenuGap = 2.0;
             const double minSubMenuSeparation = 1.0;
             const double screenEdgeMargin = 8.0;
+            double rootW = xamlRoot.Size.Width;
+            double rootH = xamlRoot.Size.Height;
             double scale = xamlRoot.RasterizationScale > 0.0 ? xamlRoot.RasterizationScale : 1.0;
             double uniformGap = Math.Max(1.0, Math.Round(smallSubMenuGap * scale, MidpointRounding.AwayFromZero)) / scale;
             double pixelTolerance = 0.5 / scale + 0.05;
             static double SnapToPixel(double value, double rasterScale) =>
                 Math.Round(value * rasterScale, MidpointRounding.AwayFromZero) / rasterScale;
 
-            List<MenuFlyoutPresenter> list = SortPresentersHierarchically(rawPresenters, out Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> parentMap);
+            List<MenuFlyoutPresenter> list = SortPresentersHierarchically(rawPresenters, out Dictionary<MenuFlyoutPresenter, MenuFlyoutPresenter> parentMap, out Dictionary<MenuFlyoutPresenter, MenuFlyoutSubItem> subItemMap);
             var resolvedRects = new Dictionary<MenuFlyoutPresenter, Rect>();
             var shiftedPresenters = new List<MenuFlyoutPresenter>();
             bool anyPopupShifted = false;
@@ -3316,7 +2352,7 @@ public static class ThemeHelper
                 {
                     ownerPopup.ChildTransitions.Clear();
                 }
-                bool canRepositionInTree = isFullscreen || (ownerPopup != null && ownerPopup.ShouldConstrainToRootBounds);
+                bool canRepositionInTree = isFullscreen;
                 if (!canRepositionInTree)
                 {
                     bool isChildSubMenu = presenterDepth >= 1 && directParentPresenter != null;
@@ -3352,9 +2388,14 @@ public static class ThemeHelper
                         else if (presenter.Opacity != 1.0)
                         {
                             presenter.Opacity = 1.0;
+                            presenter.IsHitTestVisible = true;
                         }
 
                         _settledSubMenuPresenters.Add(presenter);
+                        if (ownerPopup != null)
+                        {
+                            _popupShiftCounts.Remove(ownerPopup);
+                        }
                         _pendingSizeHookPresenters.Remove(presenter);
                     }
                     else
@@ -3369,6 +2410,7 @@ public static class ThemeHelper
                         else if (presenter.Opacity != 1.0)
                         {
                             presenter.Opacity = 1.0;
+                            presenter.IsHitTestVisible = true;
                         }
 
                         if (_pendingSizeHookPresenters.Add(presenter))
@@ -3439,19 +2481,17 @@ public static class ThemeHelper
                             presenter.SizeChanged += sizeHandler;
                         }
                     }
-                    else if (!isChildMenu && presenter.Opacity != 1.0 && !isFullscreen)
+                    else if (!isChildMenu && presenter.Opacity != 1.0)
                     {
                         presenter.Opacity = 1.0;
+                        presenter.IsHitTestVisible = true;
+                        presenter.IsHitTestVisible = true;
                     }
                     continue;
                 }
 
                 if (!presenter.IsLoaded)
                 {
-                    if (isChildMenu && !_settledSubMenuPresenters.Contains(presenter) && presenter.Opacity != 0.0)
-                    {
-                        presenter.Opacity = 0.0;
-                    }
                     if (_pendingSizeHookPresenters.Add(presenter))
                     {
                         RoutedEventHandler? preLoadHandler = null;
@@ -3487,47 +2527,86 @@ public static class ThemeHelper
                 {
                     try
                     {
-                        committedOrigin = presenter.TransformToVisual(null).TransformPoint(new Point(0, 0));
+                        var pt = presenter.TransformToVisual(null).TransformPoint(new Point(0, 0));
+                        if (pt.X > 2.0 || pt.Y > 2.0)
+                        {
+                            committedOrigin = pt;
+                        }
                     }
                     catch
                     {
                         if (presenter.Opacity != 1.0)
                         {
                             presenter.Opacity = 1.0;
+                            presenter.IsHitTestVisible = true;
                         }
                         _settledSubMenuPresenters.Add(presenter);
+                        if (ownerPopup != null)
+                        {
+                            _popupShiftCounts.Remove(ownerPopup);
+                        }
                         continue;
                     }
                 }
 
-                Rect curRect;
-                if (ownerPopup != null && ownerPopup.ShouldConstrainToRootBounds)
+                if (isChildMenu && ownerPopup != null && (ownerPopup.HorizontalOffset > rootW || ownerPopup.VerticalOffset > rootH))
                 {
-                    double popupCurX = ownerPopup.HorizontalOffset + localOffsetX;
-                    double popupCurY = ownerPopup.VerticalOffset + localOffsetY;
-                    if (committedOrigin.HasValue &&
-                        !_pendingPopupShifts.ContainsKey(ownerPopup) &&
-                        Math.Abs(committedOrigin.Value.X - popupCurX) <= 1.0 &&
-                        Math.Abs(committedOrigin.Value.Y - popupCurY) <= 1.0)
-                    {
-                        curRect = new Rect(committedOrigin.Value.X, committedOrigin.Value.Y, w, h);
-                    }
-                    else
-                    {
-                        curRect = new Rect(popupCurX, popupCurY, w, h);
-                    }
-                }
-                else if (committedOrigin.HasValue)
-                {
-                    curRect = new Rect(committedOrigin.Value.X, committedOrigin.Value.Y, w, h);
-                }
-                else
-                {
-                    continue;
+                    ownerPopup.HorizontalOffset = 0.0;
+                    ownerPopup.VerticalOffset = 0.0;
                 }
 
                 bool wasHiddenBeforePass = presenter.Opacity < 0.99;
                 bool presenterShiftedThisPass = false;
+                Rect curRect;
+                bool isCommittedOriginValid = committedOrigin.HasValue && (!isChildMenu || committedOrigin.Value.X > screenEdgeMargin + 2.0);
+                if (isCommittedOriginValid)
+                {
+                    curRect = new Rect(committedOrigin!.Value.X, committedOrigin.Value.Y, w, h);
+                }
+                else if (ownerPopup != null && (ownerPopup.HorizontalOffset > screenEdgeMargin + 2.0 || ownerPopup.VerticalOffset > screenEdgeMargin + 2.0))
+                {
+                    double popupCurX = ownerPopup.HorizontalOffset + localOffsetX;
+                    double popupCurY = ownerPopup.VerticalOffset + localOffsetY;
+                    curRect = new Rect(popupCurX, popupCurY, w, h);
+                }
+                else if (!isChildMenu && ownerPopup != null && isFullscreen &&
+                         TransportBar.TryGetRootMenuPlacement(presenter, w, h, rootW, screenEdgeMargin, out double rLeft, out double rTop))
+                {
+                    if (presenter.Opacity != 0.0)
+                    {
+                        presenter.Opacity = 0.0;
+                    }
+                    ownerPopup.HorizontalOffset = rLeft;
+                    ownerPopup.VerticalOffset = rTop;
+                    curRect = new Rect(rLeft, rTop, w, h);
+                    _popupShiftCounts[ownerPopup] = 1;
+                    _pendingPopupShifts[ownerPopup] = new PendingPopupOffsetAdjustment
+                    {
+                        PreShiftX = 0,
+                        PreShiftY = 0,
+                        TargetX = rLeft,
+                        TargetY = rTop,
+                        ExpectedHOff = rLeft,
+                        ExpectedVOff = rTop,
+                        ExpectedWidth = w,
+                        ExpectedHeight = h,
+                        WaitTicks = 0
+                    };
+                    anyPopupShifted = true;
+                    presenterShiftedThisPass = true;
+                    shiftedPresenters.Add(presenter);
+                }
+                else if (isChildMenu && directParentPresenter != null)
+                {
+                    double curPopupX = committedOrigin?.X ?? (ownerPopup?.HorizontalOffset ?? 0.0);
+                    double curPopupY = committedOrigin?.Y ?? (ownerPopup?.VerticalOffset ?? 0.0);
+                    curRect = new Rect(curPopupX, curPopupY, w, h);
+                }
+                else
+                {
+                    curRect = new Rect(rootW - w - screenEdgeMargin, screenEdgeMargin, w, h);
+                }
+
                 bool childCascadedLeft = false;
                 if (isChildMenu && directParentPresenter != null && ownerPopup != null)
                 {
@@ -3569,13 +2648,21 @@ public static class ThemeHelper
                             try
                             {
                                 Point pOrigin = directParentPresenter.TransformToVisual(null).TransformPoint(new Point(0, 0));
-                                if (directParentPresenter.ActualWidth > 1.0 && directParentPresenter.ActualHeight > 1.0)
+                                if (directParentPresenter.ActualWidth > 1.0 && directParentPresenter.ActualHeight > 1.0 && (pOrigin.X > 2.0 || pOrigin.Y > 2.0))
                                 {
                                     parentRect = new Rect(pOrigin.X, pOrigin.Y, directParentPresenter.ActualWidth, directParentPresenter.ActualHeight);
                                     hasParentRect = true;
                                 }
                             }
                             catch { }
+                        }
+
+                        if (!hasParentRect || parentRect.Width <= 10.0 || parentRect.Height <= 10.0 || (parentRect.Left <= 2.0 && parentRect.Top <= 2.0))
+                        {
+                            // Parent rectangle is not yet laid out with valid non-zero origin; skip shifting child relative to it.
+                            resolvedRects[presenter] = curRect;
+                            _settledMenuRects[presenter] = curRect;
+                            continue;
                         }
 
                         if (hasParentRect)
@@ -3593,17 +2680,41 @@ public static class ThemeHelper
                                 parentMap.TryGetValue(ancestor, out ancestor);
                             }
 
-                            childCascadedLeft = curRect.Left < parentRect.Left - 2.0;
+                            double preferredY = (curRect.Top > screenEdgeMargin + 2.0) ? curRect.Top : parentRect.Top;
+                            MenuFlyoutSubItem? triggerItem = null;
+                            if (subItemMap != null && subItemMap.TryGetValue(presenter, out triggerItem) && triggerItem != null)
+                            {
+                            }
+                            else if (FlyoutHelper.LastExpandingSubItem != null)
+                            {
+                                triggerItem = FlyoutHelper.LastExpandingSubItem;
+                            }
+
+                            if (triggerItem != null && triggerItem.IsLoaded)
+                            {
+                                try
+                                {
+                                    Point ptItem = triggerItem.TransformToVisual(null).TransformPoint(new Point(0, 0));
+                                    if (ptItem.Y > 2.0)
+                                    {
+                                        preferredY = ptItem.Y;
+                                    }
+                                }
+                                catch { }
+                            }
+
+                            childCascadedLeft = curRect.Left > screenEdgeMargin + 2.0
+                                ? (curRect.Left < parentRect.Left - 2.0)
+                                : FlyoutHelper.LastExpandingParentCascadedLeft;
                             if (parentMap.TryGetValue(directParentPresenter, out var grandParent) && grandParent != null &&
                                 (resolvedRects.TryGetValue(grandParent, out var gpRect) || _settledMenuRects.TryGetValue(grandParent, out gpRect)))
                             {
                                 childCascadedLeft = parentRect.Left < gpRect.Left - 2.0;
                             }
 
-                            double rootW = xamlRoot.Size.Width;
-                            double rootH = xamlRoot.Size.Height;
-                            double targetY = SnapToPixel(CalculateSubMenuPlacementY(curRect.Top, h, rootH, screenEdgeMargin), scale);
-                            double targetX = SnapToPixel(CalculateSubMenuPlacementX(parentRect, w, curRect.Left, targetY, h, existingRects, rootW, screenEdgeMargin, uniformGap, childCascadedLeft), scale);
+                            double targetY = SnapToPixel(CalculateSubMenuPlacementY(preferredY, h, rootH, screenEdgeMargin), scale);
+                            double candidateLeft = curRect.Left > screenEdgeMargin + 2.0 ? curRect.Left : (parentRect.Right + uniformGap);
+                            double targetX = SnapToPixel(CalculateSubMenuPlacementX(parentRect, w, candidateLeft, targetY, h, existingRects, rootW, screenEdgeMargin, uniformGap, childCascadedLeft), scale);
 
                             bool collides = false;
                             for (int rIdx = 0; rIdx < existingRects.Count; rIdx++)
@@ -3621,12 +2732,22 @@ public static class ThemeHelper
                             bool outOfBounds = (rootW > 16.0 && (curRect.Left < screenEdgeMargin || curRect.Right > rootW - screenEdgeMargin)) ||
                                                (rootH > 16.0 && (curRect.Top < screenEdgeMargin || curRect.Bottom > rootH - screenEdgeMargin));
 
-                            double deltaX = targetX - curRect.Left;
-                            double deltaY = targetY - curRect.Top;
+                            double curPopupX = (ownerPopup != null && ownerPopup.HorizontalOffset > screenEdgeMargin + 2.0)
+                                ? (ownerPopup.HorizontalOffset + localOffsetX)
+                                : curRect.Left;
+                            double curPopupY = (ownerPopup != null && ownerPopup.VerticalOffset > screenEdgeMargin + 2.0)
+                                ? (ownerPopup.VerticalOffset + localOffsetY)
+                                : curRect.Top;
+                            double deltaX = targetX - curPopupX;
+                            double deltaY = targetY - curPopupY;
                             bool needsAdjacentTightening = Math.Abs(deltaX) > pixelTolerance || Math.Abs(deltaY) > pixelTolerance;
 
-                            _popupShiftCounts.TryGetValue(ownerPopup, out int shiftCount);
-                            if ((collides || outOfBounds || needsAdjacentTightening) && shiftCount < 4)
+                            int shiftCount = 0;
+                            if (ownerPopup != null)
+                            {
+                                _popupShiftCounts.TryGetValue(ownerPopup, out shiftCount);
+                            }
+                            if (ownerPopup != null && (collides || outOfBounds || needsAdjacentTightening) && shiftCount < 4)
                             {
                                 if (Math.Abs(deltaX) > pixelTolerance || Math.Abs(deltaY) > pixelTolerance)
                                 {
@@ -3664,10 +2785,10 @@ public static class ThemeHelper
                                     shiftedPresenters.Add(presenter);
                                     EventHandler<object>? settleLayoutHandler = null;
                                     settleLayoutHandler = (_, _) =>
-                                    {
-                                        presenter.LayoutUpdated -= settleLayoutHandler;
-                                        ProcessFullscreenPopups();
-                                    };
+                                      {
+                                          presenter.LayoutUpdated -= settleLayoutHandler;
+                                          ProcessFullscreenPopups();
+                                      };
                                     presenter.LayoutUpdated += settleLayoutHandler;
                                 }
                             }
@@ -3690,11 +2811,20 @@ public static class ThemeHelper
                     {
                         RevealChildPresenterSmoothly(presenter, cascadeLeft: childCascadedLeft, animate: wasHiddenBeforePass && !_settledSubMenuPresenters.Contains(presenter));
                     }
-                    else if (!isFullscreen && presenter.Opacity != 1.0)
+                    else
                     {
-                        presenter.Opacity = 1.0;
+                        if (presenter.Opacity != 1.0)
+                        {
+                            presenter.Opacity = 1.0;
+                            presenter.IsHitTestVisible = true;
+                        }
+                        presenter.IsHitTestVisible = true;
                     }
                     _settledSubMenuPresenters.Add(presenter);
+                    if (ownerPopup != null)
+                    {
+                        _popupShiftCounts.Remove(ownerPopup);
+                    }
                 }
             }
             if (anyPopupShifted)
@@ -3753,6 +2883,31 @@ public static class ThemeHelper
         if (element == null) return;
         try
         {
+            if (!ShouldConstrainFlyoutToRootBounds())
+            {
+                ElementCompositionPreview.SetElementChildVisual(element, null);
+                if (element is Border b)
+                {
+                    b.Shadow = null;
+                    b.Translation = Vector3.Zero;
+                }
+                else if (element is FrameworkElement fe)
+                {
+                    var layoutRoot = FindVisualChildByName<Border>(fe, "LayoutRoot");
+                    if (layoutRoot != null)
+                    {
+                        layoutRoot.Shadow = null;
+                        layoutRoot.Translation = Vector3.Zero;
+                    }
+                }
+                return;
+            }
+
+            bool isLightWindowed = !IsFullscreenPresentationActive && GetEffectiveElementTheme() == ElementTheme.Light;
+            byte topAlpha = (byte)(isLightWindowed ? 48 : 120);
+            byte bottomAlpha = (byte)(isLightWindowed ? 88 : 184);
+            byte sideAlpha = (byte)(isLightWindowed ? 64 : 136);
+
             var hostVisual = ElementCompositionPreview.GetElementVisual(element);
             if (hostVisual == null) return;
             var compositor = hostVisual.Compositor;
@@ -3771,28 +2926,28 @@ public static class ThemeHelper
                 var dropTop = compositor.CreateDropShadow();
                 dropTop.BlurRadius = 20f;
                 dropTop.Offset = new Vector3(0, -4f, 0);
-                dropTop.Color = Windows.UI.Color.FromArgb(120, 0, 0, 0);
+                dropTop.Color = Windows.UI.Color.FromArgb(topAlpha, 0, 0, 0);
                 topVisual.Shadow = dropTop;
 
                 // Bottom border shadow (primary elevation drop)
                 var dropBottom = compositor.CreateDropShadow();
                 dropBottom.BlurRadius = 32f;
                 dropBottom.Offset = new Vector3(0, 10f, 0);
-                dropBottom.Color = Windows.UI.Color.FromArgb(184, 0, 0, 0);
+                dropBottom.Color = Windows.UI.Color.FromArgb(bottomAlpha, 0, 0, 0);
                 bottomVisual.Shadow = dropBottom;
 
                 // Left border shadow
                 var dropLeft = compositor.CreateDropShadow();
                 dropLeft.BlurRadius = 24f;
                 dropLeft.Offset = new Vector3(-6f, 4f, 0);
-                dropLeft.Color = Windows.UI.Color.FromArgb(136, 0, 0, 0);
+                dropLeft.Color = Windows.UI.Color.FromArgb(sideAlpha, 0, 0, 0);
                 leftVisual.Shadow = dropLeft;
 
                 // Right border shadow
                 var dropRight = compositor.CreateDropShadow();
                 dropRight.BlurRadius = 24f;
                 dropRight.Offset = new Vector3(6f, 4f, 0);
-                dropRight.Color = Windows.UI.Color.FromArgb(136, 0, 0, 0);
+                dropRight.Color = Windows.UI.Color.FromArgb(sideAlpha, 0, 0, 0);
                 rightVisual.Shadow = dropRight;
 
                 shadowContainer.Children.InsertAtTop(topVisual);
@@ -3895,16 +3050,16 @@ public static class ThemeHelper
                     }
                     return;
                 }
-                if (element.Translation != new Vector3(0, 0, 48))
+                if (element.Translation != Vector3.Zero)
                 {
-                    element.Translation = new Vector3(0, 0, 48);
+                    element.Translation = Vector3.Zero;
                 }
                 return;
             }
 
-            if (layoutRoot.Translation != new Vector3(0, 0, 48))
+            if (layoutRoot.Translation != Vector3.Zero)
             {
-                layoutRoot.Translation = new Vector3(0, 0, 48);
+                layoutRoot.Translation = Vector3.Zero;
             }
 
             if (_shadowConnectedRoots.TryGetValue(layoutRoot, out _))
@@ -4004,8 +3159,11 @@ public static class ThemeHelper
 
         ApplyFlyoutDropShadow(presenter);
 
-        borderBrush ??= CreateFullscreenSpecularBorderBrush();
-        Brush transparentBg = GetFullscreenControlsBackgroundBrush();
+        borderBrush ??= GetFullscreenControlsBorderBrush();
+        Brush transparentBg = bgBrush ?? CreateFullscreenFlyoutBackgroundBrush();
+        Thickness fsBorderThickness = GetFullscreenControlsBorderThickness();
+        bool useFsDesktopAcrylic = ShouldUsePopupDesktopAcrylic((AppServices.Settings?.Current?.BackdropType).GetValueOrDefault(), isFullscreenVideo: true);
+        FlyoutHelper.SyncPopupAcrylicBackdrop(presenter, useFsDesktopAcrylic);
 
         Border? layoutRoot = FindVisualChildByName<Border>(presenter, "LayoutRoot");
         if (layoutRoot == null)
@@ -4020,8 +3178,11 @@ public static class ThemeHelper
                 catch
                 {
                 }
-                borders = FindVisualChildren<Border>(presenter);
                 layoutRoot = FindVisualChildByName<Border>(presenter, "LayoutRoot");
+                if (layoutRoot == null)
+                {
+                    borders = FindVisualChildren<Border>(presenter);
+                }
             }
             if (layoutRoot == null && borders.Count > 0)
             {
@@ -4039,9 +3200,9 @@ public static class ThemeHelper
         {
             presenter.BorderBrush = borderBrush;
         }
-        if (presenter.BorderThickness.Left != 1.5)
+        if (presenter.BorderThickness != fsBorderThickness)
         {
-            presenter.BorderThickness = new Thickness(1.5);
+            presenter.BorderThickness = fsBorderThickness;
         }
         if (presenter.Translation != Vector3.Zero)
         {
@@ -4069,6 +3230,11 @@ public static class ThemeHelper
         }
 
         ApplyFullscreenThemeShadow(presenter);
+        UpdatePresenterLiquidGlassRefraction(
+            presenter,
+            GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent
+                && IsFullscreenPresentationActive
+                && ((App.MainWindowInstance?.IsVideoPlaybackActive == true) || AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true));
 
         if (layoutRoot != null)
         {
@@ -4080,17 +3246,17 @@ public static class ThemeHelper
             {
                 layoutRoot.BorderBrush = borderBrush;
             }
-            if (layoutRoot.BorderThickness.Left != 1.5)
+            if (layoutRoot.BorderThickness != fsBorderThickness)
             {
-                layoutRoot.BorderThickness = new Thickness(1.5);
+                layoutRoot.BorderThickness = fsBorderThickness;
             }
             if (layoutRoot.CornerRadius.TopLeft != 8.0)
             {
                 layoutRoot.CornerRadius = new CornerRadius(8.0);
             }
-            if (layoutRoot.Translation != new Vector3(0, 0, 48))
+            if (layoutRoot.Translation != Vector3.Zero)
             {
-                layoutRoot.Translation = new Vector3(0, 0, 48);
+                layoutRoot.Translation = Vector3.Zero;
             }
             layoutRoot.IsHitTestVisible = true;
         }
@@ -4105,8 +3271,12 @@ public static class ThemeHelper
         {
             presenter.LayoutUpdated -= OnPresenterLayoutUpdated;
             ApplyFlyoutDropShadow(presenter);
-            Brush effPresenterBg = GetFullscreenControlsBackgroundBrush();
-            Brush effectiveBorder = borderBrush ?? CreateFullscreenSpecularBorderBrush();
+            Brush effPresenterBg = CreateFullscreenFlyoutBackgroundBrush();
+            Brush effectiveBorder = borderBrush ?? GetFullscreenControlsBorderBrush();
+            Thickness effectiveThickness = GetFullscreenControlsBorderThickness();
+            FlyoutHelper.SyncPopupAcrylicBackdrop(
+                presenter,
+                ShouldUsePopupDesktopAcrylic((AppServices.Settings?.Current?.BackdropType).GetValueOrDefault(), isFullscreenVideo: true));
 
             ApplyFullscreenWhiteForegroundResources(presenter);
             if (!ReferenceEquals(presenter.Background, effPresenterBg))
@@ -4117,9 +3287,9 @@ public static class ThemeHelper
             {
                 presenter.BorderBrush = effectiveBorder;
             }
-            if (presenter.BorderThickness.Left != 1.5)
+            if (presenter.BorderThickness != effectiveThickness)
             {
-                presenter.BorderThickness = new Thickness(1.5);
+                presenter.BorderThickness = effectiveThickness;
             }
             presenter.IsHitTestVisible = true;
 
@@ -4134,6 +3304,11 @@ public static class ThemeHelper
             }
 
             ApplyFullscreenThemeShadow(presenter);
+            UpdatePresenterLiquidGlassRefraction(
+                presenter,
+                GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent
+                    && IsFullscreenPresentationActive
+                    && ((App.MainWindowInstance?.IsVideoPlaybackActive == true) || AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true));
             if (root != null)
             {
                 if (!ReferenceEquals(root.Background, effPresenterBg))
@@ -4144,20 +3319,172 @@ public static class ThemeHelper
                 {
                     root.BorderBrush = effectiveBorder;
                 }
-                if (root.BorderThickness.Left != 1.5)
+                if (root.BorderThickness != effectiveThickness)
                 {
-                    root.BorderThickness = new Thickness(1.5);
+                    root.BorderThickness = effectiveThickness;
                 }
                 if (root.CornerRadius.TopLeft != 8.0)
                 {
                     root.CornerRadius = new CornerRadius(8.0);
                 }
-                if (root.Translation != new Vector3(0, 0, 48))
+                if (root.Translation != Vector3.Zero)
                 {
-                    root.Translation = new Vector3(0, 0, 48);
+                    root.Translation = Vector3.Zero;
                 }
                 root.IsHitTestVisible = true;
             }
+        }
+    }
+
+    internal static bool ResolveWindowedLiquidGlassPopupState(
+        FrameworkElement? realizedPopupElement,
+        FrameworkElement? anchorTarget,
+        out ElementTheme effectiveTheme,
+        out bool forceDarkSmokedGlass,
+        out double readabilityLift)
+    {
+        AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+        if (backdrop != AppThemeBackdrop.LiquidGlass || IsFullscreenPresentationActive)
+        {
+            effectiveTheme = IsFullscreenPresentationActive ? ElementTheme.Dark : GetEffectiveElementTheme();
+            forceDarkSmokedGlass = false;
+            readabilityLift = 0.0;
+            return false;
+        }
+
+        bool appIsLight = GetEffectiveElementTheme() == ElementTheme.Light;
+        bool smokedNeeded = false;
+        var uiSvc = Services.Display.LiquidGlassUiBackdropService.Instance;
+        if (uiSvc.HasUiSnapshot)
+        {
+            Windows.Foundation.Rect? probeRect = null;
+            try
+            {
+                var mainHost = App.MainWindowInstance?.LiquidGlassCaptureHost;
+                if (realizedPopupElement != null &&
+                    realizedPopupElement.IsLoaded &&
+                    realizedPopupElement.ActualWidth > 1 &&
+                    realizedPopupElement.ActualHeight > 1)
+                {
+                    Point origin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(realizedPopupElement, mainHost);
+                    probeRect = new Windows.Foundation.Rect(origin.X, origin.Y, realizedPopupElement.ActualWidth, realizedPopupElement.ActualHeight);
+                }
+                else if (anchorTarget != null &&
+                         anchorTarget.IsLoaded &&
+                         anchorTarget.ActualWidth > 1 &&
+                         anchorTarget.ActualHeight > 1)
+                {
+                    Point anchorOrigin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(anchorTarget, mainHost);
+                    var anchorRect = new Windows.Foundation.Rect(anchorOrigin.X, anchorOrigin.Y, anchorTarget.ActualWidth, anchorTarget.ActualHeight);
+                    double estW = Math.Max(180.0, anchorRect.Width);
+                    double estH = 220.0;
+                    double rootH = mainHost?.ActualHeight ?? App.MainWindowContent?.ActualHeight ?? 900.0;
+                    double estTop = (anchorRect.Bottom + estH <= rootH)
+                        ? anchorRect.Bottom
+                        : Math.Max(0.0, anchorRect.Top - estH);
+                    probeRect = new Windows.Foundation.Rect(anchorRect.Left, estTop, estW, estH);
+                }
+            }
+            catch { }
+
+            if (probeRect is { Width: > 1, Height: > 1 } r)
+            {
+                smokedNeeded = uiSvc.ShouldUseSmokedGlassForRect(r, appIsLight);
+            }
+        }
+
+        if (appIsLight)
+        {
+            effectiveTheme = smokedNeeded ? ElementTheme.Dark : ElementTheme.Light;
+            forceDarkSmokedGlass = smokedNeeded;
+            readabilityLift = smokedNeeded ? 0.90 : 0.0;
+        }
+        else
+        {
+            effectiveTheme = ElementTheme.Dark;
+            forceDarkSmokedGlass = false;
+            readabilityLift = smokedNeeded ? 0.65 : 0.0;
+        }
+        return smokedNeeded;
+    }
+
+    internal static void OnWindowedPopupPresenterSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is Control presenter &&
+            !IsFullscreenPresentationActive &&
+            (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault() == AppThemeBackdrop.LiquidGlass &&
+            presenter.IsLoaded && presenter.ActualWidth > 1 && presenter.ActualHeight > 1)
+        {
+            ApplyPresenterInstanceTheme(
+                presenter,
+                GetEffectiveElementTheme(),
+                presenter.Background,
+                presenter.BorderBrush,
+                presenter.BorderThickness);
+        }
+    }
+
+    internal static void UpdatePresenterLiquidGlassRefraction(
+        Control presenter,
+        bool enable,
+        bool forceDarkSmokedGlass = false,
+        double readabilityLift = 0.0)
+    {
+        if (presenter == null) return;
+        try
+        {
+            Border? refractionHost = FindVisualChildByName<Border>(presenter, "LiquidGlassRefractionHost");
+            if (refractionHost == null) return;
+
+            if (enable)
+            {
+                LiquidGlassVariant targetVariant = IsFullscreenPresentationActive
+                    ? (GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic ? LiquidGlassVariant.Acrylic : LiquidGlassVariant.Clear)
+                    : LiquidGlassVariant.Regular;
+                double targetRefractionScale = targetVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
+                bool targetSmoked = targetVariant == LiquidGlassVariant.Regular && !IsFullscreenPresentationActive && forceDarkSmokedGlass;
+                double targetLift = (targetVariant == LiquidGlassVariant.Regular && !IsFullscreenPresentationActive) ? readabilityLift : 0.0;
+
+                if (refractionHost.Child is not Controls.LiquidGlassRefractionLens lens)
+                {
+                    lens = new Controls.LiquidGlassRefractionLens
+                    {
+                        LensCornerRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0),
+                        MaterializeOnActivate = targetVariant != LiquidGlassVariant.Acrylic,
+                        Variant = targetVariant,
+                        BlurScale = 1.0f,
+                        RefractionScale = targetRefractionScale,
+                        ForceDarkSmokedGlass = targetSmoked,
+                        ReadabilityLift = targetLift,
+                        MinimumBlurRadiusDip = 0.0
+                    };
+                    refractionHost.Child = lens;
+                }
+                else
+                {
+                    lens.LensCornerRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0);
+                    lens.MaterializeOnActivate = targetVariant != LiquidGlassVariant.Acrylic;
+                    lens.Variant = targetVariant;
+                    lens.RefractionScale = targetRefractionScale;
+                    lens.ForceDarkSmokedGlass = targetSmoked;
+                    lens.ReadabilityLift = targetLift;
+                    lens.MinimumBlurRadiusDip = 0.0;
+                }
+                refractionHost.Visibility = Visibility.Visible;
+                lens.SetActive(true);
+            }
+            else
+            {
+                if (refractionHost.Child is Controls.LiquidGlassRefractionLens existingLens)
+                {
+                    existingLens.SetActive(false);
+                }
+                refractionHost.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[UpdatePresenterLiquidGlassRefraction] Handled: {ex.Message}");
         }
     }
 
@@ -4175,215 +3502,65 @@ public static class ThemeHelper
         return false;
     }
 
-    public static Brush GetVolumeFlyoutBackground(AppThemeBackdrop backdrop, ElementTheme effectiveTheme, bool isFullscreenVideo = false)
-    {
-        if (!isFullscreenVideo)
-        {
-            MainWindow? mainWindowInstance = App.MainWindowInstance;
-            if ((object)mainWindowInstance == null || !mainWindowInstance.IsFullscreenVideoActive)
-            {
-                MainWindow? mainWindowInstance2 = App.MainWindowInstance;
-                if ((object)mainWindowInstance2 == null || mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation != true)
-                {
-                    return GetFlyoutPresenterBackground(backdrop, effectiveTheme, hasSystemBackdrop: false);
-                }
-            }
-        }
-        return GetFullscreenControlsBackgroundBrush();
-    }
+    public static Brush GetVolumeFlyoutBackground(AppThemeBackdrop backdrop, ElementTheme effectiveTheme, bool isFullscreenVideo = false) =>
+        SystemBackdropFactory.GetVolumeFlyoutBackground(backdrop, effectiveTheme, isFullscreenVideo);
 
-    public static Brush GetVolumeFlyoutBorderBrush(AppThemeBackdrop backdrop, ElementTheme effectiveTheme, bool isFullscreenVideo = false)
-    {
-        if (!isFullscreenVideo)
-        {
-            MainWindow? mainWindowInstance = App.MainWindowInstance;
-            if ((object)mainWindowInstance == null || !mainWindowInstance.IsFullscreenVideoActive)
-            {
-                MainWindow? mainWindowInstance2 = App.MainWindowInstance;
-                if ((object)mainWindowInstance2 == null || mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation != true)
-                {
-                    return GetFlyoutBorderBrush(backdrop, effectiveTheme);
-                }
-            }
-        }
-        return CreateFullscreenSpecularBorderBrush();
-    }
+    public static Brush GetVolumeFlyoutBorderBrush(AppThemeBackdrop backdrop, ElementTheme effectiveTheme, bool isFullscreenVideo = false) =>
+        SystemBackdropFactory.GetVolumeFlyoutBorderBrush(backdrop, effectiveTheme, isFullscreenVideo);
+
+    public static Brush CreateLiquidGlassAcrylicBrush(bool isLight, double tintWeightBoost = 0.0) =>
+        SystemBackdropFactory.CreateLiquidGlassAcrylicBrush(isLight, tintWeightBoost);
+
+    public static LinearGradientBrush CreateLiquidGlassFresnelRimBrush(bool isLight) =>
+        SystemBackdropFactory.CreateLiquidGlassFresnelRimBrush(isLight);
+
+    public static Brush GetMenuFlyoutPresenterBackground(AppThemeBackdrop backdrop, ElementTheme effectiveTheme) =>
+        SystemBackdropFactory.GetMenuFlyoutPresenterBackground(backdrop, effectiveTheme);
 
     public static Brush GetFlyoutPresenterBackground(AppThemeBackdrop backdrop, ElementTheme effectiveTheme, bool hasSystemBackdrop = true)
     {
-        MainWindow? mainWindowInstance = App.MainWindowInstance;
-        if ((object)mainWindowInstance == null || !mainWindowInstance.IsFullscreenVideoActive)
+        if (IsFullscreenPresentationActive)
         {
-            MainWindow? mainWindowInstance2 = App.MainWindowInstance;
-            if ((object)mainWindowInstance2 == null || mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation != true)
-            {
-                bool flag = effectiveTheme switch
-                {
-                    ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-                    ElementTheme.Light => true,
-                    _ => false,
-                };
-                AppThemeBackdrop appThemeBackdrop = ((backdrop != AppThemeBackdrop.BackdropStudio) ? backdrop : (AppServices.Settings?.Current?.StudioWindowBase).GetValueOrDefault());
-                AppThemeBackdrop appThemeBackdrop2 = appThemeBackdrop;
-                if (backdrop == AppThemeBackdrop.CinematicAdaptive)
-                {
-                    MainWindow? mainWindowInstance3 = App.MainWindowInstance;
-                    if ((object)mainWindowInstance3 != null && mainWindowInstance3.IsVideoPlaybackActive)
-                    {
-                        Color color = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 20, 20, 24);
-                        if (!hasSystemBackdrop)
-                        {
-                            return new SolidColorBrush(color);
-                        }
-                        return new AcrylicBrush
-                        {
-                            AlwaysUseFallback = false,
-                            TintColor = Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 14, 14, 18),
-                            TintOpacity = 0.85,
-                            TintLuminosityOpacity = 0.9,
-                            FallbackColor = color
-                        };
-                    }
-                }
-                switch (appThemeBackdrop2)
-                {
-                    case AppThemeBackdrop.Solid:
-                        return new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 40));
-                    case AppThemeBackdrop.Mica:
-                        {
-                            Color to = GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
-                            Color color3 = (flag ? Mix(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 248, 248, 250), to, 0.04) : Mix(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 30, 30, 34), to, 0.09));
-                            return new SolidColorBrush(color3);
-                        }
-                    case AppThemeBackdrop.MicaAlt:
-                        {
-                            Color to2 = GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
-                            Color color4 = (flag ? Mix(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248), to2, 0.06) : Mix(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 22, 22, 24), to2, 0.13));
-                            return new SolidColorBrush(color4);
-                        }
-                    default:
-                        {
-                            Color color2 = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 240, 240, 245) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 28, 28, 34));
-                            if (!hasSystemBackdrop)
-                            {
-                                return new SolidColorBrush(color2);
-                            }
-                            return new AcrylicBrush
-                            {
-                                AlwaysUseFallback = false,
-                                TintColor = (flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 250) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 22, 22, 28)),
-                                TintOpacity = (flag ? 0.55 : 0.45),
-                                TintLuminosityOpacity = (flag ? 0.65 : 0.55),
-                                FallbackColor = color2
-                            };
-                        }
-                }
-            }
+            return GetFullscreenControlsBackgroundBrush();
         }
-        return GetFullscreenControlsBackgroundBrush();
+
+        bool isLight = ResolveIsLight(effectiveTheme);
+        if (backdrop == AppThemeBackdrop.LiquidGlass)
+        {
+            if (!hasSystemBackdrop)
+            {
+                return new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 238, 242, 250)
+                    : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 22, 24, 34));
+            }
+            return CreateLiquidGlassAcrylicBrush(isLight);
+        }
+
+        return GetUnifiedAcrylicSurfaceBrush(
+            backdrop,
+            isLight,
+            forPopupOverDesktopAcrylic: hasSystemBackdrop && ShouldUsePopupDesktopAcrylic(backdrop, isFullscreenVideo: false));
     }
 
     public static Brush GetFlyoutBorderBrush(AppThemeBackdrop backdrop, ElementTheme effectiveTheme)
     {
-        MainWindow? mainWindowInstance = App.MainWindowInstance;
-        if ((object)mainWindowInstance == null || !mainWindowInstance.IsFullscreenVideoActive)
+        if (IsFullscreenPresentationActive)
         {
-            MainWindow? mainWindowInstance2 = App.MainWindowInstance;
-            if ((object)mainWindowInstance2 == null || mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation != true)
-            {
-                bool flag = effectiveTheme switch
-                {
-                    ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-                    ElementTheme.Light => true,
-                    _ => false,
-                };
-                AppThemeBackdrop appThemeBackdrop = ((backdrop != AppThemeBackdrop.BackdropStudio) ? backdrop : (AppServices.Settings?.Current?.StudioWindowBase).GetValueOrDefault());
-                AppThemeBackdrop appThemeBackdrop2 = appThemeBackdrop;
-                if (backdrop == AppThemeBackdrop.CinematicAdaptive)
-                {
-                    MainWindow? mainWindowInstance3 = App.MainWindowInstance;
-                    if ((object)mainWindowInstance3 != null && mainWindowInstance3.IsVideoPlaybackActive)
-                    {
-                        byte a = (byte)(flag ? 35u : 45u);
-                        Color color = (flag ? Colors.Black : Colors.White);
-                        return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(a, color.R, color.G, color.B));
-                    }
-                }
-                switch (appThemeBackdrop2)
-                {
-                    case AppThemeBackdrop.Solid:
-                        return new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 224, 224, 230) : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 61, 61, 68));
-                    case AppThemeBackdrop.Mica:
-                        {
-                            byte a4 = (byte)(flag ? 34u : 68u);
-                            Color color4 = (flag ? Colors.Black : Colors.White);
-                            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(a4, color4.R, color4.G, color4.B));
-                        }
-                    case AppThemeBackdrop.MicaAlt:
-                        {
-                            byte a3 = (byte)(flag ? 38u : 78u);
-                            Color color3 = (flag ? Colors.Black : Colors.White);
-                            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(a3, color3.R, color3.G, color3.B));
-                        }
-                    default:
-                        {
-                            byte a2 = (byte)(flag ? 48u : 84u);
-                            Color color2 = (flag ? Colors.Black : Colors.White);
-                            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(a2, color2.R, color2.G, color2.B));
-                        }
-                }
-            }
-        }
-        return CreateFullscreenSpecularBorderBrush();
-    }
-
-    private static readonly Dictionary<string, Style> _cachedThemedMenuStyles = new Dictionary<string, Style>();
-
-    public static Style CreateThemedMenuFlyoutPresenterStyle(Brush bgBrush, Brush borderBrush, Thickness borderThickness, ElementTheme effectiveTheme)
-    {
-        if (bgBrush is SolidColorBrush bgScb && borderBrush is SolidColorBrush borderScb)
-        {
-            string key = $"{bgScb.Color}_{bgScb.Opacity:F2}_{borderScb.Color}_{borderScb.Opacity:F2}_{borderThickness.Left:F1}_{effectiveTheme}";
-            if (_cachedThemedMenuStyles.TryGetValue(key, out var cached))
-            {
-                return cached;
-            }
-            if (_cachedThemedMenuStyles.Count > 16)
-            {
-                _cachedThemedMenuStyles.Clear();
-            }
-            Style newStyle = BuildThemedMenuFlyoutPresenterStyle(bgBrush, borderBrush, borderThickness, effectiveTheme);
-            _cachedThemedMenuStyles[key] = newStyle;
-            return newStyle;
+            return GetFullscreenControlsBorderBrush();
         }
 
-        return BuildThemedMenuFlyoutPresenterStyle(bgBrush, borderBrush, borderThickness, effectiveTheme);
+        bool isLight = ResolveIsLight(effectiveTheme);
+        return GetUnifiedAcrylicBorderBrush(backdrop, isLight, elevatedOverVideo: false);
     }
 
-    private static Style BuildThemedMenuFlyoutPresenterStyle(Brush bgBrush, Brush borderBrush, Thickness borderThickness, ElementTheme effectiveTheme)
-    {
-        Style style = new Style(typeof(MenuFlyoutPresenter));
-        try
-        {
-            if (Application.Current?.Resources.TryGetValue("BaseThemedMenuFlyoutPresenterStyle", out var baseObj) == true && baseObj is Style baseStyle)
-            {
-                // Inherit BaseThemedMenuFlyoutPresenterStyle so native DefaultMenuFlyoutPresenterStyle template + SystemBackdrop={x:Null} propagate cleanly in non-fullscreen.
-                style.BasedOn = baseStyle;
-            }
-            else if (Application.Current?.Resources.TryGetValue("DefaultMenuFlyoutPresenterStyle", out var defObj) == true && defObj is Style defStyle)
-            {
-                style.BasedOn = defStyle;
-            }
-        }
-        catch { }
+    public static Brush GetComboBoxDropDownBackground(AppThemeBackdrop backdrop, ElementTheme effectiveTheme) =>
+        SystemBackdropFactory.GetComboBoxDropDownBackground(backdrop, effectiveTheme);
 
-        style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, effectiveTheme));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, bgBrush));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, borderBrush));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, borderThickness));
-        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8.0)));
-        return style;
-    }
+    public static Brush GetComboBoxDropDownBorderBrush(AppThemeBackdrop backdrop, ElementTheme effectiveTheme) =>
+        SystemBackdropFactory.GetComboBoxDropDownBorderBrush(backdrop, effectiveTheme);
+
+    public static Style CreateThemedMenuFlyoutPresenterStyle(Brush bgBrush, Brush borderBrush, Thickness borderThickness, ElementTheme effectiveTheme) =>
+        SystemBackdropFactory.CreateThemedMenuFlyoutPresenterStyle(bgBrush, borderBrush, borderThickness, effectiveTheme);
 
     public static void ApplySystemBackdropToFlyout(FlyoutBase? flyout)
     {
@@ -4408,27 +3585,57 @@ public static class ThemeHelper
         bool flag = (byte)num != 0;
         try
         {
-            if (!flyout.IsOpen)
-            {
-                flyout.ShouldConstrainToRootBounds = ShouldConstrainFlyoutToRootBounds();
-            }
+            // NOTE: Never modify flyout.ShouldConstrainToRootBounds at runtime after creation.
+            // In WinUI 3, changing ShouldConstrainToRootBounds after a flyout has ever been opened throws
+            // COMException 0x80004005 and corrupts internal popup state, causing __fastfail(0xA) 0xC0000409.
             if (!(flyout is MenuFlyout menuFlyout) || menuFlyout.IsOpen)
             {
                 return;
             }
             if (flag)
             {
-                Application current = Application.Current;
-                if ((object)current != null && current.Resources.TryGetValue("FullscreenCinematicMenuFlyoutPresenterStyle", out var value) && value is Style menuFlyoutPresenterStyle && !ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, menuFlyoutPresenterStyle))
+                if (GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent)
                 {
-                    menuFlyout.MenuFlyoutPresenterStyle = menuFlyoutPresenterStyle;
+                    Style themedFsStyle = CreateThemedMenuFlyoutPresenterStyle(
+                        CreateFullscreenFlyoutBackgroundBrush(),
+                        GetFullscreenControlsBorderBrush(),
+                        GetFullscreenControlsBorderThickness(),
+                        ElementTheme.Dark);
+                    if (!ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, themedFsStyle))
+                    {
+                        menuFlyout.MenuFlyoutPresenterStyle = themedFsStyle;
+                    }
+                }
+                else
+                {
+                    Application current = Application.Current;
+                    if ((object)current != null && current.Resources.TryGetValue("FullscreenCinematicMenuFlyoutPresenterStyle", out var value) && value is Style menuFlyoutPresenterStyle && !ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, menuFlyoutPresenterStyle))
+                    {
+                        menuFlyout.MenuFlyoutPresenterStyle = menuFlyoutPresenterStyle;
+                    }
                 }
             }
             else
             {
                 AppThemeBackdrop backdropType = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
-                ElementTheme effectiveTheme = GetEffectiveElementTheme();
-                Brush bgBrush = GetFlyoutPresenterBackground(backdropType, effectiveTheme);
+                ElementTheme effectiveTheme;
+                Brush bgBrush;
+                if (backdropType == AppThemeBackdrop.LiquidGlass)
+                {
+                    if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
+                    {
+                        Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                    }
+                    ResolveWindowedLiquidGlassPopupState(null, menuFlyout.Target as FrameworkElement, out effectiveTheme, out bool useSmoked, out double lift);
+                    bgBrush = SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                        effectiveTheme == ElementTheme.Light,
+                        useSmoked || (effectiveTheme == ElementTheme.Dark && lift > 0.01));
+                }
+                else
+                {
+                    effectiveTheme = GetEffectiveElementTheme();
+                    bgBrush = GetMenuFlyoutPresenterBackground(backdropType, effectiveTheme);
+                }
                 Brush borderBrush = GetFlyoutBorderBrush(backdropType, effectiveTheme);
                 Style themedStyle = CreateThemedMenuFlyoutPresenterStyle(
                     bgBrush,
@@ -4456,11 +3663,25 @@ public static class ThemeHelper
         {
             bool isFullscreen = IsFullscreenPresentationActive;
             ElementTheme requestedTheme = isFullscreen ? ElementTheme.Dark : GetEffectiveElementTheme();
+            bool deferThemeAssignment = false;
+            if (!isFullscreen && (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault() == AppThemeBackdrop.LiquidGlass)
+            {
+                FrameworkElement? realizedTarget = popup.Child as Control ?? popup.Child as FrameworkElement;
+                if (realizedTarget != null && realizedTarget.IsLoaded && realizedTarget.ActualWidth > 1 && realizedTarget.ActualHeight > 1)
+                {
+                    ResolveWindowedLiquidGlassPopupState(realizedTarget, null, out requestedTheme, out _, out _);
+                }
+                else if (popup.IsOpen)
+                {
+                    deferThemeAssignment = true;
+                }
+            }
             if (!popup.IsOpen && popup.RequestedTheme != requestedTheme)
             {
                 popup.RequestedTheme = requestedTheme;
             }
-            if (popup.Child is FrameworkElement frameworkElement &&
+            if (!deferThemeAssignment &&
+                popup.Child is FrameworkElement frameworkElement &&
                 frameworkElement.ActualTheme != requestedTheme &&
                 frameworkElement.RequestedTheme != requestedTheme)
             {
@@ -4472,7 +3693,7 @@ public static class ThemeHelper
             }
             if (!popup.IsOpen)
             {
-                popup.ShouldConstrainToRootBounds = ShouldConstrainFlyoutToRootBounds();
+                InitializePopupRootBoundsOnce(popup);
             }
         }
         catch (Exception)
@@ -4502,9 +3723,9 @@ public static class ThemeHelper
             bool flag = (byte)num != 0;
             AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
             ElementTheme theme = (flag ? ElementTheme.Dark : GetEffectiveElementTheme());
-            Brush bgBrush = (flag ? GetFullscreenControlsBackgroundBrush() : GetFlyoutPresenterBackground(backdropType, theme));
-            Brush borderBrush = (flag ? CreateFullscreenSpecularBorderBrush() : GetFlyoutBorderBrush(backdropType, theme));
-            Thickness borderThickness = new Thickness(flag ? 1.5 : 1.0);
+            Brush bgBrush = (flag ? CreateFullscreenFlyoutBackgroundBrush() : GetFlyoutPresenterBackground(backdropType, theme));
+            Brush borderBrush = (flag ? GetFullscreenControlsBorderBrush() : GetFlyoutBorderBrush(backdropType, theme));
+            Thickness borderThickness = flag ? GetFullscreenControlsBorderThickness() : new Thickness(1.0);
             ApplySystemBackdropToFlyout(flyout);
             if (flyout is Flyout flyout2)
             {
@@ -4514,21 +3735,44 @@ public static class ThemeHelper
                 }
                 else if (!flyout2.IsOpen)
                 {
+                    ElementTheme flyoutTheme = theme;
+                    Brush flyoutBgBrush = GetVolumeFlyoutBackground(backdropType, theme, false);
+                    Brush flyoutBorderBrush = borderBrush;
+                    if (backdropType == AppThemeBackdrop.LiquidGlass)
+                    {
+                        if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
+                        {
+                            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                        }
+                        ResolveWindowedLiquidGlassPopupState(null, flyout2.Target as FrameworkElement, out flyoutTheme, out bool useSmoked, out double lift);
+                        flyoutBgBrush = SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                            flyoutTheme == ElementTheme.Light,
+                            useSmoked || (flyoutTheme == ElementTheme.Dark && lift > 0.01));
+                        flyoutBorderBrush = GetFlyoutBorderBrush(backdropType, flyoutTheme);
+                    }
                     Style style = new Style(typeof(FlyoutPresenter));
                     Application current = Application.Current;
                     if (flag && (object)current != null && current.Resources.TryGetValue("FullscreenFlyoutPresenterStyle", out var fsVal) && fsVal is Style fsBasedOn)
                     {
                         style.BasedOn = fsBasedOn;
                     }
+                    else if ((object)current != null && current.Resources.TryGetValue(backdropType == AppThemeBackdrop.LiquidGlass ? "LiquidGlassFlyoutPresenterStyle" : "CinematicFlyoutPresenterStyle", out var lgVal) && lgVal is Style lgBasedOn)
+                    {
+                        style.BasedOn = lgBasedOn;
+                    }
                     else if ((object)current != null && current.Resources.TryGetValue("DefaultFlyoutPresenterStyle", out var value) && value is Style basedOn)
                     {
                         style.BasedOn = basedOn;
                     }
-                    style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, theme));
-                    style.Setters.Add(new Setter(Control.BackgroundProperty, bgBrush));
-                    style.Setters.Add(new Setter(Control.BorderBrushProperty, borderBrush));
+                    style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, flyoutTheme));
+                    style.Setters.Add(new Setter(Control.BackgroundProperty, flag ? bgBrush : flyoutBgBrush));
+                    style.Setters.Add(new Setter(Control.BorderBrushProperty, flyoutBorderBrush));
                     style.Setters.Add(new Setter(Control.BorderThicknessProperty, borderThickness));
                     style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8.0)));
+                    if (ShouldUsePopupDesktopAcrylic(backdropType, flag))
+                    {
+                        style.Setters.Add(new Setter(FlyoutHelper.MicaAutoBackdropProperty, true));
+                    }
                     flyout2.FlyoutPresenterStyle = style;
                 }
             }
@@ -4536,19 +3780,49 @@ public static class ThemeHelper
             {
                 if (flag)
                 {
-                    Application current2 = Application.Current;
-                    if ((object)current2 != null && current2.Resources.TryGetValue("FullscreenCinematicMenuFlyoutPresenterStyle", out var value2) && value2 is Style menuFlyoutPresenterStyle && !ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, menuFlyoutPresenterStyle))
+                    if (GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent)
                     {
-                        menuFlyout.MenuFlyoutPresenterStyle = menuFlyoutPresenterStyle;
+                        Style themedFsStyle = CreateThemedMenuFlyoutPresenterStyle(
+                            CreateFullscreenFlyoutBackgroundBrush(),
+                            GetFullscreenControlsBorderBrush(),
+                            GetFullscreenControlsBorderThickness(),
+                            ElementTheme.Dark);
+                        if (!ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, themedFsStyle))
+                        {
+                            menuFlyout.MenuFlyoutPresenterStyle = themedFsStyle;
+                        }
+                    }
+                    else
+                    {
+                        Application current2 = Application.Current;
+                        if ((object)current2 != null && current2.Resources.TryGetValue("FullscreenCinematicMenuFlyoutPresenterStyle", out var value2) && value2 is Style menuFlyoutPresenterStyle && !ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, menuFlyoutPresenterStyle))
+                        {
+                            menuFlyout.MenuFlyoutPresenterStyle = menuFlyoutPresenterStyle;
+                        }
                     }
                 }
                 else
                 {
+                    ElementTheme menuTheme = theme;
+                    Brush menuBgBrush = GetMenuFlyoutPresenterBackground(backdropType, theme);
+                    Brush menuBorderBrush = borderBrush;
+                    if (backdropType == AppThemeBackdrop.LiquidGlass)
+                    {
+                        if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
+                        {
+                            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                        }
+                        ResolveWindowedLiquidGlassPopupState(null, menuFlyout.Target as FrameworkElement, out menuTheme, out bool useSmoked, out double lift);
+                        menuBgBrush = SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                            menuTheme == ElementTheme.Light,
+                            useSmoked || (menuTheme == ElementTheme.Dark && lift > 0.01));
+                        menuBorderBrush = GetFlyoutBorderBrush(backdropType, menuTheme);
+                    }
                     Style themedStyle = CreateThemedMenuFlyoutPresenterStyle(
-                        bgBrush,
-                        borderBrush,
+                        menuBgBrush,
+                        menuBorderBrush,
                         borderThickness,
-                        theme);
+                        menuTheme);
                     if (!ReferenceEquals(menuFlyout.MenuFlyoutPresenterStyle, themedStyle))
                     {
                         menuFlyout.MenuFlyoutPresenterStyle = themedStyle;
@@ -4688,16 +3962,54 @@ public static class ThemeHelper
             MainWindow? mainWindowInstance2 = App.MainWindowInstance;
             if ((object)mainWindowInstance2 == null || mainWindowInstance2.TransportBarElement?.IsFullscreenPresentation != true)
             {
-                if (presenter is FlyoutPresenter)
-                {
-                    AppThemeBackdrop valueOrDefault = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
-                    bgBrush = GetVolumeFlyoutBackground(valueOrDefault, theme);
-                    borderBrush = GetVolumeFlyoutBorderBrush(valueOrDefault, theme);
-                }
+                AppThemeBackdrop valueOrDefault = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
                 ClearFullscreenWhiteForegroundResources(presenter);
+                bool enableWindowedLiquidGlass = valueOrDefault == AppThemeBackdrop.LiquidGlass;
+                bool forceSmoked = false;
+                double readabilityLift = 0.0;
+
+                if (enableWindowedLiquidGlass)
+                {
+                    if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+                    {
+                        Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                    }
+                    presenter.SizeChanged -= OnWindowedPopupPresenterSizeChanged;
+                    presenter.SizeChanged += OnWindowedPopupPresenterSizeChanged;
+                    ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift);
+                    bgBrush = SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                        theme == ElementTheme.Light,
+                        forceSmoked || (theme == ElementTheme.Dark && readabilityLift > 0.01));
+                    borderBrush = GetFlyoutBorderBrush(valueOrDefault, theme);
+                }
+                else
+                {
+                    presenter.SizeChanged -= OnWindowedPopupPresenterSizeChanged;
+                    if (presenter is FlyoutPresenter)
+                    {
+                        bgBrush = GetVolumeFlyoutBackground(valueOrDefault, theme);
+                        borderBrush = GetVolumeFlyoutBorderBrush(valueOrDefault, theme);
+                    }
+                    else if (presenter is MenuFlyoutPresenter)
+                    {
+                        bgBrush = GetMenuFlyoutPresenterBackground(valueOrDefault, theme);
+                    }
+                }
+
+                UpdatePresenterLiquidGlassRefraction(presenter, enableWindowedLiquidGlass, forceSmoked, readabilityLift);
                 if (presenter.ActualTheme != theme && presenter.RequestedTheme != theme)
                 {
                     presenter.RequestedTheme = theme;
+                }
+                if (enableWindowedLiquidGlass && presenter is MenuFlyoutPresenter adaptiveMfp)
+                {
+                    foreach (var menuItem in FindVisualChildren<MenuFlyoutItemBase>(adaptiveMfp))
+                    {
+                        if (menuItem.ActualTheme != theme || menuItem.RequestedTheme != theme)
+                        {
+                            menuItem.RequestedTheme = theme;
+                        }
+                    }
                 }
                 if (!ReferenceEquals(presenter.Background, bgBrush))
                 {
@@ -4711,13 +4023,24 @@ public static class ThemeHelper
                 {
                     presenter.BorderThickness = borderThickness;
                 }
-                if (presenter is FlyoutPresenter flyoutPresenter && flyoutPresenter.CornerRadius.TopLeft != 8.0)
+                bool useDesktopAcrylic = ShouldUsePopupDesktopAcrylic(valueOrDefault, isFullscreenVideo: false);
+                if (presenter is FlyoutPresenter flyoutPresenter)
                 {
-                    flyoutPresenter.CornerRadius = new CornerRadius(8.0);
+                    if (flyoutPresenter.CornerRadius.TopLeft != 8.0)
+                    {
+                        flyoutPresenter.CornerRadius = new CornerRadius(8.0);
+                    }
+                    FlyoutHelper.SyncPopupAcrylicBackdrop(flyoutPresenter, useDesktopAcrylic);
+                    ApplyFlyoutDropShadow(flyoutPresenter);
                 }
-                else if (presenter is MenuFlyoutPresenter menuFlyoutPresenter && menuFlyoutPresenter.CornerRadius.TopLeft != 8.0)
+                else if (presenter is MenuFlyoutPresenter menuFlyoutPresenter)
                 {
-                    menuFlyoutPresenter.CornerRadius = new CornerRadius(8.0);
+                    if (menuFlyoutPresenter.CornerRadius.TopLeft != 8.0)
+                    {
+                        menuFlyoutPresenter.CornerRadius = new CornerRadius(8.0);
+                    }
+                    FlyoutHelper.SyncPopupAcrylicBackdrop(menuFlyoutPresenter, useDesktopAcrylic);
+                    ApplyFlyoutDropShadow(menuFlyoutPresenter);
                 }
                 try
                 {
@@ -4812,6 +4135,73 @@ public static class ThemeHelper
         StyleFullscreenPresenter(presenter, bgBrush, borderBrush);
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ContentDialog, object> _hookedContentDialogs = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, ContentDialog> _hookedDialogSpaces = new();
+
+    private static void ResolveContentDialogGlassState(
+        ContentDialog dialog,
+        Grid? dialogSpace,
+        AppThemeBackdrop backdrop,
+        bool isFullscreenVideo,
+        out ElementTheme effectiveTheme,
+        out Brush bgBrush,
+        out Brush borderBrush,
+        out bool forceSmoked,
+        out double readabilityLift)
+    {
+        if (!isFullscreenVideo && backdrop == AppThemeBackdrop.LiquidGlass)
+        {
+            if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+            }
+
+            FrameworkElement? probeTarget = dialogSpace is { ActualWidth: > 1, ActualHeight: > 1 }
+                ? dialogSpace
+                : (dialog.ActualWidth > 1 && dialog.ActualHeight > 1 ? dialog : null);
+            ResolveWindowedLiquidGlassPopupState(probeTarget, null, out effectiveTheme, out forceSmoked, out readabilityLift);
+            bgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                effectiveTheme == ElementTheme.Light,
+                forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
+            borderBrush = GetFlyoutBorderBrush(AppThemeBackdrop.LiquidGlass, effectiveTheme);
+            return;
+        }
+
+        effectiveTheme = isFullscreenVideo ? ElementTheme.Dark : GetEffectiveElementTheme();
+        bgBrush = GetFlyoutPresenterBackground(backdrop, effectiveTheme);
+        borderBrush = GetFlyoutBorderBrush(backdrop, effectiveTheme);
+        forceSmoked = false;
+        readabilityLift = 0.0;
+    }
+
+    private static void ApplyDialogChromeState(
+        ContentDialog dialog,
+        ElementTheme effectiveTheme,
+        Brush bgBrush,
+        Brush borderBrush,
+        bool isFullscreenVideo)
+    {
+        if (dialog.RequestedTheme != effectiveTheme)
+        {
+            dialog.RequestedTheme = effectiveTheme;
+        }
+        if (!ReferenceEquals(dialog.Background, bgBrush))
+        {
+            dialog.Background = bgBrush;
+        }
+        if (!ReferenceEquals(dialog.BorderBrush, borderBrush))
+        {
+            dialog.BorderBrush = borderBrush;
+        }
+        dialog.BorderThickness = new Thickness(isFullscreenVideo ? 1.5 : 1);
+        dialog.CornerRadius = new CornerRadius(12);
+
+        if (dialog.Content is FrameworkElement fe && fe.RequestedTheme != effectiveTheme)
+        {
+            fe.RequestedTheme = effectiveTheme;
+        }
+    }
+
     public static void ApplyThemeToContentDialog(ContentDialog? dialog)
     {
         if (dialog == null) return;
@@ -4820,23 +4210,134 @@ public static class ThemeHelper
             bool isFullscreenVideo = App.MainWindowInstance?.IsFullscreenVideoActive == true ||
                                      App.MainWindowInstance?.TransportBarElement?.IsFullscreenPresentation == true;
             var backdrop = AppServices.Settings.Current.BackdropType;
-            var theme = isFullscreenVideo ? ElementTheme.Dark : GetEffectiveElementTheme();
 
-            dialog.RequestedTheme = theme;
-            dialog.Background = GetFlyoutPresenterBackground(backdrop, theme);
-            dialog.BorderBrush = GetFlyoutBorderBrush(backdrop, theme);
-            dialog.BorderThickness = new Thickness(isFullscreenVideo ? 1.5 : 1);
-            dialog.CornerRadius = new CornerRadius(12);
+            ResolveContentDialogGlassState(
+                dialog,
+                null,
+                backdrop,
+                isFullscreenVideo,
+                out var effectiveTheme,
+                out var bgBrush,
+                out var borderBrush,
+                out _,
+                out _);
+            ApplyDialogChromeState(dialog, effectiveTheme, bgBrush, borderBrush, isFullscreenVideo);
 
-            if (dialog.Content is FrameworkElement fe)
+            if (!_hookedContentDialogs.TryGetValue(dialog, out _))
             {
-                fe.RequestedTheme = theme;
+                _hookedContentDialogs.Add(dialog, new object());
+                dialog.Opened += (s, _) =>
+                {
+                    if (s is ContentDialog d)
+                    {
+                        UpdateContentDialogLiquidGlassHost(d);
+                    }
+                };
+                dialog.Closed += (s, _) =>
+                {
+                    if (s is ContentDialog d)
+                    {
+                        UpdateContentDialogLiquidGlassHost(d, forceDisable: true);
+                    }
+                };
             }
+
+            UpdateContentDialogLiquidGlassHost(dialog);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ThemeHelper.ApplyThemeToContentDialog] Error: {ex.Message}");
         }
+    }
+
+    private static void UpdateContentDialogLiquidGlassHost(ContentDialog dialog, bool forceDisable = false)
+    {
+        try
+        {
+            bool isFullscreenPresentation = App.MainWindowInstance?.IsFullscreenVideoActive == true ||
+                                            App.MainWindowInstance?.TransportBarElement?.IsFullscreenPresentation == true;
+            bool isFullscreenGlass = isFullscreenPresentation &&
+                                     Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+            var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+            bool isWindowedGlass = !isFullscreenPresentation && backdrop == AppThemeBackdrop.LiquidGlass;
+            bool enableGlass = !forceDisable && (isFullscreenGlass || isWindowedGlass);
+
+            Grid? dialogSpace = FindVisualChildByName<Grid>(dialog, "DialogSpace");
+            if (dialogSpace == null)
+            {
+                return;
+            }
+
+            if (!_hookedDialogSpaces.TryGetValue(dialogSpace, out _))
+            {
+                _hookedDialogSpaces.Add(dialogSpace, dialog);
+                dialogSpace.SizeChanged += (s, _) =>
+                {
+                    if (s is Grid space && _hookedDialogSpaces.TryGetValue(space, out var ownerDialog))
+                    {
+                        UpdateContentDialogLiquidGlassHost(ownerDialog);
+                    }
+                };
+            }
+
+            bool forceSmoked = false;
+            double readabilityLift = 0.0;
+            if (!forceDisable)
+            {
+                ResolveContentDialogGlassState(
+                    dialog,
+                    dialogSpace,
+                    backdrop,
+                    isFullscreenPresentation,
+                    out var effectiveTheme,
+                    out var bgBrush,
+                    out var borderBrush,
+                    out forceSmoked,
+                    out readabilityLift);
+                ApplyDialogChromeState(dialog, effectiveTheme, bgBrush, borderBrush, isFullscreenPresentation);
+            }
+
+            Border? glassHost = FindVisualChildByName<Border>(dialogSpace, "ContentDialogLiquidGlassHost");
+            if (enableGlass)
+            {
+                LiquidGlassVariant dialogVariant = isFullscreenGlass
+                    ? (GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic ? LiquidGlassVariant.Acrylic : LiquidGlassVariant.Clear)
+                    : LiquidGlassVariant.Regular;
+                double dialogRefraction = dialogVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
+                double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(12.0, isFullscreenPresentation ? 1.5 : 1.0);
+
+                if (glassHost == null)
+                {
+                    glassHost = new Border
+                    {
+                        Name = "ContentDialogLiquidGlassHost",
+                        CornerRadius = new CornerRadius(concentricRadius),
+                        IsHitTestVisible = false
+                    };
+                    Grid.SetRowSpan(glassHost, 12);
+                    Grid.SetColumnSpan(glassHost, 12);
+                    Canvas.SetZIndex(glassHost, -1);
+                    dialogSpace.Children.Insert(0, glassHost);
+                }
+
+                Canvas.SetZIndex(glassHost, -1);
+                UpdateHostLiquidGlassLens(
+                    glassHost,
+                    enable: true,
+                    cornerRadius: concentricRadius,
+                    explicitVariant: dialogVariant,
+                    blurScale: 1.0,
+                    refractionScale: dialogRefraction,
+                    forceDarkSmokedGlass: dialogVariant == LiquidGlassVariant.Regular && forceSmoked,
+                    readabilityLift: dialogVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0,
+                    materializeOnActivate: dialogVariant != LiquidGlassVariant.Acrylic);
+            }
+            else if (glassHost != null)
+            {
+                UpdateHostLiquidGlassLens(glassHost, enable: false);
+            }
+        }
+        catch { }
     }
 
     private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject

@@ -127,6 +127,97 @@ namespace LumiereMediaPlayer.Tests.Helpers
         }
 
         [TestMethod]
+        public void VideoMetadataHelper_CleanVideoTitle_StripsYearWithParenthesesAndQualityTags()
+        {
+            var cleaned1 = VideoMetadataHelper.CleanVideoTitle("The Mandalorian and Grogu (2026) IMAX");
+            Assert.AreEqual("The Mandalorian and Grogu", cleaned1);
+
+            var cleaned2 = VideoMetadataHelper.CleanVideoTitle("Ramayana The Legend of Prince Ram.mp4");
+            Assert.AreEqual("Ramayana The Legend of Prince Ram", cleaned2);
+        }
+
+        [TestMethod]
+        public void VideoMetadataHelper_PickBestTmdbMatch_MatchesFuzzySpellingRamayana()
+        {
+            var results = new List<LumiereMediaPlayer.Models.Streaming.TmdbMedia>
+            {
+                new() { Id = 84092, Title = "Ramayana: The Legend of Prince Rama", ReleaseDate = "1997-11-03", VoteAverage = 8.1 },
+                new() { Id = 656908, Title = "Ramayana: Rise of a Legend", ReleaseDate = "2026-11-05", VoteAverage = 0.0 }
+            };
+
+            var best = VideoMetadataHelper.PickBestTmdbMatch(results, "Ramayana The Legend of Prince Ram");
+            Assert.IsNotNull(best);
+            Assert.AreEqual(84092, best.Id);
+        }
+
+        [TestMethod]
+        public void VideoMetadataHelper_IsLikelyPersonalOrScreenRecording_CorrectlyIdentifiesRecordings()
+        {
+            // Screen recording patterns
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Screen Recording 2026-11-22 19-30-00.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Screen_Recording_1.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("ScreenRecording (2).mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("recording_1.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Record_001.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Desktop 2026.11.22 - 19.20.00.01.DVR.mp4"));
+
+            // Tool and camera captures
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("OBS 2026-11-20.mkv"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("bandicam 2026-11-20.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Zoom_0.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("VID_20261122_193000.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("MOV_0123.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("DSC_0045.mov"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("2026-11-20 18-30-00.mkv"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("test_run.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Lumiere 1.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Lumiere_record.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Lumiere Proprties.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Sprint Attack.mp4", @"D:\SteamLibrary\steamapps\common\Jedi Fallen Order\SwGame\Content\Movies\Skill tree\Sprint Attack.mp4"));
+
+            // Folder checks
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("MyGameplay.mp4", @"C:\Users\User\Videos\Captures\MyGameplay.mp4"));
+            Assert.IsTrue(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Clip.mp4", @"D:\Recordings\Screen Recordings\Clip.mp4"));
+
+            // Legitimate movies and shows should NOT be flagged
+            Assert.IsFalse(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("The Mandalorian and Grogu (2026)"));
+            Assert.IsFalse(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Ramayana The Legend of Prince Rama"));
+            Assert.IsFalse(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("A Knight of the Seven Kingdoms"));
+            Assert.IsFalse(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Inception (2010)"));
+            Assert.IsFalse(VideoMetadataHelper.IsLikelyPersonalOrScreenRecording("Severance S01E01"));
+        }
+
+        [TestMethod]
+        public void VideoMetadataHelper_PickBestTmdbMatch_RejectsLowConfidenceOrRandomMatches()
+        {
+            var results = new List<LumiereMediaPlayer.Models.Streaming.TmdbMedia>
+            {
+                new() { Id = 999, Title = "The Screen", ReleaseDate = "2015-01-01", VoteAverage = 5.0 },
+                new() { Id = 888, Title = "Recording Reality", ReleaseDate = "2008-05-12", VoteAverage = 4.2 }
+            };
+
+            // An arbitrary recording title should not match random movies
+            var match = VideoMetadataHelper.PickBestTmdbMatch(results, "Screen Recording 2026-11-22");
+            Assert.IsNull(match);
+
+            // A single random movie returned for a generic search should NOT match if confidence is low
+            var singleResult = new List<LumiereMediaPlayer.Models.Streaming.TmdbMedia>
+            {
+                new() { Id = 777, Title = "Presentation", ReleaseDate = "1994-06-01", VoteAverage = 3.0 }
+            };
+            var matchSingle = VideoMetadataHelper.PickBestTmdbMatch(singleResult, "Team Presentation Notes");
+            Assert.IsNull(matchSingle);
+
+            // "Lumiere 1" should NOT match a movie called "Lumiere"
+            var lumiereResults = new List<LumiereMediaPlayer.Models.Streaming.TmdbMedia>
+            {
+                new() { Id = 12345, Title = "Lumiere", ReleaseDate = "2016-01-01", VoteAverage = 6.0 }
+            };
+            var matchLumiere = VideoMetadataHelper.PickBestTmdbMatch(lumiereResults, "Lumiere 1");
+            Assert.IsNull(matchLumiere);
+        }
+
+        [TestMethod]
         public async Task FindMatchingMediaAsync_FindsInMemoryMatch()
         {
             var knownItems = new List<MediaItem>

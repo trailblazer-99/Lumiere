@@ -2,6 +2,7 @@
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
 
@@ -23,8 +24,8 @@
             <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#20FFFFFF" />
             <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#0CFFFFFF" />
             <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#1FFFFFFF" />
-            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#1E1E22" TintOpacity="0.45" TintLuminosityOpacity="0.55" FallbackColor="#F01E1E22" />
-            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#1E1E22" TintOpacity="0.45" TintLuminosityOpacity="0.55" FallbackColor="#F01E1E22" />
+            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#121216" TintOpacity="0.22" TintLuminosityOpacity="0.72" FallbackColor="#D2121216" />
+            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#121216" TintOpacity="0.22" TintLuminosityOpacity="0.72" FallbackColor="#D2121216" />
             <!-- MenuFlyoutSystemBackdrop removed to prevent auto-acrylic on frame 0 -->
             <SolidColorBrush x:Key="FlyoutPresenterWindowBackground" Color="Transparent" />
             <AcrylicBrush x:Key="ComboBoxDropDownBackground" AlwaysUseFallback="False" TintColor="#24242A" TintOpacity="0.80" TintLuminosityOpacity="0.85" FallbackColor="#F024242A" />
@@ -35,8 +36,8 @@
             <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#2AFFFFFF" />
             <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#2AFFFFFF" />
             <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#2AFFFFFF" />
-            <SolidColorBrush x:Key="VolumeFlyoutPresenterBackground" Color="#FA1E1E22" />
-            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#26FFFFFF" />
+            <AcrylicBrush x:Key="VolumeFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#121216" TintOpacity="0.22" TintLuminosityOpacity="0.72" FallbackColor="#D2121216" />
+            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#1EFFFFFF" />
             <SolidColorBrush x:Key="ButtonBackground" Color="#14FFFFFF" />
             <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#20FFFFFF" />
             <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#0CFFFFFF" />
@@ -192,20 +193,20 @@
             <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#60FFFFFF" />
             <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#30FFFFFF" />
             <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#18000000" />
-            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#FAF8F8FC" TintOpacity="0.60" TintLuminosityOpacity="0.70" FallbackColor="#FAF8F8FC" />
-            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#FAF8F8FC" TintOpacity="0.60" TintLuminosityOpacity="0.70" FallbackColor="#FAF8F8FC" />
+            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
+            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
             <!-- MenuFlyoutSystemBackdrop removed to prevent auto-acrylic on frame 0 -->
             <SolidColorBrush x:Key="FlyoutPresenterWindowBackground" Color="Transparent" />
             <AcrylicBrush x:Key="ComboBoxDropDownBackground" AlwaysUseFallback="False" TintColor="#FAF8F8FC" TintOpacity="0.80" TintLuminosityOpacity="0.85" FallbackColor="#FAF8F8FC" />
-            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#28000000" />
+            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#18000000" />
             <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#F4F8F8FC" />
-            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#28000000" />
-            <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#28000000" />
-            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#28000000" />
-            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#28000000" />
-            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#28000000" />
-            <SolidColorBrush x:Key="VolumeFlyoutPresenterBackground" Color="#F4F4F8" />
-            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#18000000" />
+            <AcrylicBrush x:Key="VolumeFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
+            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#16000000" />
             <SolidColorBrush x:Key="ButtonBackground" Color="#48FFFFFF" />
             <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#60FFFFFF" />
             <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#30FFFFFF" />
@@ -366,13 +367,13 @@
             <!-- MenuFlyoutSystemBackdrop removed to prevent auto-acrylic on frame 0 -->
             <SolidColorBrush x:Key="FlyoutPresenterWindowBackground" Color="Transparent" />
             <AcrylicBrush x:Key="ComboBoxDropDownBackground" AlwaysUseFallback="False" TintColor="#24242A" TintOpacity="0.80" TintLuminosityOpacity="0.85" FallbackColor="#F024242A" />
-            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#48FFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#24FFFFFF" />
             <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#E8222228" />
-            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#48FFFFFF" />
+            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#24FFFFFF" />
             <SolidColorBrush x:Key="VolumeFlyoutPresenterBackground" Color="#FA1E1E22" />
             <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#26FFFFFF" />
             <SolidColorBrush x:Key="ButtonBackground" Color="#14FFFFFF" />
@@ -671,6 +672,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="IsThumbToolTipEnabled" Value="False" />
+        <Setter Property="helpers:SliderHelper.MakeThumbCircular" Value="True" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -709,17 +711,12 @@
                                 <Thumb
                                     x:Name="HorizontalThumb"
                                     Grid.Column="1"
-                                    Width="18"
-                                    Height="18"
+                                    Width="16"
+                                    Height="16"
                                     VerticalAlignment="Center">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Grid Width="18" Height="18" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                <Ellipse
-                                                    Width="18"
-                                                    Height="18"
-                                                    Fill="{ThemeResource AccentFillColorDefaultBrush}" />
-                                            </Grid>
+                                            <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}" />
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>
@@ -743,17 +740,21 @@
     <SolidColorBrush x:Key="TwitchBrandBrush" Color="#FF9146FF" />
     <SolidColorBrush x:Key="HdrStatusGoldBrush" Color="#FFE6C800" />
 
-    <!-- App-Wide Theme-Adaptive Icon Foreground Styles -->
+    <!-- App-Wide Theme-Adaptive Icon Foreground & Sharp Multi-DPI Rendering Styles -->
     <Style TargetType="FontIcon">
         <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        <Setter Property="FontFamily" Value="{ThemeResource SymbolThemeFontFamily}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
 
     <Style TargetType="SymbolIcon">
         <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
 
     <Style TargetType="AnimatedIcon">
         <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
 
     <!-- Fallback Focused TextControl / AutoSuggestBox Bottom Accent Line -->
@@ -780,21 +781,25 @@
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
     </Style>
 
     <ControlTemplate x:Key="CinematicMenuFlyoutPresenterTemplate" TargetType="MenuFlyoutPresenter">
         <Grid>
-            <Grid x:Name="ShadowCastGrid" Margin="-36" Background="#01000000" IsHitTestVisible="False" />
+            <Grid x:Name="ShadowCastGrid" Margin="-36" Background="Transparent" IsHitTestVisible="False" />
             <Border x:Name="LayoutRoot"
-                    Translation="0,0,48"
                     Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="{TemplateBinding CornerRadius}">
-                <Border.Shadow>
-                    <ThemeShadow x:Name="FlyoutThemeShadow" />
-                </Border.Shadow>
                 <Grid CornerRadius="{TemplateBinding CornerRadius}">
+                    <Border x:Name="LiquidGlassRefractionHost" IsHitTestVisible="False">
+                        <controls:LiquidGlassRefractionLens
+                            AutoActivateFullscreen="True"
+                            LensCornerRadius="8"
+                            BlurScale="1.0"
+                            RefractionScale="1.0" />
+                    </Border>
                     <ScrollViewer x:Name="MenuFlyoutPresenterScrollViewer"
                                   HorizontalScrollMode="Disabled"
                                   VerticalScrollMode="Auto"
@@ -809,8 +814,44 @@
         </Grid>
     </ControlTemplate>
 
+    <ControlTemplate x:Key="CinematicFlyoutPresenterTemplate" TargetType="FlyoutPresenter">
+        <Grid>
+            <Grid x:Name="ShadowCastGrid" Margin="-36" Background="Transparent" IsHitTestVisible="False" />
+            <Border x:Name="LayoutRoot"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+                <Grid CornerRadius="{TemplateBinding CornerRadius}">
+                    <Border x:Name="LiquidGlassRefractionHost" IsHitTestVisible="False">
+                        <controls:LiquidGlassRefractionLens
+                            AutoActivateFullscreen="True"
+                            LensCornerRadius="8"
+                            BlurScale="1.0"
+                            RefractionScale="1.0" />
+                    </Border>
+                    <ScrollViewer x:Name="ScrollViewer"
+                                  HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                                  VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
+                                  HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                  VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                  ZoomMode="{TemplateBinding ScrollViewer.ZoomMode}"
+                                  Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          ContentTransitions="{TemplateBinding ContentTransitions}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+    </ControlTemplate>
+
     <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+        <Setter Property="IsDefaultShadowEnabled" Value="False" />
         <Setter Property="SystemBackdrop" Value="{x:Null}" />
+        <Setter Property="helpers:FlyoutHelper.MicaAutoBackdrop" Value="True" />
         <Setter Property="Background" Value="{ThemeResource MenuFlyoutPresenterBackground}" />
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -823,19 +864,34 @@
          Ensures transport bar flyouts always render cohesively
     ═══════════════════════════════════════════════════════════════ -->
     <Style x:Key="CinematicFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+        <Setter Property="IsDefaultShadowEnabled" Value="False" />
         <Setter Property="Background" Value="{ThemeResource FlyoutPresenterBackground}" />
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
     </Style>
 
     <Style x:Key="BaseThemedMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+        <Setter Property="IsDefaultShadowEnabled" Value="False" />
         <Setter Property="SystemBackdrop" Value="{x:Null}" />
         <Setter Property="CornerRadius" Value="8" />
     </Style>
 
+    <Style x:Key="LiquidGlassMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource BaseThemedMenuFlyoutPresenterStyle}">
+        <Setter Property="Template" Value="{StaticResource CinematicMenuFlyoutPresenterTemplate}" />
+    </Style>
+
+    <Style x:Key="LiquidGlassFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+        <Setter Property="IsDefaultShadowEnabled" Value="False" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
+    </Style>
+
     <Style x:Key="CinematicMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+        <Setter Property="IsDefaultShadowEnabled" Value="False" />
         <Setter Property="SystemBackdrop" Value="{x:Null}" />
+        <Setter Property="helpers:FlyoutHelper.MicaAutoBackdrop" Value="True" />
         <Setter Property="Background" Value="{ThemeResource MenuFlyoutPresenterBackground}" />
         <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -871,6 +927,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource FullscreenSpecularBorderBrush}" />
         <Setter Property="BorderThickness" Value="1.5" />
         <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
     </Style>
 
     <!-- ═══════════════════════════════════════════════════════════════
@@ -922,10 +979,10 @@
     <!-- ═══════════════════════════════════════════════════════════════
          LAYOUT TOKENS
     ═══════════════════════════════════════════════════════════════ -->
-    <x:Double x:Key="TransportBarHeight">112</x:Double>
+    <x:Double x:Key="TransportBarHeight">120</x:Double>
     <x:Double x:Key="PagePadding">24</x:Double>
     <Thickness x:Key="PageContentMargin">32,48,32,24</Thickness>
-    <Thickness x:Key="PageContentMarginNarrow">16,44,16,16</Thickness>
+    <Thickness x:Key="PageContentMarginNarrow">16,48,16,16</Thickness>
     <Thickness x:Key="SectionSpacingMargin">0,0,0,32</Thickness>
 
     <!-- ═══════════════════════════════════════════════════════════════
@@ -1108,7 +1165,7 @@
                                  CornerRadius="{TemplateBinding CornerRadius}" />
 
                         <Button x:Name="QueryButton"
-                                Style="{TemplateBinding QueryButtonStyle}"
+                                Style="{StaticResource SubtleButtonStyle}"
                                 Content="{TemplateBinding QueryIcon}"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
@@ -1116,11 +1173,13 @@
                                 Height="32"
                                 Padding="0"
                                 Margin="0,0,2,0"
+                                Background="Transparent"
+                                BorderThickness="0"
                                 Canvas.ZIndex="1"
                                 IsTabStop="False"
                                 CornerRadius="{TemplateBinding CornerRadius}" />
 
-                        <Popup x:Name="SuggestionsPopup" ShouldConstrainToRootBounds="False">
+                        <Popup x:Name="SuggestionsPopup">
                             <Border x:Name="SuggestionsContainer"
                                     RequestedTheme="{Binding ActualTheme, RelativeSource={RelativeSource Mode=TemplatedParent}}"
                                     Margin="0,6,0,0"
@@ -1279,44 +1338,30 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Width" Value="36" />
         <Setter Property="Height" Value="36" />
         <Setter Property="Padding" Value="0" />
+        <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="helpers:SpringAnimationHelper.EnableHoverSpring" Value="True" />
+        <Setter Property="helpers:SpringAnimationHelper.HoverScale" Value="1.09" />
+        <Setter Property="helpers:SpringAnimationHelper.PressScale" Value="0.92" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Grid x:Name="RootGrid" Background="Transparent" RenderTransformOrigin="0.5,0.5">
-                        <Grid.RenderTransform>
-                            <TransformGroup>
-                                <ScaleTransform x:Name="ButtonScale" ScaleX="1.0" ScaleY="1.0" />
-                                <TranslateTransform x:Name="ButtonTranslation" Y="0"/>
-                            </TransformGroup>
-                        </Grid.RenderTransform>
+                    <Grid x:Name="RootGrid" Background="Transparent" UseLayoutRounding="True">
 
-                        <!-- Subtle Quadrilateral Shadow (semi-transparent border, slightly offset) -->
-                        <Border x:Name="PressedShadow"
-                                Width="32"
-                                Height="32"
-                                CornerRadius="4"
-                                Background="Black"
-                                Opacity="0.0"
-                                Margin="0,2,0,-2"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform ScaleX="0.9" ScaleY="0.9"/>
-                            </Border.RenderTransform>
-                        </Border>
-
-                        <!-- Rounded Quadrilateral Button Content Container -->
+                        <!-- Modern Fluent 2 Rounded-Square Hover / Active Container sized cleanly for 16px glyphs -->
                         <Border x:Name="ButtonContentBackground"
                                 Width="32"
                                 Height="32"
-                                CornerRadius="4"
-                                Background="Transparent"
+                                CornerRadius="7"
+                                Background="{TemplateBinding Background}"
                                 BorderBrush="Transparent"
                                 BorderThickness="1">
                             <ContentPresenter x:Name="ContentPresenter"
@@ -1329,58 +1374,28 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.15">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.15">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonTranslation" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15" />
-                                        <DoubleAnimation Storyboard.TargetName="PressedShadow" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.15" />
-                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="Background">
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="BorderBrush">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="Transparent" />
                                         </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="PointerOver">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.08" Duration="0:0:0.15">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.08" Duration="0:0:0.15">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonTranslation" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15" />
-                                        <DoubleAnimation Storyboard.TargetName="PressedShadow" Storyboard.TargetProperty="Opacity" To="0.08" Duration="0:0:0.15" />
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="Background">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
                                         </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="0.92" Duration="0:0:0.08">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="0.92" Duration="0:0:0.08">
-                                            <DoubleAnimation.EasingFunction>
-                                                <CubicEase EasingMode="EaseOut"/>
-                                            </DoubleAnimation.EasingFunction>
-                                        </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonTranslation" Storyboard.TargetProperty="Y" To="1.0" Duration="0:0:0.08" />
-                                        <DoubleAnimation Storyboard.TargetName="PressedShadow" Storyboard.TargetProperty="Opacity" To="0.15" Duration="0:0:0.08" />
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="Background">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
                                         </ObjectAnimationUsingKeyFrames>
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource AccentFillColorDefaultBrush}" />
@@ -1389,11 +1404,10 @@
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonTranslation" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="PressedShadow" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.1" />
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="Transparent" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonContentBackground" Storyboard.TargetProperty="BorderBrush">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="Transparent" />
                                         </ObjectAnimationUsingKeyFrames>
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
@@ -1412,29 +1426,34 @@
     <Style x:Key="CleanPlayPauseButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="CornerRadius" Value="13"/>
         <Setter Property="Padding" Value="0"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="helpers:SpringAnimationHelper.EnableHoverSpring" Value="True"/>
+        <Setter Property="helpers:SpringAnimationHelper.HoverScale" Value="1.08"/>
+        <Setter Property="helpers:SpringAnimationHelper.PressScale" Value="0.92"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Grid x:Name="RootGrid" Background="Transparent" RenderTransformOrigin="0.5,0.5">
-                        <Grid.RenderTransform>
-                            <ScaleTransform x:Name="ButtonScale" ScaleX="1" ScaleY="1"/>
-                        </Grid.RenderTransform>
+                    <Grid x:Name="RootGrid" Background="Transparent" UseLayoutRounding="True">
                         
                         <!-- Outer Ring with Dynamic Accent -->
                         <Border x:Name="OuterRing"
                                 Width="44"
                                 Height="44"
-                                CornerRadius="22"
+                                CornerRadius="13"
                                 BorderThickness="2"
+                                Background="Transparent"
                                 BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
                             
-                            <!-- Inner Circle -->
-                            <Grid x:Name="InnerCircle"
-                                  CornerRadius="20"
-                                  Background="{ThemeResource ControlFillColorDefaultBrush}">
+                            <!-- True Squircle Inner Fill Container behind ContentPresenter -->
+                            <Grid>
+                                <Border x:Name="InnerCircle"
+                                        CornerRadius="11"
+                                        BorderThickness="0"
+                                        Background="Transparent" />
                                 <ContentPresenter x:Name="ContentPresenter" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
                             </Grid>
                         </Border>
@@ -1443,23 +1462,27 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.1" />
+                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.12" />
+                                        <DoubleAnimation Storyboard.TargetName="OuterRing" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.12" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="Transparent" />
+                                        </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="PointerOver">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.06" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.06" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="0.9" Duration="0:0:0.1" />
+                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.12" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                        </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="0.94" Duration="0:0:0.05" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="0.94" Duration="0:0:0.05" />
-                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="0.8" Duration="0:0:0.05" />
+                                        <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.06" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                        </ObjectAnimationUsingKeyFrames>
                                         <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
                                             <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource AccentFillColorDefaultBrush}" />
                                         </ObjectAnimationUsingKeyFrames>
@@ -1467,10 +1490,11 @@
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.1" />
-                                        <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.1" />
                                         <DoubleAnimation Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Opacity" To="0.4" Duration="0:0:0.1" />
                                         <DoubleAnimation Storyboard.TargetName="OuterRing" Storyboard.TargetProperty="Opacity" To="0.4" Duration="0:0:0.1" />
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="InnerCircle" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="Transparent" />
+                                        </ObjectAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </VisualState>
                             </VisualStateGroup>

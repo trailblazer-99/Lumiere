@@ -20,6 +20,7 @@ public static class MediaFoundationThumbnailExtractor
     private static uint _videoStreamIndex = MF_SOURCE_READER_FIRST_VIDEO_STREAM;
     private static uint _nativeWidth;
     private static uint _nativeHeight;
+    private static int _defaultStride;
     private static Timer? _idleTimer;
 
     #region Media Foundation COM Interop Definitions
@@ -232,10 +233,14 @@ public static class MediaFoundationThumbnailExtractor
     public static readonly Guid MF_MT_SUBTYPE = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
     public static readonly Guid MFVideoFormat_RGB32 = new("00000016-0000-0010-8000-00aa00389b71");
     public static readonly Guid MF_MT_FRAME_SIZE = new("1652c33d-d6b2-4012-b834-72030849a37d");
+    public static readonly Guid MF_MT_DEFAULT_STRIDE = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
 
     public const uint MF_SOURCE_READER_FIRST_VIDEO_STREAM = 0xFFFFFFFC;
     public const uint MF_SOURCE_READER_ALL_STREAMS = 0xFFFFFFFE;
-    public const uint MF_SOURCE_READERF_ENDOFSTREAM = 0x00000200;
+    public const uint MF_SOURCE_READERF_ERROR = 0x00000001;
+    public const uint MF_SOURCE_READERF_ENDOFSTREAM = 0x00000002;
+    public const uint MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED = 0x00000010;
+    public const uint MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED = 0x00000020;
 
     #endregion
 
@@ -265,6 +270,115 @@ public static class MediaFoundationThumbnailExtractor
     }
 
     /// <summary>
+    /// Pre-warms the reusable Media Foundation source reader for <paramref name="filePath"/>
+    /// on a background thread so subsequent transition snapshot seeks complete quickly.
+    /// </summary>
+    public static void PrewarmReader(string filePath)
+    {
+        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            return;
+
+        EnsureInitialized();
+
+        lock (_readerLock)
+        {
+            ResetIdleTimer();
+            try
+            {
+                _ = EnsureActiveReaderLocked(filePath);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"MediaFoundationThumbnailExtractor.PrewarmReader error: {ex.Message}");
+                CloseActiveReaderLocked();
+            }
+        }
+    }
+
+    private static IMFSourceReader? EnsureActiveReaderLocked(string filePath)
+    {
+        if (_activeReader != null && string.Equals(_activeFilePath, filePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return _activeReader;
+        }
+
+        CloseActiveReaderLocked();
+
+        int hrAttrs = MFCreateAttributes(out var attrs, 3);
+        if (hrAttrs != 0 || attrs == null) return null;
+
+        Guid kVideoProc = MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING;
+        attrs.SetUINT32(ref kVideoProc, 1);
+        Guid kAdvProc = MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING;
+        attrs.SetUINT32(ref kAdvProc, 1);
+        Guid kHw = MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
+        attrs.SetUINT32(ref kHw, 1); // Enable hardware transforms for fast GPU frame decoding
+
+        int hrReader = MFCreateSourceReaderFromURL(filePath, attrs, out var reader);
+        Marshal.ReleaseComObject(attrs);
+
+        if (hrReader != 0 || reader == null) return null;
+
+        // Configure output media type to RGB32 (BGRA)
+        int hrMt = MFCreateMediaType(out var mtRgb);
+        if (hrMt != 0 || mtRgb == null)
+        {
+            Marshal.ReleaseComObject(reader);
+            return null;
+        }
+
+        Guid kMajor = MF_MT_MAJOR_TYPE;
+        Guid valMajor = MFMediaType_Video;
+        mtRgb.SetGUID(ref kMajor, ref valMajor);
+
+        Guid kSub = MF_MT_SUBTYPE;
+        Guid valSub = MFVideoFormat_RGB32;
+        mtRgb.SetGUID(ref kSub, ref valSub);
+
+        int hrSet = reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, IntPtr.Zero, mtRgb);
+        Marshal.ReleaseComObject(mtRgb);
+
+        if (hrSet != 0)
+        {
+            Marshal.ReleaseComObject(reader);
+            return null;
+        }
+
+        // Select only the video stream to avoid demuxing unused audio tracks
+        reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, false);
+        reader.SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, true);
+
+        // Read native frame dimensions
+        uint w = 0, h = 0;
+        int hrCur = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, out var curMt);
+        if (hrCur == 0 && curMt != null)
+        {
+            Guid kSize = MF_MT_FRAME_SIZE;
+            if (curMt.GetUINT64(ref kSize, out ulong sizeVal) == 0)
+            {
+                w = (uint)(sizeVal >> 32);
+                h = (uint)(sizeVal & 0xFFFFFFFF);
+            }
+            Marshal.ReleaseComObject(curMt);
+        }
+
+        if (w == 0 || h == 0)
+        {
+            w = 1920;
+            h = 1080;
+        }
+
+        _activeReader = reader;
+        _activeFilePath = filePath;
+        _videoStreamIndex = MF_SOURCE_READER_FIRST_VIDEO_STREAM;
+        _nativeWidth = w;
+        _nativeHeight = h;
+        _defaultStride = 0;
+        RefreshMediaTypeMetricsLocked(reader);
+        return _activeReader;
+    }
+
+    /// <summary>
     /// Extracts a high-speed video frame at the specified timestamp in seconds,
     /// downsampling it directly into a compact 160x90 BGRA byte array (57,600 bytes).
     /// Returns null on failure to allow seamless fallback to MediaComposition.
@@ -282,83 +396,7 @@ public static class MediaFoundationThumbnailExtractor
 
             try
             {
-                // Re-use active source reader if seeking within the same video track
-                if (_activeReader == null || !string.Equals(_activeFilePath, filePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    CloseActiveReaderLocked();
-
-                    int hrAttrs = MFCreateAttributes(out var attrs, 3);
-                    if (hrAttrs != 0 || attrs == null) return null;
-
-                    Guid kVideoProc = MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING;
-                    attrs.SetUINT32(ref kVideoProc, 1);
-                    Guid kAdvProc = MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING;
-                    attrs.SetUINT32(ref kAdvProc, 1);
-                    Guid kHw = MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
-                    attrs.SetUINT32(ref kHw, 1); // Enable hardware transforms for fast GPU frame decoding
-
-                    int hrReader = MFCreateSourceReaderFromURL(filePath, attrs, out var reader);
-                    Marshal.ReleaseComObject(attrs);
-
-                    if (hrReader != 0 || reader == null) return null;
-
-                    // Configure output media type to RGB32 (BGRA)
-                    int hrMt = MFCreateMediaType(out var mtRgb);
-                    if (hrMt != 0 || mtRgb == null)
-                    {
-                        Marshal.ReleaseComObject(reader);
-                        return null;
-                    }
-
-                    Guid kMajor = MF_MT_MAJOR_TYPE;
-                    Guid valMajor = MFMediaType_Video;
-                    mtRgb.SetGUID(ref kMajor, ref valMajor);
-
-                    Guid kSub = MF_MT_SUBTYPE;
-                    Guid valSub = MFVideoFormat_RGB32;
-                    mtRgb.SetGUID(ref kSub, ref valSub);
-
-                    int hrSet = reader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, IntPtr.Zero, mtRgb);
-                    Marshal.ReleaseComObject(mtRgb);
-
-                    if (hrSet != 0)
-                    {
-                        Marshal.ReleaseComObject(reader);
-                        return null;
-                    }
-
-                    // Select only the video stream to avoid demuxing unused audio tracks
-                    reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, false);
-                    reader.SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, true);
-
-                    // Read native frame dimensions
-                    uint w = 0, h = 0;
-                    int hrCur = reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, out var curMt);
-                    if (hrCur == 0 && curMt != null)
-                    {
-                        Guid kSize = MF_MT_FRAME_SIZE;
-                        if (curMt.GetUINT64(ref kSize, out ulong sizeVal) == 0)
-                        {
-                            w = (uint)(sizeVal >> 32);
-                            h = (uint)(sizeVal & 0xFFFFFFFF);
-                        }
-                        Marshal.ReleaseComObject(curMt);
-                    }
-
-                    if (w == 0 || h == 0)
-                    {
-                        w = 1920;
-                        h = 1080;
-                    }
-
-                    _activeReader = reader;
-                    _activeFilePath = filePath;
-                    _videoStreamIndex = MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-                    _nativeWidth = w;
-                    _nativeHeight = h;
-                }
-
-                var activeReader = _activeReader;
+                var activeReader = EnsureActiveReaderLocked(filePath);
                 if (activeReader == null) return null;
 
                 // Seek to the target timestamp in 100-nanosecond units
@@ -378,7 +416,15 @@ public static class MediaFoundationThumbnailExtractor
                 for (int i = 0; i < 15; i++)
                 {
                     int hrRead = activeReader.ReadSample(_videoStreamIndex, 0, out _, out flags, out _, out sample);
-                    if (hrRead != 0 || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) break;
+                    if ((flags & (MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) != 0)
+                    {
+                        RefreshMediaTypeMetricsLocked(activeReader);
+                    }
+                    if (hrRead != 0 || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) != 0)
+                    {
+                        if (sample != null) { Marshal.ReleaseComObject(sample); sample = null; }
+                        break;
+                    }
                     if (sample != null)
                     {
                         int hrCount = sample.GetBufferCount(out uint count);
@@ -390,8 +436,42 @@ public static class MediaFoundationThumbnailExtractor
 
                 if (sample == null) return null;
 
+                RefreshMediaTypeMetricsLocked(activeReader);
+
                 try
                 {
+                    uint srcW = _nativeWidth > 0 ? _nativeWidth : 1920;
+                    uint srcH = _nativeHeight > 0 ? _nativeHeight : 1080;
+
+                    // 1. Prefer IMF2DBuffer::Lock2D when backed by DXGI / padded hardware surfaces so exact hardware pitch is respected.
+                    if (sample.GetBufferCount(out uint bufCount) == 0 && bufCount == 1 &&
+                        sample.GetBufferByIndex(0, out var firstBuf) == 0 && firstBuf != null)
+                    {
+                        try
+                        {
+                            if (firstBuf is IMF2DBuffer buf2D &&
+                                buf2D.Lock2D(out IntPtr scanline0, out int pitch2D) == 0 &&
+                                scanline0 != IntPtr.Zero &&
+                                pitch2D != 0 &&
+                                Math.Abs((long)pitch2D) >= (long)srcW * 4)
+                            {
+                                try
+                                {
+                                    return DownsampleScanlinesToBgra(scanline0, pitch2D, srcW, srcH, targetWidth, targetHeight);
+                                }
+                                finally
+                                {
+                                    buf2D.Unlock2D();
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            try { Marshal.ReleaseComObject(firstBuf); } catch { }
+                        }
+                    }
+
+                    // 2. Fallback to contiguous 1D buffer lock using explicit MF_MT_DEFAULT_STRIDE.
                     int hrBuf = sample.ConvertToContiguousBuffer(out var buffer);
                     if (hrBuf != 0 || buffer == null) return null;
 
@@ -402,38 +482,36 @@ public static class MediaFoundationThumbnailExtractor
 
                         try
                         {
-                            byte[] result = new byte[targetWidth * targetHeight * 4];
-                            uint srcW = _nativeWidth > 0 ? _nativeWidth : (uint)targetWidth;
-                            uint srcH = _nativeHeight > 0 ? _nativeHeight : (uint)targetHeight;
-
-                            unsafe
+                            int rowMinBytes = (int)(srcW * 4);
+                            int strideBytes = _defaultStride;
+                            if (strideBytes == 0 || Math.Abs((long)strideBytes) < rowMinBytes)
                             {
-                                byte* pSrc = (byte*)pData.ToPointer();
-                                fixed (byte* pDst = result)
+                                // Only infer pitch from buffer size when contiguous bytes cleanly cover srcH rows without truncation.
+                                long minBytes = (long)srcW * srcH * 4;
+                                if (curLen >= (ulong)minBytes && (curLen % srcH) == 0)
                                 {
-                                    uint* pDst32 = (uint*)pDst;
-                                    int srcStride = (int)(srcW * 4);
-                                    for (int y = 0; y < targetHeight; y++)
-                                    {
-                                        int srcY = (int)((long)y * srcH / targetHeight);
-                                        int dstRowOffset = y * targetWidth;
-
-                                        for (int x = 0; x < targetWidth; x++)
-                                        {
-                                            int srcX = (int)((long)x * srcW / targetWidth);
-                                            long byteOffset = (long)srcY * srcStride + ((long)srcX * 4);
-                                            if (byteOffset >= 0 && byteOffset + 4 <= curLen)
-                                            {
-                                                uint pixel = *(uint*)(pSrc + byteOffset);
-                                                // Force full opacity in alpha channel
-                                                pDst32[dstRowOffset + x] = pixel | 0xFF000000;
-                                            }
-                                        }
-                                    }
+                                    strideBytes = (int)(curLen / srcH);
+                                }
+                                else
+                                {
+                                    strideBytes = rowMinBytes;
                                 }
                             }
 
-                            return result;
+                            int absStride = Math.Abs(strideBytes);
+                            if ((long)absStride * srcH > curLen)
+                            {
+                                // Adjust srcH if surface height exceeds curLen / absStride, otherwise bail cleanly.
+                                uint maxRows = (uint)(curLen / (ulong)Math.Max(1, absStride));
+                                if (maxRows == 0) return null;
+                                srcH = Math.Min(srcH, maxRows);
+                            }
+
+                            IntPtr scanline0 = strideBytes >= 0
+                                ? pData
+                                : IntPtr.Add(pData, checked((int)((long)(srcH - 1) * absStride)));
+
+                            return DownsampleScanlinesToBgra(scanline0, strideBytes, srcW, srcH, targetWidth, targetHeight);
                         }
                         finally
                         {
@@ -470,6 +548,73 @@ public static class MediaFoundationThumbnailExtractor
         }
     }
 
+    private static unsafe byte[] DownsampleScanlinesToBgra(
+        IntPtr scanline0,
+        int pitchBytes,
+        uint srcW,
+        uint srcH,
+        int targetWidth,
+        int targetHeight)
+    {
+        byte[] result = new byte[targetWidth * targetHeight * 4];
+        byte* pScan0 = (byte*)scanline0.ToPointer();
+
+        fixed (byte* pDst = result)
+        {
+            uint* pDst32 = (uint*)pDst;
+            for (int y = 0; y < targetHeight; y++)
+            {
+                int srcY = (int)((long)y * srcH / targetHeight);
+                byte* rowPtr = pScan0 + ((long)srcY * pitchBytes);
+                uint* srcRow32 = (uint*)rowPtr;
+                int dstRowOffset = y * targetWidth;
+
+                for (int x = 0; x < targetWidth; x++)
+                {
+                    int srcX = (int)((long)x * srcW / targetWidth);
+                    pDst32[dstRowOffset + x] = srcRow32[srcX] | 0xFF000000;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static void RefreshMediaTypeMetricsLocked(IMFSourceReader reader)
+    {
+        try
+        {
+            if (reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, out var curMt) == 0 && curMt != null)
+            {
+                try
+                {
+                    Guid kSize = MF_MT_FRAME_SIZE;
+                    if (curMt.GetUINT64(ref kSize, out ulong sizeVal) == 0)
+                    {
+                        uint w = (uint)(sizeVal >> 32);
+                        uint h = (uint)(sizeVal & 0xFFFFFFFF);
+                        if (w > 0 && h > 0)
+                        {
+                            _nativeWidth = w;
+                            _nativeHeight = h;
+                        }
+                    }
+
+                    Guid kStride = MF_MT_DEFAULT_STRIDE;
+                    if (curMt.GetUINT32(ref kStride, out uint strideU32) == 0)
+                    {
+                        _defaultStride = unchecked((int)strideU32);
+                    }
+                }
+                finally
+                {
+                    try { Marshal.ReleaseComObject(curMt); } catch { }
+                }
+            }
+        }
+        catch { }
+    }
+
     private static void CloseActiveReaderLocked()
     {
         try
@@ -491,11 +636,11 @@ public static class MediaFoundationThumbnailExtractor
         {
             if (_idleTimer == null)
             {
-                _idleTimer = new Timer(_ => CleanupActiveReader(), null, TimeSpan.FromSeconds(6), Timeout.InfiniteTimeSpan);
+                _idleTimer = new Timer(_ => CleanupActiveReader(), null, TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
             }
             else
             {
-                _idleTimer.Change(TimeSpan.FromSeconds(6), Timeout.InfiniteTimeSpan);
+                _idleTimer.Change(TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
             }
         }
         catch { }

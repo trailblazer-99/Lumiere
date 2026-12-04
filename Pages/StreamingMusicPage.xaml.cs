@@ -1,39 +1,143 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
-using LumiereMediaPlayer.ViewModels;
 using LumiereMediaPlayer.Models.Streaming;
-using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
 {
     public sealed partial class StreamingMusicPage : Page
     {
         public StreamingMusicViewModel ViewModel { get; } = AppServices.StreamingMusicViewModel;
-        private ContentDialog? _currentDialog;
 
-        public Visibility GetDiscoverEmptyState(bool isLoading) =>
-            (ViewModel.Tracks != null && ViewModel.Tracks.Count == 0 && !isLoading) ? Visibility.Visible : Visibility.Collapsed;
+        private CancellationTokenSource? _searchSuggestCts;
+        private CancellationTokenSource? _navigationCts;
+        private DispatcherTimer? _heroTimer;
+        private DateTime _lastNavClickTime = DateTime.MinValue;
+
+        public Visibility GetDiscoverEmptyState(bool isLoading, bool hasError) =>
+            (ViewModel.Tracks != null && ViewModel.Tracks.Count == 0 && !isLoading && !hasError) ? Visibility.Visible : Visibility.Collapsed;
 
         public StreamingMusicPage()
         {
             this.InitializeComponent();
             this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
             this.DataContext = this;
-            this.Loaded += (s, e) => ComboBoxHelper.ApplyBackdropToVisualTree(this);
             this.Unloaded += OnUnloaded;
+            this.Loaded += OnControlLoadedSetup;
+            ViewModel.Tracks.CollectionChanged += OnTracksCollectionChanged;
+            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            ViewModel.OnSurpriseMeRequested += OnSurpriseMePicked;
+            if (TrendingHeroCarousel != null)
+            {
+                TrendingHeroCarousel.Loaded += (_, _) => CollapseInternalFlipViewButtons(TrendingHeroCarousel);
+            }
+        }
+
+        private void OnControlLoadedSetup(object sender, RoutedEventArgs e)
+        {
+            SpringAnimationHelper.SetupStackedAccordionButtons(new[]
+            {
+                VerticalResetButton,
+                VerticalSurpriseButton,
+                VerticalRefreshButton
+            }, 50f, 1.08f);
+
+            SpringAnimationHelper.SetupStackedAccordionButtons(new[]
+            {
+                VerticalTopChartsButton,
+                VerticalNewReleasesButton,
+                VerticalPlaylistsButton,
+                VerticalMusicVideosButton
+            }, 50f, 1.08f);
+
+            UpdateQuickFilterHighlights();
+            ComboBoxHelper.ApplyBackdropToVisualTree(this);
+        }
+
+        private void OnTracksCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            DispatcherQueue?.TryEnqueue(UpdateEmptyStateVisibility);
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(ViewModel.IsLoading) or nameof(ViewModel.HasError))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateEmptyStateVisibility);
+            }
+            else if (e.PropertyName is nameof(ViewModel.ActiveQuickFilter))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateQuickFilterHighlights);
+            }
+            else if (e.PropertyName == nameof(ViewModel.SelectedRegion))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateTrendingCaption);
+            }
+        }
+
+        private void UpdateTrendingCaption()
+        {
+            if (TrendingHeaderCaption == null) return;
+            string regionName = ViewModel.RegionOptions.FirstOrDefault(r => string.Equals(r.Code, ViewModel.SelectedRegion, StringComparison.OrdinalIgnoreCase))?.Name
+                ?? ViewModel.SelectedRegion;
+            TrendingHeaderCaption.Text = $"Trending songs and top albums in {regionName}.";
+        }
+
+        private void UpdateQuickFilterHighlights()
+        {
+            static void ApplyButtonAccent(Button? btn, bool active)
+            {
+                if (btn == null) return;
+                btn.BorderBrush = active
+                    ? ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
+                    : null;
+                btn.BorderThickness = active ? new Thickness(1) : new Thickness(0);
+            }
+
+            string qf = ViewModel.ActiveQuickFilter ?? "TopCharts";
+            ApplyButtonAccent(VerticalTopChartsButton, qf == "TopCharts");
+            ApplyButtonAccent(VerticalNewReleasesButton, qf == "NewReleases");
+            ApplyButtonAccent(VerticalPlaylistsButton, qf == "Playlists");
+            ApplyButtonAccent(VerticalMusicVideosButton, qf == "MusicVideos");
+        }
+
+        private void UpdateEmptyStateVisibility()
+        {
+            if (EmptyStatePanel != null)
+            {
+                EmptyStatePanel.Visibility = GetDiscoverEmptyState(ViewModel.IsLoading, ViewModel.HasError);
+            }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             this.Unloaded -= OnUnloaded;
+            this.Loaded -= OnControlLoadedSetup;
+            ViewModel.Tracks.CollectionChanged -= OnTracksCollectionChanged;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            ViewModel.OnSurpriseMeRequested -= OnSurpriseMePicked;
             try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
             _searchSuggestCts = null;
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); } catch { }
+            _navigationCts = null;
+
+            if (_heroTimer != null)
+            {
+                _heroTimer.Stop();
+                _heroTimer.Tick -= OnHeroTimerTick;
+                _heroTimer = null;
+            }
+            if (TrendingHeroCarousel != null) TrendingHeroCarousel.ItemsSource = null;
+            if (TrendingGridView != null) TrendingGridView.ItemsSource = null;
             if (MusicGridView != null) MusicGridView.ItemsSource = null;
             if (LibraryGridView != null) LibraryGridView.ItemsSource = null;
         }
@@ -41,19 +145,51 @@ namespace LumiereMediaPlayer.Pages
         protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
-            _currentDialog?.Hide();
+            ViewModel.IsActiveView = false;
+            _heroTimer?.Stop();
+            try { ViewModel.CancelLoading(); } catch { }
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch { }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); _searchSuggestCts = null; } catch { }
         }
 
-        protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+        protected override async void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
-            base.OnNavigatedTo(e);
-            if (MainPivot != null)
+            try
             {
-                MainPivot.SelectedIndex = 0;
+                base.OnNavigatedTo(e);
+                ViewModel.IsActiveView = true;
+
+                _navigationCts?.Cancel();
+                _navigationCts?.Dispose();
+                _navigationCts = new CancellationTokenSource();
+                var navToken = _navigationCts.Token;
+
+                RefreshLibraryItems();
+                UpdateTrendingCaption();
+
+                if (MainPivot?.SelectedIndex == 2)
+                {
+                    StartHeroTimer();
+                }
+
+                if (e.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back)
+                {
+                    await ViewModel.ApplyPendingRegionReloadAsync();
+                    return;
+                }
+
+                ViewModel.ResetState();
+                if (MainPivot != null) MainPivot.SelectedIndex = 0;
+                if (SearchBox != null) SearchBox.Text = string.Empty;
+
+                if (navToken.IsCancellationRequested || (!this.IsLoaded && this.Frame == null)) return;
+
+                await ViewModel.InitializeAndLoadAsync();
             }
-            if (ViewModel.Tracks.Count == 0 && !ViewModel.IsLoading)
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
             {
-                ViewModel.PerformSearchCommand.Execute("Pop");
+                System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage.OnNavigatedTo] error: {ex.Message}");
             }
         }
 
@@ -62,7 +198,7 @@ namespace LumiereMediaPlayer.Pages
             PageContent.Opacity = 1.0;
         }
 
-        private System.Threading.CancellationTokenSource? _searchSuggestCts;
+        // ── SEARCH & TOOLBAR ────────────────────────────────────────────────────────────────────
 
         private async void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
         {
@@ -73,21 +209,30 @@ namespace LumiereMediaPlayer.Pages
                     try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
                     string query = sender.Text ?? string.Empty;
                     ViewModel.SearchQuery = query;
-                    if (query.Length >= 3)
+                    if (string.IsNullOrWhiteSpace(query))
                     {
-                        var cts = new System.Threading.CancellationTokenSource();
+                        sender.ItemsSource = null;
+                        if (!string.IsNullOrWhiteSpace(ViewModel.ActiveSearchQuery))
+                        {
+                            _ = ViewModel.PerformSearchCommand.ExecuteAsync(string.Empty);
+                        }
+                    }
+                    else if (query.Length >= 3)
+                    {
+                        var cts = new CancellationTokenSource();
                         _searchSuggestCts = cts;
                         try
                         {
                             await Task.Delay(250, cts.Token);
-                            var suggestions = await ViewModel.GetSearchSuggestionsAsync(query);
+                            if (cts.IsCancellationRequested || sender.Text != query) return;
+                            var suggestions = await ViewModel.GetSearchSuggestionsAsync(query, cts.Token);
                             if (!cts.IsCancellationRequested && sender.Text == query)
                             {
                                 sender.ItemsSource = suggestions;
                             }
                         }
                         catch (OperationCanceledException) { }
-                        catch { }
+                        catch (Exception) { }
                     }
                     else
                     {
@@ -105,13 +250,16 @@ namespace LumiereMediaPlayer.Pages
         {
             if (args.SelectedItem != null)
             {
-                sender.Text = args.SelectedItem.ToString();
+                string text = args.SelectedItem.ToString() ?? string.Empty;
+                sender.Text = text;
+                ViewModel.SearchQuery = text;
+                ViewModel.PerformSearchCommand.Execute(text);
             }
         }
 
-        private void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+        private void OnSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs? args)
         {
-            string query = args.QueryText;
+            string? query = args?.ChosenSuggestion != null ? args.ChosenSuggestion.ToString() : (args?.QueryText ?? sender?.Text);
             if (!string.IsNullOrWhiteSpace(query))
             {
                 ViewModel.SearchQuery = query;
@@ -119,40 +267,176 @@ namespace LumiereMediaPlayer.Pages
             }
             else
             {
-                ViewModel.PerformSearchCommand.Execute("Pop");
+                ViewModel.PerformSearchCommand.Execute(string.Empty);
             }
         }
 
-        private void OnGenreSelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void OnResetFiltersClick(object sender, RoutedEventArgs e)
         {
-            if (!string.IsNullOrWhiteSpace(ViewModel.SearchQuery))
-            {
-                ViewModel.PerformSearchCommand.Execute(ViewModel.SearchQuery);
-            }
+            if (SearchBox != null) SearchBox.Text = string.Empty;
         }
 
         private void OnAiSearchToggleChecked(object sender, RoutedEventArgs e)
         {
             if (AiSearchIcon != null)
-                AiSearchIcon.Foreground = LumiereMediaPlayer.Helpers.SpringAnimationHelper.GetAiCheckedIconBrush();
-            LumiereMediaPlayer.Helpers.SpringAnimationHelper.AnimateAiToggle(AiSearchToggle, AiSearchIcon, true);
-            if (!string.IsNullOrWhiteSpace(SearchBox?.Text))
+                AiSearchIcon.Foreground = SpringAnimationHelper.GetAiCheckedIconBrush();
+            SpringAnimationHelper.AnimateAiToggle(AiSearchToggle, AiSearchIcon, true);
+            if (SearchBox != null)
             {
-                ViewModel.PerformSearchCommand.Execute(SearchBox.Text);
+                if (!string.IsNullOrWhiteSpace(SearchBox.Text))
+                {
+                    ViewModel.PerformSearchCommand.Execute(SearchBox.Text);
+                }
+                else
+                {
+                    SearchBox.PlaceholderText = "Describe mood or genre (e.g. 'late night synth drive')...";
+                    SearchBox.Focus(FocusState.Programmatic);
+                }
             }
         }
 
         private void OnAiSearchToggleUnchecked(object sender, RoutedEventArgs e)
         {
             if (AiSearchIcon != null)
-                AiSearchIcon.Foreground = LumiereMediaPlayer.Helpers.SpringAnimationHelper.GetAiUncheckedIconBrush();
-            LumiereMediaPlayer.Helpers.SpringAnimationHelper.AnimateAiToggle(AiSearchToggle, AiSearchIcon, false);
-            if (!string.IsNullOrWhiteSpace(SearchBox?.Text))
+                AiSearchIcon.Foreground = SpringAnimationHelper.GetAiUncheckedIconBrush();
+            SpringAnimationHelper.AnimateAiToggle(AiSearchToggle, AiSearchIcon, false);
+            if (SearchBox != null)
             {
-                ViewModel.PerformSearchCommand.Execute(SearchBox.Text);
+                SearchBox.PlaceholderText = "Search artists, songs, playlists...";
+                if (!string.IsNullOrWhiteSpace(SearchBox.Text))
+                {
+                    ViewModel.PerformSearchCommand.Execute(SearchBox.Text);
+                }
             }
         }
 
+        // ── NAVIGATION TO FULL STREAMING MUSIC DETAILS PAGE (OPTION 1) ─────────────────────────
+
+        private void OnSurpriseMePicked(MusicApiTrack track)
+        {
+            if (track == null) return;
+            NavigateToMusicDetails(track, isFromLibrary: false);
+        }
+
+        private void OnTrackClicked(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is MusicApiTrack track)
+            {
+                NavigateToMusicDetails(track, isFromLibrary: false);
+            }
+        }
+
+        private void OnTrendingItemClick(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is MusicApiTrack track)
+            {
+                NavigateToMusicDetails(track, isFromLibrary: false);
+            }
+        }
+
+        private void LibraryGridView_ItemClick(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is SavedStreamingItem item)
+            {
+                NavigateToMusicDetails(item.ToMusicApiTrack(), isFromLibrary: true);
+            }
+        }
+
+        private void OnHeroViewDetailsClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.Tag is MusicApiTrack track)
+            {
+                NavigateToMusicDetails(track, isFromLibrary: false);
+            }
+        }
+
+        private void NavigateToMusicDetails(MusicApiTrack track, bool isFromLibrary)
+        {
+            if (track == null) return;
+            if ((DateTime.UtcNow - _lastNavClickTime).TotalMilliseconds < 450) return;
+            _lastNavClickTime = DateTime.UtcNow;
+
+            Frame?.Navigate(
+                typeof(StreamingMusicDetailsPage),
+                new MusicNavigationRequest
+                {
+                    Track = track,
+                    Region = ViewModel.SelectedRegion,
+                    IsFromLibrary = isFromLibrary
+                },
+                new DrillInNavigationTransitionInfo());
+        }
+
+        // ── TRENDING CAROUSEL ──────────────────────────────────────────────────────────────────
+
+        private void StartHeroTimer()
+        {
+            if (_heroTimer == null)
+            {
+                _heroTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _heroTimer.Tick += OnHeroTimerTick;
+            }
+            _heroTimer.Start();
+        }
+
+        private void OnHeroTimerTick(object? sender, object e)
+        {
+            try
+            {
+                if (TrendingHeroCarousel != null && ViewModel.HeroTrendingTracks.Count > 0)
+                {
+                    TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex + 1) % ViewModel.HeroTrendingTracks.Count;
+                }
+            }
+            catch { }
+        }
+
+        private void OnCarouselPrevClick(object sender, RoutedEventArgs e)
+        {
+            if (TrendingHeroCarousel == null || ViewModel.HeroTrendingTracks.Count == 0) return;
+            int count = ViewModel.HeroTrendingTracks.Count;
+            TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex - 1 + count) % count;
+            _heroTimer?.Stop();
+            _heroTimer?.Start();
+        }
+
+        private void OnCarouselNextClick(object sender, RoutedEventArgs e)
+        {
+            if (TrendingHeroCarousel == null || ViewModel.HeroTrendingTracks.Count == 0) return;
+            int count = ViewModel.HeroTrendingTracks.Count;
+            TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex + 1) % count;
+            _heroTimer?.Stop();
+            _heroTimer?.Start();
+        }
+
+        private void CollapseInternalFlipViewButtons(DependencyObject? parent)
+        {
+            if (parent == null) return;
+            int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+                if (child is Button btn && (btn.Name == "PreviousButtonHorizontal" || btn.Name == "NextButtonHorizontal"))
+                {
+                    btn.Visibility = Visibility.Collapsed;
+                    btn.IsHitTestVisible = false;
+                    btn.Opacity = 0;
+                    btn.Width = 0;
+                    btn.Height = 0;
+                }
+                CollapseInternalFlipViewButtons(child);
+            }
+        }
+
+        private void OnHeroWatchVideoClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.Tag is MusicApiTrack track)
+            {
+                OpenTrackVideoOrSearch(track);
+            }
+        }
+
+        // ── CARD HOVER ANIMATIONS & PLAYBACK HELPERS ───────────────────────────────────────────
 
         private void Card_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
@@ -165,81 +449,49 @@ namespace LumiereMediaPlayer.Pages
                     var compositor = visual.Compositor;
                     if (compositor == null) return;
 
-                    if (border.Tag is not CardShadowHolder holder)
+                    if (border.Tag is not CardShadowHolder)
                     {
-                        try
+                        var shadowVisual = compositor.CreateSpriteVisual();
+                        var shadow = compositor.CreateDropShadow();
+                        shadow.BlurRadius = 24f;
+                        shadow.Color = Windows.UI.Color.FromArgb(255, 0, 0, 0);
+                        shadow.Opacity = 0.0f;
+                        shadow.Offset = new System.Numerics.Vector3(0, 4, 0);
+                        shadowVisual.Shadow = shadow;
+                        shadowVisual.Size = new System.Numerics.Vector2((float)border.ActualWidth, (float)border.ActualHeight);
+
+                        if (visual.Parent is Microsoft.UI.Composition.ContainerVisual container)
                         {
-                            var shadowVisual = compositor.CreateSpriteVisual();
-                            var shadow = compositor.CreateDropShadow();
-                            shadow.BlurRadius = 24f;
-                            shadow.Color = Windows.UI.Color.FromArgb(255, 0, 0, 0);
-                            shadow.Opacity = 0.0f;
-                            shadow.Offset = new System.Numerics.Vector3(0, 4, 0);
-
-                            shadowVisual.Shadow = shadow;
-
-                            var bindSizeAnimation = compositor.CreateExpressionAnimation("visual.Size");
-                            bindSizeAnimation.SetReferenceParameter("visual", visual);
-                            shadowVisual.StartAnimation("Size", bindSizeAnimation);
-
-                            if (visual.Parent is Microsoft.UI.Composition.ContainerVisual container)
-                            {
-                                container.Children.InsertBelow(shadowVisual, visual);
-                            }
-
-                            holder = new CardShadowHolder(shadowVisual, shadow);
-                            border.Tag = holder;
-                            border.Unloaded += Card_Unloaded;
+                            container.Children.InsertAtBottom(shadowVisual);
                         }
-                        catch { }
+                        border.Tag = new CardShadowHolder(shadowVisual, shadow);
+                        border.Unloaded += Card_Unloaded;
                     }
 
                     var dropShadow = (border.Tag as CardShadowHolder)?.Shadow;
                     if (dropShadow != null)
                     {
                         var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-                        opacityAnim.InsertKeyFrame(1.0f, 0.55f);
-                        opacityAnim.Duration = TimeSpan.FromMilliseconds(250);
+                        opacityAnim.InsertKeyFrame(1.0f, 0.45f);
+                        opacityAnim.Duration = TimeSpan.FromMilliseconds(200);
                         dropShadow.StartAnimation("Opacity", opacityAnim);
-
-                        var offsetAnim = compositor.CreateVector3KeyFrameAnimation();
-                        offsetAnim.InsertKeyFrame(1.0f, new System.Numerics.Vector3(0, 8, 16));
-                        offsetAnim.Duration = TimeSpan.FromMilliseconds(250);
-                        dropShadow.StartAnimation("Offset", offsetAnim);
                     }
 
                     var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-                    scaleAnim.InsertKeyFrame(1f, new System.Numerics.Vector3(1.04f, 1.04f, 1.0f), compositor.CreateCubicBezierEasingFunction(
-                        new System.Numerics.Vector2(0.0f, 0.0f), new System.Numerics.Vector2(0.0f, 1.0f)));
+                    scaleAnim.InsertKeyFrame(1f, new System.Numerics.Vector3(1.04f, 1.04f, 1.0f));
                     scaleAnim.Duration = TimeSpan.FromMilliseconds(167);
-
                     visual.CenterPoint = new System.Numerics.Vector3((float)border.RenderSize.Width / 2, (float)border.RenderSize.Height / 2, 0);
                     visual.StartAnimation("Scale", scaleAnim);
 
-                    border.Translation = new System.Numerics.Vector3(0, 0, 16);
-
-                    Border? overlay = null;
                     if (border.Child is Grid grid)
                     {
-                        foreach (var child in grid.Children)
+                        var hoverOverlay = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
+                        if (hoverOverlay != null)
                         {
-                            if (child is Border b && b.Name == "HoverOverlay")
-                            {
-                                overlay = b;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (overlay != null)
-                    {
-                        var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(overlay);
-                        if (overlayVisual != null)
-                        {
+                            var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hoverOverlay);
                             var overlayAnim = compositor.CreateScalarKeyFrameAnimation();
-                            overlayAnim.InsertKeyFrame(1.0f, 1.0f, compositor.CreateCubicBezierEasingFunction(
-                                new System.Numerics.Vector2(0.0f, 0.0f), new System.Numerics.Vector2(0.0f, 1.0f)));
-                            overlayAnim.Duration = TimeSpan.FromMilliseconds(83);
+                            overlayAnim.InsertKeyFrame(1.0f, 1.0f);
+                            overlayAnim.Duration = TimeSpan.FromMilliseconds(150);
                             overlayVisual.StartAnimation("Opacity", overlayAnim);
                         }
                     }
@@ -264,52 +516,29 @@ namespace LumiereMediaPlayer.Pages
                     var compositor = visual.Compositor;
                     if (compositor == null) return;
 
-                    var exitEase = compositor.CreateCubicBezierEasingFunction(
-                        new System.Numerics.Vector2(1.0f, 0.0f), new System.Numerics.Vector2(1.0f, 1.0f));
-
                     var dropShadow = (border.Tag as CardShadowHolder)?.Shadow;
                     if (dropShadow != null)
                     {
                         var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-                        opacityAnim.InsertKeyFrame(1.0f, 0.0f, exitEase);
+                        opacityAnim.InsertKeyFrame(1.0f, 0.0f);
                         opacityAnim.Duration = TimeSpan.FromMilliseconds(83);
                         dropShadow.StartAnimation("Opacity", opacityAnim);
-
-                        var offsetAnim = compositor.CreateVector3KeyFrameAnimation();
-                        offsetAnim.InsertKeyFrame(1.0f, new System.Numerics.Vector3(0, 4, 8), exitEase);
-                        offsetAnim.Duration = TimeSpan.FromMilliseconds(83);
-                        dropShadow.StartAnimation("Offset", offsetAnim);
                     }
 
                     var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-                    scaleAnim.InsertKeyFrame(1f, new System.Numerics.Vector3(1.0f, 1.0f, 1.0f), exitEase);
+                    scaleAnim.InsertKeyFrame(1f, new System.Numerics.Vector3(1.0f, 1.0f, 1.0f));
                     scaleAnim.Duration = TimeSpan.FromMilliseconds(83);
-
                     visual.CenterPoint = new System.Numerics.Vector3((float)border.RenderSize.Width / 2, (float)border.RenderSize.Height / 2, 0);
                     visual.StartAnimation("Scale", scaleAnim);
 
-                    border.Translation = new System.Numerics.Vector3(0, 0, 8);
-
-                    Border? overlay = null;
                     if (border.Child is Grid grid)
                     {
-                        foreach (var child in grid.Children)
+                        var hoverOverlay = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
+                        if (hoverOverlay != null)
                         {
-                            if (child is Border b && b.Name == "HoverOverlay")
-                            {
-                                overlay = b;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (overlay != null)
-                    {
-                        var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(overlay);
-                        if (overlayVisual != null)
-                        {
+                            var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hoverOverlay);
                             var overlayAnim = compositor.CreateScalarKeyFrameAnimation();
-                            overlayAnim.InsertKeyFrame(1.0f, 0.0f, exitEase);
+                            overlayAnim.InsertKeyFrame(1.0f, 0.0f);
                             overlayAnim.Duration = TimeSpan.FromMilliseconds(83);
                             overlayVisual.StartAnimation("Opacity", overlayAnim);
                         }
@@ -324,126 +553,302 @@ namespace LumiereMediaPlayer.Pages
             }
         }
 
-        private async void OnTrackClicked(object sender, ItemClickEventArgs e)
+        private static Models.MediaItem BuildPreviewMediaItem(MusicApiTrack track) => new()
         {
-            try
-            {
-                try
-                {
-                    if (e.ClickedItem is MusicApiTrack track)
-                    {
-                        await ShowTrackDetailsDialogAsync(track, isFromLibrary: false);
-                    }
-                }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Error: {ex.Message}"); }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Exception in OnTrackClicked: {ex.Message}");
-            }
+            Id = !string.IsNullOrEmpty(track.Id) ? track.Id : Guid.NewGuid().ToString(),
+            Title = track.Name,
+            Artist = track.DisplayArtist,
+            Album = track.Album,
+            PosterUrl = track.HighResArtworkUrl,
+            SourcePath = track.PreviewUrl,
+            Kind = Models.MediaKind.Audio,
+            Duration = TimeSpan.FromMilliseconds(track.DurationMs is > 0 ? track.DurationMs.Value : 30000)
+        };
+
+        private void PlayPreviewTrack(MusicApiTrack track)
+        {
+            if (!track.HasPreview) return;
+            AppServices.PlaybackViewModel.PlayTrack(BuildPreviewMediaItem(track));
         }
 
-        private async System.Threading.Tasks.Task ShowTrackDetailsDialogAsync(MusicApiTrack track, bool isFromLibrary = false)
+        private void OpenTrackVideoOrSearch(MusicApiTrack track)
         {
-            // Guard against double-open: WinUI only allows one ContentDialog at a time
-            if (_currentDialog != null) return;
-
-            bool isLight = AppServices.Settings.Current.Theme == Models.AppThemeOption.Light ||
-                           (AppServices.Settings.Current.Theme == Models.AppThemeOption.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
-            var dialog = new ContentDialog
+            if (track.HasMusicVideoPreview)
             {
-                Title = track.Name,
-                Content = new ProgressRing { IsActive = true, HorizontalAlignment = HorizontalAlignment.Center },
-                PrimaryButtonText = isFromLibrary ? "Remove from Library" : "Save to Library",
-                CloseButtonText = "Close",
-                XamlRoot = this.XamlRoot ?? App.MainWindowInstance?.Content?.XamlRoot,
-                RequestedTheme = isLight ? ElementTheme.Light : ElementTheme.Dark,
-                CornerRadius = new CornerRadius(12),
-                Background = new Microsoft.UI.Xaml.Media.AcrylicBrush
+                var videoItem = new Models.MediaItem
                 {
-                    TintOpacity = 0.7,
-                    TintColor = isLight ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black,
-                    FallbackColor = isLight ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black
-                }
-            };
-            _currentDialog = dialog;
-
-            dialog.PrimaryButtonClick += (s, args) =>
-            {
-                if (isFromLibrary)
-                {
-                    AppServices.StreamingLibrary.RemoveItem(track.Id, Services.Streaming.StreamingItemType.Music);
-                    if (LibraryGridView != null)
-                    {
-                        var libraryItems = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(AppServices.StreamingLibrary.SavedItems, i => i.Type == Services.Streaming.StreamingItemType.Music));
-                        LibraryGridView.ItemsSource = libraryItems;
-                        if (LibraryEmptyStatePanel != null)
-                        {
-                            LibraryEmptyStatePanel.Visibility = libraryItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-                        }
-                    }
-                }
-                else
-                {
-                    AppServices.StreamingLibrary.AddItem(new Services.Streaming.SavedStreamingItem
-                    {
-                        Id = track.Id,
-                        Title = track.Name,
-                        Subtitle = track.DisplayArtist,
-                        PosterUrl = track.ArtworkUrl ?? string.Empty,
-                        Type = Services.Streaming.StreamingItemType.Music
-                    });
-                }
-            };
-
-            Task<ContentDialogResult>? dialogTask = null;
-            try
-            {
-                dialogTask = MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ShowTrackDetailsDialogAsync] ShowAsync error: {ex.Message}");
-                _currentDialog = null;
+                    Id = !string.IsNullOrEmpty(track.Id) ? $"mv_{track.Id}" : Guid.NewGuid().ToString(),
+                    Title = $"{track.Name} (30s Preview - courtesy of iTunes)",
+                    Artist = track.DisplayArtist,
+                    Album = track.Album,
+                    PosterUrl = track.HighResArtworkUrl,
+                    SourcePath = track.MusicVideoPreviewUrl,
+                    Kind = Models.MediaKind.Video,
+                    Duration = TimeSpan.FromSeconds(30)
+                };
+                AppServices.PlaybackViewModel.PlayTrack(videoItem);
+                if (App.MainWindowInstance != null) App.MainWindowInstance.NavigateTo(typeof(VideoPage));
+                else Frame?.Navigate(typeof(VideoPage));
                 return;
             }
 
-            var mainPanel = new StackPanel { Spacing = 16, Padding = new Thickness(0, 8, 0, 0) };
+            string q = string.IsNullOrWhiteSpace(track.DisplayArtist)
+                ? $"{track.Name} official music video"
+                : $"{track.Name} {track.DisplayArtist} official music video";
+            Frame?.Navigate(typeof(StreamingYouTubePage), $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(q)}");
+        }
 
-            string subtitleText = track.Name == track.Artist ? "Artist" : $"By {track.DisplayArtist}";
-            var subtitle = new TextBlock
+        private async Task PlayTrackAsync(MusicApiTrack track)
+        {
+            try
             {
-                Text = subtitleText,
-                FontStyle = Windows.UI.Text.FontStyle.Italic,
-                Foreground = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
-            };
-            mainPanel.Children.Add(subtitle);
-
-            var header = new TextBlock
+                if (track.HasPreview)
+                {
+                    PlayPreviewTrack(track);
+                    return;
+                }
+                if (track.HasMusicVideoPreview)
+                {
+                    OpenTrackVideoOrSearch(track);
+                    return;
+                }
+                NavigateToMusicDetails(track, isFromLibrary: false);
+            }
+            catch (Exception ex)
             {
-                Text = "Listen on",
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                FontSize = 18
-            };
-            mainPanel.Children.Add(header);
+                System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage] PlayTrackAsync error: {ex.Message}");
+            }
+        }
 
-            var grid = new Grid { ColumnSpacing = 16, RowSpacing = 16 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            int col = 0;
-            int row = 0;
-
-            var musicApiService = new LumiereMediaPlayer.Services.Streaming.MusicApiService();
-            var streamingLinks = await musicApiService.GetStreamingLinksAsync(track);
-
-            if (streamingLinks != null && streamingLinks.Count > 0)
+        private void EnqueueMusicTrack(MusicApiTrack track)
+        {
+            try
             {
-                // Ensure Spotify is present with a true deep link
-                bool hasSpotify = System.Linq.Enumerable.Any(streamingLinks, l => l.ServiceName.Equals("Spotify", StringComparison.OrdinalIgnoreCase));
-                if (!hasSpotify)
+                if (!track.HasPreview) return;
+                AppServices.PlaybackViewModel.Enqueue(BuildPreviewMediaItem(track));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage] EnqueueMusicTrack error: {ex.Message}");
+            }
+        }
+
+        private static MusicApiTrack? ExtractTrackFromSender(object sender, out bool isFromLibrary)
+        {
+            isFromLibrary = false;
+            if (sender is FrameworkElement fe)
+            {
+                if (fe.Tag is MusicApiTrack tagTrack) return tagTrack;
+                if (fe.DataContext is MusicApiTrack dcTrack) return dcTrack;
+                if (fe.Tag is SavedStreamingItem tagSaved)
+                {
+                    isFromLibrary = true;
+                    return tagSaved.ToMusicApiTrack();
+                }
+                if (fe.DataContext is SavedStreamingItem dcSaved)
+                {
+                    isFromLibrary = true;
+                    return dcSaved.ToMusicApiTrack();
+                }
+            }
+            return null;
+        }
+
+        private async void OnCardPlayButtonClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var track = ExtractTrackFromSender(sender, out _);
+                if (track != null) await PlayTrackAsync(track);
+            }
+            catch (Exception ex)
+            {
+                AntiGravityLogger.Log($"[StreamingMusicPage] OnCardPlayButtonClick error: {ex.Message}");
+            }
+        }
+
+        private void OnCardQueueButtonClick(object sender, RoutedEventArgs e)
+        {
+            var track = ExtractTrackFromSender(sender, out _);
+            if (track != null) EnqueueMusicTrack(track);
+        }
+
+        private void OnCardRemoveLibraryButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe)
+            {
+                string? id = (fe.Tag as SavedStreamingItem)?.Id ?? (fe.DataContext as SavedStreamingItem)?.Id;
+                if (!string.IsNullOrEmpty(id))
+                {
+                    AppServices.StreamingLibrary.RemoveItem(id, StreamingItemType.Music);
+                    RefreshLibraryItems();
+                }
+            }
+        }
+
+        private async Task HandleCardPlatformClickAsync(object sender, string platformName, Func<MusicApiTrack, string?> resolveUrl)
+        {
+            var track = ExtractTrackFromSender(sender, out _);
+            if (track != null) await LaunchMusicServiceLinkAsync(platformName, resolveUrl(track), track);
+        }
+
+        private async void OnCardSpotifyClick(object sender, RoutedEventArgs e)
+        {
+            try { await HandleCardPlatformClickAsync(sender, "Spotify", t => t.ExternalUrls?.Spotify); }
+            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardSpotifyClick error: {ex.Message}"); }
+        }
+
+        private async void OnCardAppleMusicClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                await HandleCardPlatformClickAsync(sender, "Apple Music", t =>
+                    !string.IsNullOrEmpty(t.ExternalUrls?.AppleMusic)
+                        ? t.ExternalUrls.AppleMusic
+                        : $"https://music.apple.com/{ViewModel.SelectedRegion.ToLowerInvariant()}/search?term={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
+            }
+            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardAppleMusicClick error: {ex.Message}"); }
+        }
+
+        private async void OnCardYouTubeMusicClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                await HandleCardPlatformClickAsync(sender, "YouTube Music", t =>
+                    !string.IsNullOrEmpty(t.ExternalUrls?.YouTubeMusic)
+                        ? t.ExternalUrls.YouTubeMusic
+                        : $"https://music.youtube.com/search?q={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
+            }
+            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardYouTubeMusicClick error: {ex.Message}"); }
+        }
+
+        private async void OnCardDeezerClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                await HandleCardPlatformClickAsync(sender, "Deezer", t =>
+                    !string.IsNullOrEmpty(t.ExternalUrls?.Deezer)
+                        ? t.ExternalUrls.Deezer
+                        : $"https://www.deezer.com/search/{Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
+            }
+            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardDeezerClick error: {ex.Message}"); }
+        }
+
+        private async void OnContextPlayClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var track = ExtractTrackFromSender(sender, out _);
+                if (track != null) await PlayTrackAsync(track);
+            }
+            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnContextPlayClick error: {ex.Message}"); }
+        }
+
+        private void OnContextWatchVideoClick(object sender, RoutedEventArgs e)
+        {
+            var track = ExtractTrackFromSender(sender, out _);
+            if (track != null) OpenTrackVideoOrSearch(track);
+        }
+
+        private void OnContextAddToQueueClick(object sender, RoutedEventArgs e)
+        {
+            var track = ExtractTrackFromSender(sender, out _);
+            if (track != null) EnqueueMusicTrack(track);
+        }
+
+        private void OnContextViewDetailsClick(object sender, RoutedEventArgs e)
+        {
+            var track = ExtractTrackFromSender(sender, out bool isFromLibrary);
+            if (track != null) NavigateToMusicDetails(track, isFromLibrary);
+        }
+
+        private void OnContextRemoveFromLibraryClick(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is SavedStreamingItem item)
+            {
+                AppServices.StreamingLibrary.RemoveItem(item.Id, StreamingItemType.Music);
+                RefreshLibraryItems();
+            }
+        }
+
+        private void OnSaveMusicClicked(object sender, RoutedEventArgs e)
+        {
+            var track = ExtractTrackFromSender(sender, out _);
+            if (track != null)
+            {
+                var saved = SavedStreamingItem.FromMusicApiTrack(track);
+                saved.Watchlist = "Favorites";
+                AppServices.StreamingLibrary.AddItem(saved);
+                RefreshLibraryItems();
+            }
+        }
+
+        private async void MainPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (sender is not Pivot pivot || pivot != MainPivot || e.OriginalSource is ComboBox || e.OriginalSource is ComboBoxItem)
+            {
+                return;
+            }
+
+            try
+            {
+                var selectedItem = MainPivot.SelectedItem as PivotItem;
+                string header = selectedItem?.Header?.ToString() ?? string.Empty;
+                if (header == "Library")
+                {
+                    _heroTimer?.Stop();
+                    RefreshLibraryItems();
+                }
+                else if (header == "Trending")
+                {
+                    StartHeroTimer();
+                    await ViewModel.LoadTrendingAsync();
+                    CollapseInternalFlipViewButtons(TrendingHeroCarousel);
+                }
+                else
+                {
+                    _heroTimer?.Stop();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage.MainPivot_SelectionChanged] error: {ex.Message}");
+            }
+        }
+
+        private void OnLibraryFilterChanged(object sender, SelectionChangedEventArgs e)
+        {
+            RefreshLibraryItems();
+        }
+
+        private void RefreshLibraryItems()
+        {
+            var items = AppServices.StreamingLibrary.SavedItems
+                .Where(i => i.Type == StreamingItemType.Music);
+
+            if (LibraryFilterComboBox?.SelectedItem is ComboBoxItem selectedItem)
+            {
+                string cat = selectedItem.Content?.ToString() ?? "All";
+                if (!string.Equals(cat, "All", StringComparison.OrdinalIgnoreCase))
+                {
+                    items = items.Where(i => string.Equals(i.Watchlist, cat, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            var list = items.ToList();
+            if (LibraryGridView != null) LibraryGridView.ItemsSource = list;
+            if (LibraryEmptyStatePanel != null)
+            {
+                LibraryEmptyStatePanel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private async Task LaunchMusicServiceLinkAsync(string serviceName, string? linkUrl, MusicApiTrack track)
+        {
+            try
+            {
+                if (serviceName.Equals("Spotify", StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrWhiteSpace(linkUrl) || linkUrl.Contains("/search", StringComparison.OrdinalIgnoreCase)))
                 {
                     string itemType = track.ResultType?.ToLowerInvariant() switch
                     {
@@ -452,286 +857,33 @@ namespace LumiereMediaPlayer.Pages
                         "playlist" => "playlist",
                         _ => "track"
                     };
-
-                    var (_, resolvedSpotifyUrl) = await LumiereMediaPlayer.Helpers.SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
+                    var (spNative, spWeb) = await SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
                         track.Name,
                         itemType,
                         track.DisplayArtist,
-                        track.Album);
-
-                    streamingLinks.Insert(0, new MusicStreamingLink
-                    {
-                        ServiceName = "Spotify",
-                        Url = !string.IsNullOrEmpty(resolvedSpotifyUrl) ? resolvedSpotifyUrl : $"https://open.spotify.com/search/{Uri.EscapeDataString(track.Name + " " + track.DisplayArtist)}",
-                        IconUrl = "https://www.google.com/s2/favicons?domain=spotify.com&sz=128"
-                    });
+                        track.Album,
+                        currentUrl: null,
+                        isrc: track.Isrc);
+                    await StreamingRouter.LaunchStreamUriAsync(spNative, spWeb);
+                    return;
                 }
 
-                foreach (var link in streamingLinks)
+                if (string.IsNullOrWhiteSpace(linkUrl)) return;
+
+                string cleanUrl = StreamingRouter.CleanFallbackUrl(linkUrl);
+                if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var safeUri) ||
+                    (!string.Equals(safeUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(safeUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
                 {
-                    var btn = new Button
-                    {
-                        Padding = new Thickness(12),
-                        CornerRadius = new CornerRadius(8),
-                        Background = ThemeResourceHelper.GetThemeBrush("CardBackgroundFillColorDefaultBrush"),
-                        BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"),
-                        BorderThickness = new Thickness(1),
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        VerticalAlignment = VerticalAlignment.Stretch
-                    };
-
-                    var contentPanel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-
-                    var img = new Image
-                    {
-                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(link.IconUrl)) { DecodePixelWidth = 48 },
-                        Width = 48,
-                        Height = 48,
-                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
-                    };
-
-                    var text = new TextBlock { Text = link.ServiceName, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center };
-                    contentPanel.Children.Add(img);
-                    contentPanel.Children.Add(text);
-                    btn.Content = contentPanel;
-
-                    var linkUrl = link.Url;
-                    var servName = link.ServiceName;
-                    btn.Click += async (s, args) =>
-                    {
-                        try
-                        {
-                            if (servName.Equals("Spotify", StringComparison.OrdinalIgnoreCase) && linkUrl.Contains("/search", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string itemType = track.ResultType?.ToLowerInvariant() switch
-                                {
-                                    "artist" => "artist",
-                                    "album" => "album",
-                                    "playlist" => "playlist",
-                                    _ => "track"
-                                };
-                                var (spNative, spWeb) = await LumiereMediaPlayer.Helpers.SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
-                                    track.Name,
-                                    itemType,
-                                    track.DisplayArtist,
-                                    track.Album);
-                                await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(spNative, spWeb);
-                                return;
-                            }
-
-                            string cleanUrl = LumiereMediaPlayer.Helpers.StreamingRouter.CleanFallbackUrl(linkUrl);
-                            if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var safeUri) ||
-                                (!string.Equals(safeUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                                 !string.Equals(safeUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-                            {
-                                return;
-                            }
-
-                            var nativeUri = LumiereMediaPlayer.Helpers.StreamingRouter.GetNativeUri(cleanUrl);
-                            await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(nativeUri, cleanUrl);
-                        }
-                        catch
-                        {
-                            try
-                            {
-                                string cleanUrl = LumiereMediaPlayer.Helpers.StreamingRouter.CleanFallbackUrl(linkUrl);
-                                if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out var safeUri) &&
-                                    (string.Equals(safeUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                                     string.Equals(safeUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    await Windows.System.Launcher.LaunchUriAsync(safeUri);
-                                }
-                            }
-                            catch { }
-                        }
-                    };
-
-                    Grid.SetColumn(btn, col);
-                    Grid.SetRow(btn, row);
-                    grid.Children.Add(btn);
-
-                    col++;
-                    if (col > 2) { col = 0; row++; grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); }
+                    return;
                 }
-            }
-            else
-            {
-                // Fallback to search
-                var providers = new[]
-                {
-                    new { Name = "Spotify", Icon = "https://www.google.com/s2/favicons?domain=spotify.com&sz=128" },
-                    new { Name = "Apple Music", Icon = "https://www.google.com/s2/favicons?domain=music.apple.com&sz=128" },
-                    new { Name = "YouTube Music", Icon = "https://www.google.com/s2/favicons?domain=music.youtube.com&sz=128" }
-                };
 
-                foreach (var p in providers)
-                {
-                    var btn = new Button
-                    {
-                        Padding = new Thickness(12),
-                        CornerRadius = new CornerRadius(8),
-                        Background = ThemeResourceHelper.GetThemeBrush("CardBackgroundFillColorDefaultBrush"),
-                        BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"),
-                        BorderThickness = new Thickness(1),
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        VerticalAlignment = VerticalAlignment.Stretch
-                    };
-
-                    var contentPanel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-
-                    var img = new Image
-                    {
-                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(p.Icon)) { DecodePixelWidth = 48 },
-                        Width = 48,
-                        Height = 48,
-                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
-                    };
-
-                    var text = new TextBlock { Text = p.Name, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = Microsoft.UI.Xaml.TextAlignment.Center };
-                    contentPanel.Children.Add(img);
-                    contentPanel.Children.Add(text);
-                    btn.Content = contentPanel;
-
-                    var provName = p.Name;
-                    btn.Click += async (s, args) =>
-                    {
-                        try
-                        {
-                            if (provName.Equals("Spotify", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string itemType = track.ResultType?.ToLowerInvariant() switch
-                                {
-                                    "artist" => "artist",
-                                    "album" => "album",
-                                    "playlist" => "playlist",
-                                    _ => "track"
-                                };
-
-                                var (spNative, spWeb) = await LumiereMediaPlayer.Helpers.SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(
-                                    track.Name,
-                                    itemType,
-                                    track.DisplayArtist,
-                                    track.Album);
-                                await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(spNative, spWeb);
-                                return;
-                            }
-
-                            string searchUrl = provName switch
-                            {
-                                "Apple Music" => $"https://music.apple.com/search?term={Uri.EscapeDataString(track.Name + " " + track.DisplayArtist)}",
-                                "YouTube Music" => $"https://music.youtube.com/search?q={Uri.EscapeDataString(track.Name + " " + track.DisplayArtist)}",
-                                _ => ""
-                            };
-
-                            if (!string.IsNullOrEmpty(searchUrl))
-                            {
-                                string cleanUrl = LumiereMediaPlayer.Helpers.StreamingRouter.CleanFallbackUrl(searchUrl);
-                                if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var safeUri) ||
-                                    (!string.Equals(safeUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                                     !string.Equals(safeUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
-                                {
-                                    return;
-                                }
-
-                                try
-                                {
-                                    var nativeUri = LumiereMediaPlayer.Helpers.StreamingRouter.GetNativeUri(cleanUrl);
-                                    await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(nativeUri, cleanUrl);
-                                }
-                                catch
-                                {
-                                    await Windows.System.Launcher.LaunchUriAsync(safeUri);
-                                }
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage] Provider click error: {ex.Message}");
-                        }
-                    };
-
-                    Grid.SetColumn(btn, col);
-                    Grid.SetRow(btn, row);
-                    grid.Children.Add(btn);
-
-                    col++;
-                    if (col > 2) { col = 0; row++; grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); }
-                }
-            }
-
-            mainPanel.Children.Add(grid);
-            dialog.Content = mainPanel;
-
-            try
-            {
-                if (dialogTask != null)
-                {
-                    await dialogTask;
-                }
+                var nativeUri = StreamingRouter.GetNativeUri(cleanUrl);
+                await StreamingRouter.LaunchStreamUriAsync(nativeUri, cleanUrl);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[ShowTrackDetailsDialogAsync] Dialog error: {ex.Message}");
-            }
-            finally
-            {
-                _currentDialog = null;
-            }
-        }
-
-        private void OnSaveMusicClicked(object sender, RoutedEventArgs e)
-        {
-            if (sender is MenuFlyoutItem item && item.DataContext is MusicApiTrack track)
-            {
-                AppServices.StreamingLibrary.AddItem(new SavedStreamingItem
-                {
-                    Id = track.Id,
-                    Title = track.Name,
-                    Subtitle = track.DisplayArtist,
-                    PosterUrl = track.HighResArtworkUrl ?? string.Empty,
-                    Type = Services.Streaming.StreamingItemType.Music
-                });
-            }
-        }
-
-        private void MainPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            var selectedItem = MainPivot.SelectedItem as PivotItem;
-            if (selectedItem?.Header?.ToString() == "Library")
-            {
-                var libraryItems = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(AppServices.StreamingLibrary.SavedItems, i => i.Type == Services.Streaming.StreamingItemType.Music));
-                LibraryGridView.ItemsSource = libraryItems;
-                if (LibraryEmptyStatePanel != null)
-                {
-                    LibraryEmptyStatePanel.Visibility = libraryItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-                }
-            }
-        }
-
-
-        private async void LibraryGridView_ItemClick(object sender, ItemClickEventArgs e)
-        {
-            try
-            {
-                try
-                {
-                    if (e.ClickedItem is Services.Streaming.SavedStreamingItem item)
-                    {
-                        var track = new MusicApiTrack
-                        {
-                            Id = item.Id,
-                            Name = item.Title,
-                            Artist = item.Subtitle,
-                            ArtworkUrl = item.PosterUrl
-                        };
-                        await ShowTrackDetailsDialogAsync(track, isFromLibrary: true);
-                    }
-                }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Error: {ex.Message}"); }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Exception in LibraryGridView_ItemClick: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[StreamingMusicPage] LaunchMusicServiceLinkAsync error: {ex.Message}");
             }
         }
 

@@ -105,4 +105,19 @@ public class MediaItemTests
         Assert.IsFalse(localItem.Equals(streamItem));
         Assert.IsFalse(streamItem.Equals(localItem));
     }
+
+    [TestMethod]
+    public void MediaItem_LogoUrl_RaisesPropertyChanged()
+    {
+        var item = new MediaItem { Title = "Dune: Part Two" };
+        var changedProps = new List<string>();
+        item.PropertyChanged += (s, e) =>
+        {
+            if (e.PropertyName != null) changedProps.Add(e.PropertyName);
+        };
+
+        item.LogoUrl = "https://image.tmdb.org/t/p/w500/logo.png";
+        Assert.AreEqual("https://image.tmdb.org/t/p/w500/logo.png", item.LogoUrl);
+        CollectionAssert.Contains(changedProps, nameof(MediaItem.LogoUrl));
+    }
 }

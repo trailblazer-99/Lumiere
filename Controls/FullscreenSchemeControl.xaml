@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.FullscreenSchemeControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <StackPanel Spacing="12">
+        <!-- Layout 1: Full-width two-column row for SettingsPage -->
+        <Grid x:Name="FullLayoutGrid" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4">
+                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Fullscreen controls scheme" />
+                <TextBlock
+                    x:Name="FullDescriptionText"
+                    Style="{StaticResource SubtleCaptionTextStyle}"
+                    TextWrapping="Wrap"
+                    Text="Choose Acrylic (Windows 11 dark Gaussian blur), Transparent specular glass (HDR-safe), or Glassy optical refraction." />
+            </StackPanel>
+
+            <Border
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                CornerRadius="8"
+                Padding="3"
+                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <Grid ColumnSpacing="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="FullAcrylicButton"
+                        Grid.Column="0"
+                        Tag="Acrylic"
+                        Click="OnSchemeButtonClick"
+                        Height="30"
+                        MinWidth="84"
+                        Padding="10,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Fullscreen Acrylic scheme"
+                        ToolTipService.ToolTip="Windows 11 Gaussian-blurred Acrylic over video (Default)">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="FullAcrylicIcon" Glyph="&#xE790;" FontSize="14" />
+                            <TextBlock x:Name="FullAcrylicText" Text="Acrylic" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="FullTransparentButton"
+                        Grid.Column="1"
+                        Tag="Transparent"
+                        Click="OnSchemeButtonClick"
+                        Height="30"
+                        MinWidth="98"
+                        Padding="10,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Fullscreen Transparent scheme"
+                        ToolTipService.ToolTip="Crystal transparent glass with specular rim (HDR-safe)">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="FullTransparentIcon" Glyph="&#xF570;" FontSize="14" />
+                            <TextBlock x:Name="FullTransparentText" Text="Transparent" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        x:Name="FullGlassyButton"
+                        Grid.Column="2"
+                        Tag="Glassy"
+                        Click="OnSchemeButtonClick"
+                        Height="30"
+                        MinWidth="82"
+                        Padding="10,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Fullscreen Glassy Liquid Glass scheme"
+                        ToolTipService.ToolTip="Glassy — Liquid Glass optical refraction with live backdrop">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon x:Name="FullGlassyIcon" Glyph="&#xE81E;" FontSize="14" />
+                            <TextBlock x:Name="FullGlassyText" Text="Glassy" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Layout 2: Compact Flyout Switcher for Live Fullscreen Adjustment -->
+        <StackPanel x:Name="CompactLayoutPanel" Spacing="10" Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Grid.Column="0"
+                    Text="Fullscreen controls"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    x:Name="CompactSchemeStatusText"
+                    Grid.Column="1"
+                    Text="Acrylic"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center" />
+            </Grid>
+
+            <Border
+                CornerRadius="8"
+                Padding="3"
+                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <Grid ColumnSpacing="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Name="CompactAcrylicButton"
+                        Grid.Column="0"
+                        Tag="Acrylic"
+                        Click="OnSchemeButtonClick"
+                        HorizontalAlignment="Stretch"
+                        Height="30"
+                        Padding="6,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Acrylic fullscreen scheme">
+                        <TextBlock x:Name="CompactAcrylicText" Text="Acrylic" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                    <Button
+                        x:Name="CompactTransparentButton"
+                        Grid.Column="1"
+                        Tag="Transparent"
+                        Click="OnSchemeButtonClick"
+                        HorizontalAlignment="Stretch"
+                        Height="30"
+                        Padding="6,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Transparent fullscreen scheme">
+                        <TextBlock x:Name="CompactTransparentText" Text="Transparent" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                    <Button
+                        x:Name="CompactGlassyButton"
+                        Grid.Column="2"
+                        Tag="Glassy"
+                        Click="OnSchemeButtonClick"
+                        HorizontalAlignment="Stretch"
+                        Height="30"
+                        Padding="6,0"
+                        CornerRadius="6"
+                        BorderThickness="0"
+                        AutomationProperties.Name="Glassy fullscreen scheme">
+                        <TextBlock x:Name="CompactGlassyText" Text="Glassy" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- Contextual Glassy Sliders (visible in compact switcher only when Glassy is active) -->
+            <StackPanel x:Name="CompactSlidersPanel" Spacing="4" Visibility="Collapsed">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="34" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Blur" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassBlurAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="34" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Refraction" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassRefractionAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="34" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Clarity" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassPassThroughAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="34" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Sheen" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassSheenAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

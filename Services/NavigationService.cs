@@ -14,6 +14,11 @@ public class NavigationService : INavigationService
     private Frame? _frame;
     private bool _isNavigating;
 
+    /// <summary>
+    /// Indicates whether a selection change is occurring programmatically and should not trigger navigation.
+    /// </summary>
+    public bool IsProgrammaticSelection { get; set; }
+
     private readonly Dictionary<string, Type> _pageMap = new()
     {
         { PageKeys.Home, typeof(HomePage) },
@@ -48,7 +53,10 @@ public class NavigationService : INavigationService
 
     private void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (_isNavigating) return;
+        if (_isNavigating || IsProgrammaticSelection || App.MainWindowInstance?.IsProgrammaticSelection == true || App.MainWindowInstance?.IsNavigating == true)
+        {
+            return;
+        }
 
         if (args.IsSettingsSelected)
         {
@@ -100,6 +108,7 @@ public class NavigationService : INavigationService
             try
             {
                 _isNavigating = true;
+                App.MainWindowInstance?.MarkPendingRootNavigation();
                 NavigationTransitionInfo transitionInfo;
 
                 if (AppServices.Settings.Current.ReduceMotion)
@@ -128,27 +137,47 @@ public class NavigationService : INavigationService
 
                 if (_navigationView != null)
                 {
-                    try
+                    var navView = _navigationView;
+                    var queue = navView.DispatcherQueue ?? _frame?.DispatcherQueue ?? App.MainDispatcher;
+                    queue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     {
-                        if (IsStreamingSection(pageType))
+                        try
                         {
-                            _navigationView.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftCompact;
-                            _navigationView.IsPaneOpen = false;
-                            if (_navigationView.AutoSuggestBox != null)
+                            MainWindow? mainWindow = App.MainWindowInstance;
+                            bool isMaximized = mainWindow?.IsAppMaximized ?? true;
+                            bool isStreaming = IsStreamingSection(pageType);
+                            NavigationViewPaneDisplayMode desiredMode = isStreaming
+                                ? NavigationViewPaneDisplayMode.LeftCompact
+                                : (isMaximized ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
+                            if (navView.PaneDisplayMode != desiredMode)
                             {
-                                _navigationView.AutoSuggestBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+                                navView.PaneDisplayMode = desiredMode;
+                            }
+                            if ((isStreaming || !isMaximized) && navView.IsPaneOpen)
+                            {
+                                navView.IsPaneOpen = false;
+                            }
+                            if (isStreaming)
+                            {
+                                if (navView.AutoSuggestBox != null && navView.AutoSuggestBox.Visibility != Microsoft.UI.Xaml.Visibility.Collapsed)
+                                {
+                                    navView.AutoSuggestBox.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+                                }
                             }
                         }
-                        else
+                        catch (System.Runtime.InteropServices.COMException)
                         {
-                            _navigationView.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
                         }
-                    }
-                    catch { }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"[NavigationService] Failed to update NavigationView pane state: {ex.Message}");
+                        }
+                    });
                 }
             }
             catch (Exception ex)
             {
+                App.MainWindowInstance?.ClearPendingRootNavigation();
                 System.Diagnostics.Debug.WriteLine($"[NavigationService] Navigation to {pageType.Name} failed: {ex.Message}");
             }
             finally

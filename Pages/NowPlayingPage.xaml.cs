@@ -16,11 +16,12 @@ using LumiereMediaPlayer.Services.Streaming;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class NowPlayingPage : Page
+public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable
 {
     public NowPlayingViewModel ViewModel { get; } = AppServices.NowPlayingViewModel;
     private readonly MusicStreamingService _musicService = new();
     private System.ComponentModel.PropertyChangedEventHandler? _viewModelPropertyChangedHandler;
+    private bool _isMetadataModalTracked;
 
     public NowPlayingPage()
     {
@@ -164,6 +165,8 @@ public sealed partial class NowPlayingPage : Page
     private void CleanupResources()
     {
         this.SizeChanged -= OnPageSizeChanged;
+        SetMetadataModalTracked(false);
+        ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
 
         if (_viewModelPropertyChangedHandler != null)
         {
@@ -301,6 +304,33 @@ public sealed partial class NowPlayingPage : Page
         }
     }
 
+    public void RefreshGlassyOverlays()
+    {
+        if (MetadataOverlay == null || NowPlayingMetadataGlassHost == null) return;
+        if (MetadataOverlay.Visibility == Visibility.Visible)
+        {
+            ThemeHelper.ApplyMetadataOverlayTheming(MetadataOverlay, NowPlayingMetadataGlassHost, isFullscreenVideo: false);
+        }
+        else
+        {
+            ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
+        }
+    }
+
+    private void SetMetadataModalTracked(bool tracked)
+    {
+        if (_isMetadataModalTracked == tracked) return;
+        _isMetadataModalTracked = tracked;
+        if (tracked)
+        {
+            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.IncrementInPageModalOpen();
+        }
+        else
+        {
+            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.DecrementInPageModalOpen();
+        }
+    }
+
     public async Task ToggleMetadataOverlay()
     {
         try
@@ -310,10 +340,14 @@ public sealed partial class NowPlayingPage : Page
                 if (MetadataOverlay.Visibility == Visibility.Visible)
                 {
                     MetadataOverlay.Visibility = Visibility.Collapsed;
+                    ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
+                    SetMetadataModalTracked(false);
                 }
                 else
                 {
+                    SetMetadataModalTracked(true);
                     MetadataOverlay.Visibility = Visibility.Visible;
+                    ThemeHelper.ApplyMetadataOverlayTheming(MetadataOverlay, NowPlayingMetadataGlassHost, isFullscreenVideo: false);
                     InternetMetadataPanel.Children.Clear();
 
                     var title = ViewModel.Title ?? "";
@@ -489,11 +523,17 @@ public sealed partial class NowPlayingPage : Page
     private DispatcherTimer? _visualizerTimer;
     private readonly double[] _currentHeights = new double[16];
     private readonly double[] _targetHeights = new double[16];
+    private readonly Visual?[] _barVisuals = new Visual?[16];
+    private readonly float[] _lastBarScales = new float[16];
     private readonly Random _random = new();
     private double _visualizerPhase = 0;
+    private long _lastLyricsSyncMs;
+
+    private const float MaxVisualizerBarHeight = 60.0f;
 
     private void SetupVisualizer()
     {
+        ResetVisualizerBars();
         _visualizerTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(33)
@@ -501,14 +541,51 @@ public sealed partial class NowPlayingPage : Page
         _visualizerTimer.Tick += OnVisualizerTimerTick;
         _visualizerTimer.Start();
 
+        this.Loaded += (_, _) => ResetVisualizerBars();
         this.Unloaded += (s, e) =>
         {
             _visualizerTimer?.Stop();
+            Array.Clear(_barVisuals, 0, _barVisuals.Length);
             if (_viewModelPropertyChangedHandler != null)
             {
                 ViewModel.PropertyChanged -= _viewModelPropertyChangedHandler;
             }
         };
+    }
+
+    private void ResetVisualizerBars()
+    {
+        for (int i = 0; i < 16; i++)
+        {
+            _currentHeights[i] = 6.0;
+            _targetHeights[i] = 6.0;
+            _lastBarScales[i] = -1f;
+            SetBarHeightVisual(i, 6.0);
+        }
+    }
+
+    private void SetBarHeightVisual(int index, double heightPx)
+    {
+        var rect = FindBarControl(index);
+        if (rect == null)
+        {
+            return;
+        }
+
+        var visual = _barVisuals[index] ??= ElementCompositionPreview.GetElementVisual(rect);
+        if (visual == null)
+        {
+            return;
+        }
+
+        // Anchor scale at bottom center (width=8, fixed layout height=60) to drive bars on GPU without XAML layout passes
+        visual.CenterPoint = new System.Numerics.Vector3(4f, MaxVisualizerBarHeight, 0f);
+        float scaleY = Math.Clamp((float)(heightPx / MaxVisualizerBarHeight), 6f / MaxVisualizerBarHeight, 1f);
+        if (MathF.Abs(scaleY - _lastBarScales[index]) > 0.008f)
+        {
+            visual.Scale = new System.Numerics.Vector3(1f, scaleY, 1f);
+            _lastBarScales[index] = scaleY;
+        }
     }
 
     private void OnVisualizerTimerTick(object? sender, object e)
@@ -518,26 +595,27 @@ public sealed partial class NowPlayingPage : Page
         {
             for (int i = 0; i < 16; i++)
             {
-                if (Math.Abs(_currentHeights[i] - 6.0) > 0.1)
+                if (Math.Abs(_currentHeights[i] - 6.0) > 0.1 || _lastBarScales[i] > (6.5f / MaxVisualizerBarHeight))
                 {
                     _currentHeights[i] = 6.0;
                     _targetHeights[i] = 6.0;
-                    var bar = FindBarControl(i);
-                    if (bar != null)
-                    {
-                        bar.Height = 6.0;
-                    }
+                    SetBarHeightVisual(i, 6.0);
                 }
             }
             return;
         }
 
-        try
+        long nowMs = Environment.TickCount64;
+        if (_lyrics.Count > 0 && nowMs - _lastLyricsSyncMs >= 150)
         {
-            var position = AppServices.PlaybackViewModel.Session.MediaPlayer.Position;
-            UpdateLyricsHighlight(position);
+            _lastLyricsSyncMs = nowMs;
+            try
+            {
+                var position = AppServices.PlaybackViewModel.Session.MediaPlayer.Position;
+                UpdateLyricsHighlight(position);
+            }
+            catch { }
         }
-        catch { }
 
         var volume = AppServices.PlaybackViewModel.Volume / 100.0;
         if (volume < 0.1) volume = 0.1;
@@ -564,15 +642,10 @@ public sealed partial class NowPlayingPage : Page
             }
 
             double target = 6.0 + Math.Max(0.0, (sineWave + 1.0) / 2.0 * frequencyWeight * volume);
-            _targetHeights[i] = Math.Min(60.0, target);
+            _targetHeights[i] = Math.Min(MaxVisualizerBarHeight, target);
 
             _currentHeights[i] += (_targetHeights[i] - _currentHeights[i]) * 0.22;
-
-            var rect = FindBarControl(i);
-            if (rect != null && Math.Abs(rect.Height - _currentHeights[i]) > 0.5)
-            {
-                rect.Height = _currentHeights[i];
-            }
+            SetBarHeightVisual(i, _currentHeights[i]);
         }
     }
 

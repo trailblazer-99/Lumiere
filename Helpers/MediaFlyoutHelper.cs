@@ -524,15 +524,15 @@ public static class ThemeResourceHelper
         bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
         return key switch
         {
-            "TextFillColorPrimaryBrush" or "MenuFlyoutItemForeground" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255) : Microsoft.UI.ColorHelper.FromArgb(255, 0, 0, 0)),
+            "TextFillColorPrimaryBrush" or "MenuFlyoutItemForeground" or "SplitButtonForeground" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255) : Microsoft.UI.ColorHelper.FromArgb(228, 0, 0, 0)),
+            "TextFillColorDisabledBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(118, 255, 255, 255) : Microsoft.UI.ColorHelper.FromArgb(92, 0, 0, 0)),
             "SolidBackgroundFillColorBaseBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 32) : Microsoft.UI.ColorHelper.FromArgb(255, 243, 243, 243)),
-            "CardBackgroundFillColorDefaultBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 38, 38, 42) : Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255)),
-            "CardBackgroundFillColorSecondaryBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 36) : Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 248)),
-            "CardStrokeColorDefaultBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58) : Microsoft.UI.ColorHelper.FromArgb(255, 226, 226, 230)),
-            "SurfaceStrokeColorFlyoutBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                isDark
-                    ? Microsoft.UI.ColorHelper.FromArgb(0x40, 0xFF, 0xFF, 0xFF)
-                    : Microsoft.UI.ColorHelper.FromArgb(0x26, 0x00, 0x00, 0x00)),
+            "CardBackgroundFillColorDefaultBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 42, 42, 46) : Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255)),
+            "CardBackgroundFillColorSecondaryBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 34, 34, 38) : Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 248)),
+            "CardStrokeColorDefaultBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(255, 62, 62, 70) : Microsoft.UI.ColorHelper.FromArgb(255, 218, 218, 224)),
+            "SurfaceStrokeColorFlyoutBrush" => ThemeHelper.GetFlyoutBorderBrush(
+                AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica,
+                isDark ? ElementTheme.Dark : ElementTheme.Light),
             "TextFillColorSecondaryBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(isDark ? Microsoft.UI.ColorHelper.FromArgb(200, 255, 255, 255) : Microsoft.UI.ColorHelper.FromArgb(160, 0, 0, 0)),
             "AccentFillColorDefaultBrush" or "AccentTextFillColorPrimaryBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.GetAccentPalette(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault).Default),
             "FavoriteIconBrush" => new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 59, 92)),
@@ -550,22 +550,6 @@ public static class ThemeResourceHelper
     {
         try
         {
-            // 1. Check MainWindowContent resources (backdrop and accent overrides)
-            if (App.MainWindowContent != null && App.MainWindowContent.Resources.TryGetValue(key, out var winRes))
-            {
-                if (winRes is Microsoft.UI.Xaml.Media.Brush wb)
-                {
-                    brush = wb;
-                    return true;
-                }
-                if (winRes is Windows.UI.Color wc)
-                {
-                    brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(wc);
-                    return true;
-                }
-            }
-
-            // 2. Check active ThemeDictionary in Application.Current.Resources
             bool isHighContrast = false;
             try
             {
@@ -574,48 +558,60 @@ public static class ThemeResourceHelper
             }
             catch { }
 
-            bool isDark = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
+            bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
+            bool osIsDark = Application.Current?.RequestedTheme == ApplicationTheme.Dark;
             string[] themeKeys = isHighContrast
-                ? new[] { "HighContrast", "Default", isDark ? "Dark" : "Light" }
-                : (isDark ? new[] { "Default", "Dark" } : new[] { "Light" });
+                ? new[] { "HighContrast", isDark ? "Dark" : "Light", "Default" }
+                : (isDark ? new[] { "Dark", "Default" } : new[] { "Light" });
 
+            // 1. Check explicit theme dictionaries before falling back to OS-resolved TryGetValue
+            if (App.MainWindowContent != null)
+            {
+                foreach (var tk in themeKeys)
+                {
+                    if (App.MainWindowContent.Resources.ThemeDictionaries.TryGetValue(tk, out var wtdObj) &&
+                        wtdObj is ResourceDictionary wtd &&
+                        TryExtractBrush(wtd, key, out brush))
+                    {
+                        return true;
+                    }
+                }
+                if (isDark == osIsDark && TryExtractBrush(App.MainWindowContent.Resources, key, out brush))
+                {
+                    return true;
+                }
+            }
+
+            // 2. Check active ThemeDictionary and MergedDictionaries (e.g. MediaPlayerStyles.xaml) using effective Dark/Light theme
             if (Application.Current?.Resources != null)
             {
                 foreach (var tk in themeKeys)
                 {
                     if (Application.Current.Resources.ThemeDictionaries.TryGetValue(tk, out var tdObj) &&
                         tdObj is ResourceDictionary td &&
-                        td.TryGetValue(key, out var tb))
+                        TryExtractBrush(td, key, out brush))
                     {
-                        if (tb is Microsoft.UI.Xaml.Media.Brush b1)
-                        {
-                            brush = b1;
-                            return true;
-                        }
-                        if (tb is Windows.UI.Color c1)
-                        {
-                            brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(c1);
-                            return true;
-                        }
+                        return true;
                     }
                 }
 
-                // 3. Check top-level Application resources
-                if (Application.Current.Resources.TryGetValue(key, out var topRes))
+                if (TryFindBrushInMergedDictionaries(
+                        Application.Current.Resources,
+                        key,
+                        themeKeys,
+                        allowUnthemedLookup: isDark == osIsDark,
+                        new HashSet<ResourceDictionary>(),
+                        0,
+                        out brush))
                 {
-                    if (topRes is Microsoft.UI.Xaml.Media.Brush b2)
-                    {
-                        brush = b2;
-                        return true;
-                    }
-                    if (topRes is Windows.UI.Color c2)
-                    {
-                        brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(c2);
-                        return true;
-                    }
+                    return true;
                 }
 
-                // Merged dictionaries traversal bypassed for stability
+                // 3. Only check unthemed top-level Lookup when effective theme matches OS RequestedTheme
+                if (isDark == osIsDark && TryExtractBrush(Application.Current.Resources, key, out brush))
+                {
+                    return true;
+                }
             }
         }
         catch
@@ -627,16 +623,36 @@ public static class ThemeResourceHelper
         return false;
     }
 
+    private static bool TryExtractBrush(ResourceDictionary dict, string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Microsoft.UI.Xaml.Media.Brush? brush)
+    {
+        if (dict.TryGetValue(key, out var val))
+        {
+            if (val is Microsoft.UI.Xaml.Media.Brush b)
+            {
+                brush = b;
+                return true;
+            }
+            if (val is Windows.UI.Color c)
+            {
+                brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(c);
+                return true;
+            }
+        }
+        brush = null;
+        return false;
+    }
+
     private static bool TryFindBrushInMergedDictionaries(
         ResourceDictionary dict,
         string key,
         string[] themeKeys,
+        bool allowUnthemedLookup,
         HashSet<ResourceDictionary> visited,
         int depth,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Microsoft.UI.Xaml.Media.Brush? brush)
     {
         brush = null;
-        if (dict == null || depth > 4 || !visited.Add(dict))
+        if (dict == null || depth > 2 || !visited.Add(dict))
         {
             return false;
         }
@@ -654,36 +670,18 @@ public static class ThemeResourceHelper
                 {
                     if (merged.ThemeDictionaries.TryGetValue(tk, out var tdObj) &&
                         tdObj is ResourceDictionary td &&
-                        td.TryGetValue(key, out var tb))
+                        TryExtractBrush(td, key, out brush))
                     {
-                        if (tb is Microsoft.UI.Xaml.Media.Brush b1)
-                        {
-                            brush = b1;
-                            return true;
-                        }
-                        if (tb is Windows.UI.Color c1)
-                        {
-                            brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(c1);
-                            return true;
-                        }
+                        return true;
                     }
                 }
 
-                if (merged.TryGetValue(key, out var val))
+                if (allowUnthemedLookup && TryExtractBrush(merged, key, out brush))
                 {
-                    if (val is Microsoft.UI.Xaml.Media.Brush mb)
-                    {
-                        brush = mb;
-                        return true;
-                    }
-                    if (val is Windows.UI.Color mc)
-                    {
-                        brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(mc);
-                        return true;
-                    }
+                    return true;
                 }
 
-                if (TryFindBrushInMergedDictionaries(merged, key, themeKeys, visited, depth + 1, out brush))
+                if (TryFindBrushInMergedDictionaries(merged, key, themeKeys, allowUnthemedLookup, visited, depth + 1, out brush))
                 {
                     return true;
                 }
@@ -699,17 +697,31 @@ public static class ThemeResourceHelper
     {
         try
         {
-            if (App.MainWindowContent != null && App.MainWindowContent.Resources.TryGetValue(key, out var winRes) && winRes is T wr)
+            bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
+            bool osIsDark = Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+            string[] themeKeys = isDark ? new[] { "Dark", "Default" } : new[] { "Light" };
+
+            if (App.MainWindowContent != null)
             {
-                resource = wr;
-                return true;
+                foreach (var tk in themeKeys)
+                {
+                    if (App.MainWindowContent.Resources.ThemeDictionaries.TryGetValue(tk, out var wtdObj) &&
+                        wtdObj is ResourceDictionary wtd &&
+                        wtd.TryGetValue(key, out var wb) && wb is T wr)
+                    {
+                        resource = wr;
+                        return true;
+                    }
+                }
+                if (isDark == osIsDark && App.MainWindowContent.Resources.TryGetValue(key, out var winRes) && winRes is T wtr)
+                {
+                    resource = wtr;
+                    return true;
+                }
             }
 
             if (Application.Current?.Resources != null)
             {
-                bool isDark = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
-                string[] themeKeys = isDark ? new[] { "Default", "Dark" } : new[] { "Light" };
-
                 foreach (var tk in themeKeys)
                 {
                     if (Application.Current.Resources.ThemeDictionaries.TryGetValue(tk, out var tdObj) &&
@@ -721,7 +733,22 @@ public static class ThemeResourceHelper
                     }
                 }
 
-                if (Application.Current.Resources.TryGetValue(key, out var topRes) && topRes is T ar)
+                foreach (var merged in Application.Current.Resources.MergedDictionaries)
+                {
+                    if (merged == null) continue;
+                    foreach (var tk in themeKeys)
+                    {
+                        if (merged.ThemeDictionaries.TryGetValue(tk, out var mtdObj) &&
+                            mtdObj is ResourceDictionary mtd &&
+                            mtd.TryGetValue(key, out var mtb) && mtb is T mtr)
+                        {
+                            resource = mtr;
+                            return true;
+                        }
+                    }
+                }
+
+                if (isDark == osIsDark && Application.Current.Resources.TryGetValue(key, out var topRes) && topRes is T ar)
                 {
                     resource = ar;
                     return true;

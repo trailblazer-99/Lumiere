@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Models;
 using Windows.Storage;
+using Windows.Graphics.Imaging;
 using LumiereMediaPlayer.Services;
 
 namespace LumiereMediaPlayer.Helpers;
@@ -19,10 +20,20 @@ public static class MediaMetadataScanner
         if (item == null || string.IsNullOrEmpty(item.SourcePath)) return;
 
         // Skip if already fully scanned with rich container metadata
-        if (!string.IsNullOrEmpty(item.Resolution) && item.Resolution != "Unknown" &&
+        if (item.Kind == MediaKind.Video &&
+            !string.IsNullOrEmpty(item.Resolution) && item.Resolution != "Unknown" &&
             !string.IsNullOrEmpty(item.Codec) && item.Codec != "Unknown" &&
             item.Bitrate > 0 &&
             !string.IsNullOrEmpty(item.AudioTracksSummary) && item.AudioTracksSummary != "Unknown")
+        {
+            return;
+        }
+
+        if (item.Kind == MediaKind.Audio &&
+            !string.IsNullOrEmpty(item.Artist) && item.Artist != "Unknown Artist" &&
+            !string.IsNullOrEmpty(item.Album) && item.Album != "Unknown Album" &&
+            item.Duration > TimeSpan.Zero &&
+            !string.IsNullOrEmpty(item.PosterUrl))
         {
             return;
         }
@@ -129,102 +140,139 @@ public static class MediaMetadataScanner
                 if (stream != null)
                 {
                     using (stream)
-                    using (var tagFile = TagLib.File.Create(new StreamFileAbstraction(playablePath, stream)))
                     {
-                        if (codec == "Unknown" || codec == "und" || string.IsNullOrEmpty(codec))
+                        TagLib.File? tagFile = null;
+                        try
                         {
-                            var videoCodec = tagFile.Properties.Codecs.FirstOrDefault(c => c.MediaTypes == TagLib.MediaTypes.Video)?.Description;
-                            if (!string.IsNullOrEmpty(videoCodec) && !videoCodec.Equals("und", StringComparison.OrdinalIgnoreCase))
-                            {
-                                codec = videoCodec;
-                            }
-                            else if (!string.IsNullOrEmpty(tagFile.Properties.Description) && !tagFile.Properties.Description.Equals("und", StringComparison.OrdinalIgnoreCase))
-                            {
-                                codec = tagFile.Properties.Description;
-                            }
+                            tagFile = TagLib.File.Create(new StreamFileAbstraction(playablePath, stream));
                         }
+                        catch { }
 
-                        if (resolution == "Unknown" || resolution == "0x0" || string.IsNullOrEmpty(resolution))
+                        if (tagFile != null)
                         {
-                            int w = tagFile.Properties.VideoWidth;
-                            int wHeight = tagFile.Properties.VideoHeight;
-                            if (w > 0 && wHeight > 0)
+                            using (tagFile)
                             {
-                                resolution = $"{w}x{wHeight}";
-                            }
-                        }
-
-                        // Extract container tracks and advanced stream metadata
-                        var containerTracks = MediaTrackFormatHelper.GetContainerTracks(playablePath);
-                        var videoTrack = containerTracks.Find(t => t.TrackType == 1);
-                        if (videoTrack != null)
-                        {
-                            if (videoTrack.CodecId.Contains("HEVC") || videoTrack.CodecId.Contains("H265")) codec = "HEVC (H.265)";
-                            else if (videoTrack.CodecId.Contains("AVC") || videoTrack.CodecId.Contains("H264")) codec = "AVC (H.264)";
-                            else if (videoTrack.CodecId.Contains("AV1") || videoTrack.CodecId.Contains("AV01")) codec = "AV1";
-                            else if (videoTrack.CodecId.Contains("VP9")) codec = "VP9";
-                        }
-
-                        if (codec == "Unknown" || codec == "und" || string.IsNullOrEmpty(codec))
-                        {
-                            string fNameLower = Path.GetFileName(playablePath).ToLowerInvariant();
-                            if (fNameLower.Contains("x265") || fNameLower.Contains("hevc") || fNameLower.Contains("h265")) codec = "HEVC (H.265)";
-                            else if (fNameLower.Contains("x264") || fNameLower.Contains("h264") || fNameLower.Contains("avc")) codec = "AVC (H.264)";
-                            else if (fNameLower.Contains("av1") || fNameLower.Contains("av01")) codec = "AV1";
-                            else if (fNameLower.Contains("vp9")) codec = "VP9";
-                        }
-
-                        // Extract embedded album art if poster is missing
-                        if (string.IsNullOrEmpty(posterUrl) && tagFile.Tag?.Pictures?.Length > 0)
-                        {
-                            try
-                            {
-                                var pic = tagFile.Tag.Pictures[0];
-                                if (pic.Data?.Data != null && pic.Data.Data.Length > 0)
+                                if (tagFile.Properties != null)
                                 {
-                                    var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-                                    var thumbDir = Path.Combine(localFolder, "Thumbnails");
-                                    Directory.CreateDirectory(thumbDir);
-                                    var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
-                                    await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
-                                    posterUrl = thumbPath;
+                                    if (codec == "Unknown" || codec == "und" || string.IsNullOrEmpty(codec))
+                                    {
+                                        var videoCodec = tagFile.Properties.Codecs?.FirstOrDefault(c => c != null && c.MediaTypes == TagLib.MediaTypes.Video)?.Description;
+                                        if (!string.IsNullOrEmpty(videoCodec) && !videoCodec.Equals("und", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            codec = videoCodec;
+                                        }
+                                        else if (!string.IsNullOrEmpty(tagFile.Properties.Description) && !tagFile.Properties.Description.Equals("und", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            codec = tagFile.Properties.Description;
+                                        }
+                                    }
+
+                                    if (resolution == "Unknown" || resolution == "0x0" || string.IsNullOrEmpty(resolution))
+                                    {
+                                        int w = tagFile.Properties.VideoWidth;
+                                        int wHeight = tagFile.Properties.VideoHeight;
+                                        if (w > 0 && wHeight > 0)
+                                        {
+                                            resolution = $"{w}x{wHeight}";
+                                        }
+                                    }
+                                }
+
+                                // Extract container tracks and advanced stream metadata
+                                var containerTracks = MediaTrackFormatHelper.GetContainerTracks(playablePath);
+                                var videoTrack = containerTracks?.Find(t => t.TrackType == 1);
+                                if (videoTrack != null)
+                                {
+                                    if (videoTrack.CodecId.Contains("HEVC") || videoTrack.CodecId.Contains("H265")) codec = "HEVC (H.265)";
+                                    else if (videoTrack.CodecId.Contains("AVC") || videoTrack.CodecId.Contains("H264")) codec = "AVC (H.264)";
+                                    else if (videoTrack.CodecId.Contains("AV1") || videoTrack.CodecId.Contains("AV01")) codec = "AV1";
+                                    else if (videoTrack.CodecId.Contains("VP9")) codec = "VP9";
+                                }
+
+                                if (codec == "Unknown" || codec == "und" || string.IsNullOrEmpty(codec))
+                                {
+                                    string fNameLower = Path.GetFileName(playablePath).ToLowerInvariant();
+                                    if (fNameLower.Contains("x265") || fNameLower.Contains("hevc") || fNameLower.Contains("h265")) codec = "HEVC (H.265)";
+                                    else if (fNameLower.Contains("x264") || fNameLower.Contains("h264") || fNameLower.Contains("avc")) codec = "AVC (H.264)";
+                                    else if (fNameLower.Contains("av1") || fNameLower.Contains("av01")) codec = "AV1";
+                                    else if (fNameLower.Contains("vp9")) codec = "VP9";
+                                }
+
+                                if (item.Kind == MediaKind.Audio)
+                                {
+                                    if (tagFile.Tag != null)
+                                    {
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.Title))
+                                        {
+                                            item.Title = tagFile.Tag.Title;
+                                        }
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.FirstPerformer))
+                                        {
+                                            item.Artist = tagFile.Tag.FirstPerformer;
+                                        }
+                                        else if (string.IsNullOrEmpty(item.Artist))
+                                        {
+                                            item.Artist = "Unknown Artist";
+                                        }
+
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.Album))
+                                        {
+                                            item.Album = tagFile.Tag.Album;
+                                        }
+                                        else if (string.IsNullOrEmpty(item.Album))
+                                        {
+                                            item.Album = "Unknown Album";
+                                        }
+                                    }
+
+                                    if (tagFile.Properties != null)
+                                    {
+                                        if (tagFile.Properties.Duration > TimeSpan.Zero && item.Duration == TimeSpan.Zero)
+                                        {
+                                            item.Duration = tagFile.Properties.Duration;
+                                        }
+
+                                        if (tagFile.Properties.AudioBitrate > 0 && (bitrate == 0 || item.Bitrate == 0))
+                                        {
+                                            bitrate = (uint)tagFile.Properties.AudioBitrate;
+                                        }
+
+                                        if (!string.IsNullOrEmpty(tagFile.Properties.Description) && (codec == "Unknown" || string.IsNullOrEmpty(codec)))
+                                        {
+                                            codec = tagFile.Properties.Description;
+                                        }
+                                    }
+                                }
+
+                                // Extract embedded album art if poster is missing
+                                if (string.IsNullOrEmpty(posterUrl) && tagFile.Tag?.Pictures?.Length > 0)
+                                {
+                                    try
+                                    {
+                                        var pic = tagFile.Tag.Pictures[0];
+                                        if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                                        {
+                                            var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                                            var thumbDir = Path.Combine(localFolder, "Thumbnails");
+                                            Directory.CreateDirectory(thumbDir);
+                                            var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
+                                            await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
+                                            posterUrl = thumbPath;
+                                        }
+                                    }
+                                    catch { }
                                 }
                             }
-                            catch { }
                         }
                     }
                 }
             }
             catch { }
 
-            // If poster is still missing and storageFile is available, extract thumbnail via Windows Storage
-            if (string.IsNullOrEmpty(posterUrl) && storageFile != null)
+            // If poster is still missing, extract thumbnail via unified pipeline
+            if (string.IsNullOrEmpty(posterUrl))
             {
-                try
-                {
-                    var thumbMode = item.Kind == MediaKind.Video
-                        ? Windows.Storage.FileProperties.ThumbnailMode.VideosView
-                        : Windows.Storage.FileProperties.ThumbnailMode.MusicView;
-                    using var thumb = await storageFile.GetThumbnailAsync(thumbMode, 300, Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
-                    if (thumb != null && thumb.Size > 0)
-                    {
-                        var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-                        var thumbDir = Path.Combine(localFolder, "Thumbnails");
-                        Directory.CreateDirectory(thumbDir);
-                        var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
-                        using var outStream = File.Create(thumbPath);
-                        using var inStream = thumb.AsStreamForRead();
-                        await inStream.CopyToAsync(outStream);
-                        posterUrl = thumbPath;
-                    }
-                }
-                catch { }
-            }
-
-            // If poster is still missing for a video, extract a random frame using MediaComposition
-            if (string.IsNullOrEmpty(posterUrl) && item.Kind == MediaKind.Video && storageFile != null)
-            {
-                posterUrl = await ExtractRandomVideoFrameAsync(item.Id, storageFile);
+                posterUrl = await ExtractThumbnailAsync(item);
             }
 
             // Apply results on main dispatcher to update UI cleanly, or directly if no dispatcher
@@ -372,6 +420,20 @@ public static class MediaMetadataScanner
                         _ => Path.GetExtension(playablePath).ToUpperInvariant()
                     };
 
+                    if (item.Kind == MediaKind.Audio)
+                    {
+                        if (bitrate > 0 && item.Bitrate == 0) item.Bitrate = bitrate;
+                        if (!string.IsNullOrEmpty(codec) && (string.IsNullOrEmpty(item.Codec) || item.Codec == "Unknown")) item.Codec = codec;
+                        if (string.IsNullOrEmpty(item.AudioFormat) || item.AudioFormat == "Unknown")
+                        {
+                            item.AudioFormat = !string.IsNullOrEmpty(item.Codec) ? item.Codec : "Audio";
+                        }
+                        if (string.IsNullOrEmpty(item.BackdropUrl) && !string.IsNullOrEmpty(posterUrl))
+                        {
+                            item.BackdropUrl = posterUrl;
+                        }
+                    }
+
                     // Auto save changes back to cache json debounced
                     Services.MediaLibraryService.RequestDebouncedSave();
 
@@ -418,10 +480,13 @@ public static class MediaMetadataScanner
         }
     }
 
-    public static async Task<string?> ExtractThumbnailAsync(MediaItem item)
+    public static async Task<string?> ExtractThumbnailAsync(MediaItem item, bool force = false)
     {
         if (item == null || string.IsNullOrEmpty(item.SourcePath)) return null;
-        if (!string.IsNullOrEmpty(item.PosterUrl)) return item.PosterUrl;
+        if (!force && !string.IsNullOrEmpty(item.PosterUrl) && !item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && File.Exists(item.PosterUrl))
+        {
+            return item.PosterUrl;
+        }
 
         try
         {
@@ -432,17 +497,19 @@ public static class MediaMetadataScanner
                 try
                 {
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using var tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream));
-                    if (tagFile.Tag?.Pictures?.Length > 0)
+                    TagLib.File? tagFile = null;
+                    try { tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream)); } catch { }
+                    if (tagFile?.Tag?.Pictures?.Length > 0)
                     {
                         var pic = tagFile.Tag.Pictures[0];
-                        if (pic.Data?.Data != null && pic.Data.Data.Length > 0)
+                        if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
                         {
                             var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
                             var thumbDir = Path.Combine(localFolder, "Thumbnails");
                             Directory.CreateDirectory(thumbDir);
                             var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
                             await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
+                            if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
                             return thumbPath;
                         }
                     }
@@ -461,6 +528,16 @@ public static class MediaMetadataScanner
             }
             catch { }
 
+            // 2b. Direct path fallback for local files (works in full-trust packaged win-x64)
+            if (storageFile == null && !string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                try
+                {
+                    storageFile = await StorageFile.GetFileFromPathAsync(path);
+                }
+                catch { }
+            }
+
             // 3. Try Windows Shell Thumbnail if storageFile exists
             if (storageFile != null)
             {
@@ -469,16 +546,51 @@ public static class MediaMetadataScanner
                     var thumbMode = item.Kind == MediaKind.Video
                         ? Windows.Storage.FileProperties.ThumbnailMode.VideosView
                         : Windows.Storage.FileProperties.ThumbnailMode.MusicView;
-                    using var thumb = await storageFile.GetThumbnailAsync(thumbMode, 300, Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
-                    if (thumb != null && thumb.Size > 0)
+                    using var thumb = await storageFile.GetThumbnailAsync(thumbMode, 600, Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
+                    // For video items, reject generic file icons (ThumbnailType.Icon) so we fall through to real video frame extraction
+                    if (thumb != null && thumb.Size > 0 &&
+                        (item.Kind != MediaKind.Video || thumb.Type == Windows.Storage.FileProperties.ThumbnailType.Image))
                     {
                         var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
                         var thumbDir = Path.Combine(localFolder, "Thumbnails");
                         Directory.CreateDirectory(thumbDir);
                         var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
-                        using var outStream = File.Create(thumbPath);
-                        using var inStream = thumb.AsStreamForRead();
-                        await inStream.CopyToAsync(outStream);
+
+                        byte[] rawBytes;
+                        using (var ms = new MemoryStream())
+                        {
+                            using var inStream = thumb.AsStreamForRead();
+                            await inStream.CopyToAsync(ms);
+                            rawBytes = ms.ToArray();
+                        }
+
+                        // If Windows returned a DIB/BMP format stream, transcode it to true JPEG
+                        if (rawBytes.Length > 2 && rawBytes[0] == 0x42 && rawBytes[1] == 0x4D)
+                        {
+                            using var memStream = new MemoryStream(rawBytes);
+                            using var rasIn = memStream.AsRandomAccessStream();
+                            var decoder = await BitmapDecoder.CreateAsync(rasIn);
+                            var pixelData = await decoder.GetPixelDataAsync();
+
+                            using var fileStream = File.Create(thumbPath);
+                            using var rasOut = fileStream.AsRandomAccessStream();
+                            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, rasOut);
+                            encoder.SetPixelData(
+                                decoder.BitmapPixelFormat,
+                                decoder.BitmapAlphaMode,
+                                decoder.PixelWidth,
+                                decoder.PixelHeight,
+                                decoder.DpiX,
+                                decoder.DpiY,
+                                pixelData.DetachPixelData());
+                            await encoder.FlushAsync();
+                        }
+                        else
+                        {
+                            await File.WriteAllBytesAsync(thumbPath, rawBytes);
+                        }
+
+                        if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
                         return thumbPath;
                     }
                 }
@@ -488,8 +600,41 @@ public static class MediaMetadataScanner
                 if (item.Kind == MediaKind.Video)
                 {
                     var frameThumb = await ExtractRandomVideoFrameAsync(item.Id, storageFile);
-                    if (!string.IsNullOrEmpty(frameThumb)) return frameThumb;
+                    if (!string.IsNullOrEmpty(frameThumb))
+                    {
+                        if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = frameThumb;
+                        return frameThumb;
+                    }
                 }
+            }
+
+            // 5. Fallback via direct Media Foundation if StorageFile was unavailable or MediaComposition failed
+            if (item.Kind == MediaKind.Video && !string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                try
+                {
+                    var bgra = MediaFoundationThumbnailExtractor.ExtractThumbnailBgra(path, 1.0, 320, 180);
+                    if (bgra != null && bgra.Length > 0)
+                    {
+                        var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                        var thumbDir = Path.Combine(localFolder, "Thumbnails");
+                        Directory.CreateDirectory(thumbDir);
+                        var thumbPath = Path.Combine(thumbDir, $"{item.Id}_mf.jpg");
+
+                        using var fileStream = File.Create(thumbPath);
+                        using var rasOut = fileStream.AsRandomAccessStream();
+                        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, rasOut);
+                        encoder.SetPixelData(
+                            BitmapPixelFormat.Bgra8,
+                            BitmapAlphaMode.Premultiplied,
+                            320, 180, 96, 96, bgra);
+                        await encoder.FlushAsync();
+
+                        if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
+                        return thumbPath;
+                    }
+                }
+                catch { }
             }
         }
         catch { }
@@ -515,13 +660,13 @@ public static class MediaMetadataScanner
             // Pick a random position between 10% and 50% of the video duration
             // This avoids intros/credits and usually lands on a representative scene
             var random = new Random();
-            double minFraction = 0.10;
-            double maxFraction = 0.50;
+            double minFraction = 0.05;
+            double maxFraction = 0.35;
             double fraction = minFraction + (random.NextDouble() * (maxFraction - minFraction));
-            var seekPosition = TimeSpan.FromSeconds(totalSeconds * fraction);
+            var seekPosition = TimeSpan.FromSeconds(Math.Max(1.0, totalSeconds * fraction));
 
             using var imageStream = await composition.GetThumbnailAsync(
-                seekPosition, 400, 0,
+                seekPosition, 600, 0,
                 Windows.Media.Editing.VideoFramePrecision.NearestKeyFrame);
 
             if (imageStream != null && imageStream.Size > 0)

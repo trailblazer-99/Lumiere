@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
-using System.Net.Http;
-using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace LumiereMediaPlayer.Services.Streaming
@@ -16,21 +15,36 @@ namespace LumiereMediaPlayer.Services.Streaming
 
     public static class RegionHelper
     {
-        private static readonly HttpClient HttpClient = new()
-        {
-            Timeout = TimeSpan.FromSeconds(5)
-        };
-
         private static string? _cachedRegion;
+
+        public static string NormalizeIsoRegion(string? regionCode)
+        {
+            if (string.IsNullOrWhiteSpace(regionCode)) return "US";
+            string upper = regionCode.Trim().ToUpperInvariant();
+            if (upper == "UK") return "GB";
+            if (upper.Length == 2 && char.IsAsciiLetterUpper(upper[0]) && char.IsAsciiLetterUpper(upper[1]))
+            {
+                return upper;
+            }
+            return "US";
+        }
+
+        public static bool IsValidIsoRegion(string? regionCode)
+        {
+            if (string.IsNullOrWhiteSpace(regionCode)) return false;
+            string upper = regionCode.Trim().ToUpperInvariant();
+            if (upper == "UK") return true;
+            return upper.Length == 2 && char.IsAsciiLetterUpper(upper[0]) && char.IsAsciiLetterUpper(upper[1]);
+        }
 
         public static string GetDefaultDetectedRegion()
         {
             try
             {
                 var saved = LumiereMediaPlayer.AppServices.Settings?.Current?.PreferredStreamingRegion;
-                if (!string.IsNullOrWhiteSpace(saved))
+                if (IsValidIsoRegion(saved))
                 {
-                    _cachedRegion = saved.ToUpperInvariant();
+                    _cachedRegion = NormalizeIsoRegion(saved);
                     return _cachedRegion;
                 }
             }
@@ -41,10 +55,10 @@ namespace LumiereMediaPlayer.Services.Streaming
 
             try
             {
-                var sysRegion = System.Globalization.RegionInfo.CurrentRegion.TwoLetterISORegionName.ToUpperInvariant();
-                if (sysRegion is "IN" or "US" or "GB" or "CA" or "AU")
+                var sysRegion = RegionInfo.CurrentRegion.TwoLetterISORegionName;
+                if (IsValidIsoRegion(sysRegion))
                 {
-                    _cachedRegion = sysRegion;
+                    _cachedRegion = NormalizeIsoRegion(sysRegion);
                     return _cachedRegion;
                 }
             }
@@ -61,9 +75,9 @@ namespace LumiereMediaPlayer.Services.Streaming
                 try
                 {
                     var locationRegion = await LocationRegionService.Instance.RequestAndDetectRegionAsync();
-                    if (!string.IsNullOrEmpty(locationRegion))
+                    if (IsValidIsoRegion(locationRegion))
                     {
-                        _cachedRegion = locationRegion;
+                        _cachedRegion = NormalizeIsoRegion(locationRegion);
                         return _cachedRegion;
                     }
                 }
@@ -76,9 +90,9 @@ namespace LumiereMediaPlayer.Services.Streaming
             try
             {
                 var saved = settings?.PreferredStreamingRegion;
-                if (!string.IsNullOrWhiteSpace(saved))
+                if (IsValidIsoRegion(saved))
                 {
-                    _cachedRegion = saved.ToUpperInvariant();
+                    _cachedRegion = NormalizeIsoRegion(saved);
                     return _cachedRegion;
                 }
             }
@@ -87,15 +101,13 @@ namespace LumiereMediaPlayer.Services.Streaming
             if (!string.IsNullOrEmpty(_cachedRegion) && _cachedRegion != "US")
                 return _cachedRegion;
 
-            string detected = "";
             try
             {
-                var response = await HttpClient.GetStringAsync("https://ipinfo.io/json");
-                using var doc = JsonDocument.Parse(response);
-
-                if (doc.RootElement.TryGetProperty("country", out var ccElement))
+                string detected = await AntiGravityLocationEngine.GetCountryCodeAsync();
+                if (IsValidIsoRegion(detected))
                 {
-                    detected = ccElement.GetString()?.ToUpperInvariant() ?? "";
+                    _cachedRegion = NormalizeIsoRegion(detected);
+                    return _cachedRegion;
                 }
             }
             catch (Exception ex)
@@ -103,40 +115,49 @@ namespace LumiereMediaPlayer.Services.Streaming
                 System.Diagnostics.Debug.WriteLine($"Failed to get region from IP: {ex.Message}");
             }
 
-            if (string.IsNullOrEmpty(detected))
-            {
-                try
-                {
-                    detected = System.Globalization.RegionInfo.CurrentRegion.TwoLetterISORegionName.ToUpperInvariant();
-                }
-                catch
-                {
-                    detected = "US";
-                }
-            }
-
-            if (detected is "IN" or "US" or "GB" or "CA" or "AU")
-            {
-                _cachedRegion = detected;
-            }
-            else
-            {
-                _cachedRegion = "US";
-            }
-
+            _cachedRegion = GetDefaultDetectedRegion();
             return _cachedRegion;
         }
 
         public static List<RegionItem> GetAllRegions()
         {
-            return new List<RegionItem>
+            var regions = new List<RegionItem>
             {
                 new() { Code = "US", Name = "United States" },
                 new() { Code = "GB", Name = "United Kingdom" },
                 new() { Code = "IN", Name = "India" },
                 new() { Code = "CA", Name = "Canada" },
-                new() { Code = "AU", Name = "Australia" }
+                new() { Code = "AU", Name = "Australia" },
+                new() { Code = "DE", Name = "Germany" },
+                new() { Code = "FR", Name = "France" },
+                new() { Code = "JP", Name = "Japan" },
+                new() { Code = "KR", Name = "South Korea" },
+                new() { Code = "BR", Name = "Brazil" },
+                new() { Code = "MX", Name = "Mexico" },
+                new() { Code = "ES", Name = "Spain" },
+                new() { Code = "IT", Name = "Italy" },
+                new() { Code = "NL", Name = "Netherlands" },
+                new() { Code = "SE", Name = "Sweden" },
+                new() { Code = "NZ", Name = "New Zealand" },
+                new() { Code = "IE", Name = "Ireland" },
+                new() { Code = "SG", Name = "Singapore" },
+                new() { Code = "AE", Name = "United Arab Emirates" },
+                new() { Code = "ZA", Name = "South Africa" }
             };
+
+            string active = GetDefaultDetectedRegion();
+            if (!regions.Any(r => string.Equals(r.Code, active, StringComparison.OrdinalIgnoreCase)))
+            {
+                string displayName = active;
+                try
+                {
+                    displayName = new RegionInfo(active).EnglishName;
+                }
+                catch { }
+                regions.Insert(0, new RegionItem { Code = active, Name = displayName });
+            }
+
+            return regions;
         }
     }
 }

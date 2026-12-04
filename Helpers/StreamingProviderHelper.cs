@@ -65,6 +65,34 @@ namespace LumiereMediaPlayer.Helpers
 
             if (details != null)
             {
+                bool hasExplicitDisneyNetwork = details.NetworkNames?.Any(n => n != null && (
+                    n.Contains("disney", StringComparison.OrdinalIgnoreCase) ||
+                    n.Contains("hotstar", StringComparison.OrdinalIgnoreCase))) == true;
+
+                // Standalone Sony/Columbia/Universal/Warner/Paramount films (such as Spider-Man) are not Disney+ JioHotstar exclusives.
+                bool hasCompetingDistributorStudio = !hasExplicitDisneyNetwork &&
+                    details.StudioNames?.Any(s => s != null && (
+                        s.Contains("sony", StringComparison.OrdinalIgnoreCase) ||
+                        s.Contains("columbia", StringComparison.OrdinalIgnoreCase) ||
+                        s.Contains("universal", StringComparison.OrdinalIgnoreCase) ||
+                        s.Contains("warner", StringComparison.OrdinalIgnoreCase) ||
+                        s.Contains("paramount", StringComparison.OrdinalIgnoreCase) ||
+                        s.Contains("lionsgate", StringComparison.OrdinalIgnoreCase))) == true;
+
+                string clean = details.Title?.Trim() ?? "";
+                bool isSonyMarvelTitle = !hasExplicitDisneyNetwork && (
+                    clean.Contains("Spider-Man", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Contains("Spiderman", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Contains("Venom", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Contains("Morbius", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Contains("Madame Web", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Contains("Kraven", StringComparison.OrdinalIgnoreCase));
+
+                if (hasCompetingDistributorStudio || isSonyMarvelTitle)
+                {
+                    return false;
+                }
+
                 if (details.NetworkNames?.Any(n => n != null && (
                     n.Contains("disney", StringComparison.OrdinalIgnoreCase) ||
                     n.Contains("lucasfilm", StringComparison.OrdinalIgnoreCase) ||
@@ -81,7 +109,6 @@ namespace LumiereMediaPlayer.Helpers
                     s.Contains("star wars", StringComparison.OrdinalIgnoreCase))) == true)
                     return true;
 
-                string clean = details.Title?.Trim() ?? "";
                 if (clean.Contains("Mandalorian", StringComparison.OrdinalIgnoreCase) ||
                     clean.Contains("Star Wars", StringComparison.OrdinalIgnoreCase) ||
                     clean.Contains("Ahsoka", StringComparison.OrdinalIgnoreCase) ||
@@ -96,7 +123,10 @@ namespace LumiereMediaPlayer.Helpers
                 }
             }
 
-            if (allSources != null && allSources.Any(s => s.Name != null &&
+            // Only infer from sources already in India ("IN"); foreign Disney+ availability does not imply Indian Hotstar rights.
+            if (allSources != null && allSources.Any(s =>
+                string.Equals(s.Region, "IN", StringComparison.OrdinalIgnoreCase) &&
+                s.Name != null &&
                 (s.Name.Contains("Disney", StringComparison.OrdinalIgnoreCase) ||
                  s.Name.Contains("Hotstar", StringComparison.OrdinalIgnoreCase))))
             {
@@ -149,17 +179,35 @@ namespace LumiereMediaPlayer.Helpers
             return tierOffset + baseRank;
         }
 
+        internal static bool IsPlaceholderOrInvalidUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return true;
+
+            string trimmed = url.Trim();
+            if (trimmed.Contains("Deeplinks available", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("TV links available", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("paid plans only", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+                   (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+        }
+
         public static string ResolveProviderUrl(WatchmodeSource source, WatchmodeDetails? details)
         {
-            string webUrl = source.WebUrl ?? "";
+            string webUrl = IsPlaceholderOrInvalidUrl(source.WebUrl) ? "" : source.WebUrl!.Trim();
 
-            // If WebUrl is missing or short, check if mobile URLs have a valid deep link
+            // If WebUrl is missing, placeholder, or too short, check if mobile URLs have a valid deep link
             if (string.IsNullOrWhiteSpace(webUrl) || webUrl.Length < 30)
             {
-                if (!string.IsNullOrWhiteSpace(source.AndroidUrl) && source.AndroidUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && source.AndroidUrl.Length > 28)
-                    webUrl = source.AndroidUrl;
-                else if (!string.IsNullOrWhiteSpace(source.IosUrl) && source.IosUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && source.IosUrl.Length > 28)
-                    webUrl = source.IosUrl;
+                if (!IsPlaceholderOrInvalidUrl(source.AndroidUrl) && source.AndroidUrl!.Length > 28)
+                    webUrl = source.AndroidUrl.Trim();
+                else if (!IsPlaceholderOrInvalidUrl(source.IosUrl) && source.IosUrl!.Length > 28)
+                    webUrl = source.IosUrl.Trim();
             }
 
             string name = source.Name?.ToLowerInvariant() ?? "";
@@ -185,7 +233,9 @@ namespace LumiereMediaPlayer.Helpers
             }
             else if (name.Contains("apple") && !name.Contains("roku"))
             {
-                string targetRegion = AppleTvDeepLinkHelper.GetCurrentRegion();
+                string targetRegion = !string.IsNullOrWhiteSpace(source.Region)
+                    ? source.Region.Trim().ToLowerInvariant()
+                    : AppleTvDeepLinkHelper.GetCurrentRegion();
                 string cleanTitle = details?.Title?.Trim() ?? "";
 
                 string? knownPath = AppleTvDeepLinkHelper.GetKnownCanonicalPath(cleanTitle);
@@ -261,56 +311,89 @@ namespace LumiereMediaPlayer.Helpers
 
             if (string.IsNullOrWhiteSpace(webUrl) || (isRootDomain && string.IsNullOrEmpty(parsedUri?.Query)))
             {
-                string query = !string.IsNullOrWhiteSpace(details?.Title) ? details.Title : "";
-                string encoded = Uri.EscapeDataString(query);
-
-                if (name.Contains("netflix"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.netflix.com/search?q={encoded}" : "https://www.netflix.com";
-                else if (name.Contains("prime") || name.Contains("amazon"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={encoded}" : "https://www.primevideo.com";
-                else if (name.Contains("disney") && !name.Contains("hotstar"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.disneyplus.com/search?q={encoded}" : "https://www.disneyplus.com";
-                else if (name.Contains("hotstar"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.hotstar.com/in/explore?search_query={encoded}" : "https://www.hotstar.com";
-                else if (name.Contains("jiocinema") || name.Contains("jio cinema"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.jiocinema.com/search/{encoded}" : "https://www.jiocinema.com";
-                else if (name.Contains("hulu"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.hulu.com/search?q={encoded}" : "https://www.hulu.com";
-                else if (name.Contains("max") || name.Contains("hbo"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://play.max.com/search?q={encoded}" : "https://play.max.com";
-                else if (name.Contains("paramount"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.paramountplus.com/search/?q={encoded}" : "https://www.paramountplus.com";
-                else if (name.Contains("peacock"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.peacocktv.com/watch/search?q={encoded}" : "https://www.peacocktv.com";
-                else if (name.Contains("youtube"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.youtube.com/results?search_query={encoded}" : "https://www.youtube.com";
-                else if (name.Contains("crunchyroll"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.crunchyroll.com/search?q={encoded}" : "https://www.crunchyroll.com";
-                else if (name.Contains("vudu") || name.Contains("fandango"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.vudu.com/content/movies/search?minVisible=0&returnUrl=%252F&searchString={encoded}" : "https://www.vudu.com";
-                else if (name.Contains("zee5") || name.Contains("zee 5"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.zee5.com/search?q={encoded}" : "https://www.zee5.com";
-                else if (name.Contains("sonyliv") || name.Contains("sony liv"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.sonyliv.com/search/{encoded}" : "https://www.sonyliv.com";
-                else if (name.Contains("discovery"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://www.discoveryplus.com/search?q={encoded}" : "https://www.discoveryplus.com";
-                else if (name.Contains("tubi"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://tubitv.com/search/{encoded}" : "https://tubitv.com";
-                else if (name.Contains("pluto"))
-                    webUrl = !string.IsNullOrEmpty(query) ? $"https://pluto.tv/search/details?q={encoded}" : "https://pluto.tv";
-                else if (name.Contains("apple") || name.Contains("itunes"))
+                string query = !string.IsNullOrWhiteSpace(details?.Title) ? details.Title.Trim() : "";
+                string built = BuildProviderSearchUrl(source.Name, query, source.Region, fallbackToGoogle: true);
+                if (!string.IsNullOrEmpty(built))
                 {
-                    string targetRegion = AppleTvDeepLinkHelper.GetCurrentRegion();
-                    string? knownPath = AppleTvDeepLinkHelper.GetKnownCanonicalPath(query);
-                    webUrl = !string.IsNullOrEmpty(knownPath)
-                        ? $"https://tv.apple.com/{targetRegion}/{knownPath}"
-                        : (!string.IsNullOrEmpty(query) ? $"https://tv.apple.com/{targetRegion}/search?term={encoded}" : $"https://tv.apple.com/{targetRegion}/");
+                    webUrl = built;
                 }
-                else if (!string.IsNullOrEmpty(query))
-                    webUrl = $"https://www.google.com/search?q={Uri.EscapeDataString(query + " watch on " + source.Name)}";
             }
 
             return webUrl;
+        }
+
+        public static string BuildProviderSearchUrl(string? providerName, string? title, string? regionCode = null, bool fallbackToGoogle = true)
+        {
+            string name = providerName?.ToLowerInvariant() ?? "";
+            string query = title?.Trim() ?? "";
+            string encoded = Uri.EscapeDataString(query);
+            bool hasQuery = !string.IsNullOrEmpty(query);
+            string appleRegion = !string.IsNullOrWhiteSpace(regionCode)
+                ? regionCode.Trim().ToLowerInvariant()
+                : AppleTvDeepLinkHelper.GetCurrentRegion();
+
+            if (name.Contains("netflix"))
+                return hasQuery ? $"https://www.netflix.com/search?q={encoded}" : "https://www.netflix.com";
+            if (name.Contains("prime") || name.Contains("amazon"))
+                return hasQuery ? $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={encoded}" : "https://www.primevideo.com";
+            if (name.Contains("disney") && !name.Contains("hotstar"))
+                return hasQuery ? $"https://www.disneyplus.com/search?q={encoded}" : "https://www.disneyplus.com";
+            if (name.Contains("hotstar"))
+                return hasQuery ? $"https://www.hotstar.com/in/explore?search_query={encoded}" : "https://www.hotstar.com";
+            if (name.Contains("jiocinema") || name.Contains("jio cinema") || name.Equals("jio", StringComparison.OrdinalIgnoreCase))
+                return hasQuery ? $"https://www.jiocinema.com/search/{encoded}" : "https://www.jiocinema.com";
+            if (name.Contains("hulu"))
+                return hasQuery ? $"https://www.hulu.com/search?q={encoded}" : "https://www.hulu.com";
+            if (name.Contains("max") || name.Contains("hbo"))
+                return hasQuery ? $"https://play.max.com/search?q={encoded}" : "https://play.max.com";
+            if (name.Contains("paramount"))
+                return hasQuery ? $"https://www.paramountplus.com/search/?q={encoded}" : "https://www.paramountplus.com";
+            if (name.Contains("peacock"))
+                return hasQuery ? $"https://www.peacocktv.com/watch/search?q={encoded}" : "https://www.peacocktv.com";
+            if (name.Contains("youtube"))
+                return hasQuery ? $"https://www.youtube.com/results?search_query={encoded}" : "https://www.youtube.com";
+            if (name.Contains("google play"))
+                return hasQuery ? $"https://play.google.com/store/search?q={encoded}&c=movies" : "https://play.google.com/store/movies";
+            if (name.Contains("crunchyroll") || name.Contains("funimation"))
+                return hasQuery ? $"https://www.crunchyroll.com/search?q={encoded}" : "https://www.crunchyroll.com";
+            if (name.Contains("vudu") || name.Contains("fandango"))
+                return hasQuery ? $"https://www.vudu.com/content/movies/search?minVisible=0&returnUrl=%252F&searchString={encoded}" : "https://www.vudu.com";
+            if (name.Contains("zee5") || name.Contains("zee 5"))
+                return hasQuery ? $"https://www.zee5.com/search?q={encoded}" : "https://www.zee5.com";
+            if (name.Contains("sonyliv") || name.Contains("sony liv"))
+                return hasQuery ? $"https://www.sonyliv.com/search/{encoded}" : "https://www.sonyliv.com";
+            if (name.Contains("discovery"))
+                return hasQuery ? $"https://www.discoveryplus.com/search?q={encoded}" : "https://www.discoveryplus.com";
+            if (name.Contains("tubi"))
+                return hasQuery ? $"https://tubitv.com/search/{encoded}" : "https://tubitv.com";
+            if (name.Contains("pluto"))
+                return hasQuery ? $"https://pluto.tv/search/details?q={encoded}" : "https://pluto.tv";
+            if (name.Contains("bbc") || name.Contains("iplayer"))
+                return hasQuery ? $"https://www.bbc.co.uk/iplayer/search?q={encoded}" : "https://www.bbc.co.uk/iplayer";
+            if (name.Contains("itvx") || name.Equals("itv", StringComparison.OrdinalIgnoreCase))
+                return hasQuery ? $"https://www.itv.com/watch?q={encoded}" : "https://www.itv.com";
+            if (name.Contains("channel 4"))
+                return hasQuery ? $"https://www.channel4.com/search?q={encoded}" : "https://www.channel4.com";
+            if (name.Contains("crave"))
+                return hasQuery ? $"https://www.crave.ca/en/search?q={encoded}" : "https://www.crave.ca";
+            if (name.Contains("stan"))
+                return hasQuery ? $"https://www.stan.com.au/search?q={encoded}" : "https://www.stan.com.au";
+            if (name.Contains("binge"))
+                return hasQuery ? $"https://binge.com.au/search?q={encoded}" : "https://binge.com.au";
+            if (name.Contains("iview") || name.Contains("abc"))
+                return hasQuery ? $"https://iview.abc.net.au/search?q={encoded}" : "https://iview.abc.net.au";
+            if (name.Contains("apple") || name.Contains("itunes"))
+            {
+                string? knownPath = AppleTvDeepLinkHelper.GetKnownCanonicalPath(query);
+                return !string.IsNullOrEmpty(knownPath)
+                    ? $"https://tv.apple.com/{appleRegion}/{knownPath}"
+                    : (hasQuery ? $"https://tv.apple.com/{appleRegion}/search?term={encoded}" : $"https://tv.apple.com/{appleRegion}/");
+            }
+
+            if (fallbackToGoogle && hasQuery && !string.IsNullOrWhiteSpace(providerName))
+                return $"https://www.google.com/search?q={Uri.EscapeDataString(query + " watch on " + providerName)}";
+
+            return "";
         }
 
         public static string GetCurrencySymbol(string regionCode)
@@ -329,13 +412,20 @@ namespace LumiereMediaPlayer.Helpers
 
         public static string GetProviderIconUrl(WatchmodeSource source)
         {
+            if (!string.IsNullOrWhiteSpace(source.LogoUrl) &&
+                (source.LogoUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                 source.LogoUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+            {
+                return source.LogoUrl;
+            }
+
             string name = source.Name?.ToLowerInvariant() ?? "";
             string domain = "";
 
             if (name.Contains("netflix")) domain = "netflix.com";
             else if (name.Contains("hulu")) domain = "hulu.com";
             else if (name.Contains("prime") || name.Contains("amazon")) domain = "primevideo.com";
-            else if (name.Contains("disney")) domain = "disneyplus.com";
+            else if (name.Contains("disney") && !name.Contains("hotstar")) domain = "disneyplus.com";
             else if (name.Contains("hotstar")) domain = "hotstar.com";
             else if (name.Contains("max") || name.Contains("hbo")) domain = "max.com";
             else if (name.Contains("apple")) domain = "tv.apple.com";
@@ -343,14 +433,13 @@ namespace LumiereMediaPlayer.Helpers
             else if (name.Contains("paramount")) domain = "paramountplus.com";
             else if (name.Contains("youtube")) domain = "youtube.com";
             else if (name.Contains("google")) domain = "play.google.com";
-            else if (name.Contains("vudu") || name.Contains("fandango")) domain = "vudu.com";
-            else if (name.Contains("crunchyroll")) domain = "crunchyroll.com";
-            else if (name.Contains("funimation")) domain = "funimation.com";
+            else if (name.Contains("vudu") || name.Contains("fandango")) domain = "athome.fandango.com";
+            else if (name.Contains("crunchyroll") || name.Contains("funimation")) domain = "crunchyroll.com";
             else if (name.Contains("plex")) domain = "plex.tv";
             else if (name.Contains("tubi")) domain = "tubitv.com";
             else if (name.Contains("pluto")) domain = "pluto.tv";
             else if (name.Contains("roku")) domain = "roku.com";
-            else if (name.Contains("jiocinema")) domain = "jiocinema.com";
+            else if (name.Contains("jiocinema")) domain = "hotstar.com";
             else if (name.Contains("zee5") || name.Equals("zee")) domain = "zee5.com";
             else if (name.Contains("sonyliv")) domain = "sonyliv.com";
             else if (name.Contains("sling")) domain = "sling.com";
@@ -414,7 +503,7 @@ namespace LumiereMediaPlayer.Helpers
 
             if (string.IsNullOrEmpty(highestFormat))
             {
-                highestFormat = (details?.Year >= 2000) ? "HD" : "SD";
+                return badges;
             }
 
             // 1. Resolution Badge
@@ -504,12 +593,11 @@ namespace LumiereMediaPlayer.Helpers
 
                     regionalSources.Add(new WatchmodeSource
                     {
-                        SourceId = 350,
+                        SourceId = 371,
                         Name = "Apple TV+",
                         Type = "sub",
                         Region = regionKey,
-                        WebUrl = targetUrl,
-                        Format = "4K"
+                        WebUrl = targetUrl
                     });
                 }
             }
@@ -535,21 +623,18 @@ namespace LumiereMediaPlayer.Helpers
                         Name = "JioHotstar",
                         Type = "sub",
                         Region = "IN",
-                        WebUrl = targetUrl,
-                        Format = "4K"
+                        WebUrl = targetUrl
                     });
                 }
             }
 
             if (regionalSources.Count == 0) return grouped;
 
-            // Deduplicate: group by Name and category
+            // Normalize and deduplicate by Name and access category
             var deduped = regionalSources
                 .GroupBy(s =>
                 {
-                    string t = s.Type?.ToLowerInvariant() ?? "";
-                    int cat = (t == "free" || t == "free_with_ads" || t == "avod") ? 1 :
-                              (t == "sub" || t == "sub_addon" || t == "tve" || t == "subscription") ? 2 : 3;
+                    int cat = GetSourceCategory(s.Type);
                     string normalizedName = s.Name?.ToLowerInvariant().Replace(" ", "").Replace("+", "") ?? "";
                     return (normalizedName, cat);
                 })
@@ -559,19 +644,19 @@ namespace LumiereMediaPlayer.Helpers
                 .ToList();
 
             grouped.SubscriptionSources = deduped
-                .Where(s => s.Type == "sub" || s.Type == "sub_addon" || s.Type == "tve" || s.Type == "subscription")
+                .Where(s => GetSourceCategory(s.Type) == 2)
                 .OrderBy(s => GetProviderPriority(s, details, regionKey))
                 .ThenBy(s => s.Name)
                 .ToList();
 
             grouped.FreeSources = deduped
-                .Where(s => s.Type == "free" || s.Type == "free_with_ads" || s.Type == "avod")
+                .Where(s => GetSourceCategory(s.Type) == 1)
                 .OrderBy(s => GetProviderPriority(s, details, regionKey))
                 .ThenBy(s => s.Name)
                 .ToList();
 
             grouped.PurchaseSources = deduped
-                .Where(s => s.Type == "purchase" || s.Type == "rent" || s.Type == "buy" || s.Type == "tvod")
+                .Where(s => GetSourceCategory(s.Type) == 3)
                 .OrderBy(s => GetProviderPriority(s, details, regionKey))
                 .ThenBy(s => s.Name)
                 .ToList();
@@ -591,6 +676,15 @@ namespace LumiereMediaPlayer.Helpers
             }
 
             return grouped;
+        }
+
+        public static int GetSourceCategory(string? sourceType)
+        {
+            string t = sourceType?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (t is "free" or "free_with_ads" or "avod") return 1;
+            if (t is "sub" or "sub_addon" or "addon" or "tve" or "subscription") return 2;
+            if (t is "purchase" or "rent" or "buy" or "tvod") return 3;
+            return 0;
         }
     }
 }

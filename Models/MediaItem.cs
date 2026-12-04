@@ -165,6 +165,34 @@ public sealed class MediaItem : INotifyPropertyChanged, IEquatable<MediaItem>
         }
     }
 
+    private string? _backdropUrl;
+    public string? BackdropUrl
+    {
+        get => _backdropUrl;
+        set
+        {
+            if (_backdropUrl != value)
+            {
+                _backdropUrl = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    private string? _logoUrl;
+    public string? LogoUrl
+    {
+        get => _logoUrl;
+        set
+        {
+            if (_logoUrl != value)
+            {
+                _logoUrl = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     private string? _director;
     public string? Director
     {

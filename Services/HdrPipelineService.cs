@@ -75,6 +75,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
     private HdrContentFormat? _lastConfiguredFormat;
     private string? _lastConfiguredTrackHdrFormat;
     private Display.DisplayProfileKind? _lastConfiguredDisplayProfile;
+    private bool? _lastConfiguredFrameServer8Bit;
 
     // ── Fullscreen transition synchronization & deferral ─────────────
     private bool _isTransitionActive;
@@ -711,10 +712,13 @@ public sealed class HdrPipelineService : IHdrPipelineService
                                string.Equals(_lastConfiguredTrackHdrFormat, currentTrack?.HdrFormat, StringComparison.OrdinalIgnoreCase);
 
         bool isSameDisplayProfile = _lastConfiguredDisplayProfile == activeProfile;
+        bool isFrameServer8Bit = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo &&
+                                 !Display.LiquidGlassVideoFrameService.Instance.WillUseHdrFloatPipeline();
 
         if (hasVideoTracks && isSameItem && isSameHdrFormat && isSameDisplayProfile &&
             _lastConfiguredHdr == shouldEnableHdr &&
-            _lastConfiguredToneMapMode == settings.ToneMappingMode)
+            _lastConfiguredToneMapMode == settings.ToneMappingMode &&
+            _lastConfiguredFrameServer8Bit == isFrameServer8Bit)
         {
             _hdrActive = shouldEnableHdr;
             if (!_isTransitionActive && !(App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
@@ -751,7 +755,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         }
 
         // 4. Configure Media Foundation tone-mapping operator and display-adaptive color grading
-        ApplyToneMapping(item, settings.ToneMappingMode, shouldEnableHdr, isContentHdr, format);
+        ApplyToneMapping(item, settings.ToneMappingMode, shouldEnableHdr, isContentHdr, format, isFrameServer8Bit);
 
         _hdrActive = shouldEnableHdr;
         _lastConfiguredItem = item;
@@ -762,6 +766,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         _lastConfiguredFormat = format;
         _lastConfiguredTrackHdrFormat = currentTrack?.HdrFormat;
         _lastConfiguredDisplayProfile = activeProfile;
+        _lastConfiguredFrameServer8Bit = isFrameServer8Bit;
         UpdateBrightnessOverride();
 
         var args = new HdrStateChangedEventArgs
@@ -804,11 +809,17 @@ public sealed class HdrPipelineService : IHdrPipelineService
     {
         try
         {
-            // Always disable VideoFrameServer mode for HDR or Dual GPU environments so Media Foundation
-            // uses native DXGI shared-surface Multi-Plane Overlay (MPO) and preserves 10-bit P010 HDR
-            // color metadata across GPU adapters without PCIe system-memory readback.
-            if (player.IsVideoFrameServerEnabled)
+            bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+            if (wantFrameServer)
             {
+                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(player);
+                Debug.WriteLine("[HDR] Preserving VideoFrameServer for Liquid Glass refraction");
+            }
+            else if (player.IsVideoFrameServerEnabled)
+            {
+                // Always disable VideoFrameServer mode for HDR or Dual GPU environments so Media Foundation
+                // uses native DXGI shared-surface Multi-Plane Overlay (MPO) and preserves 10-bit P010 HDR
+                // color metadata across GPU adapters without PCIe system-memory readback.
                 player.IsVideoFrameServerEnabled = false;
                 Debug.WriteLine("[HDR] Disabled VideoFrameServer — native MPO pipeline active");
             }
@@ -828,7 +839,49 @@ public sealed class HdrPipelineService : IHdrPipelineService
         }
     }
 
-    private static void ApplyToneMapping(MediaPlaybackItem? item, ToneMappingMode mode, bool isHdrActive, bool isContentHdr, HdrContentFormat contentFormat)
+    internal void RefreshFrameServerToneMapping()
+    {
+        if (_lastConfiguredItem == null)
+        {
+            return;
+        }
+
+        var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
+        if (player != null)
+        {
+            ConfigurePipeline(player, _lastConfiguredItem);
+        }
+    }
+
+    internal static uint ResolveToneMappingOperator(
+        ToneMappingMode mode,
+        bool isDisplayHdr,
+        Display.DisplayProfileKind displayProfile,
+        bool isFrameServer8BitFallback = false)
+    {
+        if (isDisplayHdr && !isFrameServer8BitFallback)
+        {
+            return 3u;
+        }
+
+        return mode switch
+        {
+            ToneMappingMode.DisplayAdaptive => displayProfile switch
+            {
+                Display.DisplayProfileKind.TrueHdrOledOrMiniLed => isFrameServer8BitFallback ? 1u : 3u,
+                Display.DisplayProfileKind.EntryHdr => (isDisplayHdr && !isFrameServer8BitFallback) ? 3u : 1u,
+                Display.DisplayProfileKind.WideColorGamutSdr => 1u,
+                _ => 1u
+            },
+            ToneMappingMode.Bt2408 => 2u,
+            ToneMappingMode.Aces => 1u,
+            ToneMappingMode.Reinhard => 0u,
+            ToneMappingMode.Clip => 3u,
+            _ => 1u
+        };
+    }
+
+    private static void ApplyToneMapping(MediaPlaybackItem? item, ToneMappingMode mode, bool isHdrActive, bool isContentHdr, HdrContentFormat contentFormat, bool isFrameServer8BitFallback = false)
     {
         if (item == null || item.VideoTracks.Count == 0)
         {
@@ -844,29 +897,9 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
             bool isDisplayHdr = isHdrActive && displayManager.IsHdrActive;
 
-            // Resolve Tone Mapping Operator:
-            // When outputting to a native HDR display (isDisplayHdr == true),
-            // use direct passthrough (3u / Clip) so Windows DWM and the display receive the uncompressed PQ
-            // highlights for full specular peak brightness (up to monitor's peak nits) naturally.
-            // On SDR displays, HDR content MUST be tone-mapped with ACES (1u) or BT.2408 (2u) so midtones
-            // and diffuse white are properly preserved and bright, preventing dim/dark pictures!
-            uint toneMapOperatorIndex = isDisplayHdr
-                ? 3u // HDR display active: direct passthrough / clip at display peak
-                : mode switch
-                {
-                    ToneMappingMode.DisplayAdaptive => displayProfile switch
-                    {
-                        Display.DisplayProfileKind.TrueHdrOledOrMiniLed => 3u, // High-End HDR: Direct passthrough
-                        Display.DisplayProfileKind.EntryHdr => isDisplayHdr ? 3u : 1u, // Entry HDR: Direct passthrough if active, else ACES
-                        Display.DisplayProfileKind.WideColorGamutSdr => 1u,    // WCG SDR: ACES filmic
-                        _ => 1u                                                // Standard SDR: ACES tone mapping for bright, vivid midtones
-                    },
-                    ToneMappingMode.Bt2408 => 2u, // BT.2408 (ITU standard reference)
-                    ToneMappingMode.Aces => 1u,   // ACES (Cinematic highlights, preserves luminance)
-                    ToneMappingMode.Reinhard => 0u, // Reinhard (Smooth roll-off)
-                    ToneMappingMode.Clip => 3u,   // Clip
-                    _ => 1u
-                };
+            // Use direct passthrough (3u) only when native MPO or true FP16 scRGB Frame-Server is active.
+            // If Frame-Server fell back to 8-bit BGRA8, apply ACES / user tone-mapping so bright highlights roll off cleanly.
+            uint toneMapOperatorIndex = ResolveToneMappingOperator(mode, isDisplayHdr, displayProfile, isFrameServer8BitFallback);
 
             var toneMapGuid = new Guid("DE9AC8C9-9602-4A85-AA27-BCE095709DFF"); // MF_VIDEO_TONEMAPPING_OPERATOR
             var primariesGuid = new Guid("dbfbe4d7-0740-4ee0-8192-850AB0E21935"); // MF_MT_VIDEO_PRIMARIES
@@ -1137,6 +1170,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         _lastConfiguredFormat = null;
         _lastConfiguredTrackHdrFormat = null;
         _lastConfiguredDisplayProfile = null;
+        _lastConfiguredFrameServer8Bit = null;
         _isTransitionActive = false;
         _pendingFullscreenState = null;
         _pendingPipelineConfig = null;

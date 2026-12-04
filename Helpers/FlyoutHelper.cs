@@ -54,6 +54,29 @@ public static class FlyoutHelper
 
     private static readonly ConditionalWeakTable<MenuFlyoutItemBase, object> _hookedItems = new();
 
+    private static readonly ConditionalWeakTable<Control, object> _translationEnabledPresenters = new();
+
+    private static void SetPresenterTranslationEnabled(Control presenter, Visual? visual, bool enabled)
+    {
+        if (enabled)
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(presenter, true);
+            _translationEnabledPresenters.AddOrUpdate(presenter, new object());
+            return;
+        }
+
+        if (_translationEnabledPresenters.Remove(presenter) && visual != null)
+        {
+            try { visual.StopAnimation("Translation"); } catch { }
+        }
+        try
+        {
+            presenter.Translation = Vector3.Zero;
+            ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
+        }
+        catch { }
+    }
+
     private static readonly ConditionalWeakTable<MenuFlyoutSubItem, DispatcherTimer> _hoverTimers = new();
     private static readonly HashSet<DispatcherTimer> _activeHoverTimers = new();
     private static readonly ConditionalWeakTable<FlyoutBase, Control> _flyoutToPresenter = new();
@@ -357,7 +380,7 @@ public static class FlyoutHelper
 
             var borderBrush = isFullscreenVideo
 
-            ? ThemeHelper.CreateFullscreenSpecularBorderBrush()
+            ? ThemeHelper.GetFullscreenControlsBorderBrush()
 
             : ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
 
@@ -420,9 +443,8 @@ public static class FlyoutHelper
     {
 
         if (d is FlyoutBase flyout && (bool)e.NewValue)
-
         {
-
+            ThemeHelper.InitializeFlyoutRootBoundsOnce(flyout);
             RegisterFlyout(flyout);
 
             if (flyout is MenuFlyout mf)
@@ -501,13 +523,11 @@ public static class FlyoutHelper
                     ClearOpenPopupTransitions(presenter);
                     try
                     {
-                        presenter.Translation = Vector3.Zero;
-                        ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
                         var v = ElementCompositionPreview.GetElementVisual(presenter);
+                        SetPresenterTranslationEnabled(presenter, v, false);
                         if (v != null)
                         {
                             v.StopAnimation("Opacity");
-                            v.StopAnimation("Translation");
                             v.StopAnimation("Scale");
                             bool animateRoot = GetEnableSmoothAnimation(flyout) && ThemeHelper.IsAnimationEnabled;
                             v.Scale = animateRoot ? new Vector3(0.96f, 0.96f, 1.0f) : Vector3.One;
@@ -524,9 +544,8 @@ public static class FlyoutHelper
 
                     {
 
-                        ElementCompositionPreview.SetIsTranslationEnabled(presenter, true);
-
                         var v = ElementCompositionPreview.GetElementVisual(presenter);
+                        SetPresenterTranslationEnabled(presenter, v, true);
 
                         if (v != null)
 
@@ -547,12 +566,10 @@ public static class FlyoutHelper
                 {
                     try
                     {
-                        presenter.Translation = Vector3.Zero;
-                        ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
                         var v = ElementCompositionPreview.GetElementVisual(presenter);
+                        SetPresenterTranslationEnabled(presenter, v, false);
                         if (v != null)
                         {
-                            v.StopAnimation("Translation");
                             v.StopAnimation("Scale");
                             v.Scale = Vector3.One;
                             v.Opacity = (GetEnableSmoothAnimation(flyout) && ThemeHelper.IsAnimationEnabled) ? 0.0f : 1.0f;
@@ -892,7 +909,7 @@ public static class FlyoutHelper
 
             visual?.StopAnimation("Scale");
 
-            visual?.StopAnimation("Translation");
+            SetPresenterTranslationEnabled(presenter, visual, false);
 
             if (visual != null)
 
@@ -971,11 +988,9 @@ public static class FlyoutHelper
             if (ThemeHelper.IsFullscreenPresentationActive)
             {
                 ClearOpenPopupTransitions(presenter);
-                presenter.Translation = Vector3.Zero;
-                ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
                 visual.StopAnimation("Opacity");
                 visual.StopAnimation("Scale");
-                visual.StopAnimation("Translation");
+                SetPresenterTranslationEnabled(presenter, visual, false);
 
                 if (!isRoot)
                 {
@@ -1010,11 +1025,9 @@ public static class FlyoutHelper
             {
                 // Keep MenuFlyoutPresenter free of 3D Z-translation / Composition Translation overrides
                 // so 2D pointer hit-testing aligns 1:1 across desktop PopupWindowSiteBridge windows.
-                presenter.Translation = Vector3.Zero;
-                ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
                 visual.StopAnimation("Opacity");
                 visual.StopAnimation("Scale");
-                visual.StopAnimation("Translation");
+                SetPresenterTranslationEnabled(presenter, visual, false);
                 visual.Scale = Vector3.One;
 
                 bool isRootMenu = Controls.TransportBar.IsRootMenuPresenter((MenuFlyoutPresenter)presenter);
@@ -1034,7 +1047,7 @@ public static class FlyoutHelper
                 return;
             }
 
-            ElementCompositionPreview.SetIsTranslationEnabled(presenter, true);
+            SetPresenterTranslationEnabled(presenter, visual, true);
 
             visual.StopAnimation("Opacity");
             visual.StopAnimation("Scale");
@@ -1195,6 +1208,7 @@ public static class FlyoutHelper
 
             batch.Completed += (s, e) =>
             {
+                try { batch.Dispose(); } catch { }
                 flyout.DispatcherQueue?.TryEnqueue(HandleCompletion);
             };
 
@@ -1225,6 +1239,144 @@ public static class FlyoutHelper
         }
     }
 
+    public static readonly DependencyProperty MicaAutoBackdropProperty =
+        DependencyProperty.RegisterAttached(
+            "MicaAutoBackdrop",
+            typeof(bool),
+            typeof(FlyoutHelper),
+            new PropertyMetadata(false, OnMicaAutoBackdropChanged));
+
+    public static bool GetMicaAutoBackdrop(DependencyObject obj) => (bool)obj.GetValue(MicaAutoBackdropProperty);
+    public static void SetMicaAutoBackdrop(DependencyObject obj, bool value) => obj.SetValue(MicaAutoBackdropProperty, value);
+
+    private static void OnMicaAutoBackdropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is Control presenter && e.NewValue is bool enabled && enabled)
+        {
+            ApplyMicaAutoBackdropToPresenter(presenter);
+            presenter.Loaded -= OnMicaMenuPresenterLoaded;
+            presenter.Loaded += OnMicaMenuPresenterLoaded;
+        }
+    }
+
+    private static void OnMicaMenuPresenterLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Control presenter)
+        {
+            ApplyMicaAutoBackdropToPresenter(presenter);
+        }
+    }
+
+    private static void ApplyMicaAutoBackdropToPresenter(Control presenter)
+    {
+        var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+        bool isFullscreen = ThemeHelper.IsFullscreenPresentationActive;
+        bool enableDesktopAcrylic = ThemeHelper.ShouldUsePopupDesktopAcrylic(backdrop, isFullscreen);
+        SyncPopupAcrylicBackdrop(presenter, enableDesktopAcrylic);
+        ThemeHelper.ApplyFlyoutDropShadow(presenter);
+        if (enableDesktopAcrylic)
+        {
+            ElementTheme effectiveTheme = isFullscreen ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
+            if (presenter.ActualTheme != effectiveTheme && presenter.RequestedTheme != effectiveTheme)
+            {
+                presenter.RequestedTheme = effectiveTheme;
+            }
+            var bg = isFullscreen
+                ? ThemeHelper.CreateFullscreenFlyoutBackgroundBrush()
+                : (presenter is MenuFlyoutPresenter
+                    ? ThemeHelper.GetMenuFlyoutPresenterBackground(backdrop, effectiveTheme)
+                    : ThemeHelper.GetVolumeFlyoutBackground(backdrop, effectiveTheme, isFullscreenVideo: false));
+            var border = isFullscreen
+                ? ThemeHelper.GetFullscreenControlsBorderBrush()
+                : ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
+            var thickness = isFullscreen ? ThemeHelper.GetFullscreenControlsBorderThickness() : new Thickness(1.0);
+            presenter.Background = bg;
+            presenter.BorderBrush = border;
+            presenter.BorderThickness = thickness;
+            var layoutRoot = FindVisualChild<Border>(presenter);
+            if (layoutRoot != null)
+            {
+                layoutRoot.Background = bg;
+                layoutRoot.BorderBrush = border;
+                layoutRoot.BorderThickness = thickness;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Enables calibrated CustomAcrylicBackdrop (DWM Gaussian blur matching Screenshot 6) and default
+    /// DWM shadow on unconstrained MenuFlyoutPresenter or FlyoutPresenter popups.
+    /// </summary>
+    public static void SyncPopupAcrylicBackdrop(Control? presenter, bool enableDesktopAcrylic)
+    {
+        if (presenter == null) return;
+        if (enableDesktopAcrylic)
+        {
+            try
+            {
+                if (presenter is MenuFlyoutPresenter mfp)
+                {
+                    if (mfp.SystemBackdrop is not CustomAcrylicBackdrop)
+                    {
+                        mfp.SystemBackdrop = new CustomAcrylicBackdrop();
+                    }
+                    mfp.IsDefaultShadowEnabled = true;
+                }
+                else if (presenter is FlyoutPresenter fp)
+                {
+                    var popup = (fp.Parent as Microsoft.UI.Xaml.Controls.Primitives.Popup)
+                        ?? (VisualTreeHelper.GetParent(fp) as Microsoft.UI.Xaml.Controls.Primitives.Popup);
+                    if (popup != null && !popup.ShouldConstrainToRootBounds &&
+                        popup.SystemBackdrop is not CustomAcrylicBackdrop)
+                    {
+                        popup.SystemBackdrop = new CustomAcrylicBackdrop();
+                    }
+                    fp.IsDefaultShadowEnabled = true;
+                }
+            }
+            catch { }
+        }
+        else
+        {
+            try
+            {
+                if (presenter is MenuFlyoutPresenter mfp)
+                {
+                    if (mfp.ReadLocalValue(MenuFlyoutPresenter.SystemBackdropProperty) != DependencyProperty.UnsetValue)
+                    {
+                        mfp.ClearValue(MenuFlyoutPresenter.SystemBackdropProperty);
+                    }
+                    if (mfp.ReadLocalValue(MenuFlyoutPresenter.IsDefaultShadowEnabledProperty) != DependencyProperty.UnsetValue)
+                    {
+                        mfp.ClearValue(MenuFlyoutPresenter.IsDefaultShadowEnabledProperty);
+                    }
+                }
+                else if (presenter is FlyoutPresenter fp)
+                {
+                    var popup = (fp.Parent as Microsoft.UI.Xaml.Controls.Primitives.Popup)
+                        ?? (VisualTreeHelper.GetParent(fp) as Microsoft.UI.Xaml.Controls.Primitives.Popup);
+                    if (popup != null &&
+                        popup.ReadLocalValue(Microsoft.UI.Xaml.Controls.Primitives.Popup.SystemBackdropProperty) != DependencyProperty.UnsetValue)
+                    {
+                        popup.ClearValue(Microsoft.UI.Xaml.Controls.Primitives.Popup.SystemBackdropProperty);
+                    }
+                    if (fp.ReadLocalValue(FlyoutPresenter.IsDefaultShadowEnabledProperty) != DependencyProperty.UnsetValue)
+                    {
+                        fp.ClearValue(FlyoutPresenter.IsDefaultShadowEnabledProperty);
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Enables native Fluent 2 DesktopAcrylicBackdrop and default DWM shadow on unconstrained
+    /// windowed MenuFlyoutPresenters when Gaussian Acrylic is active.
+    /// </summary>
+    public static void SyncMicaMenuSystemBackdrop(MenuFlyoutPresenter? presenter, bool enableMicaWindowed) =>
+        SyncPopupAcrylicBackdrop(presenter, enableMicaWindowed && !ThemeHelper.IsFullscreenPresentationActive);
+
     private static void UpdatePresenter(Control presenter, Brush bgBrush, Brush borderBrush, ElementTheme theme)
 
     {
@@ -1233,9 +1385,9 @@ public static class FlyoutHelper
 
         {
 
-            var fsBg = ThemeHelper.GetFullscreenControlsBackgroundBrush();
+            var fsBg = ThemeHelper.CreateFullscreenFlyoutBackgroundBrush();
 
-            var fsBorder = ThemeHelper.CreateFullscreenSpecularBorderBrush();
+            var fsBorder = ThemeHelper.GetFullscreenControlsBorderBrush();
 
             ThemeHelper.StyleFullscreenPresenter(presenter, fsBg, fsBorder);
 
@@ -1243,9 +1395,46 @@ public static class FlyoutHelper
 
         }
 
+        var activeBackdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+        bool useDesktopAcrylic = ThemeHelper.ShouldUsePopupDesktopAcrylic(activeBackdrop, isFullscreenVideo: false);
+        bool enableLiquidGlass = activeBackdrop == LumiereMediaPlayer.Models.AppThemeBackdrop.LiquidGlass;
+        bool forceSmoked = false;
+        double readabilityLift = 0.0;
+
+        if (enableLiquidGlass)
+        {
+            presenter.SizeChanged -= ThemeHelper.OnWindowedPopupPresenterSizeChanged;
+            presenter.SizeChanged += ThemeHelper.OnWindowedPopupPresenterSizeChanged;
+            ThemeHelper.ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift);
+            bgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                theme == ElementTheme.Light,
+                forceSmoked || (theme == ElementTheme.Dark && readabilityLift > 0.01));
+            borderBrush = ThemeHelper.GetFlyoutBorderBrush(activeBackdrop, theme);
+        }
+        else
+        {
+            presenter.SizeChanged -= ThemeHelper.OnWindowedPopupPresenterSizeChanged;
+            if (useDesktopAcrylic)
+            {
+                bgBrush = presenter is MenuFlyoutPresenter
+                    ? ThemeHelper.GetMenuFlyoutPresenterBackground(activeBackdrop, theme)
+                    : ThemeHelper.GetVolumeFlyoutBackground(activeBackdrop, theme, isFullscreenVideo: false);
+            }
+        }
+
         if (presenter.ActualTheme != theme && presenter.RequestedTheme != theme)
         {
             presenter.RequestedTheme = theme;
+        }
+        if (enableLiquidGlass && presenter is MenuFlyoutPresenter adaptiveMfp)
+        {
+            foreach (var menuItem in FindVisualChildren<MenuFlyoutItemBase>(adaptiveMfp))
+            {
+                if (menuItem.ActualTheme != theme || menuItem.RequestedTheme != theme)
+                {
+                    menuItem.RequestedTheme = theme;
+                }
+            }
         }
 
         presenter.Background = bgBrush;
@@ -1254,7 +1443,12 @@ public static class FlyoutHelper
 
         presenter.BorderThickness = new Thickness(1);
 
-        if (presenter is FlyoutPresenter fp2) fp2.CornerRadius = new CornerRadius(8);
+        if (presenter is FlyoutPresenter fp2)
+        {
+            fp2.CornerRadius = new CornerRadius(8);
+            SyncPopupAcrylicBackdrop(fp2, useDesktopAcrylic);
+            ThemeHelper.ApplyFlyoutDropShadow(fp2);
+        }
 
         else if (presenter is MenuFlyoutPresenter mfp2)
 
@@ -1262,7 +1456,8 @@ public static class FlyoutHelper
 
             mfp2.CornerRadius = new CornerRadius(8);
 
-            try { mfp2.ClearValue(MenuFlyoutPresenter.SystemBackdropProperty); } catch { }
+            SyncPopupAcrylicBackdrop(mfp2, useDesktopAcrylic);
+            ThemeHelper.ApplyFlyoutDropShadow(mfp2);
 
         }
 
@@ -1335,6 +1530,12 @@ public static class FlyoutHelper
         }
 
         catch { }
+
+        if (enableLiquidGlass && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+        {
+            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+        }
+        ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter, enableLiquidGlass, forceSmoked, readabilityLift);
 
     }
 
@@ -1483,7 +1684,10 @@ public static class FlyoutHelper
     private static void TriggerSubMenuExpandWatcher(MenuFlyoutSubItem sub)
     {
         RecordSubItemExpanding(sub);
-        ThemeHelper.StartFullscreenPopupWatcher();
+        if (ThemeHelper.IsFullscreenPresentationActive)
+        {
+            ThemeHelper.StartFullscreenPopupWatcher();
+        }
         ThemeHelper.ProcessFullscreenPopups();
         sub.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {

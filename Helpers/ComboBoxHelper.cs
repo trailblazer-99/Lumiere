@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,7 +27,35 @@ namespace LumiereMediaPlayer.Helpers;
 public static class ComboBoxHelper
 {
     private static readonly List<WeakReference<ComboBox>> _activeComboBoxes = new();
+    private static readonly List<WeakReference<AutoSuggestBox>> _activeAutoSuggestBoxes = new();
+    private static readonly ConditionalWeakTable<Border, WeakReference<FrameworkElement>> _popupAnchorMap = new();
     private static readonly object _comboBoxLock = new();
+
+    private static bool TryTrackControl<T>(List<WeakReference<T>> list, T control) where T : class
+    {
+        lock (_comboBoxLock)
+        {
+            list.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var wr in list)
+            {
+                if (wr.TryGetTarget(out var existing) && ReferenceEquals(existing, control))
+                {
+                    return false;
+                }
+            }
+            list.Add(new WeakReference<T>(control));
+            return true;
+        }
+    }
+
+    private static (Models.AppThemeBackdrop Backdrop, ElementTheme Theme, Brush BgBrush, Brush BorderBrush) ResolveActivePopupTheme()
+    {
+        var backdrop = AppServices.Settings.Current.BackdropType;
+        var theme = ThemeHelper.IsFullscreenPresentationActive ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
+        var bgBrush = ThemeHelper.GetComboBoxDropDownBackground(backdrop, theme);
+        var borderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, theme);
+        return (backdrop, theme, bgBrush, borderBrush);
+    }
 
     public static readonly DependencyProperty FollowBackdropProperty =
         DependencyProperty.RegisterAttached(
@@ -48,32 +77,49 @@ public static class ComboBoxHelper
     public static void RegisterComboBox(ComboBox comboBox)
     {
         if (comboBox == null) return;
-        lock (_comboBoxLock)
+        bool added = TryTrackControl(_activeComboBoxes, comboBox);
+
+        if (added)
         {
-            _activeComboBoxes.RemoveAll(w => !w.TryGetTarget(out _));
-            foreach (var wr in _activeComboBoxes)
-            {
-                if (wr.TryGetTarget(out var existing) && ReferenceEquals(existing, comboBox))
-                    return;
-            }
-            _activeComboBoxes.Add(new WeakReference<ComboBox>(comboBox));
+            comboBox.DropDownOpened -= OnComboBoxDropDownOpened;
+            comboBox.DropDownOpened += OnComboBoxDropDownOpened;
+
+            comboBox.Loaded -= OnComboBoxLoaded;
+            comboBox.Loaded += OnComboBoxLoaded;
         }
-
-        comboBox.DropDownOpened -= OnComboBoxDropDownOpened;
-        comboBox.DropDownOpened += OnComboBoxDropDownOpened;
-
-        comboBox.Loaded -= OnComboBoxLoaded;
-        comboBox.Loaded += OnComboBoxLoaded;
 
         ApplyBackdropThemeToComboBox(comboBox);
     }
 
     /// <summary>
-    /// Refreshes all ComboBoxes and open popups across the application to reflect the active backdrop.
+    /// Registers an AutoSuggestBox so its suggestion dropdown popup dynamically follows the active backdrop theme.
+    /// </summary>
+    public static void RegisterAutoSuggestBox(AutoSuggestBox autoSuggestBox)
+    {
+        if (autoSuggestBox == null) return;
+        bool added = TryTrackControl(_activeAutoSuggestBoxes, autoSuggestBox);
+
+        if (added)
+        {
+            autoSuggestBox.Loaded -= OnAutoSuggestBoxLoaded;
+            autoSuggestBox.Loaded += OnAutoSuggestBoxLoaded;
+
+            autoSuggestBox.GotFocus -= OnAutoSuggestBoxGotFocus;
+            autoSuggestBox.GotFocus += OnAutoSuggestBoxGotFocus;
+
+            autoSuggestBox.TextChanged -= OnAutoSuggestBoxTextChanged;
+            autoSuggestBox.TextChanged += OnAutoSuggestBoxTextChanged;
+        }
+
+        ApplyBackdropThemeToAutoSuggestBox(autoSuggestBox);
+    }
+
+    /// <summary>
+    /// Refreshes all ComboBoxes, AutoSuggestBoxes, and open popups across the application to reflect the active backdrop.
     /// </summary>
     public static void RefreshAllComboBoxes()
     {
-        // 1. Walk main window content to register/update all ComboBoxes in visual tree
+        // 1. Walk main window content to register/update all ComboBoxes & AutoSuggestBoxes in visual tree
         if (App.MainWindowContent != null)
         {
             ApplyBackdropToVisualTree(App.MainWindowContent);
@@ -85,21 +131,31 @@ public static class ComboBoxHelper
             ApplyBackdropToVisualTree(activePage);
         }
 
-        // 3. Update all registered active ComboBoxes
+        // 3. Update all registered active controls
+        List<ComboBox> comboSnapshot = new();
+        List<AutoSuggestBox> suggestSnapshot = new();
         lock (_comboBoxLock)
         {
             _activeComboBoxes.RemoveAll(w => !w.TryGetTarget(out _));
             foreach (var wr in _activeComboBoxes)
             {
-                if (wr.TryGetTarget(out var cb))
-                {
-                    try
-                    {
-                        ApplyBackdropThemeToComboBox(cb);
-                    }
-                    catch { }
-                }
+                if (wr.TryGetTarget(out var cb)) comboSnapshot.Add(cb);
             }
+
+            _activeAutoSuggestBoxes.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var wr in _activeAutoSuggestBoxes)
+            {
+                if (wr.TryGetTarget(out var asb)) suggestSnapshot.Add(asb);
+            }
+        }
+
+        foreach (var cb in comboSnapshot)
+        {
+            try { ApplyBackdropThemeToComboBox(cb); } catch { }
+        }
+        foreach (var asb in suggestSnapshot)
+        {
+            try { ApplyBackdropThemeToAutoSuggestBox(asb); } catch { }
         }
 
         // 4. Directly update any currently open popups across the window
@@ -108,10 +164,7 @@ public static class ComboBoxHelper
             var xamlRoot = App.MainWindowContent?.XamlRoot;
             if (xamlRoot != null)
             {
-                var backdrop = AppServices.Settings.Current.BackdropType;
-                var theme = ThemeHelper.IsFullscreenPresentationActive ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
-                var bgBrush = ThemeHelper.GetFlyoutPresenterBackground(backdrop, theme);
-                var borderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
+                var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
 
                 var openPopups = FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xamlRoot);
                 foreach (var p in openPopups)
@@ -135,7 +188,7 @@ public static class ComboBoxHelper
     }
 
     /// <summary>
-    /// Recursively walks a visual tree to register all ComboBox controls and apply the FollowBackdrop attached property.
+    /// Recursively walks a visual tree to register all ComboBox and AutoSuggestBox controls with active backdrop styling.
     /// </summary>
     public static void ApplyBackdropToVisualTree(DependencyObject? root)
     {
@@ -147,6 +200,11 @@ public static class ComboBoxHelper
                 SetFollowBackdrop(cb, true);
                 RegisterComboBox(cb);
                 ApplyBackdropThemeToComboBox(cb);
+            }
+            else if (root is AutoSuggestBox asb)
+            {
+                RegisterAutoSuggestBox(asb);
+                ApplyBackdropThemeToAutoSuggestBox(asb);
             }
 
             int count = VisualTreeHelper.GetChildrenCount(root);
@@ -177,20 +235,54 @@ public static class ComboBoxHelper
         }
     }
 
+    private static void OnAutoSuggestBoxLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is AutoSuggestBox asb)
+        {
+            RegisterAutoSuggestBox(asb);
+            TryHookPopupOpened(asb);
+            ApplyBackdropThemeToAutoSuggestBox(asb);
+        }
+    }
+
+    private static void OnAutoSuggestBoxGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is AutoSuggestBox asb)
+        {
+            ScheduleAutoSuggestPopupPass(asb);
+        }
+    }
+
+    private static void OnAutoSuggestBoxTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        ScheduleAutoSuggestPopupPass(sender);
+    }
+
+    private static void ScheduleAutoSuggestPopupPass(AutoSuggestBox asb)
+    {
+        TryHookPopupOpened(asb);
+        ApplyBackdropThemeToAutoSuggestBox(asb);
+        asb.DispatcherQueue?.TryEnqueue(() =>
+        {
+            try
+            {
+                TryHookPopupOpened(asb);
+                ApplyBackdropThemeToAutoSuggestBox(asb);
+            }
+            catch { }
+        });
+    }
+
     /// <summary>
-    /// Hooks the template Popup's Opened event so we can theme it the instant it materializes.
+    /// Hooks template Popup Opened events so we can theme dropdowns the instant they materialize.
     /// </summary>
-    private static void TryHookPopupOpened(ComboBox comboBox)
+    private static void TryHookPopupOpened(DependencyObject control)
     {
         try
         {
-            var popups = FindAllVisualChildren<Popup>(comboBox);
+            var popups = FindAllVisualChildren<Popup>(control);
             foreach (var popup in popups)
             {
-                if (!popup.IsOpen)
-                {
-                    popup.ShouldConstrainToRootBounds = ThemeHelper.ShouldConstrainFlyoutToRootBounds();
-                }
                 ThemeHelper.ApplySystemBackdropToPopup(popup);
                 popup.Opened -= OnPopupOpened;
                 popup.Opened += OnPopupOpened;
@@ -203,9 +295,10 @@ public static class ComboBoxHelper
     {
         if (sender is Popup popup)
         {
-            if (!popup.IsOpen)
+            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+                App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
-                popup.ShouldConstrainToRootBounds = ThemeHelper.ShouldConstrainFlyoutToRootBounds();
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
             }
             ThemeHelper.ApplySystemBackdropToPopup(popup);
             ApplyThemeToPopupChild(popup);
@@ -225,6 +318,11 @@ public static class ComboBoxHelper
     {
         if (sender is ComboBox cb)
         {
+            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+                App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+            }
             TryHookPopupOpened(cb);
 
             // Immediate pass
@@ -263,21 +361,13 @@ public static class ComboBoxHelper
         if (comboBox == null) return;
         try
         {
-            var backdrop = AppServices.Settings.Current.BackdropType;
-            var theme = ThemeHelper.IsFullscreenPresentationActive ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
-            var bgBrush = ThemeHelper.GetFlyoutPresenterBackground(backdrop, theme);
-            var borderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
+            var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
 
-            // 1. Direct control lightweight styling resource injection.
-            // When WinUI 3's PopupBorder resolves {ThemeResource ComboBoxDropDownBackground},
-            // it checks the ComboBox's Resources first before falling back to App.xaml.
-            comboBox.Resources["ComboBoxDropDownBackground"] = bgBrush;
-            comboBox.Resources["ComboBoxDropDownBorderBrush"] = borderBrush;
-            comboBox.Resources["ComboBoxDropdownBorderThickness"] = new Thickness(1);
-            comboBox.Resources["OverlayCornerRadius"] = new CornerRadius(8);
-
-            // 2. Direct style any currently open or realized popup borders
-            StyleAllPopupBordersForComboBox(comboBox, bgBrush, borderBrush, theme);
+            // Direct style any currently open or realized popup borders on the Border control directly.
+            // Do NOT inject boxed structs (Thickness, CornerRadius) into comboBox.Resources, as C#/WinRT
+            // boxes them into IReference<T>, which causes native WinUI 3 ThemeResource lookups to fail
+            // with E_INVALIDARG (0x80070057) when the ComboBox template inflates.
+            StyleAllPopupBordersForControl(comboBox, comboBox.XamlRoot, bgBrush, borderBrush, theme);
         }
         catch (Exception ex)
         {
@@ -286,12 +376,32 @@ public static class ComboBoxHelper
     }
 
     /// <summary>
-    /// Locates and themes all PopupBorder elements associated with the ComboBox.
+    /// Applies backdrop-specific theming to an AutoSuggestBox's suggestion dropdown popup.
     /// </summary>
-    private static void StyleAllPopupBordersForComboBox(ComboBox comboBox, Brush bgBrush, Brush borderBrush, ElementTheme theme)
+    public static void ApplyBackdropThemeToAutoSuggestBox(AutoSuggestBox autoSuggestBox)
     {
+        if (autoSuggestBox == null) return;
+        try
+        {
+            var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
+            autoSuggestBox.Resources["AutoSuggestBoxSuggestionsListBackground"] = bgBrush;
+            autoSuggestBox.Resources["AutoSuggestBoxSuggestionsListBorderBrush"] = borderBrush;
+            StyleAllPopupBordersForControl(autoSuggestBox, autoSuggestBox.XamlRoot, bgBrush, borderBrush, theme);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ComboBoxHelper.ApplyBackdropThemeToAutoSuggestBox] Error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Locates and themes all PopupBorder / SuggestionsContainer elements associated with a control.
+    /// </summary>
+    private static void StyleAllPopupBordersForControl(DependencyObject control, XamlRoot? controlXamlRoot, Brush bgBrush, Brush borderBrush, ElementTheme theme)
+    {
+        var anchor = control as FrameworkElement;
         // Strategy 1: Check open popups for this XamlRoot
-        var xamlRoot = comboBox.XamlRoot ?? App.MainWindowContent?.XamlRoot;
+        var xamlRoot = controlXamlRoot ?? App.MainWindowContent?.XamlRoot;
         if (xamlRoot != null)
         {
             try
@@ -307,7 +417,7 @@ public static class ComboBoxHelper
                         {
                             if (IsComboBoxPopupBorder(b))
                             {
-                                ApplyThemeToBorder(b, bgBrush, borderBrush, theme);
+                                ApplyThemeToBorder(b, bgBrush, borderBrush, theme, anchor);
                             }
                         }
                     }
@@ -316,20 +426,20 @@ public static class ComboBoxHelper
             catch { }
         }
 
-        // Strategy 2: ComboBox visual tree
+        // Strategy 2: Control visual tree
         try
         {
-            var borders = FindAllBordersRecursively(comboBox);
+            var borders = FindAllBordersRecursively(control);
             foreach (var b in borders)
             {
                 if (IsComboBoxPopupBorder(b))
                 {
-                    ApplyThemeToBorder(b, bgBrush, borderBrush, theme);
+                    ApplyThemeToBorder(b, bgBrush, borderBrush, theme, anchor);
                 }
             }
 
             // Strategy 3: Template Popups
-            var popups = FindAllVisualChildren<Popup>(comboBox);
+            var popups = FindAllVisualChildren<Popup>(control);
             foreach (var popup in popups)
             {
                 ThemeHelper.ApplySystemBackdropToPopup(popup);
@@ -343,7 +453,7 @@ public static class ComboBoxHelper
                     {
                         if (IsComboBoxPopupBorder(b))
                         {
-                            ApplyThemeToBorder(b, bgBrush, borderBrush, theme);
+                            ApplyThemeToBorder(b, bgBrush, borderBrush, theme, anchor);
                         }
                     }
                 }
@@ -360,8 +470,9 @@ public static class ComboBoxHelper
         ThemeHelper.ApplySystemBackdropToPopup(popup);
         var backdrop = AppServices.Settings.Current.BackdropType;
         var theme = ThemeHelper.IsFullscreenPresentationActive ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
-        var bgBrush = ThemeHelper.GetFlyoutPresenterBackground(backdrop, theme);
-        var borderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
+        var bgBrush = ThemeHelper.GetComboBoxDropDownBackground(backdrop, theme);
+        var borderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, theme);
+        var anchor = FindPopupAnchorControl(popup);
 
         if (popup.Child != null)
         {
@@ -370,9 +481,32 @@ public static class ComboBoxHelper
             {
                 if (IsComboBoxPopupBorder(b))
                 {
-                    ApplyThemeToBorder(b, bgBrush, borderBrush, theme);
+                    ApplyThemeToBorder(b, bgBrush, borderBrush, theme, anchor);
                 }
             }
+        }
+    }
+
+    private static FrameworkElement? FindPopupAnchorControl(Popup popup)
+    {
+        DependencyObject? cur = popup;
+        while (cur != null)
+        {
+            if (cur is ComboBox cb) return cb;
+            if (cur is AutoSuggestBox asb) return asb;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+    private static void OnPopupBorderSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is Border border && border.IsLoaded && border.ActualWidth > 1 && border.ActualHeight > 1)
+        {
+            _popupAnchorMap.TryGetValue(border, out var anchorRef);
+            FrameworkElement? anchor = anchorRef != null && anchorRef.TryGetTarget(out var a) ? a : null;
+            var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
+            ApplyThemeToBorder(border, bgBrush, borderBrush, theme, anchor);
         }
     }
 
@@ -442,13 +576,81 @@ public static class ComboBoxHelper
     /// <summary>
     /// Applies the backdrop-themed background, border, corner radius, and elevation shadow to a Border element.
     /// </summary>
-    private static void ApplyThemeToBorder(Border border, Brush bgBrush, Brush borderBrush, ElementTheme theme)
+    private static void ApplyThemeToBorder(Border border, Brush bgBrush, Brush borderBrush, ElementTheme theme, FrameworkElement? anchor = null)
     {
-        border.RequestedTheme = theme;
-        border.Background = bgBrush;
-        border.BorderBrush = borderBrush;
-        border.BorderThickness = new Thickness(1);
+        var backdrop = AppServices.Settings.Current.BackdropType;
+        bool isFullscreen = ThemeHelper.IsFullscreenPresentationActive;
+        bool enableLiquidGlass = isFullscreen
+            ? Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent
+            : backdrop == Models.AppThemeBackdrop.LiquidGlass;
+
+        if (anchor != null)
+        {
+            _popupAnchorMap.AddOrUpdate(border, new WeakReference<FrameworkElement>(anchor));
+        }
+
+        ElementTheme effectiveTheme = theme;
+        Brush effectiveBgBrush = bgBrush;
+        Brush effectiveBorderBrush = borderBrush;
+        bool forceDarkSmokedGlass = false;
+        double readabilityLift = 0.0;
+
+        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        {
+            border.SizeChanged -= OnPopupBorderSizeChanged;
+            border.SizeChanged += OnPopupBorderSizeChanged;
+
+            ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                border,
+                anchor,
+                out effectiveTheme,
+                out forceDarkSmokedGlass,
+                out readabilityLift);
+            effectiveBgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                effectiveTheme == ElementTheme.Light,
+                forceDarkSmokedGlass || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
+            effectiveBorderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, effectiveTheme);
+        }
+        else
+        {
+            border.SizeChanged -= OnPopupBorderSizeChanged;
+        }
+
+        if (border.RequestedTheme != effectiveTheme)
+        {
+            border.RequestedTheme = effectiveTheme;
+        }
+        if (!ReferenceEquals(border.Background, effectiveBgBrush))
+        {
+            border.Background = effectiveBgBrush;
+        }
+        if (!ReferenceEquals(border.BorderBrush, effectiveBorderBrush))
+        {
+            border.BorderBrush = effectiveBorderBrush;
+        }
+        border.BorderThickness = isFullscreen ? ThemeHelper.GetFullscreenControlsBorderThickness() : new Thickness(1);
         border.CornerRadius = new CornerRadius(8);
+
+        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        {
+            try
+            {
+                foreach (var cbItem in FindAllVisualChildren<ComboBoxItem>(border))
+                {
+                    if (cbItem.ActualTheme != effectiveTheme || cbItem.RequestedTheme != effectiveTheme)
+                    {
+                        cbItem.RequestedTheme = effectiveTheme;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        try
+        {
+            UpdateComboBoxPopupLiquidGlassHost(border, enableLiquidGlass, forceDarkSmokedGlass, readabilityLift);
+        }
+        catch { }
 
         try
         {
@@ -462,13 +664,97 @@ public static class ComboBoxHelper
 
         try
         {
-            if (border.Shadow == null)
+            if (isFullscreen || backdrop != Models.AppThemeBackdrop.LiquidGlass)
             {
-                border.Shadow = new ThemeShadow();
-                border.Translation = new System.Numerics.Vector3(0, 0, 32);
+                border.Shadow ??= new ThemeShadow();
+                border.Translation = new System.Numerics.Vector3(0, 0, 16);
+            }
+            else
+            {
+                border.Shadow = null;
+                border.Translation = System.Numerics.Vector3.Zero;
             }
         }
         catch { }
+    }
+
+    private static void UpdateComboBoxPopupLiquidGlassHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0)
+    {
+        if (popupBorder.Child is Grid existingGrid && existingGrid.Tag as string == "ComboBoxLiquidGlassGrid")
+        {
+            if (existingGrid.Children.Count > 0 &&
+                existingGrid.Children[0] is Border existingHost &&
+                existingHost.Child is Controls.LiquidGlassRefractionLens existingLens)
+            {
+                if (enable && AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+                    App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+                {
+                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                }
+                LiquidGlassVariant comboVariant = ThemeHelper.IsFullscreenPresentationActive
+                    ? (Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
+                        ? LiquidGlassVariant.Acrylic
+                        : LiquidGlassVariant.Clear)
+                    : LiquidGlassVariant.Regular;
+                existingLens.Variant = comboVariant;
+                existingLens.RefractionScale = comboVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
+                existingLens.MaterializeOnActivate = comboVariant != LiquidGlassVariant.Acrylic;
+                existingLens.ForceDarkSmokedGlass = comboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass;
+                existingLens.ReadabilityLift = comboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0;
+                existingLens.MinimumBlurRadiusDip = 0.0;
+                existingHost.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
+                existingLens.SetActive(enable);
+            }
+            return;
+        }
+
+        if (!enable || popupBorder.Child == null)
+        {
+            return;
+        }
+
+        if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+            App.MainWindowInstance is { IsVideoPlaybackActive: false } mainWin)
+        {
+            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mainWin.LiquidGlassCaptureHost);
+        }
+
+        var originalContent = popupBorder.Child;
+        popupBorder.Child = null;
+
+        double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0);
+        LiquidGlassVariant initialComboVariant = ThemeHelper.IsFullscreenPresentationActive
+            ? (Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
+                ? LiquidGlassVariant.Acrylic
+                : LiquidGlassVariant.Clear)
+            : LiquidGlassVariant.Regular;
+        var lens = new Controls.LiquidGlassRefractionLens
+        {
+            AutoActivateFullscreen = true,
+            MaterializeOnActivate = initialComboVariant != LiquidGlassVariant.Acrylic,
+            Variant = initialComboVariant,
+            LensCornerRadius = concentricRadius,
+            BlurScale = 1.0,
+            RefractionScale = initialComboVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0,
+            ForceDarkSmokedGlass = initialComboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass,
+            ReadabilityLift = initialComboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0,
+            MinimumBlurRadiusDip = 0.0
+        };
+        var glassHost = new Border
+        {
+            IsHitTestVisible = false,
+            CornerRadius = new CornerRadius(concentricRadius),
+            Child = lens
+        };
+        var wrapperGrid = new Grid
+        {
+            Tag = "ComboBoxLiquidGlassGrid",
+            CornerRadius = new CornerRadius(7)
+        };
+        wrapperGrid.Children.Add(glassHost);
+        wrapperGrid.Children.Add(originalContent);
+        popupBorder.Child = wrapperGrid;
+        lens.SetActive(true);
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject

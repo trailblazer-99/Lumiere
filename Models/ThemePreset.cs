@@ -12,6 +12,10 @@ public class ThemePreset
     public AccentColorOption AccentColor { get; set; } = AccentColorOption.SystemDefault;
     public string? CustomAccentColorHex { get; set; }
     public bool IsBuiltIn { get; set; }
+    public AppThemeBackdrop? StudioWindowBase { get; set; }
+    public StudioNavRailStyle? StudioNavRail { get; set; }
+    public StudioCanvasStyle? StudioCanvas { get; set; }
+    public StudioTransportBarStyle? StudioTransportBar { get; set; }
 
     public static List<ThemePreset> GetBuiltInPresets() =>
     [
@@ -63,6 +67,16 @@ public class ThemePreset
             BackdropType = AppThemeBackdrop.Mica,
             AccentColor = AccentColorOption.Custom,
             CustomAccentColorHex = "#107C41",
+            IsBuiltIn = true
+        },
+        new ThemePreset
+        {
+            Id = "e1a10001-0000-0000-0000-000000000006",
+            Name = "Glassy",
+            Theme = AppThemeOption.Default,
+            BackdropType = AppThemeBackdrop.LiquidGlass,
+            AccentColor = AccentColorOption.SystemDefault,
+            CustomAccentColorHex = null,
             IsBuiltIn = true
         }
     ];

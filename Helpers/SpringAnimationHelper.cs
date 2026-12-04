@@ -26,19 +26,23 @@ public static class SpringAnimationHelper
 
     public static readonly DependencyProperty HoverScaleProperty =
         DependencyProperty.RegisterAttached("HoverScale", typeof(double), typeof(SpringAnimationHelper),
-            new PropertyMetadata(1.05));
+            new PropertyMetadata(1.10));
 
     public static readonly DependencyProperty PressScaleProperty =
         DependencyProperty.RegisterAttached("PressScale", typeof(double), typeof(SpringAnimationHelper),
-            new PropertyMetadata(0.94));
+            new PropertyMetadata(0.92));
 
     public static readonly DependencyProperty DampingRatioProperty =
         DependencyProperty.RegisterAttached("DampingRatio", typeof(double), typeof(SpringAnimationHelper),
-            new PropertyMetadata(0.6));
+            new PropertyMetadata(0.56));
 
     public static readonly DependencyProperty PeriodMillisecondsProperty =
         DependencyProperty.RegisterAttached("PeriodMilliseconds", typeof(int), typeof(SpringAnimationHelper),
-            new PropertyMetadata(150));
+            new PropertyMetadata(115));
+
+    public static readonly DependencyProperty CompanionTargetProperty =
+        DependencyProperty.RegisterAttached("CompanionTarget", typeof(FrameworkElement), typeof(SpringAnimationHelper),
+            new PropertyMetadata(null));
 
     public static bool GetEnableHoverSpring(DependencyObject obj) => (bool)obj.GetValue(EnableHoverSpringProperty);
     public static void SetEnableHoverSpring(DependencyObject obj, bool value) => obj.SetValue(EnableHoverSpringProperty, value);
@@ -58,7 +62,17 @@ public static class SpringAnimationHelper
     public static int GetPeriodMilliseconds(DependencyObject obj) => (int)obj.GetValue(PeriodMillisecondsProperty);
     public static void SetPeriodMilliseconds(DependencyObject obj, int value) => obj.SetValue(PeriodMillisecondsProperty, value);
 
+    public static FrameworkElement? GetCompanionTarget(DependencyObject obj) => (FrameworkElement?)obj.GetValue(CompanionTargetProperty);
+    public static void SetCompanionTarget(DependencyObject obj, FrameworkElement? value) => obj.SetValue(CompanionTargetProperty, value);
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DependencyObject, FrameworkElement> _iconCache = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, SavedZOrder> _elevatedZCache = new();
+
+    private sealed class SavedZOrder
+    {
+        public bool HasLocalValue;
+        public int PreviousZIndex;
+    }
 
     private static void OnEnableHoverSpringChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -192,14 +206,92 @@ public static class SpringAnimationHelper
         }
     }
 
+    private static float ResolveHoverPopScale(FrameworkElement element, float configuredScale)
+    {
+        double w = element.ActualWidth > 0 ? element.ActualWidth : element.RenderSize.Width;
+        double h = element.ActualHeight > 0 ? element.ActualHeight : element.RenderSize.Height;
+        double minDim = Math.Min(w, h);
+        // Keep compact buttons crisp and uniform (~1.08x) around exact center so they pop cleanly without crowding neighbors.
+        if (Math.Abs(configuredScale - 1.05f) < 0.002f && minDim > 0 && minDim <= 56.0)
+        {
+            return 1.08f;
+        }
+        return configuredScale;
+    }
+
+    private static void SetElevatedZIndex(FrameworkElement element, bool elevate)
+    {
+        try
+        {
+            if (elevate)
+            {
+                if (!_elevatedZCache.TryGetValue(element, out _))
+                {
+                    bool hasLocal = element.ReadLocalValue(Canvas.ZIndexProperty) != DependencyProperty.UnsetValue;
+                    int prevZ = Canvas.GetZIndex(element);
+                    _elevatedZCache.Add(element, new SavedZOrder { HasLocalValue = hasLocal, PreviousZIndex = prevZ });
+                    Canvas.SetZIndex(element, Math.Max(prevZ + 20, 20));
+                }
+            }
+            else if (_elevatedZCache.TryGetValue(element, out var saved))
+            {
+                _elevatedZCache.Remove(element);
+                if (saved.HasLocalValue)
+                {
+                    Canvas.SetZIndex(element, saved.PreviousZIndex);
+                }
+                else
+                {
+                    element.ClearValue(Canvas.ZIndexProperty);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static void AnimateElementAndCompanion(
+        FrameworkElement element,
+        float targetScale,
+        float dampingRatio,
+        int periodMilliseconds,
+        bool elevateZ)
+    {
+        SetElevatedZIndex(element, elevateZ);
+        AnimateSpringScale(element, targetScale, dampingRatio, periodMilliseconds);
+        if (GetCompanionTarget(element) is FrameworkElement companion)
+        {
+            AnimateSpringScale(companion, targetScale, dampingRatio, periodMilliseconds);
+        }
+    }
+
+    public static void AnimateHoverCompanion(FrameworkElement element, FrameworkElement companion, double widthHint, double heightHint)
+    {
+        float hoverScale = ResolveHoverPopScale(element, (float)GetHoverScale(element));
+        float damping = (float)GetDampingRatio(element);
+        int periodMs = GetPeriodMilliseconds(element);
+        AnimateSpringScale(companion, hoverScale, damping, periodMs, (float)widthHint, (float)heightHint);
+    }
+
+    public static void ResetVisualScaleImmediate(FrameworkElement element)
+    {
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            if (visual == null) return;
+            visual.StopAnimation("Scale");
+            visual.Scale = Vector3.One;
+        }
+        catch { }
+    }
+
     private static void OnElementPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is FrameworkElement element)
         {
-            float hoverScale = (float)GetHoverScale(element);
+            float hoverScale = ResolveHoverPopScale(element, (float)GetHoverScale(element));
             float damping = (float)GetDampingRatio(element);
             int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, hoverScale, damping, periodMs);
+            AnimateElementAndCompanion(element, hoverScale, damping, periodMs, elevateZ: true);
         }
     }
 
@@ -207,9 +299,9 @@ public static class SpringAnimationHelper
     {
         if (sender is FrameworkElement element)
         {
-            float damping = (float)GetDampingRatio(element);
-            int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, 1.0f, damping, periodMs);
+            float damping = MathF.Max((float)GetDampingRatio(element), 0.70f);
+            int periodMs = Math.Max(GetPeriodMilliseconds(element), 130);
+            AnimateElementAndCompanion(element, 1.0f, damping, periodMs, elevateZ: false);
         }
     }
 
@@ -218,9 +310,9 @@ public static class SpringAnimationHelper
         if (sender is FrameworkElement element)
         {
             float pressScale = (float)GetPressScale(element);
-            float damping = (float)GetDampingRatio(element);
-            int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, pressScale, damping, periodMs);
+            float damping = MathF.Max((float)GetDampingRatio(element), 0.72f);
+            int periodMs = Math.Min(GetPeriodMilliseconds(element), 95);
+            AnimateElementAndCompanion(element, pressScale, damping, periodMs, elevateZ: true);
         }
     }
 
@@ -236,10 +328,10 @@ public static class SpringAnimationHelper
             }
             catch { }
 
-            float targetScale = isInside ? (float)GetHoverScale(element) : 1.0f;
-            float damping = (float)GetDampingRatio(element);
+            float targetScale = isInside ? ResolveHoverPopScale(element, (float)GetHoverScale(element)) : 1.0f;
+            float damping = isInside ? (float)GetDampingRatio(element) : MathF.Max((float)GetDampingRatio(element), 0.70f);
             int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, targetScale, damping, periodMs);
+            AnimateElementAndCompanion(element, targetScale, damping, periodMs, elevateZ: isInside);
         }
     }
 
@@ -247,9 +339,9 @@ public static class SpringAnimationHelper
     {
         if (sender is FrameworkElement element)
         {
-            float damping = (float)GetDampingRatio(element);
-            int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, 1.0f, damping, periodMs);
+            float damping = MathF.Max((float)GetDampingRatio(element), 0.70f);
+            int periodMs = Math.Max(GetPeriodMilliseconds(element), 130);
+            AnimateElementAndCompanion(element, 1.0f, damping, periodMs, elevateZ: false);
         }
     }
 
@@ -257,9 +349,9 @@ public static class SpringAnimationHelper
     {
         if (sender is FrameworkElement element)
         {
-            float damping = (float)GetDampingRatio(element);
-            int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, 1.0f, damping, periodMs);
+            float damping = MathF.Max((float)GetDampingRatio(element), 0.70f);
+            int periodMs = Math.Max(GetPeriodMilliseconds(element), 130);
+            AnimateElementAndCompanion(element, 1.0f, damping, periodMs, elevateZ: false);
         }
     }
 
@@ -267,9 +359,9 @@ public static class SpringAnimationHelper
     {
         if (sender is FrameworkElement element && element is Control ctrl && !ctrl.IsEnabled)
         {
-            float damping = (float)GetDampingRatio(element);
-            int periodMs = GetPeriodMilliseconds(element);
-            AnimateSpringScale(element, 1.0f, damping, periodMs);
+            float damping = MathF.Max((float)GetDampingRatio(element), 0.70f);
+            int periodMs = Math.Max(GetPeriodMilliseconds(element), 130);
+            AnimateElementAndCompanion(element, 1.0f, damping, periodMs, elevateZ: false);
         }
     }
 
@@ -280,8 +372,7 @@ public static class SpringAnimationHelper
             var icon = FindIconElement(parent);
             if (icon != null)
             {
-                float hoverScale = (float)GetHoverScale(parent);
-                if (Math.Abs(hoverScale - 1.05) < 0.001) hoverScale = 1.18f; // Default lively icon bounce
+                float hoverScale = ResolveHoverPopScale(icon, (float)GetHoverScale(parent));
                 float damping = (float)GetDampingRatio(parent);
                 int periodMs = GetPeriodMilliseconds(parent);
                 AnimateSpringScale(icon, hoverScale, damping, periodMs);
@@ -296,7 +387,7 @@ public static class SpringAnimationHelper
             var icon = FindIconElement(parent);
             if (icon != null)
             {
-                float damping = (float)GetDampingRatio(parent);
+                float damping = MathF.Max((float)GetDampingRatio(parent), 0.70f);
                 int periodMs = GetPeriodMilliseconds(parent);
                 AnimateSpringScale(icon, 1.0f, damping, periodMs);
             }
@@ -311,9 +402,8 @@ public static class SpringAnimationHelper
             if (icon != null)
             {
                 float pressScale = (float)GetPressScale(parent);
-                if (Math.Abs(pressScale - 0.94) < 0.001) pressScale = 0.88f;
-                float damping = (float)GetDampingRatio(parent);
-                int periodMs = GetPeriodMilliseconds(parent);
+                float damping = MathF.Max((float)GetDampingRatio(parent), 0.72f);
+                int periodMs = Math.Min(GetPeriodMilliseconds(parent), 95);
                 AnimateSpringScale(icon, pressScale, damping, periodMs);
             }
         }
@@ -337,8 +427,7 @@ public static class SpringAnimationHelper
                     catch { }
                 }
 
-                float hoverScale = (float)GetHoverScale(parent);
-                if (Math.Abs(hoverScale - 1.05) < 0.001) hoverScale = 1.18f;
+                float hoverScale = ResolveHoverPopScale(icon, (float)GetHoverScale(parent));
                 float targetScale = isInside ? hoverScale : 1.0f;
                 float damping = (float)GetDampingRatio(parent);
                 int periodMs = GetPeriodMilliseconds(parent);
@@ -413,16 +502,25 @@ public static class SpringAnimationHelper
         return null;
     }
 
-    public static void AnimateSpringScale(FrameworkElement element, float targetScale, float dampingRatio = 0.68f, int periodMilliseconds = 160)
+    public static void AnimateSpringScale(
+        FrameworkElement element,
+        float targetScale,
+        float dampingRatio = 0.56f,
+        int periodMilliseconds = 115,
+        float widthHint = 0f,
+        float heightHint = 0f)
     {
         try
         {
             var visual = ElementCompositionPreview.GetElementVisual(element);
             if (visual == null) return;
 
-            float w = (float)(element.ActualWidth > 0 ? element.ActualWidth : element.RenderSize.Width);
-            float h = (float)(element.ActualHeight > 0 ? element.ActualHeight : element.RenderSize.Height);
-            visual.CenterPoint = new Vector3(w / 2f, h / 2f, 0f);
+            float w = (float)(element.ActualWidth > 0 ? element.ActualWidth : (element.RenderSize.Width > 0 ? element.RenderSize.Width : widthHint));
+            float h = (float)(element.ActualHeight > 0 ? element.ActualHeight : (element.RenderSize.Height > 0 ? element.RenderSize.Height : heightHint));
+            if (w > 0 && h > 0)
+            {
+                visual.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            }
 
             if (!ThemeHelper.IsAnimationEnabled)
             {
@@ -436,8 +534,8 @@ public static class SpringAnimationHelper
             var springAnimation = compositor.CreateSpringVector3Animation();
             springAnimation.Target = "Scale";
             springAnimation.FinalValue = new Vector3(targetScale, targetScale, 1.0f);
-            springAnimation.DampingRatio = dampingRatio;
-            springAnimation.Period = TimeSpan.FromMilliseconds(periodMilliseconds);
+            springAnimation.DampingRatio = Math.Clamp(dampingRatio, 0.25f, 1.0f);
+            springAnimation.Period = TimeSpan.FromMilliseconds(Math.Clamp(periodMilliseconds, 50, 500));
 
             visual.StartAnimation("Scale", springAnimation);
         }

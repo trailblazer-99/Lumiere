@@ -21,6 +21,100 @@ namespace LumiereMediaPlayer.Services.Streaming
         [ObservableProperty] public partial string? PosterUrl { get; set; }
         [ObservableProperty] public partial StreamingItemType Type { get; set; }
         [ObservableProperty] public partial string Watchlist { get; set; } = "Watchlist";
+
+        // Rich optional Music metadata persisted cleanly with backward compatibility
+        public string? Album { get; set; }
+        public string? ResultType { get; set; }
+        public string? PreviewUrl { get; set; }
+        public int? DurationMs { get; set; }
+        public string? Isrc { get; set; }
+        public string? ArtistId { get; set; }
+        public string? AlbumId { get; set; }
+        public string? SpotifyUrl { get; set; }
+        public string? AppleMusicUrl { get; set; }
+        public string? YouTubeMusicUrl { get; set; }
+        public string? TidalUrl { get; set; }
+        public string? DeezerUrl { get; set; }
+        public string? AmazonMusicUrl { get; set; }
+        public string? ReleaseDate { get; set; }
+        public string? PrimaryGenre { get; set; }
+        public string? RecordLabel { get; set; }
+        public int? TrackCount { get; set; }
+        public string? MusicVideoUrl { get; set; }
+        public string? MusicVideoPreviewUrl { get; set; }
+        public string? MusicBrainzId { get; set; }
+        public string? PlaylistId { get; set; }
+        public string? DeezerId { get; set; }
+
+        public LumiereMediaPlayer.Models.Streaming.MusicApiTrack ToMusicApiTrack()
+        {
+            return new LumiereMediaPlayer.Models.Streaming.MusicApiTrack
+            {
+                Id = Id,
+                Name = Title,
+                Artist = Subtitle,
+                Album = Album ?? string.Empty,
+                ArtworkUrl = PosterUrl,
+                DurationMs = DurationMs,
+                PreviewUrl = PreviewUrl,
+                Isrc = Isrc,
+                ArtistId = ArtistId,
+                AlbumId = AlbumId,
+                ReleaseDate = ReleaseDate,
+                PrimaryGenre = PrimaryGenre,
+                RecordLabel = RecordLabel,
+                TrackCount = TrackCount,
+                MusicVideoUrl = MusicVideoUrl,
+                MusicVideoPreviewUrl = MusicVideoPreviewUrl,
+                MusicBrainzId = MusicBrainzId,
+                PlaylistId = PlaylistId,
+                DeezerId = DeezerId,
+                ResultType = !string.IsNullOrWhiteSpace(ResultType) ? ResultType : "Song",
+                ExternalUrls = new LumiereMediaPlayer.Models.Streaming.MusicApiExternalUrls
+                {
+                    Spotify = SpotifyUrl,
+                    AppleMusic = AppleMusicUrl,
+                    YouTubeMusic = YouTubeMusicUrl,
+                    Tidal = TidalUrl,
+                    Deezer = DeezerUrl,
+                    AmazonMusic = AmazonMusicUrl
+                }
+            };
+        }
+
+        public static SavedStreamingItem FromMusicApiTrack(LumiereMediaPlayer.Models.Streaming.MusicApiTrack track)
+        {
+            return new SavedStreamingItem
+            {
+                Id = !string.IsNullOrWhiteSpace(track.Id) ? track.Id : $"{track.Name}|{track.DisplayArtist}",
+                Title = track.Name,
+                Subtitle = track.DisplayArtist,
+                PosterUrl = track.HighResArtworkUrl,
+                Type = StreamingItemType.Music,
+                Album = string.IsNullOrWhiteSpace(track.Album) ? null : track.Album,
+                ResultType = track.ResultType,
+                PreviewUrl = track.PreviewUrl,
+                DurationMs = track.DurationMs,
+                Isrc = track.Isrc,
+                ArtistId = track.ArtistId,
+                AlbumId = track.AlbumId,
+                ReleaseDate = track.ReleaseDate,
+                PrimaryGenre = track.PrimaryGenre,
+                RecordLabel = track.RecordLabel,
+                TrackCount = track.TrackCount,
+                MusicVideoUrl = track.MusicVideoUrl,
+                MusicVideoPreviewUrl = track.MusicVideoPreviewUrl,
+                MusicBrainzId = track.MusicBrainzId,
+                PlaylistId = track.PlaylistId,
+                DeezerId = track.DeezerId,
+                SpotifyUrl = track.ExternalUrls?.Spotify,
+                AppleMusicUrl = track.ExternalUrls?.AppleMusic,
+                YouTubeMusicUrl = track.ExternalUrls?.YouTubeMusic,
+                TidalUrl = track.ExternalUrls?.Tidal,
+                DeezerUrl = track.ExternalUrls?.Deezer,
+                AmazonMusicUrl = track.ExternalUrls?.AmazonMusic
+            };
+        }
     }
 
     public class StreamingLibraryService : IStreamingLibraryService
@@ -126,7 +220,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     Directory.CreateDirectory(dir);
                 }
 
-                tempFile = Path.Combine(dir, $"{Path.GetFileName(_filePath)}.{Guid.NewGuid():N}.tmp");
+                tempFile = _filePath + ".tmp";
                 File.WriteAllText(tempFile, json);
                 File.Move(tempFile, _filePath, overwrite: true);
                 tempFile = null;

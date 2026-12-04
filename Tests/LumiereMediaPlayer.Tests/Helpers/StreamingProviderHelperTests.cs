@@ -228,5 +228,28 @@ namespace LumiereMediaPlayer.Tests.Helpers
             Assert.AreEqual("hotstar", nativeUri.Scheme);
             Assert.IsTrue(nativeUri.ToString().Contains("q=Mandalorian"));
         }
+
+        [TestMethod]
+        public void IsDisneyOrStarWarsTitle_DoesNotFabricateJioHotstar_ForSonyMarvelOrForeignDisneyPlus()
+        {
+            var spiderManDetails = new WatchmodeDetails
+            {
+                Title = "Spider-Man: Brand New Day",
+                StudioNames = new List<string> { "Marvel Studios", "Columbia Pictures", "Sony Pictures" }
+            };
+
+            var globalSourcesWithoutIndiaHotstar = new List<WatchmodeSource>
+            {
+                new() { SourceId = 372, Name = "Disney+", Type = "sub", Region = "US" },
+                new() { SourceId = 203, Name = "Netflix", Type = "sub", Region = "IN", WebUrl = "https://www.netflix.com/title/81999999" }
+            };
+
+            Assert.IsFalse(StreamingProviderHelper.IsDisneyOrStarWarsTitle(spiderManDetails, globalSourcesWithoutIndiaHotstar));
+
+            var groupedIn = StreamingProviderHelper.GroupAndFilterSources(globalSourcesWithoutIndiaHotstar, "IN", spiderManDetails);
+            Assert.AreEqual(1, groupedIn.SubscriptionSources.Count);
+            Assert.AreEqual("Netflix", groupedIn.SubscriptionSources[0].Name);
+            Assert.IsFalse(groupedIn.SubscriptionSources.Exists(s => s.Name.Contains("Hotstar", System.StringComparison.OrdinalIgnoreCase)));
+        }
     }
 }

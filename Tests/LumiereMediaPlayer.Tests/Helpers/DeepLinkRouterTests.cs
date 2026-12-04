@@ -192,8 +192,17 @@ namespace LumiereMediaPlayer.Tests.Helpers
             var sonyLivSearch = StreamingRouter.GetNativeUri("https://www.sonyliv.com/search/Scam");
             Assert.AreEqual("sonyliv://search/?q=Scam", sonyLivSearch?.ToString());
 
+            var tidalTrack = StreamingRouter.GetNativeUri("https://tidal.com/browse/track/134858527");
+            Assert.AreEqual("tidal://track/134858527", tidalTrack?.ToString());
+
+            var tidalAlbum = StreamingRouter.GetNativeUri("https://tidal.com/browse/album/134858516");
+            Assert.AreEqual("tidal://album/134858516", tidalAlbum?.ToString());
+
             var tidalSearch = StreamingRouter.GetNativeUri("https://listen.tidal.com/search?q=Adele");
             Assert.AreEqual("tidal://search/?q=Adele", tidalSearch?.ToString());
+
+            Assert.IsFalse(StreamingRouter.ShouldLaunchNativeUri(new Uri("spotify:search:Billie%20Eilish"), "https://open.spotify.com/search/Billie%20Eilish"));
+            Assert.IsTrue(StreamingRouter.ShouldLaunchNativeUri(new Uri("spotify:track:00uqj8HXl0hWr3tnxC0NZ5"), "https://open.spotify.com/track/00uqj8HXl0hWr3tnxC0NZ5"));
 
             var amazonMusicSearch = StreamingRouter.GetNativeUri("https://music.amazon.com/search/Coldplay");
             Assert.AreEqual("amznmp3://search/?q=Coldplay", amazonMusicSearch?.ToString());

@@ -1,6 +1,6 @@
 using System;
-
 using System.IO;
+using System.Linq;
 
 using System.Threading;
 
@@ -200,11 +200,13 @@ public class FlyoutThemingAndScrollTests
 
         Assert.AreEqual(3, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.Solid);
 
-        Assert.AreEqual(4, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.FluentSymphony);
+        Assert.AreEqual(4, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.Fluent);
 
         Assert.AreEqual(5, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.CinematicAdaptive);
 
         Assert.AreEqual(6, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.BackdropStudio);
+
+        Assert.AreEqual(7, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.LiquidGlass);
 
     }
 
@@ -260,7 +262,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
         Assert.IsFalse(content.Contains("flyout.SystemBackdrop = new DesktopAcrylicBackdrop()"),
 
@@ -792,9 +797,9 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        // Verify it contains solid accent fill
-
+        // Verify it contains solid accent fill and does not hardcode oversized 18x18 inner Grid/Ellipse that clips to a square
         Assert.IsTrue(sliderStyleXml.Contains("Fill=\"{ThemeResource AccentFillColorDefaultBrush}\""), "Volume slider thumb knob must be fully colored with AccentFillColorDefaultBrush.");
+        Assert.IsFalse(sliderStyleXml.Contains("<Grid Width=\"18\""), "FluentVolumeSliderStyle thumb must not hardcode a 18x18 wrapper that clips when resized.");
 
     }
 
@@ -944,7 +949,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1012,15 +1020,10 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        var transportBarCsPath = System.IO.Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs");
-
-        var cs = System.IO.File.ReadAllText(transportBarCsPath);
-
-
+        var cs = string.Concat(System.IO.Directory.GetFiles(System.IO.Path.Combine(dir.FullName, "Controls"), "TransportBar*.cs").Select(System.IO.File.ReadAllText));
 
         int updateVolumeIdx = cs.IndexOf("public void UpdateVolumeIcon()");
-
-        Assert.IsTrue(updateVolumeIdx >= 0, "UpdateVolumeIcon must exist in TransportBar.xaml.cs");
+        Assert.IsTrue(updateVolumeIdx >= 0, "UpdateVolumeIcon must exist in TransportBar partial classes");
 
         int nextMethodIdx = cs.IndexOf("private void OnSpeedClick", updateVolumeIdx);
 
@@ -1216,15 +1219,11 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        // Verify DrawerContainer.Background in fullscreen is set to Transparent and not CreatePrismBackgroundBrush
-
+        // Verify DrawerContainer.Background in fullscreen follows FullscreenControlsScheme (Gaussian Acrylic by default, or specular Transparent/Glassy) and not CreatePrismBackgroundBrush
         Assert.IsFalse(content.Contains("DrawerContainer.Background = ThemeHelper.CreatePrismBackgroundBrush"),
-
-            "DrawerContainer in fullscreen must be 100% transparent and never tinted with CreatePrismBackgroundBrush");
-
-        Assert.IsTrue(content.Contains("DrawerContainer.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);"),
-
-            "DrawerContainer in fullscreen must be explicitly assigned pure Transparent SolidColorBrush");
+            "DrawerContainer in fullscreen must never use retired CreatePrismBackgroundBrush");
+        Assert.IsTrue(content.Contains("DrawerContainer.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();"),
+            "DrawerContainer in fullscreen must use ThemeHelper.GetFullscreenControlsBackgroundBrush() for the 3-scheme fullscreen design");
 
     }
 
@@ -1334,7 +1333,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1408,9 +1410,7 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        var mainWindowPath = System.IO.Path.Combine(dir.FullName, "MainWindow.xaml.cs");
-
-        var content = System.IO.File.ReadAllText(mainWindowPath);
+        var content = string.Concat(System.IO.Directory.GetFiles(dir.FullName, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
 
 
 
@@ -1526,9 +1526,7 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        var tbCsPath = System.IO.Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs");
-
-        var tbContent = System.IO.File.ReadAllText(tbCsPath);
+        var tbContent = string.Concat(System.IO.Directory.GetFiles(System.IO.Path.Combine(dir.FullName, "Controls"), "TransportBar*.cs").Select(System.IO.File.ReadAllText));
 
 
 
@@ -1588,9 +1586,7 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        var tbCsPath = System.IO.Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs");
-
-        var tbContent = System.IO.File.ReadAllText(tbCsPath);
+        var tbContent = string.Concat(System.IO.Directory.GetFiles(System.IO.Path.Combine(dir.FullName, "Controls"), "TransportBar*.cs").Select(System.IO.File.ReadAllText));
 
 
 
@@ -1628,9 +1624,7 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        var tbCsPath = System.IO.Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs");
-
-        var tbContent = System.IO.File.ReadAllText(tbCsPath);
+        var tbContent = string.Concat(System.IO.Directory.GetFiles(System.IO.Path.Combine(dir.FullName, "Controls"), "TransportBar*.cs").Select(System.IO.File.ReadAllText));
 
 
 
@@ -1762,7 +1756,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1856,7 +1853,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1896,7 +1896,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1936,7 +1939,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -1970,7 +1976,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -2278,7 +2287,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -2418,7 +2430,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -2661,7 +2676,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -2755,7 +2773,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 
@@ -2791,7 +2812,10 @@ public class FlyoutThemingAndScrollTests
 
         var themeHelperPath = System.IO.Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs");
 
-        var content = System.IO.File.ReadAllText(themeHelperPath);
+        var trackerPath = System.IO.Path.Combine(dir.FullName, "Services", "Theme", "FullscreenPopupTracker.cs");
+
+        var content = System.IO.File.ReadAllText(themeHelperPath)
+            + (System.IO.File.Exists(trackerPath) ? System.IO.File.ReadAllText(trackerPath) : string.Empty);
 
 
 

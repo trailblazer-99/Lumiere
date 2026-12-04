@@ -444,13 +444,145 @@ public static class MediaTrackFormatHelper
         return language;
     }
 
+    private static bool TryReadEbmlIdAndSize(Stream fs, out int id, out long size, out long headerBytes)
+    {
+        id = 0;
+        size = -1;
+        headerBytes = 0;
+        int first = fs.ReadByte();
+        if (first < 0) return false;
+
+        int idLen;
+        if ((first & 0x80) != 0) idLen = 1;
+        else if ((first & 0x40) != 0) idLen = 2;
+        else if ((first & 0x20) != 0) idLen = 3;
+        else if ((first & 0x10) != 0) idLen = 4;
+        else return false;
+
+        int rawId = first;
+        for (int i = 1; i < idLen; i++)
+        {
+            int b = fs.ReadByte();
+            if (b < 0) return false;
+            rawId = (rawId << 8) | b;
+        }
+        id = rawId;
+
+        int sFirst = fs.ReadByte();
+        if (sFirst < 0) return false;
+        int sizeLen;
+        int mask;
+        if ((sFirst & 0x80) != 0) { sizeLen = 1; mask = 0x7F; }
+        else if ((sFirst & 0x40) != 0) { sizeLen = 2; mask = 0x3F; }
+        else if ((sFirst & 0x20) != 0) { sizeLen = 3; mask = 0x1F; }
+        else if ((sFirst & 0x10) != 0) { sizeLen = 4; mask = 0x0F; }
+        else if ((sFirst & 0x08) != 0) { sizeLen = 5; mask = 0x07; }
+        else if ((sFirst & 0x04) != 0) { sizeLen = 6; mask = 0x03; }
+        else if ((sFirst & 0x02) != 0) { sizeLen = 7; mask = 0x01; }
+        else if ((sFirst & 0x01) != 0) { sizeLen = 8; mask = 0x00; }
+        else return false;
+
+        long sVal = sFirst & mask;
+        bool allOnes = sVal == mask;
+        for (int i = 1; i < sizeLen; i++)
+        {
+            int b = fs.ReadByte();
+            if (b < 0) return false;
+            if (b != 0xFF) allOnes = false;
+            sVal = (sVal << 8) | (uint)b;
+        }
+
+        size = allOnes ? -1 : sVal; // All data bits 1 = unknown/streaming EBML size
+        headerBytes = idLen + sizeLen;
+        return true;
+    }
+
     private static List<ContainerTrackInfo> ParseMkvTracks(string path)
     {
         var list = new List<ContainerTrackInfo>();
         try
         {
             using var fs = File.OpenRead(path);
-            int bufLen = (int)Math.Min(fs.Length, 8 * 1024 * 1024);
+            long fileLen = fs.Length;
+            if (fileLen < 8) return list;
+
+            // 1. Fast structural EBML walk: read only headers & Tracks payload (skips MBs of Clusters/Attachments/Void)
+            int steps = 0;
+            while (fs.Position < fileLen - 4 && steps++ < 64)
+            {
+                if (!TryReadEbmlIdAndSize(fs, out int elemId, out long len, out _))
+                {
+                    break;
+                }
+
+                if (elemId == 0x18538067) // Segment: descend into its children
+                {
+                    long segEnd = len > 0 ? Math.Min(fileLen, fs.Position + len) : fileLen;
+                    int segChildren = 0;
+                    while (fs.Position < segEnd - 4 && segChildren++ < 128)
+                    {
+                        if (!TryReadEbmlIdAndSize(fs, out int childId, out long childLen, out _))
+                        {
+                            break;
+                        }
+
+                        if (childId == 0x1654AE6B && childLen > 0 && childLen <= 2 * 1024 * 1024) // Tracks
+                        {
+                            int tracksLen = (int)Math.Min(childLen, segEnd - fs.Position);
+                            byte[] tBuf = System.Buffers.ArrayPool<byte>.Shared.Rent(tracksLen);
+                            try
+                            {
+                                int totalRead = 0;
+                                while (totalRead < tracksLen)
+                                {
+                                    int r = fs.Read(tBuf, totalRead, tracksLen - totalRead);
+                                    if (r <= 0) break;
+                                    totalRead += r;
+                                }
+                                int scanPos = 0;
+                                while (scanPos < totalRead - 2 && (tBuf[scanPos] == 0xBF || tBuf[scanPos] == 0xEC))
+                                {
+                                    int p = scanPos;
+                                    _ = ReadId(tBuf, ref p);
+                                    long skipLen = ReadVInt(tBuf, ref p);
+                                    if (skipLen < 0 || p + skipLen > totalRead) break;
+                                    scanPos = (int)(p + skipLen);
+                                }
+                                if (scanPos < totalRead && tBuf[scanPos] == 0xAE)
+                                {
+                                    ParseTracksInternal(tBuf, scanPos, totalRead, list);
+                                    if (list.Count > 0) return list;
+                                }
+                            }
+                            finally
+                            {
+                                System.Buffers.ArrayPool<byte>.Shared.Return(tBuf);
+                            }
+                            break;
+                        }
+
+                        // Skip Clusters immediately — Tracks always precede or sit outside Clusters in SeekHead/Segment header
+                        if (childId == 0x1F43B675 || childLen < 0)
+                        {
+                            break;
+                        }
+
+                        long nextChildPos = fs.Position + childLen;
+                        if (nextChildPos > segEnd) break;
+                        fs.Seek(nextChildPos, SeekOrigin.Begin);
+                    }
+                    break;
+                }
+
+                if (len < 0) break;
+                long nextPos = fs.Position + len;
+                if (nextPos > fileLen) break;
+                fs.Seek(nextPos, SeekOrigin.Begin);
+            }
+
+            // 2. Bounded linear fallback if SeekHead / non-standard layout omitted Segment structure
+            fs.Seek(0, SeekOrigin.Begin);
+            int bufLen = (int)Math.Min(fileLen, 2 * 1024 * 1024);
             byte[] buf = System.Buffers.ArrayPool<byte>.Shared.Rent(bufLen);
             try
             {

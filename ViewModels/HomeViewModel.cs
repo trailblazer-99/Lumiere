@@ -17,15 +17,21 @@ public partial class HomeViewModel : ObservableObject, IDisposable
 {
     private readonly PlaybackViewModel _playback;
     private readonly IHistoryService _history;
-    private readonly TmdbService _tmdbService = new();
-    private readonly MusicStreamingService _musicService = new();
+    private readonly ITmdbService _tmdbService;
+    private readonly IMusicStreamingService _musicService;
     private readonly EventHandler _libraryChangedHandler;
     private bool _isEnriching;
 
-    public HomeViewModel(PlaybackViewModel playback, IHistoryService history)
+    public HomeViewModel(
+        PlaybackViewModel playback,
+        IHistoryService history,
+        ITmdbService? tmdbService = null,
+        IMusicStreamingService? musicService = null)
     {
         _playback = playback;
         _history = history;
+        _tmdbService = tmdbService ?? (App.Services?.GetService(typeof(ITmdbService)) as ITmdbService) ?? new TmdbService();
+        _musicService = musicService ?? (App.Services?.GetService(typeof(IMusicStreamingService)) as IMusicStreamingService) ?? new MusicStreamingService();
 
         _libraryChangedHandler = (s, e) =>
         {
@@ -142,6 +148,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                             App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
                             {
                                 item.PosterUrl = thumb;
+                                if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumb;
                             });
                             changed = true;
                         }
@@ -158,6 +165,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                             App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
                             {
                                 item.PosterUrl = thumb;
+                                if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumb;
                             });
                             changed = true;
                         }

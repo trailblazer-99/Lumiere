@@ -314,6 +314,14 @@ public static class SliderHelper
                         if (border.CornerRadius != cornerRadius) border.CornerRadius = cornerRadius;
                     }
 
+                    var sizedElements = FindChildren<FrameworkElement>(thumb);
+                    foreach (var el in sizedElements)
+                    {
+                        if (el is Border) continue;
+                        if (!double.IsNaN(el.Width) && el.Width > thumbDiameter) el.Width = thumbDiameter;
+                        if (!double.IsNaN(el.Height) && el.Height > thumbDiameter) el.Height = thumbDiameter;
+                    }
+
                     if (!isVisible)
                     {
                         thumb.Opacity = 0.0;

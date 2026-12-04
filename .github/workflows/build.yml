@@ -545,7 +545,7 @@ jobs:
           ### Installation Instructions
           
           **Option 1: One-Click Web Installer**
-          Open [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install or update automatically.
+          Open [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).
           
           **Option 2: Direct Sideloading (.msixbundle)**
           1. **Enable Developer Mode**: Windows **Settings** > **Privacy & security** (or Update & Security) > **For developers** > Turn **Developer Mode** **ON**.
@@ -638,9 +638,6 @@ jobs:
         $xml = '<?xml version="1.0" encoding="utf-8"?>'
         $xml += "`n" + '<AppInstaller Uri="https://' + $owner + '.github.io/' + $repoName + '/LumiereMediaPlayer.appinstaller" Version="' + $packageVersion + '" xmlns="http://schemas.microsoft.com/appx/appinstaller/2021">'
         $xml += "`n" + '  <MainBundle Name="' + $packageIdentityName + '" Version="' + $packageVersion + '" Publisher="' + $packagePublisher + '" Uri="' + $releaseDownloadUrl + '" />'
-        $xml += "`n" + '  <UpdateSettings>'
-        $xml += "`n" + '    <OnLaunch HoursBetweenUpdateChecks="24" ShowPrompt="true" UpdateBlocksActivation="false" />'
-        $xml += "`n" + '  </UpdateSettings>'
         $xml += "`n" + '</AppInstaller>'
         
         # Write without BOM (Out-File -Encoding utf8 adds a BOM which breaks XML parsing)

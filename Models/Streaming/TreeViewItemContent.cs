@@ -12,5 +12,6 @@ namespace LumiereMediaPlayer.Models.Streaming
         public Visibility DescriptionVisibility => string.IsNullOrEmpty(Description) ? Visibility.Collapsed : Visibility.Visible;
 
         public WatchmodeEpisode? Episode { get; set; }
+        public int? SeasonNumber { get; set; }
     }
 }

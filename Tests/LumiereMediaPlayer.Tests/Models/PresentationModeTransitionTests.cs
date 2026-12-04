@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -320,7 +321,7 @@ public class PresentationModeTransitionTests
         var mainWindowCs = Path.Combine(root, "MainWindow.xaml.cs");
         Assert.IsTrue(File.Exists(mainWindowCs), "MainWindow.xaml.cs must exist.");
 
-        var cs = File.ReadAllText(mainWindowCs);
+        var cs = string.Concat(Directory.GetFiles(root, "MainWindow*.cs").Select(File.ReadAllText));
 
         // 1. Guard against entering/exiting presentation modes when already transitioning
         Assert.IsTrue(cs.Contains("PresentationModeStateMachine"),

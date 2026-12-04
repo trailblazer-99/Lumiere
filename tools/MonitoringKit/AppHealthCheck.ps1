@@ -136,7 +136,7 @@ $csFiles = Get-ChildItem -Path $rootDir -Recurse -Filter "*.cs" | Where-Object {
 $asyncVoidIssues = @()
 foreach ($file in $csFiles) {
     $lines = Get-Content $file.FullName
-    $isUiCodeBehind = ($file.Name -match "\.xaml\.cs$")
+    $isUiCodeBehind = ($file.Name -match "\.xaml\.cs$" -or $file.Name -match "^MainWindow\..*\.cs$" -or $file.Name -match "^TransportBar\..*\.cs$")
     $relPath = Get-RelPath $rootDir $file.FullName
     
     for ($i = 0; $i -lt $lines.Count; $i++) {

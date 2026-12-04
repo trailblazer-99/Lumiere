@@ -1,12 +1,14 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -73,14 +75,46 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private bool _isExpanded;
     private MediaItem? _activePreviewEpisode;
     private MediaItem? _effectiveParentSeries;
-    private Storyboard? _activeGlideStoryboard;
     private DispatcherTimer? _episodeHoverDebounceTimer;
-    private DispatcherTimer? _collapseTimer;
-    private EventHandler<object>? _collapseTimerTickHandler;
     private MediaItem? _pendingHoverEpisode;
     private string? _currentlyLoadedPath;
 
-    public bool IsPreviewActive => _activeItem != null && Visibility == Visibility.Visible;
+    private int _transitionGeneration;
+    private int _ghostGeneration;
+    private bool _isClosingAnimated;
+    private bool _isCollapsingToCompact;
+    private bool _isAnimatingCardClip;
+    private bool _waitingForVideoFrameFadeIn;
+    private DateTime _previewPlayInitiatedUtc = DateTime.MinValue;
+    private CompositionGeometricClip? _activeCardClip;
+    private CompositionRoundedRectangleGeometry? _activeCardClipGeom;
+    private CompositionGeometricClip? _ghostCardClip;
+    private CompositionRoundedRectangleGeometry? _ghostCardClipGeom;
+    private double _expandedLayoutLeft = -1;
+    private double _expandedLayoutTop = -1;
+    private double _expandedLayoutWidth = -1;
+    private double _expandedLayoutHeight = -1;
+    private ActiveMorphState _activeMorphState;
+
+    private struct ActiveMorphState
+    {
+        public bool IsActive;
+        public long StartTickMs;
+        public double DurationMs;
+        public Vector3 StartTranslation;
+        public Vector3 EndTranslation;
+        public Vector3 StartScale;
+        public Vector3 EndScale;
+        public Vector2 StartClipOffset;
+        public Vector2 EndClipOffset;
+        public Vector2 StartClipSize;
+        public Vector2 EndClipSize;
+        public bool HasClip;
+        public bool UseCollapseEase;
+    }
+
+    public bool IsPreviewActive => _activeItem != null && Visibility == Visibility.Visible && !_isClosingAnimated;
+    public bool IsClosingAnimated => _isClosingAnimated;
     public bool IsExpanded => _isExpanded;
     public MediaCard? ActiveSourceCard => _activeSourceCard;
     public bool IsPointerInsideHost => _isPointerInsideHost;
@@ -128,13 +162,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         _loopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _loopTimer.Tick += OnLoopTimerTick;
 
-        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         _exitGraceTimer.Tick += OnExitGraceTimerTick;
 
         _videoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _videoStartTimer.Tick += OnVideoStartTimerTick;
 
-        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
         _watchdogTimer.Tick += OnWatchdogTimerTick;
 
         _playbackViewModelPropertyChangedHandler = OnPlaybackViewModelPropertyChanged;
@@ -158,7 +192,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             if (e.Key == Windows.System.VirtualKey.Escape && Visibility == Visibility.Visible)
             {
                 e.Handled = true;
-                ClosePreview();
+                DismissPreviewAnimated();
             }
         };
         Loaded += OnLoaded;
@@ -258,15 +292,64 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (sourceCard == null || item == null || !item.IsVideo) return;
         if (AppServices.PlaybackViewModel.IsVideoPlayerActive) return;
         if (_isExpanded) return; // Stay on screen if currently in expanded modal view!
-        if (ReferenceEquals(_activeItem, item) && Visibility == Visibility.Visible) return;
+        if (!_isClosingAnimated && !_isCollapsingToCompact && ReferenceEquals(_activeItem, item) && Visibility == Visibility.Visible) return;
 
-        // Cleanly stop any active glide animation so rapid card hover transitions never jitter or jump
-        if (_activeGlideStoryboard != null)
+        bool wasClosing = _isClosingAnimated;
+        bool wasSameCard = ReferenceEquals(_activeSourceCard, sourceCard);
+        bool wasSameItemClosing = wasClosing && ReferenceEquals(_activeItem, item);
+        float recoverOpacity = 0.0f;
+        if (wasSameItemClosing)
         {
-            try { _activeGlideStoryboard.Stop(); } catch { }
-            _activeGlideStoryboard = null;
-            CardBorder.RenderTransform = null;
+            try
+            {
+                var existingVisual = ElementCompositionPreview.GetElementVisual(CardBorder);
+                if (existingVisual != null)
+                {
+                    recoverOpacity = Math.Clamp(existingVisual.Opacity, 0.25f, 0.95f);
+                }
+            }
+            catch { }
         }
+
+        // Capture outgoing card snapshot before clearing state so Card A collapses cleanly in-place
+        // on OutgoingGhostBorder while Card B blooms directly at its own coordinates (Store-style).
+        bool shouldSpawnOutgoingGhost = Visibility == Visibility.Visible &&
+                                        _activeSourceCard != null &&
+                                        !wasSameCard &&
+                                        _currentLeft >= 0 &&
+                                        _currentTop >= 0;
+        MediaCard? outgoingSourceCard = shouldSpawnOutgoingGhost ? _activeSourceCard : null;
+        ImageSource? outgoingPoster = shouldSpawnOutgoingGhost ? PreviewPosterBrush?.ImageSource : null;
+        string outgoingTitle = shouldSpawnOutgoingGhost ? (TitleText?.Text ?? string.Empty) : string.Empty;
+        string outgoingDuration = shouldSpawnOutgoingGhost ? (DurationText?.Text ?? string.Empty) : string.Empty;
+        double outgoingLeft = _currentLeft;
+        double outgoingTop = _currentTop;
+        double outgoingW = CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : (!double.IsNaN(CardBorder.Width) && CardBorder.Width > 0 ? CardBorder.Width : 320.0);
+        double outgoingH = CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : (!double.IsNaN(CardBorder.Height) && CardBorder.Height > 0 ? CardBorder.Height : 296.0);
+        Brush? outgoingBg = shouldSpawnOutgoingGhost ? CardBorder.Background : null;
+        Brush? outgoingStroke = shouldSpawnOutgoingGhost ? (CardOuterStrokeBorder?.BorderBrush ?? CardBorder.BorderBrush) : null;
+        CornerRadius outgoingRadius = shouldSpawnOutgoingGhost ? CardBorder.CornerRadius : default;
+        Brush? outgoingTitleFg = shouldSpawnOutgoingGhost ? TitleText?.Foreground : null;
+        Brush? outgoingDurationFg = shouldSpawnOutgoingGhost ? DurationText?.Foreground : null;
+        float outgoingStartOpacity = 1.0f;
+        if (shouldSpawnOutgoingGhost && wasClosing)
+        {
+            try
+            {
+                var ev = ElementCompositionPreview.GetElementVisual(CardBorder);
+                if (ev != null) outgoingStartOpacity = Math.Clamp(ev.Opacity, 0.0f, 1.0f);
+            }
+            catch { }
+        }
+
+        // Cancel any active morph / closing / collapse transition before setting up the new card
+        _transitionGeneration++;
+        _isClosingAnimated = false;
+        _isCollapsingToCompact = false;
+        _waitingForVideoFrameFadeIn = false;
+        _activeMorphState.IsActive = false;
+        EnsureCardHitTestEnabled(true);
+        CardBorder.RenderTransform = null;
 
         // 1. Immediately stop pending video load and active timers from previous card
         _videoStartTimer.Stop();
@@ -292,9 +375,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             catch { }
         }
 
-        // Safely unhook previous source card selection listener to prevent memory leak
+        // Safely unhook previous source card selection listener & restore covered title visibility
         if (_activeSourceCard != null)
         {
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
             try { _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged; } catch { }
             _activeSourceCard = null;
         }
@@ -320,8 +404,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         _watchdogTimer.Start();
         _activeSourceCard = sourceCard;
         _activeItem = item;
+        try { sourceCard.SetHoveredTitleHidden(true); } catch { }
+        UpdateHoveredSourceMask(sourceCard);
         RequestedTheme = ThemeHelper.GetEffectiveElementTheme();
-        ApplyBackdropTheming();
         EnsureHardwareRoundedClip();
 
         // Ensure parent and bounds are ready
@@ -388,34 +473,21 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (top < 12.0) top = 12.0;
         if (top + targetHeight > maxBottom) top = Math.Max(12.0, maxBottom - targetHeight);
 
-        bool isAlreadyVisible = Visibility == Visibility.Visible;
-
-        // Capture previous poster image if already visible to allow a smooth cross-fade dissolve
-        if (isAlreadyVisible && PreviewPosterBrush.ImageSource != null)
+        // Keep PreviewPosterBorder permanently opaque (1.0) so switching cards never bleeds black background
+        PreviousPosterBrush.ImageSource = null;
+        PreviousPosterBorder.Opacity = 0.0;
+        PreviewPosterBorder.Opacity = 1.0;
+        try
         {
-            PreviousPosterBrush.ImageSource = PreviewPosterBrush.ImageSource;
-            PreviousPosterBorder.Opacity = 1.0;
-            try
+            var nextVis = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder);
+            if (nextVis != null)
             {
-                var prevVis = ElementCompositionPreview.GetElementVisual(PreviousPosterBorder);
-                if (prevVis != null)
-                {
-                    prevVis.StopAnimation("Opacity");
-                    prevVis.Opacity = 1.0f;
-                }
+                nextVis.StopAnimation("Opacity");
+                nextVis.Opacity = 1.0f;
             }
-            catch { }
         }
-        else
-        {
-            PreviousPosterBrush.ImageSource = null;
-            PreviousPosterBorder.Opacity = 0.0;
-        }
+        catch { }
 
-        double oldLeft = _currentLeft >= 0 ? _currentLeft : left;
-        double oldTop = _currentTop >= 0 ? _currentTop : top;
-        float deltaX = (float)(oldLeft - left);
-        float deltaY = (float)(oldTop - top);
         _currentLeft = left;
         _currentTop = top;
         _originalTop = top;
@@ -492,7 +564,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
         if (EpisodesSectionBorder != null) EpisodesSectionBorder.Visibility = Visibility.Collapsed;
         ClearEpisodesList();
-        if (MetadataContainerBorder != null) MetadataContainerBorder.CornerRadius = new CornerRadius(0, 0, 7, 7);
+        ApplyHoverCornerGeometry();
         if (MediaRowDefinition != null) MediaRowDefinition.Height = new GridLength(180);
         if (TitleText != null) TitleText.FontSize = 13;
         if (DurationText != null) DurationText.FontSize = 11;
@@ -594,23 +666,39 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         sourceCard.SelectionChanged -= OnSourceCardSelectionChanged;
         sourceCard.SelectionChanged += OnSourceCardSelectionChanged;
 
-        // Synchronize backdrop material and accent color
-        ApplyBackdropTheming();
+        // Synchronize backdrop material and accent color without dirtying UIElement.Translation pre-morph
+        ApplyBackdropTheming(deferTranslationUpdate: true);
 
         // Mute state
         _isMuted = true;
         UpdateMuteVisuals();
 
-        // Make visible and play entrance or transition animation
+        // Make visible, collapse any outgoing card ghost independently in-place, and bloom new card at its anchor
         Visibility = Visibility.Visible;
-        if (!isAlreadyVisible)
+        if (shouldSpawnOutgoingGhost && outgoingStartOpacity > 0.02f)
         {
-            PlayEntranceAnimation();
+            StartOutgoingGhostCollapse(
+                outgoingSourceCard,
+                parent,
+                outgoingLeft,
+                outgoingTop,
+                outgoingW,
+                outgoingH,
+                outgoingPoster,
+                outgoingTitle,
+                outgoingDuration,
+                outgoingBg,
+                outgoingStroke,
+                outgoingRadius,
+                outgoingTitleFg,
+                outgoingDurationFg,
+                outgoingStartOpacity);
         }
-        else
-        {
-            PlayTransitionAnimation(deltaX, deltaY);
-        }
+
+        Rect sourceAnchor = TryGetSourceMediaRect(sourceCard, parent, out Rect measuredAnchor)
+            ? measuredAnchor
+            : cardRect;
+        PlayEntranceAnimation(sourceAnchor, left, top, targetWidth, targetHeight, recoverOpacity);
 
         var previewTarget = _activePreviewEpisode ?? item;
         CalculatePreviewOffsets(previewTarget);
@@ -769,13 +857,25 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                             player.IsMuted = _isMuted;
                             player.Volume = _isMuted ? 0.0 : 0.45;
                             player.Play();
+                            _previewPlayInitiatedUtc = DateTime.UtcNow;
                         }
                         catch { }
 
                         _isPreviewPlaybackFinished = false;
-                        _loopTimer.Start();
                         EnsureHardwareRoundedClip();
-                        FadeInVideoPlayer();
+                        if (_previewStart <= TimeSpan.FromMilliseconds(150))
+                        {
+                            _waitingForVideoFrameFadeIn = false;
+                            _loopTimer.Start();
+                            FadeInVideoPlayer();
+                        }
+                        else
+                        {
+                            // Wait until Media Foundation actually finishes seeking to _previewStart before revealing
+                            // PreviewVideoPlayer over the static poster, avoiding any black decode flash on 4K/HDR clips.
+                            _waitingForVideoFrameFadeIn = true;
+                            _loopTimer.Start();
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -827,8 +927,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             PreviewPosterBorder.Clip = null;
             PreviousPosterBorder.Clip = null;
 
-            var cardVisual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (cardVisual != null) cardVisual.Clip = null;
+            if (!_isAnimatingCardClip)
+            {
+                var cardVisual = ElementCompositionPreview.GetElementVisual(CardBorder);
+                if (cardVisual != null) cardVisual.Clip = null;
+            }
 
             var gridVisual = ElementCompositionPreview.GetElementVisual(CardContentGrid);
             if (gridVisual != null) gridVisual.Clip = null;
@@ -851,8 +954,18 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
     }
 
-    private static void ClipAllPresenters(DependencyObject parent, Compositor compositor, float width, float height, float radius)
+    private static float GetTargetShadowTranslationZ() => GetTargetShadowTranslation().Z;
+
+    private static System.Numerics.Vector3 GetTargetShadowTranslation()
     {
+        var backdrop = AppServices.Settings.Current.BackdropType;
+        bool elevated = backdrop == Models.AppThemeBackdrop.CinematicAdaptive
+            || (backdrop == Models.AppThemeBackdrop.BackdropStudio &&
+                ((AppServices.Settings?.Current?.StudioCanvas ?? Models.StudioCanvasStyle.SolidLayer) == Models.StudioCanvasStyle.SolidLayer
+                 || Services.Theme.WindowBackdropManager.ResolveStudioWindowBase() != Models.AppThemeBackdrop.Solid));
+        return elevated
+            ? new System.Numerics.Vector3(0, 0, 32)
+            : System.Numerics.Vector3.Zero;
     }
 
     public void RefreshBackdropTheming()
@@ -860,7 +973,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         ApplyBackdropTheming();
     }
 
-    private void ApplyBackdropTheming()
+    private ThemeShadow? _cardThemeShadow;
+    private SolidColorBrush? _transparentCardBrush;
+
+    private void ApplyBackdropTheming(bool deferTranslationUpdate = false)
     {
         var theme = ThemeHelper.GetEffectiveElementTheme();
         bool isLight = theme == ElementTheme.Light;
@@ -872,183 +988,97 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         switch (backdrop)
         {
             case Models.AppThemeBackdrop.MicaAlt:
-                // Mica Alt: Desktop wallpaper tint with calibrated Mica Alt sub-visuals
-                cardBg = new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(240, 244, 244, 246)
-                    : Microsoft.UI.ColorHelper.FromArgb(224, 22, 22, 28));
-                strokeBrush = new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0)
-                    : Microsoft.UI.ColorHelper.FromArgb(38, 255, 255, 255));
-                break;
-
             case Models.AppThemeBackdrop.Mica:
-                // Standard Mica: Delicate base wallpaper tint with calibrated Mica sub-visuals
-                cardBg = new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(232, 255, 255, 255)
-                    : Microsoft.UI.ColorHelper.FromArgb(216, 32, 32, 38));
-                strokeBrush = new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0)
-                    : Microsoft.UI.ColorHelper.FromArgb(30, 255, 255, 255));
-                break;
-
             case Models.AppThemeBackdrop.Acrylic:
-                // Desktop Acrylic: Frosted glass material with richer translucency
-                cardBg = new AcrylicBrush
-                {
-                    AlwaysUseFallback = false,
-                    TintColor = isLight
-                        ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 248, 255)
-                        : Microsoft.UI.ColorHelper.FromArgb(255, 16, 16, 22),
-                    TintOpacity = isLight ? 0.60 : 0.58,
-                    TintLuminosityOpacity = isLight ? 0.75 : 0.70,
-                    FallbackColor = isLight
-                        ? Microsoft.UI.ColorHelper.FromArgb(230, 245, 245, 250)
-                        : Microsoft.UI.ColorHelper.FromArgb(230, 20, 20, 26)
-                };
-                strokeBrush = new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0)
-                    : Microsoft.UI.ColorHelper.FromArgb(40, 255, 255, 255));
+            case Models.AppThemeBackdrop.Fluent:
+                // Use translucent frosted Acrylic on Fluent as well (matching Mica/MicaAlt/Acrylic hover preview cards)
+                var resolvedPreviewBackdrop = backdrop == Models.AppThemeBackdrop.Fluent
+                    ? Models.AppThemeBackdrop.MicaAlt
+                    : backdrop;
+                cardBg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(resolvedPreviewBackdrop, isLight, forPopupOverDesktopAcrylic: false);
+                strokeBrush = ThemeHelper.GetUnifiedAcrylicBorderBrush(resolvedPreviewBackdrop, isLight, elevatedOverVideo: false);
                 break;
 
-            case Models.AppThemeBackdrop.FluentSymphony:
-                // Fluent Symphony: Crisp elevated solid cards
-                if (isLight)
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 226, 226, 230));
-                }
-                else
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 38, 38, 42));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58));
-                }
+            case Models.AppThemeBackdrop.LiquidGlass:
+                // Liquid Glass (Glassy): Use transparent/lightweight tint underlay when UI snapshot covers the card
+                // to avoid stacking compositor AcrylicBrush blur directly behind BottomGlassRefractionHost.
+                bool hasUiBackdropCoverage = App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                    (Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot ||
+                     Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f);
+                cardBg = hasUiBackdropCoverage
+                    ? (_transparentCardBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
+                    : CreateLiquidGlassPreviewAcrylicBrush(isLight);
+                strokeBrush = ThemeHelper.GetFlyoutBorderBrush(Models.AppThemeBackdrop.LiquidGlass, theme);
                 break;
 
             case Models.AppThemeBackdrop.CinematicAdaptive:
-                // Cinematic Adaptive: Deep cinema dark during video, Symphony elevated card otherwise
+                // Cinematic Adaptive: Obsidian frosted Acrylic + 32px shadow during video, Light/Dark frosted Acrylic when idle
                 bool isVideoActive = App.MainWindowInstance?.IsVideoPlaybackActive == true;
-                if (isVideoActive)
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 18, 18, 22));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 40, 40, 48));
-                }
-                else if (isLight)
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 226, 226, 230));
-                }
-                else
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 38, 38, 42));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58));
-                }
+                cardBg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(Models.AppThemeBackdrop.CinematicAdaptive, isLight, forPopupOverDesktopAcrylic: false);
+                strokeBrush = ThemeHelper.GetUnifiedAcrylicBorderBrush(Models.AppThemeBackdrop.CinematicAdaptive, isLight, elevatedOverVideo: isVideoActive);
                 break;
 
             case Models.AppThemeBackdrop.BackdropStudio:
-                var studioCanvas = AppServices.Settings?.Current?.StudioCanvas ?? Models.StudioCanvasStyle.SolidLayer;
-                if (studioCanvas == Models.StudioCanvasStyle.SolidLayer)
-                {
-                    if (isLight)
-                    {
-                        cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255));
-                        strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 226, 226, 230));
-                    }
-                    else
-                    {
-                        cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 38, 38, 42));
-                        strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58));
-                    }
-                }
-                else
-                {
-                    var baseBackdrop = AppServices.Settings?.Current?.StudioWindowBase ?? Models.AppThemeBackdrop.Mica;
-                    if (baseBackdrop == Models.AppThemeBackdrop.Acrylic)
-                    {
-                        cardBg = new AcrylicBrush
-                        {
-                            AlwaysUseFallback = false,
-                            TintColor = isLight
-                                ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 248, 255)
-                                : Microsoft.UI.ColorHelper.FromArgb(255, 16, 16, 22),
-                            TintOpacity = isLight ? 0.60 : 0.58,
-                            TintLuminosityOpacity = isLight ? 0.75 : 0.70,
-                            FallbackColor = isLight
-                                ? Microsoft.UI.ColorHelper.FromArgb(230, 245, 245, 250)
-                                : Microsoft.UI.ColorHelper.FromArgb(230, 20, 20, 26)
-                        };
-                        strokeBrush = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0)
-                            : Microsoft.UI.ColorHelper.FromArgb(40, 255, 255, 255));
-                    }
-                    else if (baseBackdrop == Models.AppThemeBackdrop.MicaAlt)
-                    {
-                        cardBg = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(240, 244, 244, 246)
-                            : Microsoft.UI.ColorHelper.FromArgb(224, 22, 22, 28));
-                        strokeBrush = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0)
-                            : Microsoft.UI.ColorHelper.FromArgb(38, 255, 255, 255));
-                    }
-                    else if (baseBackdrop == Models.AppThemeBackdrop.Solid)
-                    {
-                        cardBg = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(255, 243, 243, 243)
-                            : Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 36));
-                        strokeBrush = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(255, 215, 215, 220)
-                            : Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58));
-                    }
-                    else
-                    {
-                        cardBg = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(232, 255, 255, 255)
-                            : Microsoft.UI.ColorHelper.FromArgb(216, 32, 32, 38));
-                        strokeBrush = new SolidColorBrush(isLight
-                            ? Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0)
-                            : Microsoft.UI.ColorHelper.FromArgb(30, 255, 255, 255));
-                    }
-                }
+                var studioKind = Services.Theme.WindowBackdropManager.ResolveStudioWindowBase();
+                cardBg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(studioKind, isLight, forPopupOverDesktopAcrylic: false);
+                strokeBrush = ThemeHelper.GetUnifiedAcrylicBorderBrush(studioKind, isLight, elevatedOverVideo: false);
                 break;
 
             case Models.AppThemeBackdrop.Solid:
             default:
-                // Solid: Pure 100% opaque surfaces matching the Solid window theme
-                if (isLight)
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 243, 243, 243));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 215, 215, 220));
-                }
-                else
-                {
-                    cardBg = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 36));
-                    strokeBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 52, 52, 58));
-                }
+                // Solid: Pure 100% opaque elevated surfaces matching the Solid window theme
+                cardBg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(Models.AppThemeBackdrop.Solid, isLight, forPopupOverDesktopAcrylic: false);
+                strokeBrush = ThemeHelper.GetUnifiedAcrylicBorderBrush(Models.AppThemeBackdrop.Solid, isLight, elevatedOverVideo: false);
                 break;
         }
 
-        CardBorder.CornerRadius = new CornerRadius(8);
-        CardBorder.Translation = System.Numerics.Vector3.Zero;
+        ApplyHoverCornerGeometry();
+        if (backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        {
+            _cardThemeShadow ??= CardBorder.Shadow as ThemeShadow;
+            CardBorder.Shadow = null;
+        }
+        else if (CardBorder.Shadow == null)
+        {
+            CardBorder.Shadow = _cardThemeShadow ??= new ThemeShadow();
+        }
+        if (!deferTranslationUpdate)
+        {
+            CardBorder.Translation = GetTargetShadowTranslation();
+        }
         CardBorder.Background = cardBg;
-        CardBorder.BorderBrush = strokeBrush;
+        if (CardOuterStrokeBorder != null)
+        {
+            CardBorder.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            CardBorder.BorderThickness = new Thickness(0);
+            CardOuterStrokeBorder.BorderBrush = strokeBrush;
+        }
+        else
+        {
+            CardBorder.BorderBrush = strokeBrush;
+        }
         if (MetadataContainerBorder != null)
         {
             MetadataContainerBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
+        if (EpisodesSectionBorder != null && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        {
+            EpisodesSectionBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+        UpdateBottomGlassRefractionHost(backdrop == Models.AppThemeBackdrop.LiquidGlass);
 
         // Fluent action buttons & typography theming for both Light & Dark modes
         var textPrimary = isLight
             ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 24))
             : new SolidColorBrush(Microsoft.UI.Colors.White);
         var textSecondary = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(200, 90, 90, 95))
+            ? new SolidColorBrush(backdrop == Models.AppThemeBackdrop.LiquidGlass
+                ? Microsoft.UI.ColorHelper.FromArgb(228, 36, 40, 50)
+                : Microsoft.UI.ColorHelper.FromArgb(200, 90, 90, 95))
             : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(200, 200, 200, 200));
 
-        var actionBtnBg = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48));
-        var actionBtnBorder = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255));
+        bool useGlassControls = backdrop == Models.AppThemeBackdrop.LiquidGlass;
+        var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
         if (TitleText != null) TitleText.Foreground = textPrimary;
         if (DurationText != null) DurationText.Foreground = textSecondary;
@@ -1115,187 +1145,802 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         catch { }
     }
 
-    private void PlayEntranceAnimation()
+    private static (Brush Bg, Brush Border) GetPreviewActionButtonColors(bool isLight)
+    {
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+        if (useGlassControls)
+        {
+            double pass = Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
+            double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
+            byte bgAlpha = (byte)Math.Clamp(
+                (int)Math.Round((isLight ? 148.0 : 88.0) * density),
+                0,
+                160);
+            Brush glassBg = bgAlpha == 0
+                ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+                : new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(bgAlpha, 255, 255, 255)
+                    : Microsoft.UI.ColorHelper.FromArgb(bgAlpha, 28, 32, 44));
+            Brush glassBorder = ThemeHelper.GetFlyoutBorderBrush(
+                Models.AppThemeBackdrop.LiquidGlass,
+                isLight ? ElementTheme.Light : ElementTheme.Dark);
+            return (glassBg, glassBorder);
+        }
+
+        return (
+            new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246)
+                : Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48)),
+            new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0)
+                : Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255)));
+    }
+
+    private static Brush CreateLiquidGlassPreviewAcrylicBrush(bool isLight) =>
+        ThemeHelper.CreateLiquidGlassAcrylicBrush(isLight);
+
+    private void ApplyHoverCornerGeometry()
+    {
+        bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+        double outerBottomRadius = isLiquidGlass ? 12.0 : 0.0;
+        double innerBottomRadius = isLiquidGlass ? Helpers.LiquidGlassGeometry.ComputeConcentricRadius(outerBottomRadius, 1.0) : 0.0;
+
+        var outerBottomCorners = new CornerRadius(0.0, 0.0, outerBottomRadius, outerBottomRadius);
+        var innerBottomCorners = new CornerRadius(0.0, 0.0, innerBottomRadius, innerBottomRadius);
+        bool episodesOpen = EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible;
+
+        CardBorder.CornerRadius = outerBottomCorners;
+        if (CardOuterStrokeBorder != null)
+        {
+            CardOuterStrokeBorder.CornerRadius = outerBottomCorners;
+        }
+        if (BottomGlassRefractionHost != null)
+        {
+            BottomGlassRefractionHost.CornerRadius = innerBottomCorners;
+        }
+        if (MetadataContainerBorder != null)
+        {
+            MetadataContainerBorder.CornerRadius = (!episodesOpen && isLiquidGlass)
+                ? innerBottomCorners
+                : new CornerRadius(0.0);
+        }
+        if (EpisodesSectionBorder != null)
+        {
+            EpisodesSectionBorder.CornerRadius = isLiquidGlass
+                ? innerBottomCorners
+                : new CornerRadius(0.0);
+        }
+    }
+
+    private void UpdateBottomGlassRefractionHost(bool enable)
+    {
+        if (BottomGlassRefractionHost == null) return;
+
+        if (enable)
+        {
+            if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+            }
+            double bottomRadius = Helpers.LiquidGlassGeometry.ComputeConcentricRadius(12.0, 1.0);
+            CornerRadius bottomCorners = new(0.0, 0.0, bottomRadius, bottomRadius);
+            BottomGlassRefractionHost.Margin = CardOuterStrokeBorder != null
+                ? new Thickness(1.0, 0.0, 1.0, 1.0)
+                : new Thickness(0.0);
+            BottomGlassRefractionHost.CornerRadius = bottomCorners;
+            Helpers.LensBevelEdges bottomBevel = Helpers.LensBevelEdges.Left | Helpers.LensBevelEdges.Right | Helpers.LensBevelEdges.Bottom;
+            if (BottomGlassRefractionHost.Child is not LiquidGlassRefractionLens lens)
+            {
+                lens = new LiquidGlassRefractionLens
+                {
+                    AutoActivateFullscreen = true,
+                    MaterializeOnActivate = true,
+                    Variant = Helpers.LiquidGlassVariant.Regular,
+                    LensCornerRadius = bottomRadius,
+                    CustomCornerRadius = bottomCorners,
+                    BevelEdges = bottomBevel,
+                    BlurScale = 1.0,
+                    MinimumBlurRadiusDip = 0.0,
+                    ReadabilityLift = 0.0,
+                    ForceDarkSmokedGlass = false,
+                    RefractionScale = 1.0
+                };
+                BottomGlassRefractionHost.Child = lens;
+            }
+            else
+            {
+                lens.MaterializeOnActivate = true;
+                lens.Variant = Helpers.LiquidGlassVariant.Regular;
+                lens.LensCornerRadius = bottomRadius;
+                lens.CustomCornerRadius = bottomCorners;
+                lens.BevelEdges = bottomBevel;
+                lens.BlurScale = 1.0;
+                lens.MinimumBlurRadiusDip = 0.0;
+                lens.ReadabilityLift = 0.0;
+                lens.ForceDarkSmokedGlass = false;
+                lens.RefractionScale = 1.0;
+            }
+            BottomGlassRefractionHost.Visibility = Visibility.Visible;
+            lens.SetActive(true);
+        }
+        else
+        {
+            if (BottomGlassRefractionHost.Child is LiquidGlassRefractionLens existingLens)
+            {
+                existingLens.SetActive(false);
+            }
+            BottomGlassRefractionHost.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private static void UpdateHoveredSourceMask(MediaCard? sourceCard)
+    {
+        if (sourceCard == null ||
+            AppServices.Settings?.Current?.BackdropType != Models.AppThemeBackdrop.LiquidGlass ||
+            App.MainWindowInstance?.IsVideoPlaybackActive == true)
+        {
+            Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+            return;
+        }
+
+        try
+        {
+            var titleEl = sourceCard.TitleContainerElement;
+            if (titleEl != null && titleEl.IsLoaded && titleEl.ActualWidth > 1 && titleEl.ActualHeight > 1)
+            {
+                var rect = titleEl.TransformToVisual(null).TransformBounds(new Rect(0, 0, titleEl.ActualWidth, titleEl.ActualHeight));
+                Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(rect);
+                return;
+            }
+        }
+        catch { }
+
+        Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+    }
+
+    private sealed class CardMorphSpec
+    {
+        public TimeSpan Duration { get; init; }
+        public Vector3 CenterPoint { get; init; }
+        public Vector3 StartTranslation { get; init; }
+        public Vector3 EndTranslation { get; init; }
+        public Vector3 StartScale { get; init; }
+        public Vector3 EndScale { get; init; }
+        public float? StartOpacity { get; init; }
+        public float? EndOpacity { get; init; }
+        public TimeSpan? OpacityDuration { get; init; }
+        public Vector2 StartClipOffset { get; init; }
+        public Vector2 EndClipOffset { get; init; }
+        public Vector2 StartClipSize { get; init; }
+        public Vector2 EndClipSize { get; init; }
+        public Vector2 ClipCornerRadius { get; init; }
+        public bool UseClip { get; init; }
+        public bool UseCollapseEase { get; init; }
+        public bool TrackActiveMorph { get; init; }
+        public bool FlushLayoutBeforeStart { get; init; }
+        public Action<Compositor, CubicBezierEasingFunction>? CoordinateExtraAnimations { get; init; }
+        public Action? OnCompleted { get; init; }
+    }
+
+    private static CubicBezierEasingFunction CreateFluentDecelerateEase(Compositor compositor) =>
+        compositor.CreateCubicBezierEasingFunction(new Vector2(0.05f, 0.7f), new Vector2(0.1f, 1.0f));
+
+    private static CubicBezierEasingFunction CreateFluentCollapseEase(Compositor compositor) =>
+        compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.1f, 1.0f));
+
+    private static double SampleCubicBezierProgress(double progress, bool useCollapseEase)
+    {
+        double p = Math.Clamp(progress, 0.0, 1.0);
+        if (p <= 0.0) return 0.0;
+        if (p >= 1.0) return 1.0;
+
+        double x1 = useCollapseEase ? 0.2 : 0.05;
+        double y1 = useCollapseEase ? 0.0 : 0.7;
+        double x2 = 0.1;
+        double y2 = 1.0;
+
+        double lo = 0.0;
+        double hi = 1.0;
+        for (int i = 0; i < 8; i++)
+        {
+            double mid = 0.5 * (lo + hi);
+            double inv = 1.0 - mid;
+            double x = (3.0 * inv * inv * mid * x1) + (3.0 * inv * mid * mid * x2) + (mid * mid * mid);
+            if (x < p) lo = mid;
+            else hi = mid;
+        }
+
+        double t = 0.5 * (lo + hi);
+        double invT = 1.0 - t;
+        return (3.0 * invT * invT * t * y1) + (3.0 * invT * t * t * y2) + (t * t * t);
+    }
+
+    private bool TryEvaluateActiveMorphAtNow(
+        out Vector3 translation,
+        out Vector3 scale,
+        out Vector2 clipOffset,
+        out Vector2 clipSize)
+    {
+        if (!_activeMorphState.IsActive || _activeMorphState.DurationMs <= 0.0)
+        {
+            translation = Vector3.Zero;
+            scale = Vector3.One;
+            clipOffset = Vector2.Zero;
+            clipSize = Vector2.Zero;
+            return false;
+        }
+
+        double elapsed = Math.Max(0.0, Environment.TickCount64 - _activeMorphState.StartTickMs);
+        double eased = SampleCubicBezierProgress(elapsed / _activeMorphState.DurationMs, _activeMorphState.UseCollapseEase);
+        float f = (float)eased;
+
+        translation = Vector3.Lerp(_activeMorphState.StartTranslation, _activeMorphState.EndTranslation, f);
+        scale = Vector3.Lerp(_activeMorphState.StartScale, _activeMorphState.EndScale, f);
+        clipOffset = Vector2.Lerp(_activeMorphState.StartClipOffset, _activeMorphState.EndClipOffset, f);
+        clipSize = Vector2.Lerp(_activeMorphState.StartClipSize, _activeMorphState.EndClipSize, f);
+        return true;
+    }
+
+    private static CompositionRoundedRectangleGeometry ApplyRoundedClip(
+        Visual targetVisual,
+        Compositor compositor,
+        ref CompositionGeometricClip? clipSlot,
+        ref CompositionRoundedRectangleGeometry? geomSlot,
+        Vector2 offset,
+        Vector2 size,
+        Vector2 cornerRadius)
+    {
+        ClearRoundedClip(targetVisual, ref clipSlot, ref geomSlot);
+
+        var geom = compositor.CreateRoundedRectangleGeometry();
+        geom.Offset = offset;
+        geom.Size = new Vector2(MathF.Max(1f, size.X), MathF.Max(1f, size.Y));
+        geom.CornerRadius = cornerRadius;
+
+        var clip = compositor.CreateGeometricClip(geom);
+        geomSlot = geom;
+        clipSlot = clip;
+        targetVisual.Clip = clip;
+        return geom;
+    }
+
+    private static void ClearRoundedClip(
+        Visual? targetVisual,
+        ref CompositionGeometricClip? clipSlot,
+        ref CompositionRoundedRectangleGeometry? geomSlot)
+    {
+        if (targetVisual != null && clipSlot != null && ReferenceEquals(targetVisual.Clip, clipSlot))
+        {
+            try { targetVisual.Clip = null; } catch { }
+        }
+        try { geomSlot?.Dispose(); } catch { }
+        try { clipSlot?.Dispose(); } catch { }
+        geomSlot = null;
+        clipSlot = null;
+    }
+
+    private CompositionRoundedRectangleGeometry? ApplyCardClip(
+        Visual cardVisual,
+        Compositor compositor,
+        Vector2 offset,
+        Vector2 size,
+        Vector2 cornerRadius)
+    {
+        _isAnimatingCardClip = true;
+        return ApplyRoundedClip(cardVisual, compositor, ref _activeCardClip, ref _activeCardClipGeom, offset, size, cornerRadius);
+    }
+
+    private void ClearCardClip(Visual? cardVisual)
+    {
+        _isAnimatingCardClip = false;
+        ClearRoundedClip(cardVisual, ref _activeCardClip, ref _activeCardClipGeom);
+    }
+
+    private void EnsureCardHitTestEnabled(bool enabled)
+    {
+        CardBorder.IsHitTestVisible = enabled;
+        if (ModalDismissBackdrop != null)
+        {
+            ModalDismissBackdrop.IsHitTestVisible = enabled;
+        }
+    }
+
+    private static (float Scale, float DeltaX, float DeltaY, Vector2 ClipOffset, Vector2 ClipSize) ComputeClippedMorphFromTarget(
+        Rect targetRect,
+        double cardLeft,
+        double cardTop,
+        double cardW,
+        double cardH,
+        float minScaleFloor,
+        bool pinTop)
+    {
+        double safeW = Math.Max(1.0, cardW);
+        double safeH = Math.Max(1.0, cardH);
+        double srcW = Math.Max(8.0, targetRect.Width);
+        double srcH = Math.Max(8.0, targetRect.Height);
+
+        float minScaleX = (float)(srcW / safeW);
+        float minScaleY = (float)(srcH / safeH);
+        float scale = Math.Clamp(MathF.Max(MathF.Max(minScaleX, minScaleY), minScaleFloor), 0.45f, 0.96f);
+
+        float localClipW = MathF.Min((float)safeW, (float)(srcW / scale));
+        float localClipH = MathF.Min((float)safeH, (float)(srcH / scale));
+        float localClipX = MathF.Max(0f, ((float)safeW - localClipW) * 0.5f);
+        float localClipY = pinTop ? 0f : MathF.Max(0f, ((float)safeH - localClipH) * 0.5f);
+
+        double srcCenterX = targetRect.X + (srcW * 0.5);
+        double srcCenterY = targetRect.Y + (srcH * 0.5);
+        double cardCenterX = cardLeft + (safeW * 0.5);
+        double cardCenterY = cardTop + (safeH * 0.5);
+
+        float clipCenterOffsetX = (localClipX + (localClipW * 0.5f)) - ((float)safeW * 0.5f);
+        float clipCenterOffsetY = (localClipY + (localClipH * 0.5f)) - ((float)safeH * 0.5f);
+
+        float deltaX = (float)(srcCenterX - cardCenterX) - (clipCenterOffsetX * scale);
+        float deltaY = (float)(srcCenterY - cardCenterY) - (clipCenterOffsetY * scale);
+
+        return (scale, deltaX, deltaY, new Vector2(localClipX, localClipY), new Vector2(localClipW, localClipH));
+    }
+
+    private bool TryGetSourceMediaRect(MediaCard? sourceCard, FrameworkElement parent, out Rect rect)
+    {
+        rect = Rect.Empty;
+        if (sourceCard == null || !sourceCard.IsLoaded || parent == null || sourceCard.XamlRoot != parent.XamlRoot)
+        {
+            return false;
+        }
+
+        try
+        {
+            FrameworkElement targetEl = (sourceCard.PosterImageElement != null &&
+                                         sourceCard.PosterImageElement.IsLoaded &&
+                                         sourceCard.PosterImageElement.ActualWidth > 8 &&
+                                         sourceCard.PosterImageElement.ActualHeight > 8)
+                ? sourceCard.PosterImageElement
+                : sourceCard;
+
+            double w = targetEl.ActualWidth > 0 ? targetEl.ActualWidth : (sourceCard.CardWidth > 0 ? sourceCard.CardWidth : 150.0);
+            double h = targetEl.ActualHeight > 0 ? targetEl.ActualHeight : (sourceCard.CardHeight > 0 ? sourceCard.CardHeight : 225.0);
+            if (w <= 8 || h <= 8) return false;
+
+            var t = targetEl.TransformToVisual(parent);
+            var bounds = t.TransformBounds(new Rect(0, 0, w, h));
+            if (bounds.Width <= 8 || bounds.Height <= 8) return false;
+            if (bounds.Right <= 0 || bounds.Left >= parent.ActualWidth || bounds.Bottom <= 0 || bounds.Top >= parent.ActualHeight)
+            {
+                return false;
+            }
+
+            rect = bounds;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void RunCardCompositionMorph(CardMorphSpec spec)
+    {
+        int generation = ++_transitionGeneration;
+        _activeMorphState = spec.TrackActiveMorph
+            ? new ActiveMorphState
+            {
+                IsActive = true,
+                StartTickMs = Environment.TickCount64,
+                DurationMs = spec.Duration.TotalMilliseconds,
+                StartTranslation = spec.StartTranslation,
+                EndTranslation = spec.EndTranslation,
+                StartScale = spec.StartScale,
+                EndScale = spec.EndScale,
+                StartClipOffset = spec.StartClipOffset,
+                EndClipOffset = spec.EndClipOffset,
+                StartClipSize = spec.StartClipSize,
+                EndClipSize = spec.EndClipSize,
+                HasClip = spec.UseClip,
+                UseCollapseEase = spec.UseCollapseEase
+            }
+            : default;
+
+        CardBorder.RenderTransform = null;
+        var cardVisual = ElementCompositionPreview.GetElementVisual(CardBorder);
+        if (cardVisual == null)
+        {
+            _activeMorphState.IsActive = false;
+            spec.OnCompleted?.Invoke();
+            return;
+        }
+
+        var compositor = cardVisual.Compositor;
+        ElementCompositionPreview.SetIsTranslationEnabled(CardBorder, true);
+
+        cardVisual.StopAnimation("Scale");
+        cardVisual.StopAnimation("Translation");
+        cardVisual.StopAnimation("Opacity");
+
+        // Flush RootContainer layout BEFORE setting start transform/animations so CardBorder's new
+        // Visual.Offset is arranged synchronously and UIElement.Translation is never dirtied mid-frame.
+        if (spec.FlushLayoutBeforeStart)
+        {
+            try { RootContainer.UpdateLayout(); } catch { }
+        }
+
+        cardVisual.CenterPoint = spec.CenterPoint;
+        cardVisual.Scale = spec.StartScale;
+        if (spec.StartOpacity.HasValue)
+        {
+            cardVisual.Opacity = spec.StartOpacity.Value;
+        }
+
+        CompositionRoundedRectangleGeometry? clipGeom = spec.UseClip
+            ? ApplyCardClip(cardVisual, compositor, spec.StartClipOffset, spec.StartClipSize, spec.ClipCornerRadius)
+            : null;
+        if (!spec.UseClip)
+        {
+            ClearCardClip(cardVisual);
+        }
+
+        var ease = spec.UseCollapseEase
+            ? CreateFluentCollapseEase(compositor)
+            : CreateFluentDecelerateEase(compositor);
+
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+        if (spec.StartTranslation != spec.EndTranslation)
+        {
+            var transAnim = compositor.CreateVector3KeyFrameAnimation();
+            transAnim.Duration = spec.Duration;
+            transAnim.InsertKeyFrame(0.0f, spec.StartTranslation);
+            transAnim.InsertKeyFrame(1.0f, spec.EndTranslation, ease);
+            cardVisual.StartAnimation("Translation", transAnim);
+        }
+
+        if (spec.StartScale != spec.EndScale)
+        {
+            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.Duration = spec.Duration;
+            scaleAnim.InsertKeyFrame(0.0f, spec.StartScale);
+            scaleAnim.InsertKeyFrame(1.0f, spec.EndScale, ease);
+            cardVisual.StartAnimation("Scale", scaleAnim);
+        }
+
+        if (spec.StartOpacity.HasValue && spec.EndOpacity.HasValue &&
+            MathF.Abs(spec.StartOpacity.Value - spec.EndOpacity.Value) > 0.001f)
+        {
+            var opAnim = compositor.CreateScalarKeyFrameAnimation();
+            opAnim.Duration = spec.OpacityDuration ?? spec.Duration;
+            opAnim.InsertKeyFrame(0.0f, spec.StartOpacity.Value);
+            opAnim.InsertKeyFrame(1.0f, spec.EndOpacity.Value, ease);
+            cardVisual.StartAnimation("Opacity", opAnim);
+        }
+
+        if (clipGeom != null)
+        {
+            if (spec.StartClipOffset != spec.EndClipOffset)
+            {
+                var offAnim = compositor.CreateVector2KeyFrameAnimation();
+                offAnim.Duration = spec.Duration;
+                offAnim.InsertKeyFrame(0.0f, spec.StartClipOffset);
+                offAnim.InsertKeyFrame(1.0f, spec.EndClipOffset, ease);
+                clipGeom.StartAnimation("Offset", offAnim);
+            }
+
+            if (spec.StartClipSize != spec.EndClipSize)
+            {
+                var sizeAnim = compositor.CreateVector2KeyFrameAnimation();
+                sizeAnim.Duration = spec.Duration;
+                sizeAnim.InsertKeyFrame(0.0f, spec.StartClipSize);
+                sizeAnim.InsertKeyFrame(1.0f, spec.EndClipSize, ease);
+                clipGeom.StartAnimation("Size", sizeAnim);
+            }
+        }
+
+        spec.CoordinateExtraAnimations?.Invoke(compositor, ease);
+
+        batch.Completed += (_, _) =>
+        {
+            try
+            {
+                if (generation == _transitionGeneration)
+                {
+                    _activeMorphState.IsActive = false;
+                    ClearCardClip(cardVisual);
+                    cardVisual.StopAnimation("Scale");
+                    cardVisual.StopAnimation("Translation");
+                    cardVisual.StopAnimation("Opacity");
+                    cardVisual.Scale = spec.EndScale;
+                    cardVisual.CenterPoint = Vector3.Zero;
+                    CardBorder.Translation = spec.EndTranslation;
+                    if (spec.EndOpacity.HasValue)
+                    {
+                        cardVisual.Opacity = spec.EndOpacity.Value;
+                    }
+                    spec.OnCompleted?.Invoke();
+                }
+            }
+            catch { }
+            finally
+            {
+                try { batch.Dispose(); } catch { }
+            }
+        };
+        batch.End();
+    }
+
+    private void PlayEntranceAnimation(
+        Rect sourceAnchor,
+        double targetLeft,
+        double targetTop,
+        double targetWidth,
+        double targetHeight,
+        float startOpacity = 0.0f)
     {
         try
         {
-            EnsureHardwareRoundedClip();
+            float targetZ = GetTargetShadowTranslationZ();
+            var restTranslation = targetZ > 0f ? new Vector3(0f, 0f, targetZ) : System.Numerics.Vector3.Zero;
 
-            if (_activeGlideStoryboard != null)
+            if (!ThemeHelper.IsAnimationEnabled)
             {
-                try { _activeGlideStoryboard.Stop(); } catch { }
-                _activeGlideStoryboard = null;
-            }
-            CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (visual == null) return;
-            var compositor = visual.Compositor;
-
-            visual.StopAnimation("Scale");
-            visual.StopAnimation("Offset");
-            visual.StopAnimation("Opacity");
-            visual.CenterPoint = System.Numerics.Vector3.Zero;
-            visual.Scale = System.Numerics.Vector3.One;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            var easeOut = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.0f, 0.0f),
-                new System.Numerics.Vector2(0.0f, 1.0f));
-
-            // Smooth opacity bloom (0.0 -> 1.0)
-            var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(167);
-            opacityAnim.InsertKeyFrame(0.0f, 0.0f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, easeOut);
-
-            visual.StartAnimation("Opacity", opacityAnim);
-
-            if (MetadataContainerBorder != null)
-            {
-                var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
-                if (metaVisual != null)
+                _transitionGeneration++;
+                _activeMorphState.IsActive = false;
+                var v = ElementCompositionPreview.GetElementVisual(CardBorder);
+                ClearCardClip(v);
+                if (v != null)
                 {
-                    metaVisual.StopAnimation("Opacity");
-                    metaVisual.Opacity = 1.0f;
+                    v.StopAnimation("Scale");
+                    v.StopAnimation("Translation");
+                    v.StopAnimation("Opacity");
+                    v.CenterPoint = Vector3.Zero;
+                    v.Scale = Vector3.One;
+                    v.Opacity = 1.0f;
                 }
+                CardBorder.Translation = restTranslation;
+                if (MetadataContainerBorder != null)
+                {
+                    var mv = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+                    if (mv != null) { mv.StopAnimation("Opacity"); mv.Opacity = 1.0f; }
+                }
+                return;
             }
+
+            var (startScale, deltaX, deltaY, clipOffset, clipSize) = ComputeClippedMorphFromTarget(
+                sourceAnchor,
+                targetLeft,
+                targetTop,
+                targetWidth,
+                targetHeight,
+                minScaleFloor: 0.78f,
+                pinTop: true);
+
+            RunCardCompositionMorph(new CardMorphSpec
+            {
+                Duration = TimeSpan.FromMilliseconds(195),
+                CenterPoint = new Vector3((float)(targetWidth * 0.5), (float)(targetHeight * 0.5), 0f),
+                StartTranslation = new Vector3(deltaX, deltaY, targetZ),
+                EndTranslation = restTranslation,
+                StartScale = new Vector3(startScale, startScale, 1.0f),
+                EndScale = Vector3.One,
+                StartOpacity = startOpacity,
+                EndOpacity = 1.0f,
+                OpacityDuration = TimeSpan.FromMilliseconds(140),
+                StartClipOffset = clipOffset,
+                EndClipOffset = Vector2.Zero,
+                StartClipSize = clipSize,
+                EndClipSize = new Vector2((float)targetWidth, (float)targetHeight),
+                ClipCornerRadius = Vector2.Zero,
+                UseClip = true,
+                FlushLayoutBeforeStart = true,
+                CoordinateExtraAnimations = (compositor, ease) =>
+                {
+                    if (MetadataContainerBorder != null)
+                    {
+                        var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+                        if (metaVisual != null)
+                        {
+                            metaVisual.StopAnimation("Opacity");
+                            var metaFade = compositor.CreateScalarKeyFrameAnimation();
+                            metaFade.Duration = TimeSpan.FromMilliseconds(155);
+                            metaFade.DelayTime = TimeSpan.FromMilliseconds(30);
+                            metaFade.InsertKeyFrame(0.0f, 0.0f);
+                            metaFade.InsertKeyFrame(1.0f, 1.0f, ease);
+                            metaVisual.Opacity = 0.0f;
+                            metaVisual.StartAnimation("Opacity", metaFade);
+                        }
+                    }
+                },
+                OnCompleted = () =>
+                {
+                    EnsureHardwareRoundedClip();
+                    if (MetadataContainerBorder != null)
+                    {
+                        var mv = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+                        if (mv != null) mv.Opacity = 1.0f;
+                    }
+                }
+            });
         }
         catch { }
     }
 
-    private void PlayTransitionAnimation(float deltaX, float deltaY)
+    private void ClearGhostOverlay()
     {
+        _ghostGeneration++;
+        if (OutgoingGhostBorder == null) return;
         try
         {
-            EnsureHardwareRoundedClip();
-
-            if (_activeGlideStoryboard != null)
+            var ghostVisual = ElementCompositionPreview.GetElementVisual(OutgoingGhostBorder);
+            ClearRoundedClip(ghostVisual, ref _ghostCardClip, ref _ghostCardClipGeom);
+            if (ghostVisual != null)
             {
-                try { _activeGlideStoryboard.Stop(); } catch { }
-                _activeGlideStoryboard = null;
+                ghostVisual.StopAnimation("Scale");
+                ghostVisual.StopAnimation("Translation");
+                ghostVisual.StopAnimation("Opacity");
+                ghostVisual.Scale = Vector3.One;
+                ghostVisual.Opacity = 1.0f;
             }
-            CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (visual == null) return;
-            var compositor = visual.Compositor;
-
-            visual.StopAnimation("Scale");
-            visual.StopAnimation("Offset");
-            visual.CenterPoint = System.Numerics.Vector3.Zero;
-            visual.Scale = System.Numerics.Vector3.One;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            // 1. Seamless poster cross-fade dissolve if previous poster is present (200ms)
-            if (PreviousPosterBrush.ImageSource != null)
-            {
-                var prevVisual = ElementCompositionPreview.GetElementVisual(PreviousPosterBorder);
-                var nextVisual = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder);
-                if (prevVisual != null && nextVisual != null)
-                {
-                    prevVisual.StopAnimation("Opacity");
-                    nextVisual.StopAnimation("Opacity");
-
-                    var fadeEase = compositor.CreateCubicBezierEasingFunction(
-                        new System.Numerics.Vector2(0.0f, 0.0f),
-                        new System.Numerics.Vector2(0.0f, 1.0f));
-
-                    var fadeOut = compositor.CreateScalarKeyFrameAnimation();
-                    fadeOut.Duration = TimeSpan.FromMilliseconds(200);
-                    fadeOut.InsertKeyFrame(0.0f, 1.0f);
-                    fadeOut.InsertKeyFrame(1.0f, 0.0f, fadeEase);
-                    prevVisual.StartAnimation("Opacity", fadeOut);
-
-                    var fadeIn = compositor.CreateScalarKeyFrameAnimation();
-                    fadeIn.Duration = TimeSpan.FromMilliseconds(200);
-                    fadeIn.InsertKeyFrame(0.0f, 0.0f);
-                    fadeIn.InsertKeyFrame(1.0f, 1.0f, fadeEase);
-                    nextVisual.StartAnimation("Opacity", fadeIn);
-                }
-            }
-            else
-            {
-                var nextVisual = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder);
-                if (nextVisual != null)
-                {
-                    nextVisual.StopAnimation("Opacity");
-                    nextVisual.Opacity = 1.0f;
-                }
-            }
-
-            // 2. Soft metadata transition: gentle opacity cross-fade on MetadataContainerBorder so text does not pop harshly (200ms)
-            var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
-            if (metaVisual != null)
-            {
-                metaVisual.StopAnimation("Opacity");
-                var metaEase = compositor.CreateCubicBezierEasingFunction(
-                    new System.Numerics.Vector2(0.0f, 0.0f),
-                    new System.Numerics.Vector2(0.0f, 1.0f));
-
-                var metaFade = compositor.CreateScalarKeyFrameAnimation();
-                metaFade.Duration = TimeSpan.FromMilliseconds(200);
-                metaFade.InsertKeyFrame(0.0f, 0.25f);
-                metaFade.InsertKeyFrame(1.0f, 1.0f, metaEase);
-                metaVisual.StartAnimation("Opacity", metaFade);
-            }
-
-            // 3. Physical glide transition using XAML TranslateTransform (smooth Fluent cubic deceleration, 220ms)
-            if (Math.Abs(deltaX) > 1.0 || Math.Abs(deltaY) > 1.0)
-            {
-                var transform = new TranslateTransform { X = deltaX, Y = deltaY };
-                CardBorder.RenderTransform = transform;
-
-                var sb = new Storyboard();
-
-                var animX = new DoubleAnimation
-                {
-                    From = deltaX,
-                    To = 0.0,
-                    Duration = new Duration(TimeSpan.FromMilliseconds(220)),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
-                Storyboard.SetTarget(animX, transform);
-                Storyboard.SetTargetProperty(animX, "X");
-
-                var animY = new DoubleAnimation
-                {
-                    From = deltaY,
-                    To = 0.0,
-                    Duration = new Duration(TimeSpan.FromMilliseconds(220)),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
-                Storyboard.SetTarget(animY, transform);
-                Storyboard.SetTargetProperty(animY, "Y");
-
-                sb.Children.Add(animX);
-                sb.Children.Add(animY);
-
-                sb.Completed += (s, e) =>
-                {
-                    if (ReferenceEquals(_activeGlideStoryboard, sb))
-                    {
-                        _activeGlideStoryboard = null;
-                        CardBorder.RenderTransform = null;
-                    }
-                };
-
-                _activeGlideStoryboard = sb;
-                sb.Begin();
-            }
-            else
-            {
-                // In-place gentle cross-fade
-                var softFade = compositor.CreateScalarKeyFrameAnimation();
-                softFade.Duration = TimeSpan.FromMilliseconds(200);
-                softFade.InsertKeyFrame(0.0f, 0.7f);
-                softFade.InsertKeyFrame(1.0f, 1.0f);
-                visual.StartAnimation("Opacity", softFade);
-            }
+            OutgoingGhostBorder.Visibility = Visibility.Collapsed;
+            if (OutgoingPosterBrush != null) OutgoingPosterBrush.ImageSource = null;
         }
         catch { }
+    }
+
+    private void StartOutgoingGhostCollapse(
+        MediaCard? oldSourceCard,
+        FrameworkElement parent,
+        double oldLeft,
+        double oldTop,
+        double oldW,
+        double oldH,
+        ImageSource? oldPoster,
+        string oldTitle,
+        string oldDuration,
+        Brush? oldBg,
+        Brush? oldStroke,
+        CornerRadius oldRadius,
+        Brush? oldTitleFg,
+        Brush? oldDurationFg,
+        float startOpacity)
+    {
+        if (OutgoingGhostBorder == null || !ThemeHelper.IsAnimationEnabled)
+        {
+            ClearGhostOverlay();
+            return;
+        }
+
+        try
+        {
+            int ghostGen = ++_ghostGeneration;
+            if (OutgoingPosterBrush != null) OutgoingPosterBrush.ImageSource = oldPoster;
+            if (OutgoingTitleText != null)
+            {
+                OutgoingTitleText.Text = oldTitle;
+                if (oldTitleFg != null) OutgoingTitleText.Foreground = oldTitleFg;
+            }
+            if (OutgoingDurationText != null)
+            {
+                OutgoingDurationText.Text = oldDuration;
+                if (oldDurationFg != null) OutgoingDurationText.Foreground = oldDurationFg;
+            }
+
+            bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+            bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+            OutgoingGhostBorder.Background = isLiquidGlass
+                ? CreateLiquidGlassPreviewAcrylicBrush(isLight)
+                : (oldBg ?? new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(245, 248, 248, 250) : Microsoft.UI.ColorHelper.FromArgb(245, 28, 28, 32)));
+            if (oldStroke != null) OutgoingGhostBorder.BorderBrush = oldStroke;
+            OutgoingGhostBorder.CornerRadius = oldRadius;
+            OutgoingGhostBorder.Width = oldW;
+            OutgoingGhostBorder.Height = oldH;
+            OutgoingGhostBorder.Margin = new Thickness(oldLeft, oldTop, 0, 0);
+            OutgoingGhostBorder.Visibility = Visibility.Visible;
+
+            try { RootContainer.UpdateLayout(); } catch { }
+
+            var ghostVisual = ElementCompositionPreview.GetElementVisual(OutgoingGhostBorder);
+            if (ghostVisual == null)
+            {
+                ClearGhostOverlay();
+                return;
+            }
+
+            var compositor = ghostVisual.Compositor;
+            ElementCompositionPreview.SetIsTranslationEnabled(OutgoingGhostBorder, true);
+            ghostVisual.StopAnimation("Scale");
+            ghostVisual.StopAnimation("Translation");
+            ghostVisual.StopAnimation("Opacity");
+
+            float endScale = 0.84f;
+            float deltaX = 0f;
+            float deltaY = 0f;
+            Vector2 endClipOff = new((float)oldW * 0.08f, (float)oldH * 0.08f);
+            Vector2 endClipSize = new((float)oldW * 0.84f, (float)oldH * 0.84f);
+
+            if (TryGetSourceMediaRect(oldSourceCard, parent, out Rect oldAnchor))
+            {
+                var morphed = ComputeClippedMorphFromTarget(
+                    oldAnchor,
+                    oldLeft,
+                    oldTop,
+                    oldW,
+                    oldH,
+                    minScaleFloor: 0.78f,
+                    pinTop: true);
+                endScale = morphed.Scale;
+                deltaX = morphed.DeltaX;
+                deltaY = morphed.DeltaY;
+                endClipOff = morphed.ClipOffset;
+                endClipSize = morphed.ClipSize;
+            }
+
+            ghostVisual.CenterPoint = new Vector3((float)(oldW * 0.5), (float)(oldH * 0.5), 0f);
+            ghostVisual.Scale = Vector3.One;
+            ghostVisual.Opacity = startOpacity;
+
+            var clipGeom = ApplyRoundedClip(
+                ghostVisual,
+                compositor,
+                ref _ghostCardClip,
+                ref _ghostCardClipGeom,
+                Vector2.Zero,
+                new Vector2((float)oldW, (float)oldH),
+                Vector2.Zero);
+
+            var ease = CreateFluentCollapseEase(compositor);
+            var duration = TimeSpan.FromMilliseconds(155);
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+            var transAnim = compositor.CreateVector3KeyFrameAnimation();
+            transAnim.Duration = duration;
+            transAnim.InsertKeyFrame(0.0f, Vector3.Zero);
+            transAnim.InsertKeyFrame(1.0f, new Vector3(deltaX, deltaY, 0f), ease);
+            ghostVisual.StartAnimation("Translation", transAnim);
+
+            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.Duration = duration;
+            scaleAnim.InsertKeyFrame(0.0f, Vector3.One);
+            scaleAnim.InsertKeyFrame(1.0f, new Vector3(endScale, endScale, 1.0f), ease);
+            ghostVisual.StartAnimation("Scale", scaleAnim);
+
+            var opAnim = compositor.CreateScalarKeyFrameAnimation();
+            opAnim.Duration = duration;
+            opAnim.InsertKeyFrame(0.0f, startOpacity);
+            opAnim.InsertKeyFrame(1.0f, 0.0f, ease);
+            ghostVisual.StartAnimation("Opacity", opAnim);
+
+            var offAnim = compositor.CreateVector2KeyFrameAnimation();
+            offAnim.Duration = duration;
+            offAnim.InsertKeyFrame(0.0f, Vector2.Zero);
+            offAnim.InsertKeyFrame(1.0f, endClipOff, ease);
+            clipGeom.StartAnimation("Offset", offAnim);
+
+            var sizeAnim = compositor.CreateVector2KeyFrameAnimation();
+            sizeAnim.Duration = duration;
+            sizeAnim.InsertKeyFrame(0.0f, new Vector2((float)oldW, (float)oldH));
+            sizeAnim.InsertKeyFrame(1.0f, endClipSize, ease);
+            clipGeom.StartAnimation("Size", sizeAnim);
+
+            batch.Completed += (_, _) =>
+            {
+                try
+                {
+                    if (ghostGen == _ghostGeneration)
+                    {
+                        ClearGhostOverlay();
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { batch.Dispose(); } catch { }
+                }
+            };
+            batch.End();
+        }
+        catch
+        {
+            ClearGhostOverlay();
+        }
     }
 
     private void FadeInVideoPlayer()
@@ -1363,6 +2008,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (ReferenceEquals(_activeSourceCard, sourceCard))
         {
             _exitGraceTimer.Stop();
+            if (_isClosingAnimated && _activeItem != null)
+            {
+                ShowPreview(sourceCard, _activeItem);
+            }
         }
     }
 
@@ -1409,13 +2058,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private void OnModalDismissBackdropPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         e.Handled = true;
-        ClosePreview();
+        DismissPreviewAnimated();
     }
 
     private void OnModalDismissBackdropTapped(object sender, TappedRoutedEventArgs e)
     {
         e.Handled = true;
-        ClosePreview();
+        DismissPreviewAnimated();
     }
 
     private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1426,7 +2075,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     public bool IsPointOverCard(Windows.Foundation.Point pointInRoot)
     {
-        if (Visibility != Visibility.Visible || CardBorder == null)
+        if (Visibility != Visibility.Visible || CardBorder == null || _isClosingAnimated)
             return false;
 
         if (_isExpanded)
@@ -1475,10 +2124,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private void OnExitGraceTimerTick(object? sender, object e)
     {
         _exitGraceTimer.Stop();
-        if (_isExpanded) return;
+        if (_isExpanded || _isClosingAnimated || _isCollapsingToCompact) return;
         if (!IsCursorOverHostOrSourceCard())
         {
-            ClosePreview();
+            DismissPreviewAnimated();
         }
     }
 
@@ -1497,38 +2146,54 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             return;
         }
 
-        if (_isExpanded) return;
+        if (_isExpanded || _isClosingAnimated || _isCollapsingToCompact) return;
 
         if (!IsCursorOverHostOrSourceCard())
         {
             _watchdogTimer.Stop();
-            ClosePreview();
+            DismissPreviewAnimated();
         }
+    }
+
+    private bool TryGetCursorDipPoint(out Windows.Foundation.Point dipPoint)
+    {
+        dipPoint = default;
+        var hwnd = App.MainWindowInstance != null ? WindowHelper.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return false;
+        if (!GetCursorPos(out POINT pt) || !ScreenToClient(hwnd, ref pt)) return false;
+
+        double scale = XamlRoot?.RasterizationScale ?? (App.MainWindowInstance?.Content?.XamlRoot?.RasterizationScale ?? 1.0);
+        if (scale <= 0.0) scale = 1.0;
+
+        dipPoint = new Windows.Foundation.Point(pt.X / scale, pt.Y / scale);
+        return true;
+    }
+
+    public bool IsCursorOverCardThumbnail(MediaCard card)
+    {
+        if (card == null || !card.IsLoaded) return false;
+        if (!TryGetCursorDipPoint(out var dipPoint)) return true;
+
+        FrameworkElement target = (card.PosterImageElement != null && card.PosterImageElement.IsLoaded && card.PosterImageElement.ActualHeight > 0)
+            ? card.PosterImageElement
+            : card;
+        return IsPointInsideElement(target, dipPoint, 4.0);
     }
 
     private bool IsCursorOverHostOrSourceCard()
     {
-        if (Visibility != Visibility.Visible) return false;
-        if (_isFlyoutOpen || _isExpanded) return true;
+        if (Visibility != Visibility.Visible || _isClosingAnimated) return false;
+        if (_isFlyoutOpen || _isExpanded || _isCollapsingToCompact) return true;
 
-        // Grace window: never dismiss during initial entrance / load phase
-        if ((DateTime.UtcNow - _previewOpenTime).TotalMilliseconds < 600)
+        // Grace window: cover only the entrance morph duration before watchdog checks pointer bounds
+        if ((DateTime.UtcNow - _previewOpenTime).TotalMilliseconds < 260)
         {
             return true;
         }
 
         try
         {
-            var hwnd = App.MainWindowInstance != null ? WindowHelper.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero;
-            if (hwnd == IntPtr.Zero) return _isPointerInsideHost;
-
-            if (!GetCursorPos(out POINT pt)) return _isPointerInsideHost;
-            if (!ScreenToClient(hwnd, ref pt)) return _isPointerInsideHost;
-
-            double scale = XamlRoot?.RasterizationScale ?? (App.MainWindowInstance?.Content?.XamlRoot?.RasterizationScale ?? 1.0);
-            if (scale <= 0.0) scale = 1.0;
-
-            var dipPoint = new Windows.Foundation.Point(pt.X / scale, pt.Y / scale);
+            if (!TryGetCursorDipPoint(out var dipPoint)) return _isPointerInsideHost;
 
             // Fast direct check against CardBorder known margin coordinates
             if (_currentLeft >= 0 && _currentTop >= 0)
@@ -1709,12 +2374,176 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     }
 
     public void HidePreview() => ClosePreview();
-    public void DismissPreview() => ClosePreview();
+    public void DismissPreview() => DismissPreviewAnimated();
+
+    public void DismissPreviewAnimated()
+    {
+        if (Visibility != Visibility.Visible || _activeItem == null)
+        {
+            ClosePreview();
+            return;
+        }
+
+        if (_isClosingAnimated)
+        {
+            return;
+        }
+
+        if (!ThemeHelper.IsAnimationEnabled)
+        {
+            ClosePreview();
+            return;
+        }
+
+        try
+        {
+            _isClosingAnimated = true;
+            _isCollapsingToCompact = false;
+            _waitingForVideoFrameFadeIn = false;
+            EnsureCardHitTestEnabled(false);
+
+            var oldCts = _loadCts;
+            _loadCts = null;
+            try { oldCts?.Cancel(); } catch { }
+
+            try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+            _pendingHoverEpisode = null;
+
+            _videoStartTimer.Stop();
+            _watchdogTimer.Stop();
+            _loopTimer.Stop();
+            _exitGraceTimer.Stop();
+
+            lock (_playerLock)
+            {
+                if (_sharedPlayer != null)
+                {
+                    try { _sharedPlayer.Pause(); } catch { }
+                }
+            }
+            if (LoopProgressBar != null)
+            {
+                LoopProgressBar.Visibility = Visibility.Collapsed;
+            }
+
+            if (_activeSourceCard != null)
+            {
+                try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+            }
+            Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+
+            double curW = CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : (!double.IsNaN(CardBorder.Width) && CardBorder.Width > 0 ? CardBorder.Width : 320.0);
+            double curH = CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : (!double.IsNaN(CardBorder.Height) && CardBorder.Height > 0 ? CardBorder.Height : 296.0);
+            double curLeft = _currentLeft >= 0 ? _currentLeft : CardBorder.Margin.Left;
+            double curTop = _currentTop >= 0 ? _currentTop : CardBorder.Margin.Top;
+            if (_isExpanded && _expandedLayoutWidth > 0 && _expandedLayoutHeight > 0)
+            {
+                curW = _expandedLayoutWidth;
+                curH = _expandedLayoutHeight;
+                curLeft = _expandedLayoutLeft;
+                curTop = _expandedLayoutTop;
+            }
+
+            float targetZ = GetTargetShadowTranslationZ();
+            var startTrans = new Vector3(0f, 0f, targetZ);
+            var startScale = Vector3.One;
+            var startClipOff = Vector2.Zero;
+            var startClipSize = new Vector2((float)curW, (float)curH);
+
+            if (_activeMorphState.IsActive &&
+                TryEvaluateActiveMorphAtNow(out var liveTrans, out var liveScale, out var liveClipOff, out var liveClipSize))
+            {
+                startTrans = liveTrans;
+                startScale = liveScale;
+                if (_activeMorphState.HasClip && liveClipSize.X > 1f && liveClipSize.Y > 1f)
+                {
+                    startClipOff = liveClipOff;
+                    startClipSize = liveClipSize;
+                }
+            }
+
+            float endScaleVal = 0.84f;
+            float endDeltaX = 0f;
+            float endDeltaY = 0f;
+            Vector2 endClipOff = new((float)curW * 0.08f, (float)curH * 0.08f);
+            Vector2 endClipSize = new((float)curW * 0.84f, (float)curH * 0.84f);
+
+            if (Parent is FrameworkElement parent && TryGetSourceMediaRect(_activeSourceCard, parent, out Rect sourceAnchor))
+            {
+                float floor = _isExpanded ? 0.50f : 0.78f;
+                var morphed = ComputeClippedMorphFromTarget(
+                    sourceAnchor,
+                    curLeft,
+                    curTop,
+                    curW,
+                    curH,
+                    minScaleFloor: floor,
+                    pinTop: true);
+                endScaleVal = morphed.Scale;
+                endDeltaX = morphed.DeltaX;
+                endDeltaY = morphed.DeltaY;
+                endClipOff = morphed.ClipOffset;
+                endClipSize = morphed.ClipSize;
+            }
+
+            bool wasExpanded = _isExpanded;
+            RunCardCompositionMorph(new CardMorphSpec
+            {
+                Duration = TimeSpan.FromMilliseconds(wasExpanded ? 195 : 170),
+                CenterPoint = new Vector3((float)(curW * 0.5), (float)(curH * 0.5), 0f),
+                StartTranslation = startTrans,
+                EndTranslation = new Vector3(endDeltaX, endDeltaY, targetZ),
+                StartScale = startScale,
+                EndScale = new Vector3(endScaleVal, endScaleVal, 1.0f),
+                StartOpacity = 1.0f,
+                EndOpacity = 0.0f,
+                OpacityDuration = TimeSpan.FromMilliseconds(wasExpanded ? 185 : 160),
+                StartClipOffset = startClipOff,
+                EndClipOffset = endClipOff,
+                StartClipSize = startClipSize,
+                EndClipSize = endClipSize,
+                ClipCornerRadius = Vector2.Zero,
+                UseClip = true,
+                UseCollapseEase = true,
+                CoordinateExtraAnimations = (compositor, ease) =>
+                {
+                    if (wasExpanded && ModalDismissBackdrop != null && ModalDismissBackdrop.Visibility == Visibility.Visible)
+                    {
+                        var backdropVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                        if (backdropVisual != null)
+                        {
+                            backdropVisual.StopAnimation("Opacity");
+                            var fadeOutBd = compositor.CreateScalarKeyFrameAnimation();
+                            fadeOutBd.Duration = TimeSpan.FromMilliseconds(185);
+                            fadeOutBd.InsertKeyFrame(0.0f, Math.Clamp(backdropVisual.Opacity, 0.0f, 1.0f));
+                            fadeOutBd.InsertKeyFrame(1.0f, 0.0f, ease);
+                            backdropVisual.StartAnimation("Opacity", fadeOutBd);
+                        }
+                    }
+                },
+                OnCompleted = () => ClosePreview()
+            });
+        }
+        catch
+        {
+            ClosePreview();
+        }
+    }
 
     public void ClosePreview()
     {
-        _activeGlideStoryboard?.Stop();
-        _activeGlideStoryboard = null;
+        _transitionGeneration++;
+        _isClosingAnimated = false;
+        _isCollapsingToCompact = false;
+        _waitingForVideoFrameFadeIn = false;
+        _activeMorphState.IsActive = false;
+        ClearGhostOverlay();
+        _expandedLayoutLeft = -1;
+        _expandedLayoutTop = -1;
+        _expandedLayoutWidth = -1;
+        _expandedLayoutHeight = -1;
+        EnsureCardHitTestEnabled(true);
+
         CardBorder.RenderTransform = null;
         CardBorder.Translation = System.Numerics.Vector3.Zero;
 
@@ -1723,19 +2552,6 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         try { oldCts?.Cancel(); } catch { }
 
         try { _episodeHoverDebounceTimer?.Stop(); } catch { }
-        if (_collapseTimer != null)
-        {
-            try
-            {
-                _collapseTimer.Stop();
-                if (_collapseTimerTickHandler != null)
-                {
-                    _collapseTimer.Tick -= _collapseTimerTickHandler;
-                    _collapseTimerTickHandler = null;
-                }
-            }
-            catch { }
-        }
         _pendingHoverEpisode = null;
         _currentlyLoadedPath = null;
 
@@ -1746,8 +2562,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         if (_activeSourceCard != null)
         {
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
             _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged;
         }
+        Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
         _isFlyoutOpen = false;
         _isPreviewPlaybackFinished = false;
 
@@ -1768,11 +2586,27 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             EpisodesDropdownIcon.RenderTransform = null;
         }
         if (EpisodesDropdownButton != null) EpisodesDropdownButton.Visibility = Visibility.Collapsed;
-        if (EpisodesSectionBorder != null) EpisodesSectionBorder.Visibility = Visibility.Collapsed;
+        if (EpisodesSectionBorder != null)
+        {
+            EpisodesSectionBorder.Visibility = Visibility.Collapsed;
+            EpisodesSectionBorder.Opacity = 1.0;
+            try
+            {
+                var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
+                if (epVisual != null)
+                {
+                    epVisual.StopAnimation("Opacity");
+                    epVisual.StopAnimation("Translation");
+                    epVisual.Opacity = 1.0f;
+                    EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
+                }
+            }
+            catch { }
+        }
         ClearEpisodesList();
+        ApplyHoverCornerGeometry();
         if (MetadataContainerBorder != null)
         {
-            MetadataContainerBorder.CornerRadius = new CornerRadius(0, 0, 7, 7);
             MetadataContainerBorder.Opacity = 1.0;
             try
             {
@@ -1796,6 +2630,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             ModalDismissBackdrop.Visibility = Visibility.Collapsed;
             ModalDismissBackdrop.Opacity = 1.0;
+            try
+            {
+                var bdVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                if (bdVisual != null)
+                {
+                    bdVisual.StopAnimation("Opacity");
+                    bdVisual.Opacity = 1.0f;
+                }
+            }
+            catch { }
         }
 
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -1834,9 +2678,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             try
             {
                 var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
+                ClearCardClip(visual);
                 if (visual != null)
                 {
                     visual.StopAnimation("Scale");
+                    visual.StopAnimation("Translation");
                     visual.StopAnimation("Offset");
                     visual.StopAnimation("Opacity");
                     visual.Scale = System.Numerics.Vector3.One;
@@ -1850,6 +2696,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         catch { }
 
         CleanupActiveSources();
+        UpdateBottomGlassRefractionHost(false);
 
         Visibility = Visibility.Collapsed;
     }
@@ -1871,6 +2718,15 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
 
             var pos = session.Position;
+            if (_waitingForVideoFrameFadeIn &&
+                session.PlaybackState == MediaPlaybackState.Playing &&
+                (pos >= (_previewStart - TimeSpan.FromMilliseconds(250)) ||
+                 (DateTime.UtcNow - _previewPlayInitiatedUtc).TotalMilliseconds >= 650))
+            {
+                _waitingForVideoFrameFadeIn = false;
+                FadeInVideoPlayer();
+            }
+
             var loopDuration = (_previewEnd - _previewStart).TotalSeconds;
 
             if (loopDuration > 0 && pos >= _previewStart)
@@ -1925,7 +2781,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 if (itemToPlay.IsVideo)
                 {
                     AppServices.VideoViewModel.PlayVideo(itemToPlay);
-                    AppServices.Navigation.NavigateTo(PageKeys.Videos);
+                    if (App.MainWindowInstance?.ContentFrame?.CurrentSourcePageType != typeof(Pages.VideoPage))
+                    {
+                        AppServices.Navigation.NavigateTo(PageKeys.Videos);
+                    }
                 }
                 else
                 {
@@ -2008,17 +2867,21 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
             if (EpisodesDropdownButton != null) ToolTipService.SetToolTip(EpisodesDropdownButton, "Collapse");
 
-            // Stop any active glide animation immediately
-            _activeGlideStoryboard?.Stop();
-            _activeGlideStoryboard = null;
+            bool resumingFromCollapse = _isCollapsingToCompact && _activeMorphState.IsActive;
+            _isCollapsingToCompact = false;
+            _isClosingAnimated = false;
+            EnsureCardHitTestEnabled(true);
             CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
 
             // ── Phase 1: Capture compact card geometry BEFORE layout changes ──
-            double compactLeft = _currentLeft >= 0 ? _currentLeft : 12.0;
-            double compactTop = _currentTop >= 0 ? _currentTop : 12.0;
-            double compactW = CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : 320.0;
-            double compactH = CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : 296.0;
+            double compactLeft = _originalLeft >= 0 ? _originalLeft : (_currentLeft >= 0 ? _currentLeft : 12.0);
+            double compactTop = _originalTop >= 0 ? _originalTop : (_currentTop >= 0 ? _currentTop : 12.0);
+            double compactW = resumingFromCollapse
+                ? compactWidth
+                : (CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : compactWidth);
+            double compactH = resumingFromCollapse
+                ? compactHeight
+                : (CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : compactHeight);
 
             // Calculate dynamic dimensions for a cinematic modal view
             FrameworkElement? parent = Parent as FrameworkElement;
@@ -2032,10 +2895,17 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             double videoExpandedHeight;
 
             bool isLight = RequestedTheme == ElementTheme.Light;
-            var modalCardBg = new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
-                : Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28));
+            bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+            Brush modalCardBg = isLiquidGlass
+                ? CreateLiquidGlassPreviewAcrylicBrush(isLight)
+                : new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28));
+            Brush modalSectionBg = isLiquidGlass
+                ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+                : modalCardBg;
             CardBorder.Background = modalCardBg;
+            UpdateBottomGlassRefractionHost(isLiquidGlass);
 
             if (hasEpisodes && seriesItem?.Episodes != null && seriesItem.Episodes.Count > 0)
             {
@@ -2074,17 +2944,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
                 if (MetadataContainerBorder != null)
                 {
-                    MetadataContainerBorder.Background = modalCardBg;
-                    MetadataContainerBorder.CornerRadius = new CornerRadius(0);
+                    MetadataContainerBorder.Background = modalSectionBg;
                 }
 
                 if (EpisodesSectionBorder != null)
                 {
-                    EpisodesSectionBorder.Background = modalCardBg;
+                    EpisodesSectionBorder.Background = modalSectionBg;
                     EpisodesSectionBorder.Opacity = 1.0;
                     EpisodesSectionBorder.Visibility = Visibility.Visible;
-                    EpisodesSectionBorder.CornerRadius = new CornerRadius(0, 0, 7, 7);
                 }
+                ApplyHoverCornerGeometry();
 
                 try
                 {
@@ -2116,14 +2985,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
                 if (MetadataContainerBorder != null)
                 {
-                    MetadataContainerBorder.Background = modalCardBg;
-                    MetadataContainerBorder.CornerRadius = new CornerRadius(0, 0, 7, 7);
+                    MetadataContainerBorder.Background = modalSectionBg;
                 }
 
                 if (EpisodesSectionBorder != null)
                 {
                     EpisodesSectionBorder.Visibility = Visibility.Collapsed;
                 }
+                ApplyHoverCornerGeometry();
             }
 
             // Scale typography for expanded view & update title
@@ -2144,12 +3013,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             double expandedLeft = Math.Max(12.0, (parentWidth - expandedWidth) / 2.0);
             double expandedTop = Math.Max(12.0, (parentHeight - expandedHeight - 39.0) / 2.0);
 
+            _expandedLayoutLeft = expandedLeft;
+            _expandedLayoutTop = expandedTop;
+            _expandedLayoutWidth = expandedWidth;
+            _expandedLayoutHeight = expandedHeight;
+
             CardBorder.HorizontalAlignment = HorizontalAlignment.Center;
             CardBorder.VerticalAlignment = VerticalAlignment.Center;
             CardBorder.Margin = new Thickness(0, 0, 0, 39);
             CardBorder.Width = expandedWidth;
             CardBorder.Height = expandedHeight;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
             _currentLeft = expandedLeft;
             _currentTop = expandedTop;
 
@@ -2160,7 +3033,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             if (ModalDismissBackdrop != null)
             {
-                ModalDismissBackdrop.Opacity = 0.0; // Will animate in
+                ModalDismissBackdrop.Opacity = 1.0;
                 ModalDismissBackdrop.Visibility = Visibility.Visible;
             }
 
@@ -2216,8 +3089,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
             }
 
-            // ── Phase 3: ConnectedAnimation-Style Morph (Composition Scale + Translation + Opacity) ──
-            PlayExpandAnimation(compactLeft, compactTop, compactW, compactH, expandedWidth, expandedHeight, expandedLeft, expandedTop);
+            // ── Phase 3: Pure Composition Connected-Morph (Translation + Uniform Scale + Clip + Backdrop) ──
+            PlayExpandAnimation(compactLeft, compactTop, compactW, compactH, expandedWidth, expandedHeight, expandedLeft, expandedTop, resumingFromCollapse);
         }
         else
         {
@@ -2229,300 +3102,287 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
             if (EpisodesDropdownButton != null) ToolTipService.SetToolTip(EpisodesDropdownButton, "Expand");
 
-            // Stop any active glide animation immediately
-            _activeGlideStoryboard?.Stop();
-            _activeGlideStoryboard = null;
             CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
 
-            // ── Phase 1: Capture expanded card geometry BEFORE layout changes ──
-            double expandedW = CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : CardBorder.Width;
-            double expandedH = CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : CardBorder.Height;
+            double expandedW = _expandedLayoutWidth > 0
+                ? _expandedLayoutWidth
+                : (CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : CardBorder.Width);
+            double expandedH = _expandedLayoutHeight > 0
+                ? _expandedLayoutHeight
+                : (CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : CardBorder.Height);
 
             FrameworkElement? parentElem = Parent as FrameworkElement;
             double pWidth = parentElem?.ActualWidth > 0 ? parentElem.ActualWidth : (ActualWidth > 0 ? ActualWidth : 1600.0);
             double pHeight = parentElem?.ActualHeight > 0 ? parentElem.ActualHeight : (ActualHeight > 0 ? ActualHeight : 900.0);
 
-            double expandedLeft = Math.Max(12.0, (pWidth - expandedW) / 2.0);
-            double expandedTop = Math.Max(12.0, (pHeight - expandedH - 39.0) / 2.0);
+            double expandedLeft = _expandedLayoutLeft >= 0 ? _expandedLayoutLeft : Math.Max(12.0, (pWidth - expandedW) / 2.0);
+            double expandedTop = _expandedLayoutTop >= 0 ? _expandedLayoutTop : Math.Max(12.0, (pHeight - expandedH - 39.0) / 2.0);
+
+            double targetLeft = _originalLeft >= 0 ? _originalLeft : 12.0;
+            double targetTop = _originalTop >= 0 ? _originalTop : 12.0;
+
+            if (!ThemeHelper.IsAnimationEnabled)
+            {
+                ApplyCompactModalState(targetLeft, targetTop, compactWidth, compactHeight, fadeInMetadata: false);
+                return;
+            }
+
+            // Keep the expanded layout intact during the GPU collapse morph so zero layout rebuild or
+            // episode-list teardown blocks frame 0; ApplyCompactModalState commits atomically in OnCompleted.
+            _isCollapsingToCompact = true;
+            PlayCollapseAnimation(expandedLeft, expandedTop, expandedW, expandedH,
+                compactWidth, compactHeight, targetLeft, targetTop);
+        }
+    }
+
+    private void ApplyCompactModalState(double targetLeft, double targetTop, double compactWidth, double compactHeight, bool fadeInMetadata)
+    {
+        _isCollapsingToCompact = false;
+        _activeMorphState.IsActive = false;
+
+        if (TitleText != null)
+        {
+            TitleText.Text = _activeItem?.Title ?? string.Empty;
+            TitleText.FontSize = 13;
+        }
+        if (DurationText != null)
+        {
+            DurationText.Text = _activeItem?.DurationText ?? string.Empty;
+            DurationText.FontSize = 11;
+        }
+        if (QualityPillText != null) QualityPillText.FontSize = 9;
+        if (HdrPillText != null) HdrPillText.FontSize = 9;
+
+        if (ModalDismissBackdrop != null)
+        {
+            ModalDismissBackdrop.Visibility = Visibility.Collapsed;
+            ModalDismissBackdrop.Opacity = 1.0;
             try
             {
-                var transform = CardBorder.TransformToVisual(this);
-                var expandedPos = transform.TransformPoint(new Point(0, 0));
-                if (expandedPos.X >= 0) expandedLeft = expandedPos.X;
-                if (expandedPos.Y >= 0) expandedTop = expandedPos.Y;
+                var bdVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                if (bdVisual != null)
+                {
+                    bdVisual.StopAnimation("Opacity");
+                    bdVisual.Opacity = 1.0f;
+                }
             }
             catch { }
+        }
 
-            // ── Phase 2: Animate episodes section + backdrop out ──
+        CardBorder.HorizontalAlignment = HorizontalAlignment.Left;
+        CardBorder.VerticalAlignment = VerticalAlignment.Top;
+        CardBorder.Margin = new Thickness(targetLeft, targetTop, 0, 0);
+        CardBorder.Width = compactWidth;
+        CardBorder.Height = compactHeight;
+        _currentLeft = targetLeft;
+        _currentTop = targetTop;
+        _expandedLayoutLeft = -1;
+        _expandedLayoutTop = -1;
+        _expandedLayoutWidth = -1;
+        _expandedLayoutHeight = -1;
+
+        if (MediaRowDefinition != null)
+        {
+            MediaRowDefinition.Height = new GridLength(180);
+        }
+
+        if (EpisodesSectionBorder != null)
+        {
+            EpisodesSectionBorder.Visibility = Visibility.Collapsed;
+            EpisodesSectionBorder.Opacity = 1.0;
+            ClearEpisodesList();
             try
             {
-                var compositor = ElementCompositionPreview.GetElementVisual(CardBorder)?.Compositor;
-                if (compositor != null)
+                var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
+                if (epVisual != null)
                 {
-                    if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
-                    {
-                        var episodesVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
-                        if (episodesVisual != null)
-                        {
-                            var fadeOutEp = compositor.CreateScalarKeyFrameAnimation();
-                            fadeOutEp.Duration = TimeSpan.FromMilliseconds(150);
-                            fadeOutEp.InsertKeyFrame(0.0f, 1.0f);
-                            fadeOutEp.InsertKeyFrame(1.0f, 0.0f);
-                            episodesVisual.StartAnimation("Opacity", fadeOutEp);
-                        }
-                    }
+                    epVisual.StopAnimation("Opacity");
+                    epVisual.StopAnimation("Translation");
+                    epVisual.Opacity = 1.0f;
+                    EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
+                }
+            }
+            catch { }
+        }
 
+        ApplyBackdropTheming();
+        EnsureHardwareRoundedClip();
+        try { CardBorder.UpdateLayout(); } catch { }
+
+        if (MetadataContainerBorder != null)
+        {
+            var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+            if (metaVisual != null)
+            {
+                metaVisual.StopAnimation("Opacity");
+                if (fadeInMetadata && ThemeHelper.IsAnimationEnabled)
+                {
+                    var compositor = metaVisual.Compositor;
+                    var ease = CreateFluentDecelerateEase(compositor);
+                    var metaIn = compositor.CreateScalarKeyFrameAnimation();
+                    metaIn.Duration = TimeSpan.FromMilliseconds(120);
+                    metaIn.InsertKeyFrame(0.0f, 0.35f);
+                    metaIn.InsertKeyFrame(1.0f, 1.0f, ease);
+                    metaVisual.Opacity = 0.35f;
+                    metaVisual.StartAnimation("Opacity", metaIn);
+                }
+                else
+                {
+                    metaVisual.Opacity = 1.0f;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// ConnectedAnimation-style expand morph: animates the card from its compact footprint
+    /// to the expanded centered modal using unified GPU Composition Translation + uniform Scale + Clip.
+    /// </summary>
+    private void PlayExpandAnimation(
+        double compactLeft, double compactTop, double compactW, double compactH,
+        double expandedW, double expandedH, double expandedLeft, double expandedTop,
+        bool resumingFromCollapse = false)
+    {
+        try
+        {
+            float targetZ = GetTargetShadowTranslationZ();
+            var restTranslation = targetZ > 0f ? new Vector3(0f, 0f, targetZ) : System.Numerics.Vector3.Zero;
+
+            if (!ThemeHelper.IsAnimationEnabled)
+            {
+                _transitionGeneration++;
+                _activeMorphState.IsActive = false;
+                var v = ElementCompositionPreview.GetElementVisual(CardBorder);
+                ClearCardClip(v);
+                if (v != null)
+                {
+                    v.StopAnimation("Scale");
+                    v.StopAnimation("Translation");
+                    v.StopAnimation("Opacity");
+                    v.CenterPoint = Vector3.Zero;
+                    v.Scale = Vector3.One;
+                    v.Opacity = 1.0f;
+                }
+                CardBorder.Translation = restTranslation;
+                if (ModalDismissBackdrop != null)
+                {
+                    var bv = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                    if (bv != null) bv.Opacity = 1.0f;
+                }
+                if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
+                {
+                    var ev = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
+                    if (ev != null) ev.Opacity = 1.0f;
+                }
+                return;
+            }
+
+            Vector3 liveTrans = default;
+            Vector3 liveScale = Vector3.One;
+            Vector2 liveClipOff = Vector2.Zero;
+            Vector2 liveClipSize = Vector2.Zero;
+            bool hasActiveMidFlight = resumingFromCollapse &&
+                                      TryEvaluateActiveMorphAtNow(out liveTrans, out liveScale, out liveClipOff, out liveClipSize);
+
+            var (compactScale, deltaX, deltaY, compactClipOff, compactClipSize) = ComputeModalCompactMorph(
+                compactLeft, compactTop, compactW, compactH,
+                expandedLeft, expandedTop, expandedW, expandedH);
+
+            Vector3 startTrans = hasActiveMidFlight ? new Vector3(liveTrans.X, liveTrans.Y, targetZ) : new Vector3(deltaX, deltaY, targetZ);
+            Vector3 startScale = hasActiveMidFlight ? liveScale : new Vector3(compactScale, compactScale, 1.0f);
+            Vector2 startClipOff = hasActiveMidFlight ? liveClipOff : compactClipOff;
+            Vector2 startClipSize = hasActiveMidFlight ? liveClipSize : compactClipSize;
+
+            RunCardCompositionMorph(new CardMorphSpec
+            {
+                Duration = TimeSpan.FromMilliseconds(280),
+                CenterPoint = new Vector3((float)(expandedW * 0.5), (float)(expandedH * 0.5), 0f),
+                StartTranslation = startTrans,
+                EndTranslation = restTranslation,
+                StartScale = startScale,
+                EndScale = Vector3.One,
+                StartOpacity = 1.0f,
+                EndOpacity = 1.0f,
+                StartClipOffset = startClipOff,
+                EndClipOffset = Vector2.Zero,
+                StartClipSize = startClipSize,
+                EndClipSize = new Vector2((float)expandedW, (float)expandedH),
+                ClipCornerRadius = Vector2.Zero,
+                UseClip = true,
+                TrackActiveMorph = true,
+                FlushLayoutBeforeStart = true,
+                CoordinateExtraAnimations = (compositor, ease) =>
+                {
                     if (ModalDismissBackdrop != null)
                     {
                         var backdropVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
                         if (backdropVisual != null)
                         {
-                            var fadeOutBd = compositor.CreateScalarKeyFrameAnimation();
-                            fadeOutBd.Duration = TimeSpan.FromMilliseconds(200);
-                            fadeOutBd.InsertKeyFrame(0.0f, 1.0f);
-                            fadeOutBd.InsertKeyFrame(1.0f, 0.0f);
-                            backdropVisual.StartAnimation("Opacity", fadeOutBd);
+                            backdropVisual.StopAnimation("Opacity");
+                            float bdFrom = hasActiveMidFlight ? Math.Clamp(backdropVisual.Opacity, 0f, 1f) : 0.0f;
+                            var backdropFade = compositor.CreateScalarKeyFrameAnimation();
+                            backdropFade.Duration = TimeSpan.FromMilliseconds(280);
+                            backdropFade.InsertKeyFrame(0.0f, bdFrom);
+                            backdropFade.InsertKeyFrame(1.0f, 1.0f, ease);
+                            backdropVisual.Opacity = bdFrom;
+                            backdropVisual.StartAnimation("Opacity", backdropFade);
                         }
                     }
-                }
-            }
-            catch { }
 
-            int delayMs = (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible) ? 140 : 40;
-            if (_collapseTimer == null)
-            {
-                _collapseTimer = new DispatcherTimer();
-            }
-            else
-            {
-                _collapseTimer.Stop();
-                if (_collapseTimerTickHandler != null)
-                {
-                    _collapseTimer.Tick -= _collapseTimerTickHandler;
-                    _collapseTimerTickHandler = null;
-                }
-            }
-            _collapseTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
-
-            _collapseTimerTickHandler = (ct, ce) =>
-            {
-                if (_collapseTimer != null)
-                {
-                    _collapseTimer.Stop();
-                    if (_collapseTimerTickHandler != null)
+                    if (MetadataContainerBorder != null)
                     {
-                        _collapseTimer.Tick -= _collapseTimerTickHandler;
-                        _collapseTimerTickHandler = null;
+                        var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+                        if (metaVisual != null)
+                        {
+                            metaVisual.StopAnimation("Opacity");
+                            var metaFade = compositor.CreateScalarKeyFrameAnimation();
+                            metaFade.Duration = TimeSpan.FromMilliseconds(185);
+                            metaFade.InsertKeyFrame(0.0f, 0.45f);
+                            metaFade.InsertKeyFrame(1.0f, 1.0f, ease);
+                            metaVisual.Opacity = 0.45f;
+                            metaVisual.StartAnimation("Opacity", metaFade);
+                        }
                     }
-                }
 
-                // Restore compact typography and active item title/duration
-                if (TitleText != null)
-                {
-                    TitleText.Text = _activeItem?.Title ?? string.Empty;
-                    TitleText.FontSize = 13;
-                }
-                if (DurationText != null)
-                {
-                    DurationText.Text = _activeItem?.DurationText ?? string.Empty;
-                    DurationText.FontSize = 11;
-                }
-                if (QualityPillText != null) QualityPillText.FontSize = 9;
-                if (HdrPillText != null) HdrPillText.FontSize = 9;
-
-                double targetLeft = _originalLeft >= 0 ? _originalLeft : 12.0;
-                double targetTop = _originalTop >= 0 ? _originalTop : 12.0;
-
-                if (ModalDismissBackdrop != null)
-                {
-                    ModalDismissBackdrop.Visibility = Visibility.Collapsed;
-                    ModalDismissBackdrop.Opacity = 0.0;
-                }
-
-                CardBorder.HorizontalAlignment = HorizontalAlignment.Left;
-                CardBorder.VerticalAlignment = VerticalAlignment.Top;
-                CardBorder.Margin = new Thickness(targetLeft, targetTop, 0, 0);
-                CardBorder.Width = compactWidth;
-                CardBorder.Height = compactHeight;
-                CardBorder.Translation = System.Numerics.Vector3.Zero;
-                _currentLeft = targetLeft;
-                _currentTop = targetTop;
-
-                if (MediaRowDefinition != null)
-                {
-                    MediaRowDefinition.Height = new GridLength(180);
-                }
-
-                if (MetadataContainerBorder != null)
-                {
-                    MetadataContainerBorder.CornerRadius = new CornerRadius(0, 0, 7, 7);
-                }
-                if (EpisodesSectionBorder != null)
-                {
-                    EpisodesSectionBorder.Visibility = Visibility.Collapsed;
-                    EpisodesSectionBorder.Opacity = 1.0;
-                    ClearEpisodesList();
-                    var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
-                    if (epVisual != null)
+                    if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
                     {
-                        epVisual.Opacity = 1.0f;
+                        EpisodesSectionBorder.Opacity = 1.0;
+                        EpisodesSectionBorder.RenderTransform = null;
+                        ElementCompositionPreview.SetIsTranslationEnabled(EpisodesSectionBorder, true);
+                        var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
+                        if (epVisual != null)
+                        {
+                            epVisual.StopAnimation("Opacity");
+                            epVisual.StopAnimation("Translation");
+
+                            float epFrom = hasActiveMidFlight ? Math.Clamp(epVisual.Opacity, 0f, 1f) : 0.0f;
+                            var epFadeAnim = compositor.CreateScalarKeyFrameAnimation();
+                            epFadeAnim.Duration = TimeSpan.FromMilliseconds(210);
+                            if (!hasActiveMidFlight) epFadeAnim.DelayTime = TimeSpan.FromMilliseconds(45);
+                            epFadeAnim.InsertKeyFrame(0.0f, epFrom);
+                            epFadeAnim.InsertKeyFrame(1.0f, 1.0f, ease);
+                            epVisual.Opacity = epFrom;
+                            epVisual.StartAnimation("Opacity", epFadeAnim);
+
+                            if (!hasActiveMidFlight)
+                            {
+                                EpisodesSectionBorder.Translation = new Vector3(0f, 14f, 0f);
+                                var epSlide = compositor.CreateVector3KeyFrameAnimation();
+                                epSlide.Duration = TimeSpan.FromMilliseconds(235);
+                                epSlide.DelayTime = TimeSpan.FromMilliseconds(35);
+                                epSlide.InsertKeyFrame(0.0f, new Vector3(0f, 14f, 0f));
+                                epSlide.InsertKeyFrame(1.0f, Vector3.Zero, ease);
+                                epVisual.StartAnimation("Translation", epSlide);
+                            }
+                            else
+                            {
+                                EpisodesSectionBorder.Translation = Vector3.Zero;
+                            }
+                        }
                     }
-                }
-
-                ApplyBackdropTheming();
-                EnsureHardwareRoundedClip();
-
-                // Play reverse morph: start at expanded scale/translation, animate to compact (1.0)
-                PlayCollapseAnimation(expandedLeft, expandedTop, expandedW, expandedH,
-                    compactWidth, compactHeight, targetLeft, targetTop);
-            };
-            _collapseTimer.Tick += _collapseTimerTickHandler;
-            _collapseTimer.Start();
-        }
-    }
-
-    private void PlayModalEntranceAnimation()
-    {
-        try
-        {
-            var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (visual == null) return;
-            var compositor = visual.Compositor;
-
-            visual.StopAnimation("Scale");
-            visual.StopAnimation("Offset");
-            visual.StopAnimation("Opacity");
-            visual.CenterPoint = System.Numerics.Vector3.Zero;
-            visual.Scale = System.Numerics.Vector3.One;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            var easeOut = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.0f, 0.0f),
-                new System.Numerics.Vector2(0.0f, 1.0f));
-
-            var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(167);
-            opacityAnim.InsertKeyFrame(0.0f, 0.0f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, easeOut);
-
-            visual.StartAnimation("Opacity", opacityAnim);
-        }
-        catch { }
-    }
-
-    /// <summary>
-    /// ConnectedAnimation-style expand morph: animates the card from its compact position/size
-    /// to the expanded centered modal using Composition Scale + Translation + Opacity.
-    /// The visual starts at the compact dimensions (via inverse scale and translation) and glides to final centered state.
-    /// </summary>
-    private void PlayExpandAnimation(
-        double compactLeft, double compactTop, double compactW, double compactH,
-        double expandedW, double expandedH, double expandedLeft, double expandedTop)
-    {
-        try
-        {
-            _activeGlideStoryboard?.Stop();
-            _activeGlideStoryboard = null;
-            CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (visual == null) return;
-            var compositor = visual.Compositor;
-
-            visual.StopAnimation("Scale");
-            visual.StopAnimation("Offset");
-            visual.StopAnimation("Opacity");
-
-            // Scale ratios: how much smaller the compact card is relative to expanded
-            float scaleX = (float)(compactW / expandedW);
-            float scaleY = (float)(compactH / expandedH);
-
-            // Translation delta: where compact card center was, relative to expanded card center
-            double compactCenterX = compactLeft + (compactW / 2.0);
-            double compactCenterY = compactTop + (compactH / 2.0);
-            double expandedCenterX = expandedLeft + (expandedW / 2.0);
-            double expandedCenterY = expandedTop + (expandedH / 2.0);
-            double deltaX = compactCenterX - expandedCenterX;
-            double deltaY = compactCenterY - expandedCenterY;
-
-            // XAML TranslateTransform for gliding smoothly from compact position to dead-centre
-            var transform = new TranslateTransform { X = deltaX, Y = deltaY };
-            CardBorder.RenderTransform = transform;
-
-            var sb = new Storyboard();
-
-            var animX = new DoubleAnimation
-            {
-                From = deltaX,
-                To = 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(300)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            Storyboard.SetTarget(animX, transform);
-            Storyboard.SetTargetProperty(animX, "X");
-
-            var animY = new DoubleAnimation
-            {
-                From = deltaY,
-                To = 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(300)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            Storyboard.SetTarget(animY, transform);
-            Storyboard.SetTargetProperty(animY, "Y");
-
-            sb.Children.Add(animX);
-            sb.Children.Add(animY);
-
-            sb.Completed += (s, e) =>
-            {
-                if (ReferenceEquals(_activeGlideStoryboard, sb))
+                },
+                OnCompleted = () =>
                 {
-                    _activeGlideStoryboard = null;
-                }
-                CardBorder.RenderTransform = null;
-                CardBorder.Translation = System.Numerics.Vector3.Zero;
-            };
-
-            _activeGlideStoryboard = sb;
-            sb.Begin();
-
-            // Set CenterPoint to center of the expanded card so scale emanates from center
-            visual.CenterPoint = new System.Numerics.Vector3((float)(expandedW / 2.0), (float)(expandedH / 2.0), 0f);
-
-            // Start visual at compact scale
-            visual.Scale = new System.Numerics.Vector3(scaleX, scaleY, 1.0f);
-
-            // Fluent Design decelerate curve (natural overshoot-free landing)
-            var easeDecelerate = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.0f, 0.0f),
-                new System.Numerics.Vector2(0.0f, 1.0f));
-
-            // Scale animation: compact ratio → 1.0 (full expanded size)
-            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(300);
-            scaleAnim.InsertKeyFrame(0.0f, new System.Numerics.Vector3(scaleX, scaleY, 1.0f));
-            scaleAnim.InsertKeyFrame(1.0f, System.Numerics.Vector3.One, easeDecelerate);
-
-            // Opacity animation: fade in smoothly
-            var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(200);
-            opacityAnim.InsertKeyFrame(0.0f, 0.6f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, easeDecelerate);
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Scale", scaleAnim);
-            visual.StartAnimation("Opacity", opacityAnim);
-            batch.Completed += (s, e) =>
-            {
-                try
-                {
-                    visual.Scale = System.Numerics.Vector3.One;
-                    visual.CenterPoint = System.Numerics.Vector3.Zero;
-                    CardBorder.RenderTransform = null;
-                    CardBorder.Translation = System.Numerics.Vector3.Zero;
                     EnsureHardwareRoundedClip();
                     if (PreviewVideoPlayer != null)
                     {
@@ -2537,80 +3397,43 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
                     {
                         EpisodesSectionBorder.Opacity = 1.0;
+                        EpisodesSectionBorder.Translation = Vector3.Zero;
                         var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
-                        if (epVisual != null)
-                        {
-                            epVisual.Opacity = 1.0f;
-                        }
+                        if (epVisual != null) epVisual.Opacity = 1.0f;
+                    }
+                    if (ModalDismissBackdrop != null)
+                    {
+                        var bv = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                        if (bv != null) bv.Opacity = 1.0f;
                     }
                 }
-                catch { }
-                finally
-                {
-                    batch.Dispose();
-                }
-            };
-            batch.End();
-
-            // ── Coordinated entrance: Backdrop dim fade-in ──
-            if (ModalDismissBackdrop != null)
-            {
-                var backdropVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
-                if (backdropVisual != null)
-                {
-                    var backdropFade = compositor.CreateScalarKeyFrameAnimation();
-                    backdropFade.Duration = TimeSpan.FromMilliseconds(300);
-                    backdropFade.InsertKeyFrame(0.0f, 0.0f);
-                    backdropFade.InsertKeyFrame(1.0f, 1.0f, easeDecelerate);
-                    backdropVisual.StartAnimation("Opacity", backdropFade);
-                }
-            }
-
-            // ── Coordinated entrance: Metadata section cross-fades ──
-            if (MetadataContainerBorder != null)
-            {
-                var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
-                if (metaVisual != null)
-                {
-                    var metaFade = compositor.CreateScalarKeyFrameAnimation();
-                    metaFade.Duration = TimeSpan.FromMilliseconds(220);
-                    metaFade.InsertKeyFrame(0.0f, 0.4f);
-                    metaFade.InsertKeyFrame(1.0f, 1.0f, easeDecelerate);
-                    metaVisual.StartAnimation("Opacity", metaFade);
-                }
-            }
-
-            // ── Coordinated entrance: Episodes carousel fades in smoothly at designated bottom row ──
-            if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
-            {
-                EpisodesSectionBorder.Opacity = 1.0;
-                EpisodesSectionBorder.RenderTransform = null;
-                var epVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
-                if (epVisual != null)
-                {
-                    epVisual.StopAnimation("Opacity");
-
-                    var epFadeAnim = compositor.CreateScalarKeyFrameAnimation();
-                    epFadeAnim.Duration = TimeSpan.FromMilliseconds(260);
-                    epFadeAnim.DelayTime = TimeSpan.FromMilliseconds(80);
-                    epFadeAnim.InsertKeyFrame(0.0f, 0.0f);
-                    epFadeAnim.InsertKeyFrame(1.0f, 1.0f, easeDecelerate);
-
-                    epVisual.StartAnimation("Opacity", epFadeAnim);
-                }
-            }
+            });
         }
         catch
         {
             CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
         }
     }
 
+    private (float Scale, float DeltaX, float DeltaY, Vector2 ClipOffset, Vector2 ClipSize) ComputeModalCompactMorph(
+        double compactLeft, double compactTop, double compactW, double compactH,
+        double expandedLeft, double expandedTop, double expandedW, double expandedH)
+    {
+        double nonEpisodeH = Math.Max(compactH, expandedH - (EpisodesSectionBorder?.Visibility == Visibility.Visible ? 235.0 : 0.0));
+        float compactScaleFloor = Math.Clamp((float)(compactH / nonEpisodeH), 0.54f, 0.85f);
+        return ComputeClippedMorphFromTarget(
+            new Rect(compactLeft, compactTop, compactW, compactH),
+            expandedLeft,
+            expandedTop,
+            expandedW,
+            expandedH,
+            minScaleFloor: compactScaleFloor,
+            pinTop: true);
+    }
+
     /// <summary>
-    /// ConnectedAnimation-style collapse morph: animates the compact card from the expanded
-    /// position/size back to its compact anchor using Composition Scale + XAML Storyboard Glide + Opacity.
-    /// The visual starts at the expanded ratio and glides smoothly back into the compact anchor.
+    /// ConnectedAnimation-style collapse morph: shrinks and clips the expanded modal cleanly back
+    /// to its compact card anchor on GPU Composition before swapping back to the 320x296 layout.
     /// </summary>
     private void PlayCollapseAnimation(
         double expandedLeft, double expandedTop, double expandedW, double expandedH,
@@ -2618,123 +3441,102 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         try
         {
-            _activeGlideStoryboard?.Stop();
-            _activeGlideStoryboard = null;
-            CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
+            float targetZ = GetTargetShadowTranslationZ();
+            var restTranslation = targetZ > 0f ? new Vector3(0f, 0f, targetZ) : System.Numerics.Vector3.Zero;
 
-            var visual = ElementCompositionPreview.GetElementVisual(CardBorder);
-            if (visual == null) return;
-            var compositor = visual.Compositor;
+            bool hasActiveMidFlight = TryEvaluateActiveMorphAtNow(out Vector3 liveTrans, out Vector3 liveScale, out Vector2 liveClipOff, out Vector2 liveClipSize);
 
-            visual.StopAnimation("Scale");
-            visual.StopAnimation("Offset");
-            visual.StopAnimation("Opacity");
+            var (compactScale, deltaX, deltaY, compactClipOff, compactClipSize) = ComputeModalCompactMorph(
+                compactLeft, compactTop, compactW, compactH,
+                expandedLeft, expandedTop, expandedW, expandedH);
 
-            // Scale ratios: how much larger the expanded card was relative to current compact
-            float scaleX = (float)(expandedW / compactW);
-            float scaleY = (float)(expandedH / compactH);
+            Vector3 startTrans = hasActiveMidFlight ? new Vector3(liveTrans.X, liveTrans.Y, targetZ) : restTranslation;
+            Vector3 startScale = hasActiveMidFlight ? liveScale : Vector3.One;
+            Vector2 startClipOff = hasActiveMidFlight ? liveClipOff : Vector2.Zero;
+            Vector2 startClipSize = hasActiveMidFlight ? liveClipSize : new Vector2((float)expandedW, (float)expandedH);
 
-            // Translation delta: where expanded card center was, relative to compact card center
-            double compactCenterX = compactLeft + (compactW / 2.0);
-            double compactCenterY = compactTop + (compactH / 2.0);
-            double expandedCenterX = expandedLeft + (expandedW / 2.0);
-            double expandedCenterY = expandedTop + (expandedH / 2.0);
-            double deltaX = expandedCenterX - compactCenterX;
-            double deltaY = expandedCenterY - compactCenterY;
-
-            // XAML TranslateTransform for gliding from expanded center to compact anchor
-            var transform = new TranslateTransform { X = deltaX, Y = deltaY };
-            CardBorder.RenderTransform = transform;
-
-            var sb = new Storyboard();
-
-            var animX = new DoubleAnimation
+            RunCardCompositionMorph(new CardMorphSpec
             {
-                From = deltaX,
-                To = 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(250)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            Storyboard.SetTarget(animX, transform);
-            Storyboard.SetTargetProperty(animX, "X");
-
-            var animY = new DoubleAnimation
-            {
-                From = deltaY,
-                To = 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(250)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            Storyboard.SetTarget(animY, transform);
-            Storyboard.SetTargetProperty(animY, "Y");
-
-            sb.Children.Add(animX);
-            sb.Children.Add(animY);
-
-            sb.Completed += (s, e) =>
-            {
-                if (ReferenceEquals(_activeGlideStoryboard, sb))
+                Duration = TimeSpan.FromMilliseconds(230),
+                CenterPoint = new Vector3((float)(expandedW * 0.5), (float)(expandedH * 0.5), 0f),
+                StartTranslation = startTrans,
+                EndTranslation = new Vector3(deltaX, deltaY, targetZ),
+                StartScale = startScale,
+                EndScale = new Vector3(compactScale, compactScale, 1.0f),
+                StartOpacity = 1.0f,
+                EndOpacity = 1.0f,
+                StartClipOffset = startClipOff,
+                EndClipOffset = compactClipOff,
+                StartClipSize = startClipSize,
+                EndClipSize = compactClipSize,
+                ClipCornerRadius = Vector2.Zero,
+                UseClip = true,
+                UseCollapseEase = true,
+                TrackActiveMorph = true,
+                FlushLayoutBeforeStart = false,
+                CoordinateExtraAnimations = (compositor, ease) =>
                 {
-                    _activeGlideStoryboard = null;
-                }
-                CardBorder.RenderTransform = null;
-                CardBorder.Translation = System.Numerics.Vector3.Zero;
-            };
+                    if (EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible)
+                    {
+                        var episodesVisual = ElementCompositionPreview.GetElementVisual(EpisodesSectionBorder);
+                        if (episodesVisual != null)
+                        {
+                            episodesVisual.StopAnimation("Opacity");
+                            float epFrom = Math.Clamp(episodesVisual.Opacity, 0f, 1f);
+                            var fadeOutEp = compositor.CreateScalarKeyFrameAnimation();
+                            fadeOutEp.Duration = TimeSpan.FromMilliseconds(110);
+                            fadeOutEp.InsertKeyFrame(0.0f, epFrom);
+                            fadeOutEp.InsertKeyFrame(1.0f, 0.0f, ease);
+                            episodesVisual.StartAnimation("Opacity", fadeOutEp);
+                        }
+                    }
 
-            _activeGlideStoryboard = sb;
-            sb.Begin();
+                    if (ModalDismissBackdrop != null)
+                    {
+                        var backdropVisual = ElementCompositionPreview.GetElementVisual(ModalDismissBackdrop);
+                        if (backdropVisual != null)
+                        {
+                            backdropVisual.StopAnimation("Opacity");
+                            float bdFrom = Math.Clamp(backdropVisual.Opacity, 0f, 1f);
+                            var fadeOutBd = compositor.CreateScalarKeyFrameAnimation();
+                            fadeOutBd.Duration = TimeSpan.FromMilliseconds(210);
+                            fadeOutBd.InsertKeyFrame(0.0f, bdFrom);
+                            fadeOutBd.InsertKeyFrame(1.0f, 0.0f, ease);
+                            backdropVisual.StartAnimation("Opacity", fadeOutBd);
+                        }
+                    }
 
-            // CenterPoint at center of compact card
-            visual.CenterPoint = new System.Numerics.Vector3((float)(compactW / 2.0), (float)(compactH / 2.0), 0f);
-
-            // Start visual at expanded scale
-            visual.Scale = new System.Numerics.Vector3(scaleX, scaleY, 1.0f);
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
-
-            // Fluent Design decelerate curve
-            var easeOut = compositor.CreateCubicBezierEasingFunction(
-                new System.Numerics.Vector2(0.0f, 0.0f),
-                new System.Numerics.Vector2(0.0f, 1.0f));
-
-            // Scale animation: expanded ratio -> 1.0 (compact size)
-            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(250);
-            scaleAnim.InsertKeyFrame(0.0f, new System.Numerics.Vector3(scaleX, scaleY, 1.0f));
-            scaleAnim.InsertKeyFrame(1.0f, System.Numerics.Vector3.One, easeOut);
-
-            // Opacity: gentle settle
-            var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(250);
-            opacityAnim.InsertKeyFrame(0.0f, 0.85f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, easeOut);
-
-            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Scale", scaleAnim);
-            visual.StartAnimation("Opacity", opacityAnim);
-            batch.Completed += (s, e) =>
-            {
-                try
+                    if (MetadataContainerBorder != null)
+                    {
+                        var metaVisual = ElementCompositionPreview.GetElementVisual(MetadataContainerBorder);
+                        if (metaVisual != null)
+                        {
+                            metaVisual.StopAnimation("Opacity");
+                            float metaFrom = Math.Clamp(metaVisual.Opacity, 0f, 1f);
+                            var fadeMeta = compositor.CreateScalarKeyFrameAnimation();
+                            fadeMeta.Duration = TimeSpan.FromMilliseconds(180);
+                            fadeMeta.InsertKeyFrame(0.0f, metaFrom);
+                            fadeMeta.InsertKeyFrame(1.0f, 0.35f, ease);
+                            metaVisual.StartAnimation("Opacity", fadeMeta);
+                        }
+                    }
+                },
+                OnCompleted = () =>
                 {
-                    visual.Scale = System.Numerics.Vector3.One;
-                    visual.CenterPoint = System.Numerics.Vector3.Zero;
-                    visual.Opacity = 1.0f;
-                    CardBorder.Translation = System.Numerics.Vector3.Zero;
+                    var cardVis = ElementCompositionPreview.GetElementVisual(CardBorder);
+                    if (cardVis != null)
+                    {
+                        cardVis.Scale = Vector3.One;
+                        cardVis.CenterPoint = Vector3.Zero;
+                        cardVis.Opacity = 1.0f;
+                    }
+                    ApplyCompactModalState(compactLeft, compactTop, compactW, compactH, fadeInMetadata: true);
                 }
-                catch { }
-                finally
-                {
-                    batch.Dispose();
-                }
-            };
-            batch.End();
+            });
         }
         catch
         {
-            _activeGlideStoryboard?.Stop();
-            _activeGlideStoryboard = null;
-            CardBorder.RenderTransform = null;
-            CardBorder.Translation = System.Numerics.Vector3.Zero;
+            ApplyCompactModalState(compactLeft, compactTop, compactW, compactH, fadeInMetadata: false);
         }
     }
 
@@ -3101,40 +3903,15 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (AppServices.VideoViewModel != null)
         {
             AppServices.VideoViewModel.PlayEpisodeFromSeries(activeSeries, episode);
-            AppServices.Navigation.NavigateTo(PageKeys.Videos);
-        }
-    }
-
-    private static async Task LoadEpisodeThumbnailAsync(MediaItem episode, Image targetImage, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested) return;
-        if (string.IsNullOrWhiteSpace(episode.SourcePath) || !File.Exists(episode.SourcePath)) return;
-        try
-        {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(episode.SourcePath);
-            if (ct.IsCancellationRequested) return;
-
-            using var thumb = await file.GetThumbnailAsync(
-                Windows.Storage.FileProperties.ThumbnailMode.VideosView,
-                400,
-                Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
-
-            if (ct.IsCancellationRequested) return;
-
-            if (thumb != null && thumb.Size > 0)
+            if (App.MainWindowInstance?.ContentFrame?.CurrentSourcePageType != typeof(Pages.VideoPage))
             {
-                var bmp = new BitmapImage();
-                bmp.DecodePixelWidth = 200;
-                using var stream = thumb.CloneStream();
-                await bmp.SetSourceAsync(stream);
-                if (!ct.IsCancellationRequested)
-                {
-                    targetImage.Source = bmp;
-                }
+                AppServices.Navigation.NavigateTo(PageKeys.Videos);
             }
         }
-        catch { }
     }
+
+    private static Task LoadEpisodeThumbnailAsync(MediaItem episode, Image targetImage, CancellationToken ct) =>
+        PreviewPlaybackCoordinator.LoadEpisodeThumbnailAsync(episode, targetImage, ct);
 
     private void OnEpisodesScrollViewerPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
@@ -3249,10 +4026,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             if (MuteToggleButton != null)
             {
-                MuteToggleButton.Background = ThemeResourceHelper.GetThemeBrush("ControlFillColorDefaultBrush")
-                    ?? (isLight ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48)));
-                MuteToggleButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush")
-                    ?? (isLight ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255)));
+                var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
+                MuteToggleButton.Background = actionBtnBg;
+                MuteToggleButton.BorderBrush = actionBtnBorder;
             }
             MuteIcon.Foreground = ThemeResourceHelper.GetThemeBrush("SystemFillColorCriticalBrush")
                 ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 77, 77));
@@ -3322,12 +4098,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         if (WatchlistButton == null || WatchlistIcon == null) return;
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
-        var actionBtnBg = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48));
-        var actionBtnBorder = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255));
+        var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
         if (inWatchlist)
         {
@@ -3396,12 +4167,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         if (FavoriteButton == null || FavoriteIcon == null) return;
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
-        var actionBtnBg = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48));
-        var actionBtnBorder = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255));
+        var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
         if (isFavorite)
         {
@@ -3427,7 +4193,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private void OnCloseClicked(object sender, RoutedEventArgs e)
     {
         _activeSourceCard?.SuppressDwellUntilExit();
-        ClosePreview();
+        DismissPreviewAnimated();
     }
 
     private void OnPreviewSelectClicked(object sender, RoutedEventArgs e)
@@ -3496,12 +4262,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         if (PreviewSelectButton == null || PreviewSelectIcon == null) return;
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
-        var actionBtnBg = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(230, 242, 242, 246))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(180, 42, 42, 48));
-        var actionBtnBorder = isLight
-            ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0))
-            : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255));
+        var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
         if (isSelected)
         {
@@ -3650,75 +4411,20 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         QualityPillBorder.Visibility = Visibility.Collapsed;
     }
 
-    private static string GetVideoContentType(string path)
-    {
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext switch
-        {
-            ".mkv" => "video/x-matroska",
-            ".mp4" or ".m4v" => "video/mp4",
-            ".avi" => "video/avi",
-            ".mov" => "video/quicktime",
-            ".wmv" => "video/x-ms-wmv",
-            ".webm" => "video/webm",
-            ".flv" => "video/x-flv",
-            ".ts" => "video/mp2t",
-            _ => "video/mp4"
-        };
-    }
+    private static string GetVideoContentType(string path) =>
+        PreviewPlaybackCoordinator.GetVideoContentType(path);
 
     private async Task<MediaSource?> CreateMediaSourceForPathAsync(string path, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-
-        if (Uri.TryCreate(path, UriKind.Absolute, out var uri) &&
-            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        var result = await PreviewPlaybackCoordinator.CreateMediaSourceForPathAsync(path, ct);
+        if (result.FileStream != null)
         {
-            return MediaSource.CreateFromUri(uri);
+            _activeFileStream = result.FileStream;
         }
-
-        if (!File.Exists(path)) return null;
-
-        // 1. Primary: Direct Win32 FileStream with explicit MIME content type (fastest, direct MediaFoundation native demuxer for .mkv, .mp4, .webm, .avi, etc.)
-        try
+        if (result.RandomAccessStream != null)
         {
-            var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous);
-            var ras = System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(fs);
-            _activeFileStream = fs;
-            _activeRandomAccessStream = ras;
-            return MediaSource.CreateFromStream(ras, GetVideoContentType(path));
+            _activeRandomAccessStream = result.RandomAccessStream;
         }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[VideoHoverPreview] Direct Win32 stream creation failed, falling back: {ex.Message}");
-        }
-
-        if (ct.IsCancellationRequested) return null;
-
-        // 2. Fallback to StorageFile (works in UWP AppContainer sandboxes)
-        try
-        {
-            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
-            if (ct.IsCancellationRequested) return null;
-            return MediaSource.CreateFromStorageFile(storageFile);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[VideoHoverPreview] StorageFile fallback failed, falling back: {ex.Message}");
-        }
-
-        if (ct.IsCancellationRequested) return null;
-
-        // 3. Fallback to Win32 URI scheme
-        try
-        {
-            var fileUri = new Uri(path);
-            return MediaSource.CreateFromUri(fileUri);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[VideoHoverPreview] CreateFromUri fallback failed: {ex.Message}");
-            return null;
-        }
+        return result.Source;
     }
 }

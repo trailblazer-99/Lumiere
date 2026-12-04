@@ -1,10 +1,44 @@
 using System;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using LumiereMediaPlayer.Services.Streaming;
 
 namespace LumiereMediaPlayer.Helpers
 {
     public static class StreamingRouter
     {
+        public static async Task<string?> ResolveTrailerOrSearchUrlAsync(
+            ITmdbService tmdbService,
+            int tmdbId,
+            string mediaType,
+            string fallbackQuery,
+            string? knownTrailerUrl = null)
+        {
+            if (!string.IsNullOrWhiteSpace(knownTrailerUrl))
+            {
+                return knownTrailerUrl;
+            }
+
+            if (tmdbId > 0)
+            {
+                try
+                {
+                    string? officialUrl = await tmdbService.GetOfficialTrailerUrlAsync(tmdbId, mediaType);
+                    if (!string.IsNullOrWhiteSpace(officialUrl))
+                    {
+                        return officialUrl;
+                    }
+                }
+                catch { }
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackQuery))
+            {
+                return $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(fallbackQuery)}";
+            }
+
+            return null;
+        }
         public static Uri? GetNativeUri(string webLink)
         {
             if (string.IsNullOrEmpty(webLink))
@@ -342,7 +376,7 @@ namespace LumiereMediaPlayer.Helpers
                         return new Uri($"sonyliv://search?q={qMatch.Groups[1].Value}");
                     }
                 }
-                else if (host.Contains("youtube.com") || host.Contains("youtu.be"))
+                else if (!host.Contains("music.youtube.com") && (host.Contains("youtube.com") || host.Contains("youtu.be")))
                 {
                     if (host.Contains("youtu.be"))
                     {
@@ -407,10 +441,10 @@ namespace LumiereMediaPlayer.Helpers
                 }
                 else if (host.Contains("tidal.com"))
                 {
-                    var match = Regex.Match(uri.AbsolutePath, @"/(?:track|album|artist|video)/([0-9]+)");
+                    var match = Regex.Match(uri.AbsolutePath, @"/(track|album|artist|video)/([0-9]+)", RegexOptions.IgnoreCase);
                     if (match.Success)
                     {
-                        return new Uri($"tidal://{match.Groups[1].Value}");
+                        return new Uri($"tidal://{match.Groups[1].Value.ToLowerInvariant()}/{match.Groups[2].Value}");
                     }
                     var qMatch = Regex.Match(uri.Query, @"[?&]q=([^&]+)", RegexOptions.IgnoreCase);
                     if (qMatch.Success)
@@ -509,6 +543,15 @@ namespace LumiereMediaPlayer.Helpers
                             return uri.GetLeftPart(UriPartial.Path) + "?action=play";
                         else if (host.Contains("tv.apple.com"))
                             return uri.GetLeftPart(UriPartial.Path) + "?ctx_brand=tvs.sbd.4000";
+                        else if (host.Contains("music.apple.com"))
+                        {
+                            var trackMatch = Regex.Match(uri.Query, @"[?&]i=([^&]+)", RegexOptions.IgnoreCase);
+                            if (trackMatch.Success)
+                            {
+                                return uri.GetLeftPart(UriPartial.Path) + $"?i={trackMatch.Groups[1].Value}";
+                            }
+                            return uri.GetLeftPart(UriPartial.Path);
+                        }
                         else
                             return uri.GetLeftPart(UriPartial.Path);
                     }
@@ -531,12 +574,47 @@ namespace LumiereMediaPlayer.Helpers
             }
         }
 
+        internal static bool ShouldLaunchNativeUri(Uri? nativeUri, string? fallbackCleanUrl)
+        {
+            if (nativeUri == null ||
+                string.Equals(nativeUri.ToString(), fallbackCleanUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (nativeUri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+                nativeUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (nativeUri.Scheme.Equals("spotify", StringComparison.OrdinalIgnoreCase) &&
+                nativeUri.OriginalString.Contains(":search:", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Windows Apple TV app ('videos://') displays "No content available" for iOS-style
+            // 'videos://search?term=...' routes and legacy 'itunes.apple.com/id...' URLs;
+            // only launch native 'videos://' for verified canonical tv.apple.com 'umc.cmc.' items.
+            if (nativeUri.Scheme.Equals("videos", StringComparison.OrdinalIgnoreCase))
+            {
+                string raw = nativeUri.AbsoluteUri;
+                return raw.Contains("tv.apple.com/", StringComparison.OrdinalIgnoreCase) &&
+                       raw.Contains("umc.cmc.", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return true;
+        }
+
         public static async System.Threading.Tasks.Task LaunchStreamUriAsync(Uri? nativeUri, string fallbackCleanUrl)
         {
-            bool isAppleTv = (nativeUri != null && nativeUri.Scheme.Equals("videos", StringComparison.OrdinalIgnoreCase)) ||
-                             (!string.IsNullOrEmpty(fallbackCleanUrl) && (fallbackCleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) || fallbackCleanUrl.Contains("itunes.apple.com", StringComparison.OrdinalIgnoreCase)));
+            bool allowNativeLaunch = ShouldLaunchNativeUri(nativeUri, fallbackCleanUrl);
+            bool isAppleTvNative = allowNativeLaunch &&
+                                   nativeUri != null &&
+                                   nativeUri.Scheme.Equals("videos", StringComparison.OrdinalIgnoreCase);
 
-            if (isAppleTv)
+            if (isAppleTvNative)
             {
                 try
                 {
@@ -568,7 +646,12 @@ namespace LumiereMediaPlayer.Helpers
                     try
                     {
                         string unescaped = Uri.UnescapeDataString(rawTerm);
-                        string targetRegion = AppleTvDeepLinkHelper.GetCurrentRegion();
+                        var regionMatch = !string.IsNullOrEmpty(fallbackCleanUrl)
+                            ? Regex.Match(fallbackCleanUrl, @"tv\.apple\.com/([a-z]{2})/search", RegexOptions.IgnoreCase)
+                            : Match.Empty;
+                        string targetRegion = regionMatch.Success
+                            ? regionMatch.Groups[1].Value.ToLowerInvariant()
+                            : AppleTvDeepLinkHelper.GetCurrentRegion();
                         string canonicalUrl = await AppleTvDeepLinkHelper.ResolveAppleTvUrlAsync(unescaped, "tvShow", null, targetRegion);
                         if (!string.IsNullOrEmpty(canonicalUrl) && !canonicalUrl.Contains("/search", StringComparison.OrdinalIgnoreCase))
                         {
@@ -583,48 +666,10 @@ namespace LumiereMediaPlayer.Helpers
                 }
             }
 
-            if ((nativeUri != null && nativeUri.Scheme.Equals("spotify", StringComparison.OrdinalIgnoreCase) && nativeUri.ToString().Contains(":search:")) ||
-                (!string.IsNullOrEmpty(fallbackCleanUrl) && fallbackCleanUrl.Contains("open.spotify.com/search", StringComparison.OrdinalIgnoreCase)))
-            {
-                string rawSearch = "";
-                if (nativeUri != null && nativeUri.ToString().Contains(":search:"))
-                {
-                    rawSearch = nativeUri.ToString().Substring(nativeUri.ToString().IndexOf(":search:", StringComparison.OrdinalIgnoreCase) + 8);
-                }
-                else if (!string.IsNullOrEmpty(fallbackCleanUrl))
-                {
-                    var match = Regex.Match(fallbackCleanUrl, @"open\.spotify\.com/search/([^/?#]+)", RegexOptions.IgnoreCase);
-                    if (match.Success)
-                    {
-                        rawSearch = match.Groups[1].Value;
-                    }
-                    else
-                    {
-                        var qm = Regex.Match(fallbackCleanUrl, @"[?&]q=([^&]+)", RegexOptions.IgnoreCase);
-                        if (qm.Success) rawSearch = qm.Groups[1].Value;
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(rawSearch))
-                {
-                    try
-                    {
-                        string unescaped = Uri.UnescapeDataString(rawSearch);
-                        var (spotifyNative, spotifyWeb) = await SpotifyDeepLinkHelper.ResolveSpotifyDeepLinkAsync(unescaped, "track");
-                        if (spotifyNative != null && !spotifyNative.ToString().Contains(":search:"))
-                        {
-                            nativeUri = spotifyNative;
-                            fallbackCleanUrl = spotifyWeb;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[StreamingRouter] Spotify API resolve failed: {ex.Message}");
-                    }
-                }
-            }
+            allowNativeLaunch = ShouldLaunchNativeUri(nativeUri, fallbackCleanUrl);
 
             if (!string.IsNullOrEmpty(fallbackCleanUrl) &&
+                !fallbackCleanUrl.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase) &&
                 (fallbackCleanUrl.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
                  fallbackCleanUrl.Contains("youtu.be", StringComparison.OrdinalIgnoreCase)))
             {
@@ -637,7 +682,7 @@ namespace LumiereMediaPlayer.Helpers
             }
 
             bool launched = false;
-            if (nativeUri != null && !string.Equals(nativeUri.ToString(), fallbackCleanUrl, StringComparison.OrdinalIgnoreCase))
+            if (allowNativeLaunch && nativeUri != null)
             {
                 try
                 {

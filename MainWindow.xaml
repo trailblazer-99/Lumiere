@@ -14,6 +14,7 @@
 
 
     <Grid x:Name="RootGrid"
+          UseLayoutRounding="True"
           AllowDrop="True"
           DragOver="OnRootGridDragOver"
           Drop="OnRootGridDrop"
@@ -35,6 +36,7 @@
             x:FieldModifier="public"
             Canvas.ZIndex="25"
             Grid.Row="0"
+            Grid.RowSpan="2"
             IsTabStop="False"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="False"
@@ -54,7 +56,7 @@
             Loaded="OnRootNavigationViewLoaded">
 
             <NavigationView.PaneHeader>
-                <Grid Height="40" VerticalAlignment="Center" Margin="6,0,0,0">
+                <Grid Height="40" VerticalAlignment="Center" Margin="8,0,0,0">
                     <StackPanel x:Name="PaneBrandPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <Image x:Name="TitleBarBrandIcon" Width="18" Height="18" UseLayoutRounding="True" Source="ms-appx:///Assets/Icons/Lumiere_Dark_Blue_small.png" VerticalAlignment="Center" Stretch="Uniform" />
                         <TextBlock
@@ -105,9 +107,6 @@
                 <Thickness x:Key="NavigationViewMinimalContentGridBorderThickness">0</Thickness>
                 <Thickness x:Key="TopNavigationViewContentGridBorderThickness">0</Thickness>
                 <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
-                <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
-                <x:Double x:Key="NavigationViewItemSelectionIndicatorWidth">0</x:Double>
-                <x:Double x:Key="NavigationViewItemSelectionIndicatorHeight">0</x:Double>
 
                 <Style x:Key="StreamingFlyoutItemButtonStyle" TargetType="Button">
                     <Setter Property="Background" Value="Transparent" />
@@ -164,6 +163,8 @@
                     ShouldConstrainToRootBounds="False"
                     Opening="OnStreamingCompactFlyoutOpening"
                     Opened="OnStreamingCompactFlyoutOpened"
+                    Closed="OnStreamingCompactFlyoutClosed"
+                    helpers:FlyoutHelper.EnableSmoothAnimation="False"
                     helpers:FlyoutHelper.FollowBackdrop="True">
                     <Flyout.FlyoutPresenterStyle>
                         <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
@@ -176,6 +177,7 @@
                             <Setter Property="BorderThickness" Value="1" />
                             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
                             <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+                            <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
                         </Style>
                     </Flyout.FlyoutPresenterStyle>
 
@@ -186,7 +188,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamMusic"
                             Click="OnStreamMusicFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -239,7 +240,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamMovies"
                             Click="OnStreamMoviesFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -292,7 +292,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamTvShows"
                             Click="OnStreamTvShowsFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -345,7 +344,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamYouTube"
                             Click="OnStreamYouTubeFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -398,7 +396,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamTwitch"
                             Click="OnStreamTwitchFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -419,20 +416,21 @@
                                     Margin="1,0,0,0"
                                     Visibility="Collapsed" />
 
-                                <FontIcon
+                                <PathIcon
                                     x:Name="FlyoutTwitchNavIcon"
                                     Grid.Column="1"
-                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                    Glyph="&#xE7FC;"
-                                    FontSize="16"
+                                    Width="16"
+                                    Height="11"
+                                    Margin="0,2.5,0,2.5"
+                                    Data="F0 M 5.5,0 L 10.5,0 A 5.5,5.5 0 0 1 10.5,11 L 5.5,11 A 5.5,5.5 0 0 1 5.5,0 Z M 5.5,1 L 10.5,1 A 4.5,4.5 0 0 1 10.5,10 L 5.5,10 A 4.5,4.5 0 0 1 5.5,1 Z M 5,3.5 L 5,5 L 6.5,5 A 0.5,0.5 0 0 1 6.5,6 L 5,6 L 5,7.5 A 0.5,0.5 0 0 1 4,7.5 L 4,6 L 2.5,6 A 0.5,0.5 0 0 1 2.5,5 L 4,5 L 4,3.5 A 0.5,0.5 0 0 1 5,3.5 Z M 13,4 A 1,1 0 0 1 11,4 A 1,1 0 0 1 13,4 Z M 11,7 A 1,1 0 0 1 9,7 A 1,1 0 0 1 11,7 Z"
                                     Foreground="{StaticResource TwitchBrandBrush}"
                                     RenderTransformOrigin="0.5,0.5"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center">
-                                    <FontIcon.RenderTransform>
+                                    <PathIcon.RenderTransform>
                                         <CompositeTransform Rotation="0" ScaleX="1" ScaleY="1" />
-                                    </FontIcon.RenderTransform>
-                                </FontIcon>
+                                    </PathIcon.RenderTransform>
+                                </PathIcon>
 
                                 <TextBlock
                                     x:Name="FlyoutTwitchText"
@@ -451,7 +449,6 @@
                             Style="{StaticResource StreamingFlyoutItemButtonStyle}"
                             Tag="streamSports"
                             Click="OnStreamSportsFlyoutClick"
-                            PointerEntered="OnFlyoutItemPointerEntered"
                             PointerPressed="OnFlyoutItemPointerPressed">
                             <Grid Height="36" HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
@@ -628,6 +625,7 @@
                     <NavigationViewItem.Icon>
                         <FontIcon
                             x:Name="StreamingNavIcon"
+                            IsHitTestVisible="False"
                             FontFamily="{ThemeResource SymbolThemeFontFamily}"
                             Glyph="&#xE93E;"
                             Foreground="{ThemeResource AccentFillColorDefaultBrush}"
@@ -721,16 +719,20 @@
                             PointerEntered="OnNavItemPointerEntered"
                             PointerPressed="OnNavItemPointerPressed">
                             <NavigationViewItem.Icon>
-                                <FontIcon
+                                <PathIcon
                                     x:Name="StreamTwitchNavIcon"
-                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                    Glyph="&#xE7FC;"
+                                    Width="16"
+                                    Height="11"
+                                    Margin="0,2.5,0,2.5"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Data="F0 M 5.5,0 L 10.5,0 A 5.5,5.5 0 0 1 10.5,11 L 5.5,11 A 5.5,5.5 0 0 1 5.5,0 Z M 5.5,1 L 10.5,1 A 4.5,4.5 0 0 1 10.5,10 L 5.5,10 A 4.5,4.5 0 0 1 5.5,1 Z M 5,3.5 L 5,5 L 6.5,5 A 0.5,0.5 0 0 1 6.5,6 L 5,6 L 5,7.5 A 0.5,0.5 0 0 1 4,7.5 L 4,6 L 2.5,6 A 0.5,0.5 0 0 1 2.5,5 L 4,5 L 4,3.5 A 0.5,0.5 0 0 1 5,3.5 Z M 13,4 A 1,1 0 0 1 11,4 A 1,1 0 0 1 13,4 Z M 11,7 A 1,1 0 0 1 9,7 A 1,1 0 0 1 11,7 Z"
                                     Foreground="{StaticResource TwitchBrandBrush}"
                                     RenderTransformOrigin="0.5,0.5">
-                                    <FontIcon.RenderTransform>
+                                    <PathIcon.RenderTransform>
                                         <CompositeTransform Rotation="0" ScaleX="1" ScaleY="1" />
-                                    </FontIcon.RenderTransform>
-                                </FontIcon>
+                                    </PathIcon.RenderTransform>
+                                </PathIcon>
                             </NavigationViewItem.Icon>
                         </NavigationViewItem>
                         <NavigationViewItem
@@ -762,6 +764,7 @@
                     Content="Settings"
                     Tag="settings"
                     AutomationProperties.Name="Settings"
+                    Margin="0,0,0,120"
                     PointerEntered="OnSettingsNavItemPointerEntered"
                     PointerExited="OnSettingsNavItemPointerExited">
                     <NavigationViewItem.Icon>
@@ -780,7 +783,15 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <Grid>
+            <Grid x:Name="ContentFrameHost" x:FieldModifier="public" Margin="0,0,0,120">
+                <Border
+                    x:Name="FluentLayerHost"
+                    Margin="0,48,0,0"
+                    CornerRadius="8,0,0,0"
+                    BorderThickness="1,1,0,0"
+                    Canvas.ZIndex="-1"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
                 <Frame x:Name="ContentFrame" x:FieldModifier="public" Margin="0" CacheSize="2" Navigated="OnContentFrameNavigated" Navigating="OnContentFrameNavigating" NavigationFailed="OnContentFrameNavigationFailed">
                     <Frame.ContentTransitions>
                         <TransitionCollection>
@@ -841,43 +852,61 @@
             </StackPanel>
 
             <!-- Custom back button for video overlay mode -->
-            <Button
-                x:Name="VideoBackButton"
+            <Grid
                 Grid.Column="0"
-                Width="32"
-                Height="32"
+                Width="34"
+                Height="34"
                 HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Background="{ThemeResource SubtleFillColorTransparentBrush}"
-                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="16"
-                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                Click="OnVideoBackButtonClick"
-                Tapped="OnControlsTapped"
-                DoubleTapped="OnControlsDoubleTapped"
-                PointerEntered="OnVideoBackButtonPointerEntered"
-                PointerExited="OnVideoBackButtonPointerExited"
-                Visibility="Collapsed"
-                AutomationProperties.Name="Back"
-                ToolTipService.ToolTip="Back">
-                <AnimatedIcon x:Name="VideoBackAnimatedIcon" Width="16" Height="16">
-                    <AnimatedIcon.Source>
-                        <animatedvisuals:AnimatedBackVisualSource />
-                    </AnimatedIcon.Source>
-                    <AnimatedIcon.FallbackIconSource>
-                        <SymbolIconSource Symbol="Back" />
-                    </AnimatedIcon.FallbackIconSource>
-                </AnimatedIcon>
-            </Button>
+                VerticalAlignment="Center">
+                <Border
+                    x:Name="VideoBackGlassHost"
+                    CornerRadius="8"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+                <Button
+                    x:Name="VideoBackButton"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    Click="OnVideoBackButtonClick"
+                    PointerEntered="OnVideoBackButtonPointerEntered"
+                    PointerExited="OnVideoBackButtonPointerExited"
+                    Visibility="Collapsed"
+                    AutomationProperties.Name="Back"
+                    ToolTipService.ToolTip="Back">
+                    <AnimatedIcon x:Name="VideoBackAnimatedIcon" Width="16" Height="16">
+                        <AnimatedIcon.Source>
+                            <animatedvisuals:AnimatedBackVisualSource />
+                        </AnimatedIcon.Source>
+                        <AnimatedIcon.FallbackIconSource>
+                            <SymbolIconSource Symbol="Back" />
+                        </AnimatedIcon.FallbackIconSource>
+                    </AnimatedIcon>
+                </Button>
+            </Grid>
         </Grid>
+
+        <!-- Theater transition curtain to prevent Light Mica / DWM white flashes while entering/exiting fullscreen -->
+        <Border
+            x:Name="FullscreenTheaterScrim"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            Canvas.ZIndex="28"
+            Background="#FF000000"
+            Opacity="0"
+            Visibility="Collapsed"
+            IsHitTestVisible="False" />
 
         <!-- The Fullscreen Video Container -->
         <Grid x:Name="FullscreenVideoContainer" Canvas.ZIndex="50" Visibility="Collapsed" Background="Transparent" Grid.RowSpan="2" RequestedTheme="Dark" DoubleTapped="OnVideoDoubleTapped" Tapped="OnVideoTapped" PointerWheelChanged="OnVideoPointerWheelChanged" SizeChanged="OnFullscreenVideoContainerSizeChanged">
 
 
             <!-- Fullscreen Controls Overlay — sits above video, fades in/out -->
-            <Grid x:Name="FullscreenControlsOverlay" VerticalAlignment="Stretch" RequestedTheme="Dark">
+            <Grid x:Name="FullscreenControlsOverlay" VerticalAlignment="Stretch" RequestedTheme="Dark" UseLayoutRounding="True">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>  <!-- top bar: back button -->
                     <RowDefinition Height="*"/>      <!-- transparent middle (hit-test pass-through) -->
@@ -899,46 +928,126 @@
                             <GradientStop Color="#00000000" Offset="1"/>
                         </LinearGradientBrush>
                     </Grid.Background>
-                    <Button
-                        x:Name="FullscreenBackButton"
-                        AutomationProperties.Name="Back"
+                    <Grid
+                        x:Name="FullscreenBackButtonContainer"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Top"
                         Margin="16,12,0,0"
-                        Width="40" Height="36"
-                        CornerRadius="4"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="0"
-                        RequestedTheme="Dark"
-                        Foreground="White"
+                        Width="38"
+                        Height="38"
+                        CornerRadius="8"
                         helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                        helpers:SpringAnimationHelper.HoverScale="1.08"
-                        helpers:SpringAnimationHelper.PressScale="0.92"
-                        PointerEntered="OnFullscreenBackButtonPointerEntered"
-                        PointerExited="OnFullscreenBackButtonPointerExited"
-                        Click="OnVideoBackButtonClick"
-                        Tapped="OnControlsTapped"
-                        DoubleTapped="OnControlsDoubleTapped"
-                        ToolTipService.ToolTip="Back">
-                        <Button.Resources>
-                            <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3DFFFFFF" />
-                            <SolidColorBrush x:Key="ButtonForeground" Color="White" />
-                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
-                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
-                            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="White" />
-                        </Button.Resources>
-                        <AnimatedIcon x:Name="FullscreenBackAnimatedIcon" Width="16" Height="16" Foreground="White">
-                            <AnimatedIcon.Source>
-                                <animatedvisuals:AnimatedBackVisualSource />
-                            </AnimatedIcon.Source>
-                            <AnimatedIcon.FallbackIconSource>
-                                <SymbolIconSource Symbol="Back" Foreground="White" />
-                            </AnimatedIcon.FallbackIconSource>
-                        </AnimatedIcon>
-                    </Button>
+                        helpers:SpringAnimationHelper.HoverScale="1.10"
+                        helpers:SpringAnimationHelper.PressScale="0.92">
+                        <Border
+                            x:Name="FullscreenBackGlassHost"
+                            CornerRadius="8"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                        <Button
+                            x:Name="FullscreenBackButton"
+                            AutomationProperties.Name="Back"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            CornerRadius="8"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            RequestedTheme="Dark"
+                            Foreground="White"
+                            PointerEntered="OnFullscreenBackButtonPointerEntered"
+                            PointerExited="OnFullscreenBackButtonPointerExited"
+                            Click="OnVideoBackButtonClick"
+                            ToolTipService.ToolTip="Back">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3DFFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="White" />
+                            </Button.Resources>
+                            <AnimatedIcon x:Name="FullscreenBackAnimatedIcon" Width="16" Height="16" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <AnimatedIcon.Source>
+                                    <animatedvisuals:AnimatedBackVisualSource />
+                                </AnimatedIcon.Source>
+                                <AnimatedIcon.FallbackIconSource>
+                                    <SymbolIconSource Symbol="Back" Foreground="White" />
+                                </AnimatedIcon.FallbackIconSource>
+                            </AnimatedIcon>
+                        </Button>
+                    </Grid>
+
+                    <!-- Top-Right Live Fullscreen Controls Scheme Switcher -->
+                    <Grid
+                        x:Name="FullscreenSchemeButtonContainer"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Margin="0,12,16,0"
+                        Width="38"
+                        Height="38"
+                        CornerRadius="8"
+                        helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                        helpers:SpringAnimationHelper.HoverScale="1.10"
+                        helpers:SpringAnimationHelper.PressScale="0.92">
+                        <Border
+                            x:Name="FullscreenSchemeGlassHost"
+                            CornerRadius="8"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                        <Button
+                            x:Name="FullscreenSchemeButton"
+                            AutomationProperties.Name="Fullscreen controls scheme"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            CornerRadius="8"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            RequestedTheme="Dark"
+                            Foreground="White"
+                            PointerEntered="OnFullscreenSchemeButtonPointerEntered"
+                            PointerExited="OnFullscreenSchemeButtonPointerExited"
+                            ToolTipService.ToolTip="Controls appearance (Acrylic / Transparent / Glassy)">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3DFFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="White" />
+                            </Button.Resources>
+                            <FontIcon Glyph="&#xE81E;" FontSize="16" Foreground="White" />
+                            <Button.Flyout>
+                                <Flyout
+                                    x:Name="FullscreenSchemeFlyout"
+                                    Placement="BottomEdgeAlignedRight"
+                                    Opening="OnFullscreenSchemeFlyoutOpening"
+                                    Opened="OnFullscreenSchemeFlyoutOpened"
+                                    Closed="OnFullscreenSchemeFlyoutClosed"
+                                    helpers:FlyoutHelper.FollowBackdrop="True">
+                                    <Flyout.FlyoutPresenterStyle>
+                                        <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource FullscreenFlyoutPresenterStyle}">
+                                            <Setter Property="Padding" Value="14,12" />
+                                            <Setter Property="CornerRadius" Value="8" />
+                                        </Style>
+                                    </Flyout.FlyoutPresenterStyle>
+                                    <controls:FullscreenSchemeControl
+                                        x:Name="FullscreenSchemeSwitcher"
+                                        CompactLayout="True"
+                                        Width="272" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
                 </Grid>
 
                 <!-- Middle: transparent, lets taps through to the video -->
@@ -951,135 +1060,6 @@
                 </Grid>
             </Grid>
 
-                                                <!-- Metadata Overlay -->
-            <Border
-                x:Name="FullscreenMetadataOverlay"
-                x:FieldModifier="public"
-                RequestedTheme="Dark"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Top"
-                Margin="24,64,24,96"
-                Padding="20"
-                CornerRadius="12"
-                Visibility="Collapsed"
-                Background="#E610141C"
-                BorderBrush="{ThemeResource SpecularRimBorderBrush}"
-                BorderThickness="1"
-                Canvas.ZIndex="650"
-                Translation="0,0,32">
-                <Border.Shadow>
-                    <ThemeShadow />
-                </Border.Shadow>
-                <Grid>
-                    <Button x:Name="CloseFullscreenMetadataButton" x:FieldModifier="public" 
-                            AutomationProperties.Name="Close metadata"
-                            Margin="0,-12,-12,0"
-                            Padding="4"
-                            HorizontalAlignment="Right" 
-                            VerticalAlignment="Top" 
-                            Background="Transparent"
-                            BorderBrush="Transparent">
-                        <FontIcon Glyph="&#xE711;" FontSize="16" Foreground="White" />
-                    </Button>
-                    
-                    <ScrollViewer VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" Margin="0,16,0,0">
-                        <StackPanel Spacing="12" MaxWidth="350">
-                    <TextBlock Text="File Information" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="White" />
-                    
-                    <Grid ColumnSpacing="20" RowSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                            <RowDefinition />
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.Resolution, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Aspect Ratio" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AspectRatio, Mode=OneWay, TargetNullValue='16:9'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Video Codec" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.Codec, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="HDR / Color" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.HdrFormat, Mode=OneWay, TargetNullValue='SDR'}" FontSize="12" FontWeight="Bold" Foreground="#FFFFD700" />
-
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Primary Audio" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AudioFormat, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Audio Streams" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AudioTracksSummary, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="White" />
-
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Subtitles" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="6" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.SubtitlesSummary, Mode=OneWay, TargetNullValue='None'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-
-                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Bitrate / FPS" Foreground="#D0FFFFFF" FontSize="12" />
-                        <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{x:Bind Playback.CurrentTrack.BitrateText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-                            <TextBlock Text="&#x2022;" FontSize="12" Foreground="#80FFFFFF" />
-                            <TextBlock Text="{x:Bind Playback.CurrentTrack.FrameRateText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-                        </StackPanel>
-
-                        <TextBlock Grid.Row="8" Grid.Column="0" Text="File Format" Foreground="#D0FFFFFF" FontSize="12" />
-                        <StackPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{x:Bind Playback.CurrentTrack.ContainerFormat, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-                            <TextBlock Text="&#x2022;" FontSize="12" Foreground="#80FFFFFF" />
-                            <TextBlock Text="{x:Bind Playback.CurrentTrack.FileSizeText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-                        </StackPanel>
-
-                        <TextBlock Grid.Row="9" Grid.Column="0" Text="File Path" Foreground="#D0FFFFFF" FontSize="12" />
-                        <TextBlock Grid.Row="9" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.SourcePath, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" MaxWidth="260" TextWrapping="Wrap" Foreground="White" />
-                    </Grid>
-
-                    <!-- Divider between File Information and Internet Match -->
-                    <MenuFlyoutSeparator Margin="0,8,0,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" x:Name="FullscreenMetadataDivider" x:FieldModifier="public" Visibility="Collapsed" />
-
-                    <!-- Internet Metadata Match (syncs with normal mode's metadata side panel) -->
-                    <StackPanel x:Name="FullscreenInternetMetadataPanel" x:FieldModifier="public" Spacing="12" Visibility="Collapsed" Width="300">
-                        <TextBlock Text="Internet Match" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="White" />
-                        <ProgressRing x:Name="FullscreenInternetMetadataProgress" x:FieldModifier="public" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,20,0,20" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
-                        
-                        <Grid x:Name="FullscreenInternetMetadataContent" x:FieldModifier="public" ColumnSpacing="12" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border x:Name="FullscreenInternetMetadataPosterBorder" x:FieldModifier="public" Grid.Column="0" CornerRadius="8" VerticalAlignment="Top" Visibility="Collapsed">
-                                <Image x:Name="FullscreenInternetMetadataPoster" x:FieldModifier="public" Width="90" Stretch="UniformToFill" MaxHeight="130" />
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="8">
-                                <TextBlock x:Name="FullscreenInternetMetadataTitle" x:FieldModifier="public" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="White" />
-                                <TextBlock x:Name="FullscreenInternetMetadataOverview" x:FieldModifier="public" FontSize="12" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis" LineHeight="16" Foreground="#E0FFFFFF" />
-                            </StackPanel>
-                        </Grid>
-
-                        <StackPanel x:Name="FullscreenInternetMetadataProvidersPanel" x:FieldModifier="public" Spacing="8" Visibility="Collapsed">
-                            <Button x:Name="FullscreenStreamingDetailsButton" x:FieldModifier="public" Content="Streaming" Style="{StaticResource AccentButtonStyle}" Padding="12,8" CornerRadius="8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Foreground="White" FontWeight="SemiBold" Click="OnFullscreenStreamingDetailsButtonClick" />
-                        </StackPanel>
-                    </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-        </Grid>
-    </Border>
-
-
-
-
-
-
-
             <!-- Fullscreen Edge Seek Overlays (10s & Exponential Skip) -->
             <Grid x:Name="FullscreenSeekOverlayHost" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" IsHitTestVisible="False">
                 <!-- Seek Backward Overlay (Left) -->
@@ -1088,20 +1068,27 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center"
                     Margin="64,0,0,0"
-                    Padding="28,20"
+                    Padding="0"
                     CornerRadius="32"
                     Background="#B31A1A1A"
                     BorderBrush="#33FFFFFF"
                     BorderThickness="1"
                     Visibility="Collapsed"
                     Opacity="0">
-                    <StackPanel Spacing="8" HorizontalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                            <FontIcon Glyph="&#xED3C;" FontSize="32" Foreground="White" VerticalAlignment="Center" />
-                            <TextBlock x:Name="FullscreenSeekBackText" Text="-10s" FontSize="28" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                    <Grid CornerRadius="31">
+                        <Border
+                            x:Name="FullscreenSeekBackGlassHost"
+                            CornerRadius="31"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                        <StackPanel Spacing="8" HorizontalAlignment="Center" Padding="28,20">
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xED3C;" FontSize="32" Foreground="White" VerticalAlignment="Center" />
+                                <TextBlock x:Name="FullscreenSeekBackText" Text="-10s" FontSize="28" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="FullscreenSeekBackSubtext" Text="Seek Backward" FontSize="14" Foreground="#B3FFFFFF" HorizontalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock x:Name="FullscreenSeekBackSubtext" Text="Seek Backward" FontSize="14" Foreground="#B3FFFFFF" HorizontalAlignment="Center" />
-                    </StackPanel>
+                    </Grid>
                 </Border>
                 <!-- Seek Forward Overlay (Right) -->
                 <Border
@@ -1109,23 +1096,201 @@
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Margin="0,0,64,0"
-                    Padding="28,20"
+                    Padding="0"
                     CornerRadius="32"
                     Background="#B31A1A1A"
                     BorderBrush="#33FFFFFF"
                     BorderThickness="1"
                     Visibility="Collapsed"
                     Opacity="0">
-                    <StackPanel Spacing="8" HorizontalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                            <TextBlock x:Name="FullscreenSeekForwardText" Text="+10s" FontSize="28" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
-                            <FontIcon Glyph="&#xED3D;" FontSize="32" Foreground="White" VerticalAlignment="Center" />
+                    <Grid CornerRadius="31">
+                        <Border
+                            x:Name="FullscreenSeekForwardGlassHost"
+                            CornerRadius="31"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                        <StackPanel Spacing="8" HorizontalAlignment="Center" Padding="28,20">
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <TextBlock x:Name="FullscreenSeekForwardText" Text="+10s" FontSize="28" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                                <FontIcon Glyph="&#xED3D;" FontSize="32" Foreground="White" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock x:Name="FullscreenSeekForwardSubtext" Text="Seek Forward" FontSize="14" Foreground="#B3FFFFFF" HorizontalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock x:Name="FullscreenSeekForwardSubtext" Text="Seek Forward" FontSize="14" Foreground="#B3FFFFFF" HorizontalAlignment="Center" />
-                    </StackPanel>
+                    </Grid>
                 </Border>
             </Grid>
+
+            <!-- Non-intrusive status pill shown only when FrameServer ↔ MPO reload exceeds brief threshold -->
+            <Border
+                x:Name="SwitchingControlsBadge"
+                Canvas.ZIndex="10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,16,0,0"
+                Padding="0"
+                CornerRadius="16"
+                Background="#CC12141A"
+                BorderBrush="#38FFFFFF"
+                BorderThickness="1"
+                IsHitTestVisible="False"
+                Visibility="Collapsed"
+                Opacity="0">
+                <Grid CornerRadius="15">
+                    <Border
+                        x:Name="SwitchingControlsGlassHost"
+                        CornerRadius="15"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Padding="14,7">
+                        <ProgressRing
+                            x:Name="SwitchingControlsProgress"
+                            Width="14"
+                            Height="14"
+                            IsActive="False"
+                            Foreground="White"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            Text="Switching controls"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
+
+        <!-- Fullscreen & In-App Metadata Overlay (Hosted in RootGrid for live in-tree Acrylic blur over video & UI) -->
+        <Border
+            x:Name="FullscreenMetadataOverlay"
+            x:FieldModifier="public"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Margin="24,64,24,96"
+            Canvas.ZIndex="650"
+            RequestedTheme="Dark"
+            Width="380"
+            Padding="20"
+            CornerRadius="12"
+            Translation="0,0,32"
+            Visibility="Collapsed"
+            Background="#E610141C"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <Grid>
+                    <Border
+                        x:Name="FullscreenMetadataRefractionHost"
+                        Margin="-20"
+                        CornerRadius="11"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <Button x:Name="CloseFullscreenMetadataButton" x:FieldModifier="public"
+                            AutomationProperties.Name="Close metadata"
+                            Style="{StaticResource TransportIconButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            Margin="0,-10,-10,0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top">
+                        <FontIcon Glyph="&#xE711;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </Button>
+                    
+                    <ScrollViewer VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" Margin="0,16,0,0">
+                        <StackPanel Spacing="12" MaxWidth="340">
+                            <TextBlock Text="File Information" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            
+                            <Grid ColumnSpacing="20" RowSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Resolution" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.Resolution, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Aspect Ratio" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AspectRatio, Mode=OneWay, TargetNullValue='16:9'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Video Codec" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.Codec, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="HDR / Color" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.HdrFormat, Mode=OneWay, TargetNullValue='SDR'}" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="Primary Audio" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AudioFormat, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Audio Streams" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.AudioTracksSummary, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="Subtitles" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.SubtitlesSummary, Mode=OneWay, TargetNullValue='None'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+
+                                <TextBlock Grid.Row="7" Grid.Column="0" Text="Bitrate / FPS" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{x:Bind Playback.CurrentTrack.BitrateText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="&#x2022;" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock Text="{x:Bind Playback.CurrentTrack.FrameRateText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="8" Grid.Column="0" Text="File Format" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <StackPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{x:Bind Playback.CurrentTrack.ContainerFormat, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="&#x2022;" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <TextBlock Text="{x:Bind Playback.CurrentTrack.FileSizeText, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="9" Grid.Column="0" Text="File Path" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                                <TextBlock Grid.Row="9" Grid.Column="1" Text="{x:Bind Playback.CurrentTrack.SourcePath, Mode=OneWay, FallbackValue='Unknown'}" FontSize="12" FontWeight="SemiBold" MaxWidth="260" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            </Grid>
+
+                            <!-- Divider between File Information and Internet Match -->
+                            <MenuFlyoutSeparator Margin="0,8,0,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" x:Name="FullscreenMetadataDivider" x:FieldModifier="public" Visibility="Collapsed" />
+
+                            <!-- Internet Metadata Match (syncs with normal mode's metadata side panel) -->
+                            <StackPanel x:Name="FullscreenInternetMetadataPanel" x:FieldModifier="public" Spacing="12" Visibility="Collapsed" Width="300">
+                                <TextBlock Text="Internet Match" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <ProgressRing x:Name="FullscreenInternetMetadataProgress" x:FieldModifier="public" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,20,0,20" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                
+                                <Grid x:Name="FullscreenInternetMetadataContent" x:FieldModifier="public" ColumnSpacing="12" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="FullscreenInternetMetadataPosterBorder" x:FieldModifier="public" Grid.Column="0" CornerRadius="8" VerticalAlignment="Top" Visibility="Collapsed">
+                                        <Image x:Name="FullscreenInternetMetadataPoster" x:FieldModifier="public" Width="90" Stretch="UniformToFill" MaxHeight="130" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="8">
+                                        <TextBlock x:Name="FullscreenInternetMetadataTitle" x:FieldModifier="public" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <TextBlock x:Name="FullscreenInternetMetadataOverview" x:FieldModifier="public" FontSize="12" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis" LineHeight="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel x:Name="FullscreenInternetMetadataProvidersPanel" x:FieldModifier="public" Spacing="8" Visibility="Collapsed">
+                                    <Button x:Name="FullscreenStreamingDetailsButton" x:FieldModifier="public" Content="Streaming" Style="{StaticResource AccentButtonStyle}" Padding="12,8" CornerRadius="8" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Foreground="White" FontWeight="SemiBold" Click="OnFullscreenStreamingDetailsButtonClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+        </Border>
 
         <controls:TransportBar
             x:Name="TransportControls"
@@ -1295,32 +1460,37 @@
                         HorizontalAlignment="Right">
                         
                         <!-- Expander Button: Exits PiP and restores full player -->
-                        <Button
-                            x:Name="MiniExpandButton"
-                            Click="OnMiniExitPipClick"
-                            Width="36"
-                            Height="32"
-                            Padding="0"
-                            Margin="0"
-                            CornerRadius="4"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            VerticalAlignment="Center"
-                            HorizontalAlignment="Center"
-                            Style="{StaticResource TransportIconButtonStyle}"
-                            ToolTipService.ToolTip="Expand"
-                            AutomationProperties.Name="Expand"
-                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                            helpers:SpringAnimationHelper.HoverScale="1.08"
-                            helpers:SpringAnimationHelper.PressScale="0.92">
-                            <FontIcon
-                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                FontSize="12"
-                                Glyph="&#xE93A;"
-                                Foreground="White"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                        </Button>
+                        <Grid Width="36" Height="32" CornerRadius="8" VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <Border
+                                x:Name="MiniExpandGlassHost"
+                                CornerRadius="8"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="MiniExpandButton"
+                                Click="OnMiniExitPipClick"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Padding="0"
+                                Margin="0"
+                                CornerRadius="8"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Style="{StaticResource TransportIconButtonStyle}"
+                                ToolTipService.ToolTip="Expand"
+                                AutomationProperties.Name="Expand"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.08"
+                                helpers:SpringAnimationHelper.PressScale="0.92">
+                                <FontIcon
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="12"
+                                    Glyph="&#xE93A;"
+                                    Foreground="White"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Button>
+                        </Grid>
 
                         <Button
                             x:Name="MiniMinimizeButton"
@@ -1346,70 +1516,91 @@
                         VerticalAlignment="Center">
 
                         <!-- Seek 10s Backward / Previous Track Button -->
-                        <Button
-                            x:Name="MiniPrevOrSkipBackButton"
-                            Click="OnMiniSkipBackwardClick"
-                            Width="36"
-                            Height="36"
-                            Padding="0"
-                            CornerRadius="18"
-                            Background="#38000000"
-                            BorderThickness="0"
-                            Style="{StaticResource TransportIconButtonStyle}"
-                            ToolTipService.ToolTip="Seek 10s backward"
-                            AutomationProperties.Name="Seek 10 seconds back"
-                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                            helpers:SpringAnimationHelper.HoverScale="1.1"
-                            helpers:SpringAnimationHelper.PressScale="0.92">
-                            <FontIcon x:Name="MiniPrevOrSkipBackIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xED3C;" Foreground="White" />
-                        </Button>
+                        <Grid Width="36" Height="36" CornerRadius="18">
+                            <Border
+                                x:Name="MiniPrevGlassHost"
+                                CornerRadius="18"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="MiniPrevOrSkipBackButton"
+                                Click="OnMiniSkipBackwardClick"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="18"
+                                Background="#38000000"
+                                BorderThickness="0"
+                                Style="{StaticResource TransportIconButtonStyle}"
+                                ToolTipService.ToolTip="Seek 10s backward"
+                                AutomationProperties.Name="Seek 10 seconds back"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.1"
+                                helpers:SpringAnimationHelper.PressScale="0.92">
+                                <FontIcon x:Name="MiniPrevOrSkipBackIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xED3C;" Foreground="White" />
+                            </Button>
+                        </Grid>
 
                         <!-- Play/Pause Button (Uses CleanPlayPauseButtonStyle identical to player) -->
-                        <Button
-                            x:Name="MiniPlayPauseButton"
-                            Click="OnMiniPlayPauseClick"
-                            AutomationProperties.Name="Play"
-                            ToolTipService.ToolTip="Play"
-                            Style="{StaticResource CleanPlayPauseButtonStyle}"
-                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                            helpers:SpringAnimationHelper.HoverScale="1.08"
-                            helpers:SpringAnimationHelper.PressScale="0.92">
-                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <AnimatedVisualPlayer
-                                    x:Name="MiniPlayerVisual"
-                                    AutoPlay="False"
-                                    Width="44"
-                                    Height="44"
-                                    Opacity="0.4"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center" />
-                                <FontIcon
-                                    x:Name="MiniPlayPauseIcon"
-                                    FontSize="16"
-                                    Glyph="&#xE768;"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center" />
-                            </Grid>
-                        </Button>
+                        <Grid Width="44" Height="44" CornerRadius="22">
+                            <Border
+                                x:Name="MiniPlayPauseGlassHost"
+                                CornerRadius="22"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="MiniPlayPauseButton"
+                                Click="OnMiniPlayPauseClick"
+                                AutomationProperties.Name="Play"
+                                ToolTipService.ToolTip="Play"
+                                Style="{StaticResource CleanPlayPauseButtonStyle}"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.08"
+                                helpers:SpringAnimationHelper.PressScale="0.92">
+                                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <AnimatedVisualPlayer
+                                        x:Name="MiniPlayerVisual"
+                                        AutoPlay="False"
+                                        Width="44"
+                                        Height="44"
+                                        Opacity="0.4"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center" />
+                                    <FontIcon
+                                        x:Name="MiniPlayPauseIcon"
+                                        FontSize="16"
+                                        Glyph="&#xE768;"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Grid>
 
                         <!-- Seek 10s Forward / Next Track Button -->
-                        <Button
-                            x:Name="MiniNextOrSkipForwardButton"
-                            Click="OnMiniSkipForwardClick"
-                            Width="36"
-                            Height="36"
-                            Padding="0"
-                            CornerRadius="18"
-                            Background="#38000000"
-                            BorderThickness="0"
-                            Style="{StaticResource TransportIconButtonStyle}"
-                            ToolTipService.ToolTip="Seek 10s forward"
-                            AutomationProperties.Name="Seek 10 seconds forward"
-                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                            helpers:SpringAnimationHelper.HoverScale="1.1"
-                            helpers:SpringAnimationHelper.PressScale="0.92">
-                            <FontIcon x:Name="MiniNextOrSkipForwardIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xED3D;" Foreground="White" />
-                        </Button>
+                        <Grid Width="36" Height="36" CornerRadius="18">
+                            <Border
+                                x:Name="MiniNextGlassHost"
+                                CornerRadius="18"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="MiniNextOrSkipForwardButton"
+                                Click="OnMiniSkipForwardClick"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="18"
+                                Background="#38000000"
+                                BorderThickness="0"
+                                Style="{StaticResource TransportIconButtonStyle}"
+                                ToolTipService.ToolTip="Seek 10s forward"
+                                AutomationProperties.Name="Seek 10 seconds forward"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.1"
+                                helpers:SpringAnimationHelper.PressScale="0.92">
+                                <FontIcon x:Name="MiniNextOrSkipForwardIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xED3D;" Foreground="White" />
+                            </Button>
+                        </Grid>
                     </StackPanel>
                 </Grid>
 
@@ -1464,28 +1655,34 @@
                             VerticalAlignment="Center" />
 
                         <!-- Sound Mute/Unmute Button -->
-                        <Button
-                            x:Name="MiniVolumeButton"
-                            Grid.Column="3"
-                            Click="OnMiniVolumeClick"
-                            Width="30"
-                            Height="30"
-                            Padding="0"
-                            CornerRadius="15"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            ToolTipService.ToolTip="Mute / Unmute"
-                            AutomationProperties.Name="Mute or Unmute"
-                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                            helpers:SpringAnimationHelper.HoverScale="1.1"
-                            helpers:SpringAnimationHelper.PressScale="0.92">
-                            <FontIcon
-                                x:Name="MiniVolumeIcon"
-                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
-                                FontSize="13"
-                                Glyph="&#xE767;"
-                                Foreground="White" />
-                        </Button>
+                        <Grid Grid.Column="3" Width="30" Height="30" CornerRadius="15">
+                            <Border
+                                x:Name="MiniVolumeGlassHost"
+                                CornerRadius="15"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="MiniVolumeButton"
+                                Click="OnMiniVolumeClick"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Padding="0"
+                                CornerRadius="15"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                ToolTipService.ToolTip="Mute / Unmute"
+                                AutomationProperties.Name="Mute or Unmute"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.1"
+                                helpers:SpringAnimationHelper.PressScale="0.92">
+                                <FontIcon
+                                    x:Name="MiniVolumeIcon"
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="13"
+                                    Glyph="&#xE767;"
+                                    Foreground="White" />
+                            </Button>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Grid>
@@ -1509,15 +1706,22 @@
 
             <!-- Lock Card Center Container -->
             <Border
+                x:Name="AppLockCardBorder"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 MaxWidth="420"
-                Padding="32,36"
+                Padding="0"
                 CornerRadius="16"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1">
-                <StackPanel Spacing="20" HorizontalAlignment="Center">
+                <Grid CornerRadius="15">
+                    <Border
+                        x:Name="AppLockCardGlassHost"
+                        CornerRadius="15"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <StackPanel Spacing="20" HorizontalAlignment="Center" Padding="32,36">
                     <!-- App Logo and Lock Icon Composition -->
                     <Grid Width="72" Height="72" HorizontalAlignment="Center">
                         <Border
@@ -1586,19 +1790,9 @@
                             Click="OnAppLockExitClicked" />
                     </StackPanel>
                 </StackPanel>
+                </Grid>
             </Border>
         </Grid>
-
-                <!-- Fullscreen Dimming Scrim for Smooth Transition -->
-        <Border
-            x:Name="FullscreenDimScrim"
-            Grid.Row="0"
-            Grid.RowSpan="2"
-            Canvas.ZIndex="550"
-            Background="Black"
-            Opacity="0"
-            Visibility="Collapsed"
-            IsHitTestVisible="False" />
 
         <!-- Page Selection Ribbon Overlay Host (renders in front of FloatingVideoContainer Z:10) -->
         <Grid
@@ -1609,7 +1803,7 @@
             HorizontalAlignment="Stretch"
             VerticalAlignment="Bottom"
             Margin="0,0,0,16"
-            IsHitTestVisible="True" />
+            IsHitTestVisible="False" />
 
         <!-- Elevated Netflix-Style Video Hover Preview Host -->
         <controls:VideoHoverPreviewHost
@@ -1622,7 +1816,10 @@
         <controls:TvEpisodeQueueOverlay
             x:Name="TvEpisodeQueueOverlay"
             x:FieldModifier="public"
+            Grid.Row="0"
             Grid.RowSpan="2"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
             Canvas.ZIndex="580"
             Visibility="Collapsed" />
 
@@ -1638,28 +1835,35 @@
             BorderThickness="1"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
-            Padding="16,10,12,10"
+            Padding="0"
             Opacity="0"
             IsHitTestVisible="False"
             Visibility="Collapsed">
             <Border.Shadow>
                 <ThemeShadow />
             </Border.Shadow>
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <FontIcon x:Name="BottomToastIcon" Grid.Column="0" Glyph="&#xE73E;" FontSize="16" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock x:Name="BottomToastTitle" Text="No updates" FontWeight="SemiBold" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                    <TextBlock x:Name="BottomToastSubtitle" Text="— You're on the latest version" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="6" CornerRadius="4" VerticalAlignment="Center"
-                        Click="OnDismissBottomToastClicked" ToolTipService.ToolTip="Dismiss">
-                    <FontIcon Glyph="&#xE711;" FontSize="10" />
-                </Button>
+            <Grid CornerRadius="9">
+                <Border
+                    x:Name="BottomToastGlassHost"
+                    CornerRadius="9"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+                <Grid ColumnSpacing="12" Padding="16,10,12,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon x:Name="BottomToastIcon" Grid.Column="0" Glyph="&#xE73E;" FontSize="16" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock x:Name="BottomToastTitle" Text="No updates" FontWeight="SemiBold" FontSize="13" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="BottomToastSubtitle" Text="— You're on the latest version" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="6" CornerRadius="4" VerticalAlignment="Center"
+                            Click="OnDismissBottomToastClicked" ToolTipService.ToolTip="Dismiss">
+                        <FontIcon Glyph="&#xE711;" FontSize="10" />
+                    </Button>
+                </Grid>
             </Grid>
         </Border>
     </Grid>

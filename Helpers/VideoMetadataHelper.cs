@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,7 +14,7 @@ namespace LumiereMediaPlayer.Helpers;
 
 public static class VideoMetadataHelper
 {
-    private static readonly TmdbService _sharedTmdbService = new();
+    private static readonly ITmdbService _sharedTmdbService = new TmdbService();
 
     private static readonly HashSet<string> KnownVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -66,19 +67,19 @@ public static class VideoMetadataHelper
 
         if (stripYear)
         {
-            // Clean up any realistic release year like 19xx or 20xx and strip everything after it,
-            // provided the year isn't the entire title (e.g. "1917") or the start of the title ("2001 A Space Odyssey")
-            // or a futuristic year that is part of the title (e.g. "2049" in Blade Runner 2049)
+            // Clean up any realistic release year like 19xx or 20xx (with optional surrounding parentheses/brackets)
+            // and strip everything after it, provided the year isn't the entire title (e.g. "1917") or the start ("2001 A Space Odyssey")
             int maxReleaseYear = DateTime.UtcNow.Year + 2;
-            var yearMatch = Regex.Match(title, @"\b(19\d{2}|20\d{2})\b");
-            if (yearMatch.Success && yearMatch.Index > 0 && int.TryParse(yearMatch.Value, out int yr) && yr <= maxReleaseYear)
+            var yearMatch = Regex.Match(title, @"[\(\[]?\b(19\d{2}|20\d{2})\b[\)\]]?");
+            if (yearMatch.Success && yearMatch.Index > 0 && int.TryParse(Regex.Match(yearMatch.Value, @"\d{4}").Value, out int yr) && yr <= maxReleaseYear)
             {
                 title = title.Substring(0, yearMatch.Index);
             }
         }
 
-        // Clean up double spaces and trim
+        // Clean up double spaces, punctuation leftovers and trim
         title = Regex.Replace(title, @"\s+", " ").Trim();
+        title = title.Trim(' ', '-', '_', '.', ':', ';', ',', '(', ')', '[', ']');
 
         return title;
     }
@@ -236,14 +237,152 @@ public static class VideoMetadataHelper
         return (cleanMovieTitle, year, false);
     }
 
+    public static int ComputeLevenshteinDistance(string s, string t)
+    {
+        if (string.IsNullOrEmpty(s)) return string.IsNullOrEmpty(t) ? 0 : t.Length;
+        if (string.IsNullOrEmpty(t)) return s.Length;
+
+        int n = s.Length;
+        int m = t.Length;
+        int[] d0 = new int[m + 1];
+        int[] d1 = new int[m + 1];
+
+        for (int j = 0; j <= m; j++) d0[j] = j;
+
+        for (int i = 0; i < n; i++)
+        {
+            d1[0] = i + 1;
+            for (int j = 0; j < m; j++)
+            {
+                int cost = (s[i] == t[j]) ? 0 : 1;
+                d1[j + 1] = Math.Min(Math.Min(d1[j] + 1, d0[j + 1] + 1), d0[j] + cost);
+            }
+            for (int j = 0; j <= m; j++) d0[j] = d1[j];
+        }
+
+        return d0[m];
+    }
+
+    public static bool IsLikelyPersonalOrScreenRecording(string? title, string? sourcePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(sourcePath))
+        {
+            var pLower = sourcePath.ToLowerInvariant();
+            if (pLower.Contains(@"\steamapps\") || pLower.Contains(@"/steamapps/") ||
+                pLower.Contains(@"\steamlibrary\") || pLower.Contains(@"/steamlibrary/") ||
+                pLower.Contains(@"\content\movies\") || pLower.Contains(@"/content/movies/") ||
+                pLower.Contains(@"\content\videos\") || pLower.Contains(@"/content/videos/") ||
+                pLower.Contains(@"\epic games\") || pLower.Contains(@"\riot games\") ||
+                pLower.Contains(@"\ubisoft\") || pLower.Contains(@"\origin games\"))
+            {
+                return true;
+            }
+
+            try
+            {
+                var dir = Path.GetDirectoryName(sourcePath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    var dirParts = dir.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+                    foreach (var part in dirParts)
+                    {
+                        var p = part.Trim().ToLowerInvariant();
+                        if (p is "captures" or "screen recordings" or "screen-recordings" or "screen_recordings" or "recordings" or "recorded calls"
+                              or "camera roll" or "dcim" or "obs" or "bandicam" or "camtasia" or "loom" or "sharex" or "shadowplay"
+                              or "zoom" or "microsoft teams" or "teams" or "webex" or "action!" or "d3dgear" or "fraps")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        var rawName = !string.IsNullOrWhiteSpace(sourcePath) ? sourcePath : (title ?? "");
+        var filename = Path.GetFileNameWithoutExtension(rawName);
+
+        if (string.IsNullOrWhiteSpace(filename)) return false;
+        var norm = filename.Trim().ToLowerInvariant();
+
+        // Lumiere app recordings, dev clips, and testing
+        if (norm.StartsWith("lumiere") || norm.Contains("lumiere_") || norm.Contains("lumiere ") || norm.Contains("lumiere-"))
+        {
+            return true;
+        }
+
+        // Screen recording keywords
+        if (norm.StartsWith("screen recording") ||
+            norm.StartsWith("screen_recording") ||
+            norm.StartsWith("screenrecording") ||
+            norm.StartsWith("screen-recording") ||
+            norm.StartsWith("screen capture") ||
+            norm.StartsWith("screencapture") ||
+            norm.StartsWith("screencast") ||
+            norm.StartsWith("screen clip") ||
+            norm.StartsWith("screenclip") ||
+            norm.StartsWith("recording") ||
+            norm.StartsWith("record_") ||
+            norm.StartsWith("rec_") ||
+            norm.StartsWith("recorded_") ||
+            norm.StartsWith("desktop 20") ||
+            norm.EndsWith(".dvr") ||
+            norm.Contains(".dvr.") ||
+            norm.Contains(" dvr"))
+        {
+            return true;
+        }
+
+        // Recording tools & software
+        if (norm.StartsWith("obs ") || norm.StartsWith("obs_") ||
+            norm.StartsWith("bandicam") || norm.StartsWith("fraps") ||
+            norm.StartsWith("camtasia") || norm.StartsWith("loom_") ||
+            norm.StartsWith("loom ") || norm.StartsWith("sharex") ||
+            norm.StartsWith("shadowplay") || norm.StartsWith("geforce_") ||
+            norm.StartsWith("radeon_") || norm.StartsWith("action_"))
+        {
+            return true;
+        }
+
+        // Meeting software recordings
+        if (norm.StartsWith("zoom_") || norm.StartsWith("zoom ") ||
+            norm.StartsWith("teams_") || norm.StartsWith("webex_") ||
+            norm.StartsWith("gmt20") || norm.Contains("_recording"))
+        {
+            return true;
+        }
+
+        // Camera / Smartphone raw recordings: VID_20261122, MOV_0001, DSC_0001, IMG_1234, PXL_2026, GOPR, etc.
+        if (Regex.IsMatch(norm, @"^(?:vid|mov|dsc|img|pxl|mvi|sam|clip|trim|v)[_-]\d+", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(norm, @"^(?:gopr|gp\d{2})\d+", RegexOptions.IgnoreCase))
+        {
+            return true;
+        }
+
+        // Timestamp-only filenames: 2026-11-22 19-30-00, 20261122_193000, 2026.11.22-19.30.00
+        if (Regex.IsMatch(norm, @"^(?:19|20)\d{2}[-_.]\d{2}[-_.]\d{2}(?:[-_. ]\d{2}[-_.]\d{2}[-_.]\d{2})?$") ||
+            Regex.IsMatch(norm, @"^\d{8}[-_]\d{6}$"))
+        {
+            return true;
+        }
+
+        // Generic non-commercial names
+        if (Regex.IsMatch(norm, @"^(?:test|demo|sample|untitled|temp|output|draft|export|render|presentation|screentest)(?:[ _-].*)?$", RegexOptions.IgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     public static TmdbMedia? PickBestTmdbMatch(IEnumerable<TmdbMedia>? results, string cleanTitle, int? targetYear = null)
     {
         if (results == null) return null;
         var list = results.ToList();
         if (list.Count == 0) return null;
-        if (list.Count == 1) return list[0];
 
         string normTarget = LocalMediaMatcher.CleanTitleForComparison(cleanTitle);
+        if (string.IsNullOrWhiteSpace(normTarget)) return null;
 
         TmdbMedia? bestItem = null;
         double bestScore = -1;
@@ -252,37 +391,52 @@ public static class VideoMetadataHelper
         {
             string itemTitle = item.DisplayTitle;
             string normItem = LocalMediaMatcher.CleanTitleForComparison(itemTitle);
+            if (string.IsNullOrWhiteSpace(normItem)) continue;
 
             double score = 0;
+
+            int maxLen = Math.Max(normTarget.Length, normItem.Length);
+            int levDist = ComputeLevenshteinDistance(normTarget, normItem);
+            double levSim = maxLen > 0 ? 1.0 - ((double)levDist / maxLen) : 0.0;
 
             // 1. Title matching
             if (string.Equals(normTarget, normItem, StringComparison.OrdinalIgnoreCase))
             {
                 score += 100;
             }
-            else if (normItem.StartsWith(normTarget, StringComparison.OrdinalIgnoreCase) ||
-                     normTarget.StartsWith(normItem, StringComparison.OrdinalIgnoreCase))
+            else if (levSim >= 0.85)
             {
-                score += 60;
-            }
-            else if (normItem.Contains(normTarget, StringComparison.OrdinalIgnoreCase) ||
-                     normTarget.Contains(normItem, StringComparison.OrdinalIgnoreCase))
-            {
-                score += 40;
+                score += 85 * levSim;
             }
             else
             {
+                double ratio = (double)Math.Min(normTarget.Length, normItem.Length) / maxLen;
+                if (ratio >= 0.65 && (normItem.StartsWith(normTarget, StringComparison.OrdinalIgnoreCase) ||
+                                      normTarget.StartsWith(normItem, StringComparison.OrdinalIgnoreCase)))
+                {
+                    score += 60 * ratio;
+                }
+                else if (ratio >= 0.75 && (normItem.Contains(normTarget, StringComparison.OrdinalIgnoreCase) ||
+                                           normTarget.Contains(normItem, StringComparison.OrdinalIgnoreCase)))
+                {
+                    score += 40 * ratio;
+                }
+
                 var wordsTarget = normTarget.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 var wordsItem = normItem.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 int common = wordsTarget.Intersect(wordsItem, StringComparer.OrdinalIgnoreCase).Count();
                 int total = wordsTarget.Union(wordsItem, StringComparer.OrdinalIgnoreCase).Count();
                 if (total > 0)
                 {
-                    score += (double)common / total * 50;
+                    double tokenSim = (double)common / total;
+                    if (tokenSim >= 0.5)
+                    {
+                        score += tokenSim * 50;
+                    }
                 }
             }
 
-            // 2. Year matching bonus
+            // 2. Year matching bonus / penalty
             if (targetYear.HasValue && !string.IsNullOrEmpty(item.DisplayDate))
             {
                 if (item.DisplayDate.Length >= 4 && int.TryParse(item.DisplayDate.Substring(0, 4), out int itemYear))
@@ -290,12 +444,28 @@ public static class VideoMetadataHelper
                     int diff = Math.Abs(itemYear - targetYear.Value);
                     if (diff == 0) score += 50;
                     else if (diff == 1) score += 25;
-                    else score -= Math.Min(30, diff * 5);
+                    else if (diff > 2) score -= Math.Min(50, diff * 10);
                 }
             }
 
             // 3. Small vote average tie-breaker
-            score += Math.Clamp(item.VoteAverage, 0, 10);
+            score += Math.Clamp(item.VoteAverage, 0, 5);
+
+            // 4. Sequence number mismatch penalty (e.g. "lumiere 1" vs "lumiere" or "clip 2" vs "clip")
+            var targetSeqMatch = Regex.Match(normTarget, @"\b(\d+)\b$");
+            var itemSeqMatch = Regex.Match(normItem, @"\b(\d+)\b$");
+            if (targetSeqMatch.Success && !itemSeqMatch.Success)
+            {
+                score -= 60;
+            }
+            else if (!targetSeqMatch.Success && itemSeqMatch.Success)
+            {
+                score -= 30;
+            }
+            else if (targetSeqMatch.Success && itemSeqMatch.Success && targetSeqMatch.Groups[1].Value != itemSeqMatch.Groups[1].Value)
+            {
+                score -= 80;
+            }
 
             if (score > bestScore)
             {
@@ -304,11 +474,14 @@ public static class VideoMetadataHelper
             }
         }
 
-        return bestItem ?? list.FirstOrDefault();
+        const double MinimumMatchScore = 65.0;
+        return (bestScore >= MinimumMatchScore) ? bestItem : null;
     }
 
     public static EpisodeLookup? TryCreateEpisodeLookup(MediaItem item)
     {
+        if (item == null || IsLikelyPersonalOrScreenRecording(item.Title, item.SourcePath)) return null;
+
         var filename = Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title);
         if (string.IsNullOrWhiteSpace(filename)) return null;
 
@@ -370,31 +543,99 @@ public static class VideoMetadataHelper
 
     public static TmdbMedia? SelectBestMatch(IEnumerable<TmdbMedia> results, string query, string? year = null)
     {
-        var normalizedQuery = NormalizeLookupText(query);
-        var matches = results;
-
-        if (!string.IsNullOrEmpty(year))
-        {
-            var yearMatches = matches.Where(result =>
-                (!string.IsNullOrEmpty(result.ReleaseDate) && result.ReleaseDate.StartsWith(year)) ||
-                (!string.IsNullOrEmpty(result.FirstAirDate) && result.FirstAirDate.StartsWith(year))
-            ).ToList();
-
-            if (yearMatches.Count > 0)
-            {
-                matches = yearMatches;
-            }
-        }
-
-        return matches
-            .OrderByDescending(result => string.Equals(NormalizeLookupText(result.DisplayTitle), normalizedQuery, StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(result => result.VoteAverage)
-            .FirstOrDefault();
+        int? parsedYear = null;
+        if (!string.IsNullOrEmpty(year) && int.TryParse(year, out int y)) parsedYear = y;
+        return PickBestTmdbMatch(results, query, parsedYear);
     }
 
-    public static async Task<bool> PopulateTmdbDataAsync(MediaItem item, TmdbService? tmdbService = null)
+    public static async Task<bool> PopulateTmdbDataAsync(MediaItem item, ITmdbService? tmdbService = null)
     {
         if (item == null || item.IsFolder) return false;
+
+        if (IsLikelyPersonalOrScreenRecording(item.Title, item.SourcePath))
+        {
+            bool healed = false;
+            string fallbackYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
+
+            bool hasBogusData = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                !string.IsNullOrEmpty(item.LogoUrl) ||
+                                !string.IsNullOrEmpty(item.Director) ||
+                                !string.IsNullOrEmpty(item.Description) ||
+                                !string.IsNullOrEmpty(item.Genre) ||
+                                (!string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && !Regex.IsMatch(item.Title ?? "", @"\b" + item.ReleaseYear + @"\b"));
+
+            if (hasBogusData)
+            {
+                if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    item.PosterUrl = null;
+                }
+                if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    item.BackdropUrl = null;
+                }
+                item.LogoUrl = null;
+                item.Director = null;
+                item.Description = null;
+                item.Genre = null;
+                item.ReleaseYear = fallbackYear;
+
+                App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.PosterUrl = null;
+                    }
+                    if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.BackdropUrl = null;
+                    }
+                    item.LogoUrl = null;
+                    item.Director = null;
+                    item.Description = null;
+                    item.Genre = null;
+                    item.ReleaseYear = fallbackYear;
+                });
+                SyncWithRecentlyPlayed(item, null, fallbackYear, null, null, clearIfEmpty: true);
+                healed = true;
+            }
+
+            if (string.IsNullOrEmpty(item.PosterUrl) || item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) || !File.Exists(item.PosterUrl) ||
+                string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item, force: true);
+                if (!string.IsNullOrEmpty(localThumb))
+                {
+                    item.PosterUrl = localThumb;
+                    if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.BackdropUrl = localThumb;
+                    }
+                    if (string.IsNullOrEmpty(item.ReleaseYear) || item.ReleaseYear.Length == 4)
+                    {
+                        item.ReleaseYear = fallbackYear;
+                    }
+
+                    App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        item.PosterUrl = localThumb;
+                        if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.BackdropUrl = localThumb;
+                        }
+                        if (string.IsNullOrEmpty(item.ReleaseYear) || item.ReleaseYear.Length == 4)
+                        {
+                            item.ReleaseYear = fallbackYear;
+                        }
+                    });
+                    SyncWithRecentlyPlayed(item, localThumb, fallbackYear, localThumb, null, clearIfEmpty: true);
+                    healed = true;
+                }
+            }
+
+            return healed;
+        }
 
         var tmdb = tmdbService ?? _sharedTmdbService;
 
@@ -412,11 +653,22 @@ public static class VideoMetadataHelper
         }
 
         var episodeLookup = TryCreateEpisodeLookup(item);
-        if (!string.IsNullOrEmpty(item.PosterUrl) && episodeLookup == null)
+        bool hasOnlineMetadata = !string.IsNullOrEmpty(item.PosterUrl) &&
+                                 item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+                                 !string.IsNullOrEmpty(item.LogoUrl);
+        if (hasOnlineMetadata && episodeLookup == null)
         {
+            var fn = Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title);
+            var ct = CleanVideoTitle(fn);
             if (!string.IsNullOrEmpty(year) && !string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && item.ReleaseYear != year)
             {
                 // Bypassed early return to correct incorrect metadata match
+            }
+            else if (!string.IsNullOrEmpty(ct) && !string.IsNullOrEmpty(item.Description) &&
+                     !item.Description.Contains(ct, StringComparison.OrdinalIgnoreCase) &&
+                     !LocalMediaMatcher.IsTitleMatch(ct, item.Description))
+            {
+                // Bypassed early return because online description has zero correlation with clean title (e.g. false matches like Lumiere 1)
             }
             else
             {
@@ -439,12 +691,27 @@ public static class VideoMetadataHelper
                 if (show == null) return false;
 
                 var episode = await tmdb.GetTvEpisodeAsync(show.Id, episodeLookup.SeasonNumber, episodeLookup.EpisodeNumber);
+                var (cleanBackdrop, showLogo) = await tmdb.GetTvShowBackdropAndLogoAsync(show.Id);
 
                 string? newPosterUrl = null;
                 if (!string.IsNullOrEmpty(show.PosterPath))
                 {
                     newPosterUrl = $"https://image.tmdb.org/t/p/w500{show.PosterPath}";
                 }
+
+                string? newBackdropUrl = cleanBackdrop;
+                if (string.IsNullOrEmpty(newBackdropUrl))
+                {
+                    if (!string.IsNullOrEmpty(show.BackdropPath))
+                    {
+                        newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{show.BackdropPath}";
+                    }
+                    else if (!string.IsNullOrEmpty(episode?.StillPath))
+                    {
+                        newBackdropUrl = $"https://image.tmdb.org/t/p/w780{episode.StillPath}";
+                    }
+                }
+                string? newLogoUrl = showLogo;
 
                 string newDirector = $"TV Episode S{episodeLookup.SeasonNumber:00}E{episodeLookup.EpisodeNumber:00}";
                 string? newReleaseYear = null;
@@ -460,18 +727,20 @@ public static class VideoMetadataHelper
                 }
 
                 string? newOverview = !string.IsNullOrWhiteSpace(episode?.Overview) ? episode.Overview : show.Overview;
-                string? newGenre = ResolveGenres(show.GenreIds);
+                string? newGenre = await ResolveGenresAsync(show.GenreIds, tmdb, isTv: true);
 
                 App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
+                    if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
+                    if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
                     item.Director = newDirector;
                     if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
                     if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
                     if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
                 });
 
-                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear);
+                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl);
                 return true;
             }
 
@@ -483,10 +752,18 @@ public static class VideoMetadataHelper
             var bestMatch = SelectBestMatch(results, cleanTitle, year);
             if (bestMatch != null)
             {
+                var (cleanBackdrop, movieLogo) = await tmdb.GetMovieBackdropAndLogoAsync(bestMatch.Id);
+                string? newLogoUrl = movieLogo;
                 string? newPosterUrl = null;
                 if (!string.IsNullOrEmpty(bestMatch.PosterPath))
                 {
                     newPosterUrl = $"https://image.tmdb.org/t/p/w500{bestMatch.PosterPath}";
+                }
+
+                string? newBackdropUrl = cleanBackdrop;
+                if (string.IsNullOrEmpty(newBackdropUrl) && !string.IsNullOrEmpty(bestMatch.BackdropPath))
+                {
+                    newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{bestMatch.BackdropPath}";
                 }
 
                 string? newReleaseYear = null;
@@ -500,19 +777,104 @@ public static class VideoMetadataHelper
                 }
 
                 string? newOverview = bestMatch.Overview;
-                string? newGenre = ResolveGenres(bestMatch.GenreIds);
+                string? newGenre = await ResolveGenresAsync(bestMatch.GenreIds, tmdb, isTv: false);
 
                 App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
+                    if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
+                    if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
                     item.Director = "Movie";
                     if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
                     if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
                     if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
                 });
 
-                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear);
+                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl);
                 return true;
+            }
+            else
+            {
+                // No high-confidence movie match on TMDB!
+                string fallbackYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
+                bool hasBogusData = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                    (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                    !string.IsNullOrEmpty(item.LogoUrl) ||
+                                    (!string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && (string.IsNullOrEmpty(year) || item.ReleaseYear != year));
+
+                if (hasBogusData)
+                {
+                    if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.PosterUrl = null;
+                    }
+                    if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.BackdropUrl = null;
+                    }
+                    item.LogoUrl = null;
+                    item.Director = null;
+                    item.Description = null;
+                    item.Genre = null;
+                    item.ReleaseYear = fallbackYear;
+
+                    App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.PosterUrl = null;
+                        }
+                        if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.BackdropUrl = null;
+                        }
+                        item.LogoUrl = null;
+                        item.Director = null;
+                        item.Description = null;
+                        item.Genre = null;
+                        item.ReleaseYear = fallbackYear;
+                    });
+                    SyncWithRecentlyPlayed(item, null, fallbackYear, null, null, clearIfEmpty: true);
+
+                    var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item, force: true);
+                    if (!string.IsNullOrEmpty(localThumb))
+                    {
+                        item.PosterUrl = localThumb;
+                        if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        {
+                            item.BackdropUrl = localThumb;
+                        }
+
+                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            item.PosterUrl = localThumb;
+                            if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                            {
+                                item.BackdropUrl = localThumb;
+                            }
+                        });
+                        SyncWithRecentlyPlayed(item, localThumb, fallbackYear, localThumb, null, clearIfEmpty: true);
+                    }
+                    return true;
+                }
+                // 2. If it is a personal video/screen recording missing a static preview (e.g. Sprint Attack), extract it now!
+                else if (string.IsNullOrEmpty(item.PosterUrl) || !File.Exists(item.PosterUrl) || string.IsNullOrEmpty(item.BackdropUrl))
+                {
+                    var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
+                    if (!string.IsNullOrEmpty(localThumb))
+                    {
+                        item.PosterUrl = localThumb;
+                        if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = localThumb;
+
+                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            item.PosterUrl = localThumb;
+                            if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = localThumb;
+                        });
+                        SyncWithRecentlyPlayed(item, localThumb, item.ReleaseYear, localThumb, null);
+                        return true;
+                    }
+                }
             }
         }
         catch { }
@@ -550,22 +912,64 @@ public static class VideoMetadataHelper
         { 10768, "War & Politics" }
     };
 
-    private static string? ResolveGenres(IEnumerable<int>? genreIds)
+    private static readonly ConcurrentDictionary<int, string> _movieGenreCache = new();
+    private static readonly ConcurrentDictionary<int, string> _tvGenreCache = new();
+
+    private static async Task<string?> ResolveGenresAsync(IEnumerable<int>? genreIds, ITmdbService tmdb, bool isTv)
     {
         if (genreIds == null) return null;
-        var names = genreIds
-            .Where(id => TmdbGenreNames.ContainsKey(id))
-            .Select(id => TmdbGenreNames[id])
-            .ToList();
+        var ids = genreIds.ToList();
+        if (ids.Count == 0) return null;
+
+        var cache = isTv ? _tvGenreCache : _movieGenreCache;
+        if (cache.IsEmpty)
+        {
+            try
+            {
+                var remoteGenres = isTv
+                    ? await tmdb.GetTvGenresAsync()
+                    : await tmdb.GetMovieGenresAsync();
+                if (remoteGenres != null)
+                {
+                    foreach (var g in remoteGenres)
+                    {
+                        if (g.Id > 0 && !string.IsNullOrWhiteSpace(g.Name))
+                        {
+                            cache.TryAdd(g.Id, g.Name.Trim());
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to static TMDB genre table if offline
+            }
+        }
+
+        var names = new List<string>(ids.Count);
+        foreach (int id in ids)
+        {
+            if (cache.TryGetValue(id, out var dynamicName))
+            {
+                names.Add(dynamicName);
+            }
+            else if (TmdbGenreNames.TryGetValue(id, out var staticName))
+            {
+                names.Add(staticName);
+            }
+        }
+
         return names.Count > 0 ? string.Join(", ", names) : null;
     }
 
-    public static void SyncWithRecentlyPlayed(MediaItem sourceItem, string? posterUrl, string? releaseYear)
+    public static void SyncWithRecentlyPlayed(MediaItem sourceItem, string? posterUrl, string? releaseYear, string? backdropUrl = null, string? logoUrl = null, bool clearIfEmpty = false)
     {
         if (sourceItem == null) return;
         try
         {
-            var history = AppServices.History.RecentlyPlayed;
+            if (App.Services == null) return;
+            var history = AppServices.History?.RecentlyPlayed;
+            if (history == null) return;
             var recentMatch = history.FirstOrDefault(h =>
                 (!string.IsNullOrEmpty(h.SourcePath) && string.Equals(h.SourcePath, sourceItem.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(h.Id) && string.Equals(h.Id, sourceItem.Id, StringComparison.OrdinalIgnoreCase)) ||
@@ -573,10 +977,37 @@ public static class VideoMetadataHelper
 
             if (recentMatch != null)
             {
-                App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                void UpdateHistoryItem()
                 {
-                    if (!string.IsNullOrEmpty(posterUrl)) recentMatch.PosterUrl = posterUrl;
-                });
+                    if (clearIfEmpty)
+                    {
+                        recentMatch.PosterUrl = posterUrl;
+                        recentMatch.BackdropUrl = backdropUrl;
+                        recentMatch.LogoUrl = logoUrl;
+                        recentMatch.ReleaseYear = releaseYear;
+                        recentMatch.Director = null;
+                        recentMatch.Description = null;
+                        recentMatch.Genre = null;
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(posterUrl)) recentMatch.PosterUrl = posterUrl;
+                        if (!string.IsNullOrEmpty(backdropUrl)) recentMatch.BackdropUrl = backdropUrl;
+                        if (!string.IsNullOrEmpty(logoUrl)) recentMatch.LogoUrl = logoUrl;
+                        if (!string.IsNullOrEmpty(releaseYear)) recentMatch.ReleaseYear = releaseYear;
+                    }
+                    _ = AppServices.History.SaveHistoryAsync();
+                }
+
+                var dispatcher = App.MainWindowInstance?.DispatcherQueue;
+                if (dispatcher != null && !dispatcher.HasThreadAccess)
+                {
+                    dispatcher.TryEnqueue(UpdateHistoryItem);
+                }
+                else
+                {
+                    UpdateHistoryItem();
+                }
             }
         }
         catch { }

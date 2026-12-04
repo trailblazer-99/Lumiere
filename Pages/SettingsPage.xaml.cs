@@ -49,6 +49,7 @@ public sealed partial class SettingsPage : Page
 
         AppIconHelper.ApplyCurrentIcon(SettingsBrandIcon);
         AppIconHelper.RegisterBrandIcon(SettingsBrandIcon);
+        ViewModel.Appearance.SyncLiquidGlassFromSettings();
 
         _ = PopulateSubtitlesStyles();
 
@@ -186,24 +187,10 @@ public sealed partial class SettingsPage : Page
     {
         try
         {
-            var picker = new FolderPicker
+            string? folderPath = await AppServices.FilePickers.PickSingleFolderPathAsync(PickerLocationId.MusicLibrary);
+            if (!string.IsNullOrEmpty(folderPath))
             {
-                SuggestedStartLocation = PickerLocationId.MusicLibrary,
-                ViewMode = PickerViewMode.List
-            };
-            picker.FileTypeFilter.Add("*");
-
-            var window = App.MainWindowInstance;
-            IntPtr hwnd = window != null ? WindowHelper.GetWindowHandle(window) : IntPtr.Zero;
-            if (hwnd != IntPtr.Zero)
-            {
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-            }
-
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder is not null)
-            {
-                ViewModel.AddFolder(folder.Path);
+                ViewModel.AddFolder(folderPath);
             }
         }
         catch (Exception ex)
@@ -246,6 +233,9 @@ public sealed partial class SettingsPage : Page
 
             PageContent.Opacity = 1.0;
             Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(this);
+            var effectiveTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
+            var activeBackdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
+            Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(this, activeBackdrop, effectiveTheme);
         }
         catch (System.Exception ex)
         {
@@ -283,10 +273,11 @@ public sealed partial class SettingsPage : Page
 
         // 4. Appearance & Visuals
         _allSearchItems.Add(new SettingSearchItem { Title = "App theme", Description = "Switch between Dark, Light, or System default theme", Section = "Appearance & Visuals", Keywords = "theme, dark, light, system, mode, color, appearance, style, dark mode, light mode", TargetElement = AppearanceSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, glassy, liquid glass, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, Glassy)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, fluent, cinematic adaptive, backdrop studio, glassy, liquid glass, refraction, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop Studio settings", Description = "Customize Window shell base, Navigation rail, Content surface, and Playback transport bar independently", Section = "Appearance & Visuals", Keywords = "backdrop studio, studio settings, window shell base, navigation rail, content surface, playback transport bar, mica alt tint, frosted acrylic, match window, solid layer, modular", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Accent color", Description = "Sync with System Theme (Windows accent color) or choose a color (Orange, Purple, Blue, Teal, Red, Pink, Custom)", Section = "Appearance & Visuals", Keywords = "accent, color, tint, orange, purple, blue, teal, red, pink, custom color, system default, system theme, windows accent color", TargetElement = AppearanceSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Playback transport bar", Description = "Configure playback controls bar visibility, acrylic material, and streaming auto-hide", Section = "Appearance & Visuals", Keywords = "transport bar, show transport bar, hide transport bar, player bar, bottom bar, playback bar, mini bar, toggle transport bar, transport", TargetElement = TransportBarExpander });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Acrylic transport bar", Description = "Toggle frosted acrylic material for playback transport controls bar", Section = "Appearance & Visuals", Keywords = "acrylic, transport bar, frosted glass, blur, transparency, translucent, player bar, material", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Playback transport bar", Description = "Configure playback controls bar visibility, fullscreen scheme, and streaming auto-hide", Section = "Appearance & Visuals", Keywords = "transport bar, show transport bar, hide transport bar, player bar, bottom bar, playback bar, mini bar, toggle transport bar, transport", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Fullscreen controls scheme", Description = "Choose Acrylic, Transparent, or Glassy fullscreen scheme and tune blur, refraction, pass-through clarity, and sheen", Section = "Appearance & Visuals", Keywords = "fullscreen scheme, fullscreen controls, acrylic, transparent, glassy, liquid glass, refraction, blur strength, refraction strength, pass through, pass-through clarity, specular sheen, fullscreen menu, transport controls", TargetElement = TransportBarExpander });
         _allSearchItems.Add(new SettingSearchItem { Title = "Auto-hide transport bar in Streaming", Description = "Automatically hide playback controls when navigating movies, TV shows, and streaming", Section = "Appearance & Visuals", Keywords = "streaming, auto hide transport bar, hide transport bar in streaming, transport bar, bottom bar, streaming bar, movies, tv shows, youtube, twitch", TargetElement = TransportBarExpander });
 
         _allSearchItems.Add(new SettingSearchItem { Title = "Show open files button on home page", Description = "Display quick file picker button on the Home screen", Section = "Appearance & Visuals", Keywords = "open files, browse, home page button, picker button, show button, home browse", TargetElement = AppearanceSection });

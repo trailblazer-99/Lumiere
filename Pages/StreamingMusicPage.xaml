@@ -5,11 +5,49 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:LumiereMediaPlayer.Models.Streaming"
     xmlns:services="using:LumiereMediaPlayer.Services.Streaming"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
     xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     Loaded="OnPageLoaded">
 
     <Grid x:Name="PageContent" Margin="{StaticResource PageContentMargin}" Opacity="1">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="PageLayoutStates">
+                <VisualState x:Name="WideLayout">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="720" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <VisualState x:Name="NarrowLayout">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="PageContent.Margin" Value="{StaticResource PageContentMarginNarrow}" />
+                        <Setter Target="QuickActionRail.Width" Value="44" />
+                        <Setter Target="QuickActionRail.Margin" Value="0,0,8,0" />
+                        <Setter Target="QuickActionsTitle.Visibility" Value="Collapsed" />
+                        <Setter Target="QuickActionsSeparator.Visibility" Value="Collapsed" />
+                        <Setter Target="QuickFiltersTitle.Visibility" Value="Collapsed" />
+                        <Setter Target="ResetButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="SurpriseButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="RefreshButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="TopChartsButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="NewReleasesButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="PlaylistsButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="MusicVideosButtonText.Visibility" Value="Collapsed" />
+                        <Setter Target="VerticalResetButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalSurpriseButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalRefreshButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalTopChartsButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalNewReleasesButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalPlaylistsButton.Padding" Value="10,8" />
+                        <Setter Target="VerticalMusicVideosButton.Padding" Value="10,8" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -21,58 +59,136 @@
                 <FontIcon Glyph="&#xE8D6;" FontSize="24" VerticalAlignment="Center"/>
                 <TextBlock Text="Music" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center"/>
             </StackPanel>
-            <TextBlock Text="Search and discover popular music, then listen on your favorite platform."
+            <TextBlock Text="Discover regional charts, albums, artists, playlists, lyrics &amp; credits across streaming platforms."
                        Style="{StaticResource PageSubtitleTextStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
 
-        <Pivot x:Name="MainPivot" Grid.Row="1" SelectionChanged="MainPivot_SelectionChanged">
+        <Pivot x:Name="MainPivot" Grid.Row="1" SelectedIndex="{x:Bind ViewModel.SelectedPivotIndex, Mode=TwoWay}" SelectionChanged="MainPivot_SelectionChanged">
             <!-- Discover Tab -->
             <PivotItem Header="Discover">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Search & Filter Toolbar with Aligned Headers and Dimensions -->
-                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" Margin="0,0,0,20">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="4" VerticalAlignment="Bottom">
-                                <TextBlock Text="Search" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <AutoSuggestBox x:Name="SearchBox"
-                                                    Style="{StaticResource PillAutoSuggestBoxStyle}"
-                                                    ItemTemplate="{StaticResource StreamingSearchSuggestionItemTemplate}"
-                                                    PlaceholderText="Search artists, songs, playlists..."
-                                                    TextChanged="OnSearchTextChanged"
-                                                    SuggestionChosen="OnSearchSuggestionChosen"
-                                                    QuerySubmitted="OnSearchQuerySubmitted"
-                                                    Width="260" Height="36">
-                                        <AutoSuggestBox.QueryIcon>
-                                            <AnimatedIcon x:Name="SearchAnimatedIcon">
-                                                <AnimatedIcon.Source>
-                                                    <animatedvisuals:AnimatedFindVisualSource />
-                                                </AnimatedIcon.Source>
-                                                <AnimatedIcon.FallbackIconSource>
-                                                    <SymbolIconSource Symbol="Find" />
-                                                </AnimatedIcon.FallbackIconSource>
-                                            </AnimatedIcon>
-                                        </AutoSuggestBox.QueryIcon>
-                                    </AutoSuggestBox>
-                                    <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" ToolTipService.ToolTip="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="8" helpers:SpringAnimationHelper.EnableHoverSpring="True">
-                                        <FontIcon FontSize="16" Glyph="&#xED37;" x:Name="AiSearchIcon" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
-                                    </ToggleButton>
-                                </StackPanel>
+                    <!-- Responsive Search & Filter Toolbar -->
+                    <controls:WrapPanel Grid.Row="0" HorizontalSpacing="12" VerticalSpacing="10" Margin="0,0,0,20">
+                        <StackPanel Spacing="4" VerticalAlignment="Bottom">
+                            <TextBlock Text="Search" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <AutoSuggestBox x:Name="SearchBox"
+                                                Style="{StaticResource PillAutoSuggestBoxStyle}"
+                                                ItemTemplate="{StaticResource StreamingSearchSuggestionItemTemplate}"
+                                                PlaceholderText="Search artists, songs, playlists..."
+                                                Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                TextChanged="OnSearchTextChanged"
+                                                SuggestionChosen="OnSearchSuggestionChosen"
+                                                QuerySubmitted="OnSearchQuerySubmitted"
+                                                Width="250" Height="36">
+                                    <AutoSuggestBox.QueryIcon>
+                                        <AnimatedIcon x:Name="SearchAnimatedIcon">
+                                            <AnimatedIcon.Source>
+                                                <animatedvisuals:AnimatedFindVisualSource />
+                                            </AnimatedIcon.Source>
+                                            <AnimatedIcon.FallbackIconSource>
+                                                <SymbolIconSource Symbol="Find" />
+                                            </AnimatedIcon.FallbackIconSource>
+                                        </AnimatedIcon>
+                                    </AutoSuggestBox.QueryIcon>
+                                </AutoSuggestBox>
+                                <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" ToolTipService.ToolTip="Toggle AI Semantic Search" AutomationProperties.Name="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="8" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True">
+                                    <FontIcon FontSize="16" Glyph="&#xED37;" x:Name="AiSearchIcon" Foreground="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False"/>
+                                </ToggleButton>
                             </StackPanel>
-                            <ComboBox x:Name="FilterComboBox" Header="Filter by" ItemsSource="{x:Bind ViewModel.SearchFilters, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SearchFilter, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                            <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.Genres, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" SelectionChanged="OnGenreSelectionChanged" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
                         </StackPanel>
-                    </ScrollViewer>
+                        <ComboBox Header="Region" ItemsSource="{x:Bind ViewModel.RegionOptions, Mode=OneWay}" SelectedValuePath="Code" SelectedValue="{x:Bind ViewModel.SelectedRegion, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox x:Name="FilterComboBox" Header="Filter by" ItemsSource="{x:Bind ViewModel.SearchFilters, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SearchFilter, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.Genres, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" Width="170" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Sort by" ItemsSource="{x:Bind ViewModel.SortOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedSortOrder, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                    </controls:WrapPanel>
 
-                    <!-- GridView & State Views -->
-                    <Grid Grid.Row="1">
-                        <GridView x:Name="MusicGridView" ItemsSource="{x:Bind ViewModel.Tracks, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnTrackClicked">
+                    <!-- Error Banner -->
+                    <InfoBar Grid.Row="1"
+                             Title="{x:Bind ViewModel.ErrorTitle, Mode=OneWay}"
+                             Severity="Error"
+                             IsOpen="{x:Bind ViewModel.HasError, Mode=TwoWay}"
+                             Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                             IsClosable="True"
+                             Margin="0,0,0,12" />
+
+                    <!-- Left Quick Action Rail + Music GridView -->
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel x:Name="QuickActionRail" Grid.Column="0" Spacing="8" Margin="0,0,16,0" VerticalAlignment="Top" Width="150" Canvas.ZIndex="10" Background="Transparent" ManipulationMode="None">
+                            <TextBlock x:Name="QuickActionsTitle" Text="Quick Actions" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="4,0,0,2"/>
+
+                            <Button x:Name="VerticalResetButton" Click="OnResetFiltersClick" Command="{x:Bind ViewModel.ResetFiltersCommand}" ToolTipService.ToolTip="Reset Search &amp; Filters" AutomationProperties.Name="Reset Filters" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE777;" />
+                                    <TextBlock x:Name="ResetButtonText" Text="Reset Filters" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="VerticalSurpriseButton" Command="{x:Bind ViewModel.SurpriseMeCommand}" ToolTipService.ToolTip="Surprise Me (Open Random Music)" AutomationProperties.Name="Surprise Me" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE8B1;" />
+                                    <TextBlock x:Name="SurpriseButtonText" Text="Surprise Me" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="VerticalRefreshButton" Command="{x:Bind ViewModel.RefreshFeedCommand}" ToolTipService.ToolTip="Refresh Feed" AutomationProperties.Name="Refresh Feed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE72C;" />
+                                    <TextBlock x:Name="RefreshButtonText" Text="Refresh" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Border x:Name="QuickActionsSeparator" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="2,4"/>
+                            <TextBlock x:Name="QuickFiltersTitle" Text="Quick Filters" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="4,0,0,2"/>
+
+                            <Button x:Name="VerticalTopChartsButton" Command="{x:Bind ViewModel.QuickFilterTopChartsCommand}" ToolTipService.ToolTip="Show Regional Top Charts" AutomationProperties.Name="Top Charts" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE735;" Foreground="#FFD700"/>
+                                    <TextBlock x:Name="TopChartsButtonText" Text="Top Charts" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="VerticalNewReleasesButton" Command="{x:Bind ViewModel.QuickFilterNewReleasesCommand}" ToolTipService.ToolTip="Show New &amp; Fresh Releases" AutomationProperties.Name="New Releases" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE787;" />
+                                    <TextBlock x:Name="NewReleasesButtonText" Text="New Releases" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="VerticalPlaylistsButton" Command="{x:Bind ViewModel.QuickFilterPlaylistsCommand}" ToolTipService.ToolTip="Browse Curated Playlists" AutomationProperties.Name="Playlists" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE90B;" />
+                                    <TextBlock x:Name="PlaylistsButtonText" Text="Playlists" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="VerticalMusicVideosButton" Command="{x:Bind ViewModel.QuickFilterMusicVideosCommand}" ToolTipService.ToolTip="Browse Official Music Videos" AutomationProperties.Name="Music Videos" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="8" Padding="12,8" Background="Transparent" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True" Style="{StaticResource SubtleButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                    <FontIcon FontSize="16" Glyph="&#xE714;" />
+                                    <TextBlock x:Name="MusicVideosButtonText" Text="Music Videos" FontSize="14"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <GridView Grid.Column="1" x:Name="MusicGridView" ItemsSource="{x:Bind ViewModel.Tracks, Mode=OneWay}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnTrackClicked">
+                            <GridView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsWrapGrid Orientation="Horizontal" HorizontalAlignment="Left" />
+                                </ItemsPanelTemplate>
+                            </GridView.ItemsPanel>
                             <GridView.ItemContainerStyle>
                                 <Style TargetType="GridViewItem" BasedOn="{StaticResource RoundedCardGridViewItemStyle}" />
                             </GridView.ItemContainerStyle>
@@ -82,54 +198,78 @@
                                             Background="{ThemeResource LayerFillColorDefaultBrush}"
                                             BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                             PointerEntered="Card_PointerEntered" PointerExited="Card_PointerExited">
+                                        <Border.ContextFlyout>
+                                            <MenuFlyout helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
+                                                <MenuFlyoutItem Text="View Details" Click="OnContextViewDetailsClick" />
+                                                <MenuFlyoutItem Text="Play 30s Preview" Click="OnContextPlayClick" />
+                                                <MenuFlyoutItem Text="Watch Full Video (YouTube)" Click="OnContextWatchVideoClick" />
+                                                <MenuFlyoutItem Text="Add to Queue" Click="OnContextAddToQueueClick" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="Save to Library" Click="OnSaveMusicClicked" />
+                                            </MenuFlyout>
+                                        </Border.ContextFlyout>
                                         <Grid CornerRadius="8">
-                                            <Image Stretch="UniformToFill">
-                                                <Image.Source>
-                                                    <BitmapImage UriSource="{Binding HighResArtworkUrl}" DecodePixelWidth="200" />
-                                                </Image.Source>
-                                            </Image>
-                                            
-                                            <!-- Hover Overlay -->
-                                            <Border x:Name="HoverOverlay" Opacity="0.0" CornerRadius="8">
+                                            <FontIcon Glyph="&#xE8D6;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(ArtworkUrl, 200), Mode=OneTime}" Stretch="UniformToFill" />
+
+                                            <!-- Hover Overlay with Instant Preview/Queue/Save Actions -->
+                                            <Border x:Name="HoverOverlay" Opacity="0.0" CornerRadius="8" IsHitTestVisible="True">
                                                 <Border.Background>
                                                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                                         <GradientStop Color="#00000000" Offset="0.0"/>
-                                                        <GradientStop Color="#95000000" Offset="1.0"/>
+                                                        <GradientStop Color="#B8000000" Offset="1.0"/>
                                                     </LinearGradientBrush>
                                                 </Border.Background>
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                                                    <Button Click="OnCardPlayButtonClick" Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind PlayToolTip, Mode=OneTime}"
+                                                            Width="42" Height="42" CornerRadius="21" Style="{StaticResource AccentButtonStyle}" Padding="0">
+                                                        <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Margin="2,0,0,0" />
+                                                    </Button>
+                                                    <Button Click="OnCardQueueButtonClick" Tag="{x:Bind}" IsEnabled="{x:Bind HasPreview, Mode=OneTime}" ToolTipService.ToolTip="{x:Bind QueueToolTip, Mode=OneTime}"
+                                                            Width="36" Height="36" CornerRadius="18" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0">
+                                                        <FontIcon Glyph="&#xE78B;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    </Button>
+                                                    <Button Click="OnSaveMusicClicked" Tag="{x:Bind}" ToolTipService.ToolTip="Save to Library"
+                                                            Width="36" Height="36" CornerRadius="18" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0">
+                                                        <FontIcon Glyph="&#xE734;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    </Button>
+                                                </StackPanel>
                                             </Border>
 
                                             <!-- Metadata Scrim -->
-                                            <Border VerticalAlignment="Bottom" Height="78" CornerRadius="0,0,8,8">
+                                            <Border VerticalAlignment="Bottom" Height="78" CornerRadius="0,0,8,8" IsHitTestVisible="False">
                                                 <Border.Background>
                                                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                        <GradientStop Color="Transparent" Offset="0"/>
-                                                        <GradientStop Color="#B8000000" Offset="0.55"/>
-                                                        <GradientStop Color="#F2000000" Offset="1"/>
+                                                        <GradientStop Color="#00000000" Offset="0.0"/>
+                                                        <GradientStop Color="#50000000" Offset="0.50"/>
+                                                        <GradientStop Color="#D8000000" Offset="1.0"/>
                                                     </LinearGradientBrush>
                                                 </Border.Background>
                                                 <StackPanel VerticalAlignment="Bottom" Padding="12,8,12,8" Spacing="4">
-                                                    <TextBlock Text="{Binding TrackName}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding DisplaySubtitle}" Foreground="#D1D5DB" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{x:Bind TrackName, Mode=OneTime}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{x:Bind DisplaySubtitle, Mode=OneTime}" Foreground="#D1D5DB" FontSize="12" TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Media Type Badge -->
-                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="8,4" CornerRadius="4" Background="#CC000000" BorderThickness="1" BorderBrush="#33FFFFFF">
-                                                <TextBlock Text="{Binding ResultType}" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="8,4" CornerRadius="4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" IsHitTestVisible="False">
+                                                <TextBlock Text="{x:Bind ResultType, Mode=OneTime}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="12" FontWeight="SemiBold" />
                                             </Border>
 
-                                            <!-- Streaming Platforms Pill Buttons -->
+                                            <!-- Streaming Platform Pill Badges -->
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Spacing="4">
-                                                <HyperlinkButton NavigateUri="{Binding ExternalUrls.Spotify}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasSpotify), Mode=OneTime}" Width="32" Height="32" CornerRadius="16" Background="#CC000000" Padding="0" ToolTipService.ToolTip="Listen on Spotify">
-                                                    <Image Width="20" Height="20" Stretch="Uniform" Source="https://www.google.com/s2/favicons?domain=spotify.com&amp;sz=128" />
-                                                </HyperlinkButton>
-                                                <HyperlinkButton NavigateUri="{Binding ExternalUrls.AppleMusic}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasAppleMusic), Mode=OneTime}" Width="32" Height="32" CornerRadius="16" Background="#CC000000" Padding="0" ToolTipService.ToolTip="Listen on Apple Music">
-                                                    <FontIcon Glyph="&#xE93C;" FontSize="16" Foreground="#FA243C" />
-                                                </HyperlinkButton>
-                                                <HyperlinkButton NavigateUri="{Binding ExternalUrls.Tidal}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasTidal), Mode=OneTime}" Width="32" Height="32" CornerRadius="16" Background="#CC000000" Padding="0" ToolTipService.ToolTip="Listen on Tidal">
-                                                    <TextBlock Text="T" Foreground="White" FontWeight="SemiBold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </HyperlinkButton>
+                                                <Button Click="OnCardSpotifyClick" Tag="{x:Bind}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasSpotify), Mode=OneTime}" Width="30" Height="30" CornerRadius="15" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0" ToolTipService.ToolTip="Listen on Spotify">
+                                                    <Image Width="18" Height="18" Stretch="Uniform" Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl('https://www.google.com/s2/favicons?domain=spotify.com&amp;sz=128', 24), Mode=OneTime}" />
+                                                </Button>
+                                                <Button Click="OnCardAppleMusicClick" Tag="{x:Bind}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasAppleMusic), Mode=OneTime}" Width="30" Height="30" CornerRadius="15" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0" ToolTipService.ToolTip="Listen on Apple Music">
+                                                    <FontIcon Glyph="&#xE93C;" FontSize="14" Foreground="#FA243C" />
+                                                </Button>
+                                                <Button Click="OnCardYouTubeMusicClick" Tag="{x:Bind}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasYouTubeMusic), Mode=OneTime}" Width="30" Height="30" CornerRadius="15" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0" ToolTipService.ToolTip="Listen on YouTube Music">
+                                                    <Image Width="16" Height="16" Stretch="Uniform" Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl('https://www.google.com/s2/favicons?domain=music.youtube.com&amp;sz=128', 24), Mode=OneTime}" />
+                                                </Button>
+                                                <Button Click="OnCardDeezerClick" Tag="{x:Bind}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(HasDeezer), Mode=OneTime}" Width="30" Height="30" CornerRadius="15" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0" ToolTipService.ToolTip="Listen on Deezer">
+                                                    <TextBlock Text="D" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontWeight="SemiBold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Button>
                                             </StackPanel>
                                         </Grid>
                                     </Border>
@@ -137,59 +277,271 @@
                             </GridView.ItemTemplate>
                         </GridView>
 
-                        <ProgressRing IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" Width="48" Height="48" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" Width="48" Height="48" HorizontalAlignment="Center" VerticalAlignment="Center" />
 
                         <!-- Empty State Container -->
-                        <StackPanel x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
-                                    Visibility="{x:Bind GetDiscoverEmptyState(ViewModel.IsLoading), Mode=OneWay}">
+                        <StackPanel Grid.Column="1" x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
+                                    Visibility="{x:Bind GetDiscoverEmptyState(ViewModel.IsLoading, ViewModel.HasError), Mode=OneWay}">
                             <Border Width="72" Height="72" CornerRadius="36" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" HorizontalAlignment="Center">
                                 <FontIcon Glyph="&#xE8D6;" FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
-                            <TextBlock Text="No music tracks found" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                            <TextBlock Text="Try searching for a song, artist, album, or playlist." FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360" HorizontalAlignment="Center"/>
+                            <TextBlock Text="No music found" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Try adjusting your search query, filter, genre, or region." FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360" HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
+
+                    <!-- Pagination Controls -->
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12" Margin="0,20,0,16">
+                        <Button Content="Previous Page" Command="{x:Bind ViewModel.PreviousPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoPrevious, Mode=OneWay}" AutomationProperties.Name="Previous Page" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16,0" Height="36">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind ViewModel.PageSummary, Mode=OneWay}" FontWeight="SemiBold" FontSize="14"/>
+                            </StackPanel>
+                        </Border>
+                        <Button Content="Next Page" Command="{x:Bind ViewModel.NextPageCommand}" IsEnabled="{x:Bind ViewModel.CanGoNext, Mode=OneWay}" AutomationProperties.Name="Next Page" Style="{StaticResource DefaultButtonStyle}" Height="36" CornerRadius="8" Padding="16,0"/>
+                    </StackPanel>
                 </Grid>
             </PivotItem>
 
             <!-- Library Tab -->
             <PivotItem Header="Library">
                 <Grid>
-                    <GridView x:Name="LibraryGridView" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick" SelectionMode="None">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="0,0,0,20">
+                        <ComboBox x:Name="LibraryFilterComboBox" Header="Music Category" Width="185" CornerRadius="8" SelectionChanged="OnLibraryFilterChanged" helpers:ComboBoxHelper.FollowBackdrop="True">
+                            <ComboBoxItem Content="All" IsSelected="True" />
+                            <ComboBoxItem Content="Listening" />
+                            <ComboBoxItem Content="Favorites" />
+                            <ComboBoxItem Content="Plan to Listen" />
+                            <ComboBoxItem Content="Completed" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <Grid Grid.Row="1">
+                        <GridView x:Name="LibraryGridView" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick" SelectionMode="None">
+                            <GridView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsWrapGrid Orientation="Horizontal" HorizontalAlignment="Left" />
+                                </ItemsPanelTemplate>
+                            </GridView.ItemsPanel>
+                            <GridView.ItemContainerStyle>
+                                <Style TargetType="GridViewItem" BasedOn="{StaticResource RoundedCardGridViewItemStyle}" />
+                            </GridView.ItemContainerStyle>
+                            <GridView.ItemTemplate>
+                                <DataTemplate x:DataType="services:SavedStreamingItem">
+                                    <Border Width="200" Height="200" CornerRadius="8"
+                                            Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                            BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                            PointerEntered="Card_PointerEntered" PointerExited="Card_PointerExited">
+                                        <Border.ContextFlyout>
+                                            <MenuFlyout helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
+                                                <MenuFlyoutItem Text="View Details" Click="OnContextViewDetailsClick" />
+                                                <MenuFlyoutItem Text="Play / Preview" Click="OnContextPlayClick" />
+                                                <MenuFlyoutItem Text="Add to Queue" Click="OnContextAddToQueueClick" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="Remove from Library" Click="OnContextRemoveFromLibraryClick" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                            </MenuFlyout>
+                                        </Border.ContextFlyout>
+                                        <Grid CornerRadius="8">
+                                            <FontIcon Glyph="&#xE8D6;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(PosterUrl, 200), Mode=OneTime}" Stretch="UniformToFill" />
+                                            <Border x:Name="HoverOverlay" Opacity="0.0" CornerRadius="8" IsHitTestVisible="True">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                        <GradientStop Color="#00000000" Offset="0.0"/>
+                                                        <GradientStop Color="#B8000000" Offset="1.0"/>
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                                                    <Button Click="OnCardPlayButtonClick" Tag="{x:Bind}" ToolTipService.ToolTip="Play / Stream"
+                                                            Width="42" Height="42" CornerRadius="21" Style="{StaticResource AccentButtonStyle}" Padding="0">
+                                                        <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" Margin="2,0,0,0" />
+                                                    </Button>
+                                                    <Button Click="OnCardQueueButtonClick" Tag="{x:Bind}" ToolTipService.ToolTip="Add to Queue"
+                                                            Width="36" Height="36" CornerRadius="18" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0">
+                                                        <FontIcon Glyph="&#xE78B;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    </Button>
+                                                    <Button Click="OnCardRemoveLibraryButtonClick" Tag="{x:Bind}" ToolTipService.ToolTip="Remove from Library"
+                                                            Width="36" Height="36" CornerRadius="18" Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="0">
+                                                        <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border VerticalAlignment="Bottom" Height="78" CornerRadius="0,0,8,8" IsHitTestVisible="False">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                        <GradientStop Color="#00000000" Offset="0.0"/>
+                                                        <GradientStop Color="#50000000" Offset="0.50"/>
+                                                        <GradientStop Color="#D8000000" Offset="1.0"/>
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                                <StackPanel VerticalAlignment="Bottom" Padding="12,8,12,8" Spacing="4">
+                                                    <TextBlock Text="{x:Bind Title, Mode=OneTime}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{x:Bind Subtitle, Mode=OneTime}" Foreground="#D1D5DB" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </GridView.ItemTemplate>
+                        </GridView>
+
+                        <!-- Empty State for Music Library -->
+                        <StackPanel x:Name="LibraryEmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
+                            <Border Width="72" Height="72" CornerRadius="36" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE734;" FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Your music library is empty" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Save tracks, albums, artists, and playlists from Discover or Trending to access them here." FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </PivotItem>
+
+            <!-- Trending Tab (Hero FlipView Carousel + Top Charts Grid, Parity with Movies/TV) -->
+            <PivotItem Header="Trending">
+                <Grid>
+                    <GridView x:Name="TrendingGridView" ItemsSource="{x:Bind ViewModel.TrendingTracks, Mode=OneWay}" IsItemClickEnabled="True" ItemClick="OnTrendingItemClick" SelectionMode="None" Padding="0,0,16,32">
+                        <GridView.Header>
+                            <StackPanel Spacing="16" Margin="0,0,0,16">
+                                <TextBlock x:Name="TrendingHeaderCaption" Text="Trending songs and top albums in your selected region." Style="{StaticResource BodyTextBlockStyle}" Opacity="0.75" />
+
+                                <Grid Height="360" CornerRadius="8">
+                                    <FlipView x:Name="TrendingHeroCarousel" ItemsSource="{x:Bind ViewModel.HeroTrendingTracks, Mode=OneWay}" Height="360" CornerRadius="8">
+                                        <FlipView.Resources>
+                                            <Style x:Key="FlipViewPreviousButtonStyleHorizontal" TargetType="Button">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Setter Property="Width" Value="0" />
+                                                <Setter Property="Height" Value="0" />
+                                                <Setter Property="MinWidth" Value="0" />
+                                                <Setter Property="MinHeight" Value="0" />
+                                                <Setter Property="MaxWidth" Value="0" />
+                                                <Setter Property="MaxHeight" Value="0" />
+                                                <Setter Property="IsHitTestVisible" Value="False" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button" />
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                            <Style x:Key="FlipViewNextButtonStyleHorizontal" TargetType="Button">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Setter Property="Width" Value="0" />
+                                                <Setter Property="Height" Value="0" />
+                                                <Setter Property="MinWidth" Value="0" />
+                                                <Setter Property="MinHeight" Value="0" />
+                                                <Setter Property="MaxWidth" Value="0" />
+                                                <Setter Property="MaxHeight" Value="0" />
+                                                <Setter Property="IsHitTestVisible" Value="False" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button" />
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </FlipView.Resources>
+                                        <FlipView.ItemTemplate>
+                                            <DataTemplate x:DataType="models:MusicApiTrack">
+                                                <Grid CornerRadius="8" ToolTipService.ToolTip="View Music Details">
+                                                    <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(ArtworkUrl, 900), Mode=OneTime}" Stretch="UniformToFill" />
+                                                    <Border CornerRadius="8">
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0,1" EndPoint="0.7,0">
+                                                                <GradientStop Color="#F5000000" Offset="0.0" />
+                                                                <GradientStop Color="#B8000000" Offset="0.45" />
+                                                                <GradientStop Color="#30000000" Offset="0.8" />
+                                                                <GradientStop Color="Transparent" Offset="1.0" />
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Padding="32" Spacing="8" MaxWidth="720">
+                                                        <Border HorizontalAlignment="Left" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4" Padding="8,4">
+                                                            <TextBlock Text="TRENDING MUSIC" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" CharacterSpacing="40"/>
+                                                        </Border>
+                                                        <TextBlock Text="{x:Bind Name, Mode=OneTime}" FontSize="32" FontWeight="SemiBold" Foreground="White" LineHeight="38" TextWrapping="Wrap" MaxLines="2" />
+                                                        <TextBlock Text="{x:Bind DisplaySubtitle, Mode=OneTime}" FontSize="15" Foreground="#E2E8F0" TextWrapping="Wrap" MaxLines="2" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
+                                                            <Button Style="{StaticResource AccentButtonStyle}" Height="36" CornerRadius="8" Padding="16,0" Click="OnHeroViewDetailsClick" Tag="{x:Bind}">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                                                    <FontIcon Glyph="&#xE946;" FontSize="16" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                                                    <TextBlock Text="View Details" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Button Click="OnCardPlayButtonClick" Tag="{x:Bind}" IsEnabled="{x:Bind HasPreview, Mode=OneTime}" Height="36" CornerRadius="8" Padding="16,0" Background="{ThemeResource ControlFillColorDefaultBrush}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                                                    <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                    <TextBlock Text="Play 30s Preview" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                            <Button Click="OnHeroWatchVideoClick" Tag="{x:Bind}" Height="36" CornerRadius="8" Padding="16,0" Background="{ThemeResource ControlFillColorDefaultBrush}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" IsHitTestVisible="False">
+                                                                    <FontIcon Glyph="&#xE714;" FontSize="16" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                    <TextBlock Text="Watch Video" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </FlipView.ItemTemplate>
+                                    </FlipView>
+
+                                    <Button x:Name="CarouselPrevButton" Style="{StaticResource FluentCarouselNavButtonStyle}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,0,0" Click="OnCarouselPrevClick" ToolTipService.ToolTip="Previous">
+                                        <FontIcon Glyph="&#xE76B;" FontSize="16" Foreground="White"/>
+                                    </Button>
+
+                                    <Button x:Name="CarouselNextButton" Style="{StaticResource FluentCarouselNavButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0" Click="OnCarouselNextClick" ToolTipService.ToolTip="Next">
+                                        <FontIcon Glyph="&#xE76C;" FontSize="16" Foreground="White"/>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </GridView.Header>
+                        <GridView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsWrapGrid Orientation="Horizontal" HorizontalAlignment="Left" />
+                            </ItemsPanelTemplate>
+                        </GridView.ItemsPanel>
                         <GridView.ItemContainerStyle>
                             <Style TargetType="GridViewItem" BasedOn="{StaticResource RoundedCardGridViewItemStyle}" />
                         </GridView.ItemContainerStyle>
                         <GridView.ItemTemplate>
-                            <DataTemplate x:DataType="services:SavedStreamingItem">
+                            <DataTemplate x:DataType="models:MusicApiTrack">
                                 <Border Width="200" Height="200" CornerRadius="8"
                                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                                         BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         PointerEntered="Card_PointerEntered" PointerExited="Card_PointerExited">
+                                    <Border.ContextFlyout>
+                                        <MenuFlyout helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
+                                            <MenuFlyoutItem Text="View Details" Click="OnContextViewDetailsClick" />
+                                            <MenuFlyoutItem Text="Play 30s Preview" Click="OnContextPlayClick" />
+                                            <MenuFlyoutItem Text="Watch Full Video (YouTube)" Click="OnContextWatchVideoClick" />
+                                            <MenuFlyoutItem Text="Add to Queue" Click="OnContextAddToQueueClick" />
+                                            <MenuFlyoutItem Text="Save to Library" Click="OnSaveMusicClicked" />
+                                        </MenuFlyout>
+                                    </Border.ContextFlyout>
                                     <Grid CornerRadius="8">
-                                        <Image Stretch="UniformToFill">
-                                            <Image.Source>
-                                                <BitmapImage UriSource="{Binding PosterUrl}" DecodePixelWidth="200" />
-                                            </Image.Source>
-                                        </Image>
-                                        <Border x:Name="HoverOverlay" Opacity="0.0" CornerRadius="8">
+                                        <FontIcon Glyph="&#xE8D6;" FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(ArtworkUrl, 240), Mode=OneTime}" Stretch="UniformToFill" />
+                                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="8,4" CornerRadius="4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" IsHitTestVisible="False">
+                                            <TextBlock Text="{x:Bind ResultType, Mode=OneTime}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border VerticalAlignment="Bottom" Height="78" CornerRadius="0,0,8,8" IsHitTestVisible="False">
                                             <Border.Background>
                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                                     <GradientStop Color="#00000000" Offset="0.0"/>
-                                                    <GradientStop Color="#95000000" Offset="1.0"/>
-                                                </LinearGradientBrush>
-                                            </Border.Background>
-                                        </Border>
-                                        <Border VerticalAlignment="Bottom" Height="78" CornerRadius="0,0,8,8">
-                                            <Border.Background>
-                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                    <GradientStop Color="Transparent" Offset="0"/>
-                                                    <GradientStop Color="#B8000000" Offset="0.55"/>
-                                                    <GradientStop Color="#F2000000" Offset="1"/>
+                                                    <GradientStop Color="#50000000" Offset="0.50"/>
+                                                    <GradientStop Color="#D8000000" Offset="1.0"/>
                                                 </LinearGradientBrush>
                                             </Border.Background>
                                             <StackPanel VerticalAlignment="Bottom" Padding="12,8,12,8" Spacing="4">
-                                                <TextBlock Text="{Binding Title}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding Subtitle}" Foreground="#D1D5DB" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{x:Bind Name, Mode=OneTime}" Foreground="White" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{x:Bind DisplaySubtitle, Mode=OneTime}" Foreground="#D1D5DB" FontSize="12" TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
                                         </Border>
                                     </Grid>
@@ -198,14 +550,7 @@
                         </GridView.ItemTemplate>
                     </GridView>
 
-                    <!-- Empty State for Music Library -->
-                    <StackPanel x:Name="LibraryEmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Visibility="Collapsed">
-                        <Border Width="72" Height="72" CornerRadius="36" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" HorizontalAlignment="Center">
-                            <FontIcon Glyph="&#xE734;" FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock Text="Your music library is empty" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Save tracks and albums from Discover to your library to access them here." FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360" HorizontalAlignment="Center"/>
-                    </StackPanel>
+                    <ProgressRing IsActive="{x:Bind ViewModel.IsTrendingLoading, Mode=OneWay}" Width="48" Height="48" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
             </PivotItem>
         </Pivot>

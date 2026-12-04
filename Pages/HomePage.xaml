@@ -14,8 +14,9 @@
     Loaded="OnPageLoaded">
 
     <Grid x:Name="RootLayoutGrid">
-        <!-- Scrollable normal page content -->
-        <ScrollViewer x:Name="HomeScrollViewer" Margin="0,48,0,0">
+        <Grid x:Name="PageGlassUnderlayHost">
+            <!-- Scrollable normal page content -->
+            <ScrollViewer x:Name="HomeScrollViewer" Margin="0,48,0,0">
             <StackPanel x:Name="PageContent" Margin="32,0,32,24" Padding="0,0,0,80" Spacing="36" Opacity="1">
                 <StackPanel.ChildrenTransitions>
                     <TransitionCollection>
@@ -81,6 +82,8 @@
                         x:Name="OpenFileButton"
                         Grid.Column="1"
                         Grid.Row="0"
+                        TabIndex="0"
+                        IsTabStop="True"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         AutomationProperties.Name="Open file(s)"
@@ -112,7 +115,7 @@
                 <!-- Recently played section -->
                 <StackPanel x:Name="RecentSection" Spacing="16">
                     <Grid>
-                        <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Recently played" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Recently played" Margin="0" VerticalAlignment="Center" />
                         <Button
                             x:Name="ClearHistoryButton"
                             Content="Clear All"
@@ -125,9 +128,10 @@
                             helpers:SpringAnimationHelper.HoverScale="1.04"
                             Style="{StaticResource DefaultButtonStyle}" />
                     </Grid>
-                    <ItemsRepeater x:Name="RecentItemsRepeater" ItemsSource="{Binding ViewModel.RecentlyPlayed, ElementName=PageRoot}" MaxHeight="4000">
+                    <ItemsRepeater x:Name="RecentItemsRepeater" ItemsSource="{Binding ViewModel.RecentlyPlayed, ElementName=PageRoot}" MaxHeight="4000" ElementPrepared="OnMediaItemElementPrepared">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
+                                x:Name="RecentGridLayout"
                                 MinColumnSpacing="16"
                                 MinItemHeight="290"
                                 MinItemWidth="150"
@@ -147,6 +151,8 @@
                                         AccentColor="{Binding AccentColor}"
                                         Artwork="{Binding Artwork}"
                                         PosterUrl="{Binding PosterUrl}"
+                                        BackdropUrl="{Binding BackdropUrl}"
+                                        LogoUrl="{Binding LogoUrl}"
                                         Subtitle="{Binding Artist}"
                                         Title="{Binding Title}"
                                         SelectionChanged="OnCardSelectionChanged" />
@@ -182,12 +188,13 @@
                     <Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xEB52;" FontSize="20" Foreground="{StaticResource FavoriteIconBrush}" VerticalAlignment="Center" />
-                            <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Favorite Videos" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Favorite Videos" Margin="0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
-                    <ItemsRepeater ItemsSource="{Binding ViewModel.FavoriteVideos, ElementName=PageRoot}" MaxHeight="4000">
+                    <ItemsRepeater x:Name="FavoritesItemsRepeater" ItemsSource="{Binding ViewModel.FavoriteVideos, ElementName=PageRoot}" MaxHeight="4000" ElementPrepared="OnMediaItemElementPrepared">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
+                                x:Name="FavoritesGridLayout"
                                 MinColumnSpacing="16"
                                 MinItemHeight="290"
                                 MinItemWidth="150"
@@ -207,6 +214,8 @@
                                         AccentColor="{Binding AccentColor}"
                                         Artwork="{Binding Artwork}"
                                         PosterUrl="{Binding PosterUrl}"
+                                        BackdropUrl="{Binding BackdropUrl}"
+                                        LogoUrl="{Binding LogoUrl}"
                                         Subtitle="{Binding Artist}"
                                         Title="{Binding Title}"
                                         SelectionChanged="OnCardSelectionChanged" />
@@ -217,37 +226,50 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
+        </Grid>
 
         <!-- Floating Open file(s) action button for Bottom Left and Bottom Right positions -->
-        <SplitButton
-            x:Name="FloatingOpenFileButton"
+        <Grid
+            x:Name="FloatingOpenFileContainer"
             VerticalAlignment="Bottom"
             Visibility="Collapsed"
-            Canvas.ZIndex="50"
-            AutomationProperties.Name="Open file(s)"
-            ToolTipService.ToolTip="Open file(s)"
-            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-            helpers:SpringAnimationHelper.HoverScale="1.04"
-            Click="OnOpenFileClick">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16" Glyph="&#xE838;" />
-                <TextBlock Text="Open file(s)" />
-            </StackPanel>
-            <SplitButton.Flyout>
-                <MenuFlyout Placement="TopEdgeAlignedLeft" helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
-                    <MenuFlyoutItem Text="Open file..." Click="OnOpenFileMenuItemClick">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE890;" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Open folder..." Click="OnOpenFolderMenuItemClick">
-                        <MenuFlyoutItem.Icon>
-                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                </MenuFlyout>
-            </SplitButton.Flyout>
-        </SplitButton>
+            CornerRadius="8"
+            Canvas.ZIndex="50">
+            <Border
+                x:Name="FloatingOpenFileGlassHost"
+                CornerRadius="8"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
+            <SplitButton
+                x:Name="FloatingOpenFileButton"
+                TabIndex="0"
+                IsTabStop="True"
+                CornerRadius="8"
+                AutomationProperties.Name="Open file(s)"
+                ToolTipService.ToolTip="Open file(s)"
+                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                helpers:SpringAnimationHelper.HoverScale="1.04"
+                Click="OnOpenFileClick">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16" Glyph="&#xE838;" />
+                    <TextBlock Text="Open file(s)" />
+                </StackPanel>
+                <SplitButton.Flyout>
+                    <MenuFlyout Placement="TopEdgeAlignedLeft" helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
+                        <MenuFlyoutItem Text="Open file..." Click="OnOpenFileMenuItemClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE890;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="Open folder..." Click="OnOpenFolderMenuItemClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </SplitButton.Flyout>
+            </SplitButton>
+        </Grid>
 
         <!-- Floating Selection Action Ribbon -->
         <controls:SelectionRibbon

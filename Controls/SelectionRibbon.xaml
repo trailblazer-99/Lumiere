@@ -37,11 +37,22 @@
         Background="{ThemeResource SelectionRibbonBackground}"
         BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
         BorderThickness="1"
-        Padding="16,0"
+        Padding="0"
         Height="52"
-        HorizontalAlignment="Center">
+        HorizontalAlignment="Center"
+        Translation="0,0,32">
+        <Border.Shadow>
+            <ThemeShadow />
+        </Border.Shadow>
 
-        <Grid x:Name="RibbonGrid" VerticalAlignment="Center" ColumnSpacing="24">
+        <Grid CornerRadius="7">
+            <Border
+                x:Name="RibbonGlassHost"
+                CornerRadius="7"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
+
+            <Grid x:Name="RibbonGrid" VerticalAlignment="Center" ColumnSpacing="24" Padding="16,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -193,6 +204,7 @@
                     </StackPanel>
                 </Button>
             </StackPanel>
+        </Grid>
         </Grid>
     </Border>
 </UserControl>

@@ -442,14 +442,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                     break;
                 }
 
-                try
-                {
-                    await Task.Delay(1000, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
+                await Task.Delay(1000);
                 if (token.IsCancellationRequested) return;
             }
 
@@ -466,14 +459,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
 
             while (!token.IsCancellationRequested)
             {
-                try
-                {
-                    await Task.Delay(2000, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
+                await Task.Delay(2000);
                 if (token.IsCancellationRequested) return;
 
                 bool isWindowOpen = IsAppleTvRunningWithWindow();
