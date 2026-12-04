@@ -146,11 +146,17 @@ public partial class PlaybackViewModel : ObservableObject, IDisposable
         _session.IsMuted = value;
     }
 
+    /// <summary>
+    /// Event raised when new playback is initiated (e.g., track played or queue replaced),
+    /// allowing decoupled views to tear down transient visual elements like hover previews.
+    /// </summary>
+    public event EventHandler? PlaybackInitiated;
+
     public void PlayTrack(MediaItem track)
     {
         try
         {
-            App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+            PlaybackInitiated?.Invoke(this, EventArgs.Empty);
             IsVideoPlayerActive = track.IsVideo;
             _session.PlayTrack(track);
         }
@@ -161,7 +167,7 @@ public partial class PlaybackViewModel : ObservableObject, IDisposable
     {
         try
         {
-            App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+            PlaybackInitiated?.Invoke(this, EventArgs.Empty);
             var list = items.ToList();
             if (startIndex >= 0 && startIndex < list.Count)
             {

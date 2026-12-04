@@ -9,8 +9,9 @@
     mc:Ignorable="d">
 
     <Grid Margin="0,48,0,0">
+        <Grid x:Name="PageGlassUnderlayHost">
         <!-- Main Content Area -->
-        <Grid Padding="32,16,32,24">
+        <Grid x:Name="SportsContentContainer" Padding="32,0,32,24">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -58,6 +59,8 @@
                         Height="34"
                         PlaceholderText="Search teams, leagues..."
                         Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        QuerySubmitted="OnSportsSearchQuerySubmitted"
+                        TextChanged="OnSportsSearchTextChanged"
                         QueryIcon="Find"
                         VerticalAlignment="Center" />
 
@@ -68,6 +71,7 @@
                         Width="36"
                         Padding="0"
                         CornerRadius="6"
+                        ManipulationMode="None"
                         VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE72C;" FontSize="14" />
                     </Button>
@@ -81,8 +85,10 @@
                 VerticalScrollBarVisibility="Disabled"
                 HorizontalScrollMode="Enabled"
                 VerticalScrollMode="Disabled"
+                Background="Transparent"
+                IsHitTestVisible="True"
                 Margin="0,0,0,20">
-                <ItemsControl ItemsSource="{x:Bind ViewModel.AvailableLeagues, Mode=OneWay}">
+                <ItemsControl x:Name="LeagueFilterItemsControl" ItemsSource="{x:Bind ViewModel.AvailableLeagues, Mode=OneWay}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" Spacing="8" />
@@ -392,22 +398,32 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </Grid>
+        </Grid>
 
         <!-- Where to Watch Slide-Over Sheet / Flyout -->
         <Grid
             x:Name="DetailsOverlay"
-            Background="#66000000"
+            Background="{ThemeResource SmokeFillColorDefaultBrush}"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             Tapped="OnDetailsScrimTapped"
             Visibility="{x:Bind ViewModel.DetailsOverlayVisibility, Mode=OneWay}">
-            <Grid
+            <Border
+                x:Name="DetailsSheetBorder"
                 MaxWidth="420"
-                HorizontalAlignment="Stretch"
+                HorizontalAlignment="Right"
                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1,0,0,0"
-                Padding="24">
+                CornerRadius="12,0,0,12"
+                Padding="0">
+                <Grid CornerRadius="11,0,0,11">
+                    <Border
+                        x:Name="DetailsPanelGlassHost"
+                        CornerRadius="11,0,0,11"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <Grid Padding="24">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -472,6 +488,23 @@
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             Margin="0,0,0,4" />
 
+                        <!-- Loading Sources Progress -->
+                        <StackPanel Visibility="{x:Bind ViewModel.SourcesLoadingVisibility, Mode=OneWay}"
+                                    HorizontalAlignment="Center" Margin="0,24,0,0" Spacing="8">
+                            <ProgressRing IsActive="True" Width="32" Height="32" />
+                            <TextBlock Text="Checking streaming availability..."
+                                       FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- No Sources Empty State -->
+                        <StackPanel Visibility="{x:Bind ViewModel.NoSourcesVisibility, Mode=OneWay}"
+                                    HorizontalAlignment="Center" Margin="0,24,0,0" Spacing="8">
+                            <FontIcon Glyph="&#xE7BA;" FontSize="24" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="No direct streams found" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Check regional broadcast listings or sports network schedules."
+                                       FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
+                        </StackPanel>
+
                         <ItemsControl ItemsSource="{x:Bind ViewModel.SelectedEventSources, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="models:WatchmodeLiveSource">
@@ -526,7 +559,9 @@
                         </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
-            </Grid>
+                    </Grid>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </Page>

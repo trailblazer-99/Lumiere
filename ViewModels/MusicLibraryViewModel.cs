@@ -14,7 +14,9 @@ namespace LumiereMediaPlayer.ViewModels;
 public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 {
     private readonly PlaybackViewModel _playback;
-    private readonly LumiereMediaPlayer.Services.Streaming.MusicStreamingService _musicService = new();
+    private readonly IUiDispatcherQueue _dispatcherQueue;
+    private readonly LumiereMediaPlayer.Services.Streaming.IMusicStreamingService _musicService;
+    private readonly IFilePickerService _filePickers;
     private readonly EventHandler _libraryChangedHandler;
 
     [ObservableProperty]
@@ -36,15 +38,24 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string SelectedGenre { get; set; } = "All";
     partial void OnSelectedGenreChanged(string value) => ApplySortAndFilter();
 
+    [ObservableProperty] public partial bool IsRefreshing { get; set; }
+
     public ObservableCollection<string> AvailableGenres { get; } = new() { "All" };
 
     private string _currentSearchQuery = string.Empty;
     private System.Threading.CancellationTokenSource? _metadataCts;
     private readonly System.Threading.SemaphoreSlim _metadataSemaphore = new(1, 1);
 
-    public MusicLibraryViewModel(PlaybackViewModel playback)
+    public MusicLibraryViewModel(
+        PlaybackViewModel playback,
+        IUiDispatcherQueue? dispatcherQueue = null,
+        LumiereMediaPlayer.Services.Streaming.IMusicStreamingService? musicService = null,
+        IFilePickerService? filePickers = null)
     {
         _playback = playback;
+        _dispatcherQueue = dispatcherQueue ?? AppServices.Dispatcher;
+        _musicService = musicService ?? (App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Streaming.IMusicStreamingService)) as LumiereMediaPlayer.Services.Streaming.IMusicStreamingService) ?? new LumiereMediaPlayer.Services.Streaming.MusicStreamingService();
+        _filePickers = filePickers ?? (App.Services?.GetService(typeof(IFilePickerService)) as IFilePickerService) ?? new FilePickerService();
         SyncTracks();
         _libraryChangedHandler = (s, e) =>
         {
@@ -113,8 +124,9 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
                     if (results != null && results.Count > 0)
                     {
                         var bestMatch = results.FirstOrDefault(t =>
-                            (!string.IsNullOrEmpty(t.TrackName) && t.TrackName.Contains(track.Title, StringComparison.OrdinalIgnoreCase)) ||
-                            (!string.IsNullOrEmpty(track.Title) && track.Title.Contains(t.TrackName, StringComparison.OrdinalIgnoreCase)));
+                            (!string.IsNullOrEmpty(t?.TrackName) && !string.IsNullOrEmpty(track?.Title) &&
+                             (t.TrackName.Contains(track.Title, StringComparison.OrdinalIgnoreCase) ||
+                              track.Title.Contains(t.TrackName, StringComparison.OrdinalIgnoreCase))));
 
                         if (bestMatch == null)
                         {
@@ -127,7 +139,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
                             string? releaseYear = !string.IsNullOrEmpty(bestMatch.ReleaseDate) && bestMatch.ReleaseDate.Length >= 4 ? bestMatch.ReleaseDate.Substring(0, 4) : null;
                             string? genre = bestMatch.PrimaryGenreName;
 
-                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                            _dispatcherQueue.TryEnqueue(() =>
                             {
                                 if (string.IsNullOrEmpty(track.PosterUrl) && !string.IsNullOrEmpty(posterUrl))
                                     track.PosterUrl = posterUrl;
@@ -150,7 +162,8 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
             if (changed && !token.IsCancellationRequested)
             {
                 // Give enqueued dispatcher property changes a tiny bit of time to settle, then save library cache
-                await Task.Delay(500, token);
+                await Task.Delay(500);
+                if (token.IsCancellationRequested) return;
                 await MediaLibraryService.SaveLibraryAsync();
                 SyncTracks();
             }
@@ -166,7 +179,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 
     private void SyncTracks()
     {
-        App.MainDispatcher?.TryEnqueue(() =>
+        _dispatcherQueue.TryEnqueue(() =>
         {
             var allAudio = MediaLibraryService.AudioTracks;
             var genres = allAudio
@@ -186,10 +199,9 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 
     public void ApplySortAndFilter()
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcherQueue.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(ApplySortAndFilter);
+            _dispatcherQueue.TryEnqueue(ApplySortAndFilter);
             return;
         }
 
@@ -236,10 +248,9 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 
         if (string.IsNullOrWhiteSpace(query))
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcherQueue.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(ApplySortAndFilter);
+                _dispatcherQueue.TryEnqueue(ApplySortAndFilter);
             }
             else
             {
@@ -271,7 +282,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 
             if (version == _searchVersion)
             {
-                App.MainDispatcher?.TryEnqueue(() =>
+                _dispatcherQueue.TryEnqueue(() =>
                 {
                     Tracks.UpdateInPlace(filtered);
                 });
@@ -279,7 +290,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         }
         else
         {
-            App.MainDispatcher?.TryEnqueue(() =>
+            _dispatcherQueue.TryEnqueue(() =>
             {
                 ApplySortAndFilter();
             });
@@ -289,18 +300,12 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task AddFilesAsync()
     {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        FilePickerHelper.Initialize(picker);
-        picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
-        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary;
-        picker.FileTypeFilter.Add(".mp3");
-        picker.FileTypeFilter.Add(".flac");
-        picker.FileTypeFilter.Add(".wav");
-        picker.FileTypeFilter.Add(".ogg");
-        picker.FileTypeFilter.Add(".m4a");
+        var files = await _filePickers.PickMultipleMediaFilesAsync(
+            Windows.Storage.Pickers.PickerLocationId.MusicLibrary,
+            Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+            ".mp3", ".flac", ".wav", ".ogg", ".m4a");
 
-        var files = await picker.PickMultipleFilesAsync();
-        if (files != null && files.Count > 0)
+        if (files.Count > 0)
         {
             foreach (var file in files)
             {
@@ -313,23 +318,32 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RefreshAsync()
     {
-        await MediaLibraryService.SynchronizeLibraryMediaAsync();
-        SyncTracks();
+        if (IsRefreshing) return;
+        IsRefreshing = true;
+        try
+        {
+            await MediaLibraryService.SynchronizeLibraryMediaAsync(forceRescan: true);
+            SyncTracks();
+            await PopulateMusicMetadataAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MusicLibraryViewModel] RefreshAsync error: {ex.Message}");
+        }
+        finally
+        {
+            IsRefreshing = false;
+        }
     }
 
     [RelayCommand]
     public async Task AddFolderAsync()
     {
-        var picker = new Windows.Storage.Pickers.FolderPicker();
-        FilePickerHelper.Initialize(picker);
-        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary;
-        picker.FileTypeFilter.Add("*");
-
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder != null)
+        var folderPath = await _filePickers.PickSingleFolderPathAsync(Windows.Storage.Pickers.PickerLocationId.MusicLibrary);
+        if (!string.IsNullOrEmpty(folderPath))
         {
-            AppServices.Settings.AddLibraryFolder(folder.Path);
-            MediaLibraryService.StartWatchingDirectory(folder.Path);
+            AppServices.Settings.AddLibraryFolder(folderPath);
+            MediaLibraryService.StartWatchingDirectory(folderPath);
 
             List<string> files;
             try
@@ -344,7 +358,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
                             RecurseSubdirectories = true,
                             ReturnSpecialDirectories = false
                         };
-                        return Directory.EnumerateFiles(folder.Path, "*.*", options)
+                        return Directory.EnumerateFiles(folderPath, "*.*", options)
                             .Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
                                         f.EndsWith(".flac", StringComparison.OrdinalIgnoreCase) ||
                                         f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ||
@@ -385,9 +399,9 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
             var item = await Task.Run(() =>
             {
                 using var file = TagLib.File.Create(path);
-                var title = !string.IsNullOrWhiteSpace(file.Tag.Title) ? file.Tag.Title : Path.GetFileNameWithoutExtension(path);
-                var artist = !string.IsNullOrWhiteSpace(file.Tag.FirstPerformer) ? file.Tag.FirstPerformer : "Unknown Artist";
-                var album = !string.IsNullOrWhiteSpace(file.Tag.Album) ? file.Tag.Album : "Unknown Album";
+                var title = !string.IsNullOrWhiteSpace(file?.Tag?.Title) ? file.Tag.Title : Path.GetFileNameWithoutExtension(path);
+                var artist = !string.IsNullOrWhiteSpace(file?.Tag?.FirstPerformer) ? file.Tag.FirstPerformer : "Unknown Artist";
+                var album = !string.IsNullOrWhiteSpace(file?.Tag?.Album) ? file.Tag.Album : "Unknown Album";
 
                 return new MediaItem
                 {
@@ -395,11 +409,11 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
                     Title = title,
                     Artist = artist,
                     Album = album,
-                    Duration = file.Properties.Duration,
+                    Duration = file?.Properties?.Duration ?? TimeSpan.Zero,
                     SourcePath = path,
                     Kind = MediaKind.Audio,
-                    Bitrate = (uint)file.Properties.AudioBitrate,
-                    Codec = file.Properties.Description
+                    Bitrate = (uint)(file?.Properties?.AudioBitrate ?? 0),
+                    Codec = file?.Properties?.Description ?? "Audio"
                 };
             });
 

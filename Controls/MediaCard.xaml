@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
     mc:Ignorable="d"
+    UseLayoutRounding="True"
     Width="{x:Bind CardWidth, Mode=OneWay}"
     PointerEntered="OnPointerEntered"
     PointerMoved="OnPointerMoved"
@@ -27,6 +28,7 @@
                 CornerRadius="{StaticResource AlbumArtCornerRadiusFull}">
                 <Grid>
                     <FontIcon
+                        x:Name="CardPlaceholderIcon"
                         FontSize="48"
                         Glyph="&#xE8D6;"
                         HorizontalAlignment="Center"
@@ -37,6 +39,51 @@
                         x:FieldModifier="public"
                         AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
                         Stretch="UniformToFill" />
+                    <!-- Bottom gradient scrim for title logo contrast in Horizontal mode -->
+                    <Border
+                        x:Name="LogoGradientScrim"
+                        VerticalAlignment="Bottom"
+                        Height="72"
+                        CornerRadius="0,0,8,8"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#00000000" Offset="0.0" />
+                                <GradientStop Color="#BF000000" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <!-- Official Title Treatment PNG Logo (Netflix / Prime style) -->
+                    <Image
+                        x:Name="LogoImageElement"
+                        x:FieldModifier="public"
+                        MaxHeight="46"
+                        MaxWidth="210"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Margin="12,0,0,10"
+                        Stretch="Uniform"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False" />
+                    <!-- In-Card Fallback Typography Title (Used when in Horizontal mode and no LogoUrl is available) -->
+                    <Border
+                        x:Name="InCardTypographyContainer"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Left"
+                        Margin="12,0,12,10"
+                        MaxWidth="240"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                        <TextBlock
+                            x:Name="InCardTitleText"
+                            Text="{x:Bind Title, Mode=OneWay}"
+                            FontWeight="Bold"
+                            FontSize="13"
+                            Foreground="White"
+                            MaxLines="2"
+                            TextTrimming="CharacterEllipsis" />
+                    </Border>
                 </Grid>
             </Border>
 
@@ -46,7 +93,7 @@
                 Height="{x:Bind CardHeight, Mode=OneWay}"
                 CornerRadius="{StaticResource AlbumArtCornerRadiusFull}"
                 BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                BorderThickness="2.5"
+                BorderThickness="2"
                 Visibility="Collapsed"
                 IsHitTestVisible="False" />
 

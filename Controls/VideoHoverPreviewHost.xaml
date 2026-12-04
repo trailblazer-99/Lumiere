@@ -23,6 +23,47 @@
             PointerPressed="OnModalDismissBackdropPointerPressed"
             Tapped="OnModalDismissBackdropTapped" />
 
+        <!-- Lightweight outgoing card ghost for Store-style independent in-place collapse on card switch -->
+        <Border
+            x:Name="OutgoingGhostBorder"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Width="320"
+            Height="296"
+            CornerRadius="0"
+            BorderThickness="1"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="180" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Border Grid.Row="0" Background="#FF000000">
+                    <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                        <Border.Background>
+                            <ImageBrush x:Name="OutgoingPosterBrush" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                </Border>
+                <Border Grid.Row="1" Padding="12,8,12,8">
+                    <StackPanel Spacing="6">
+                        <TextBlock
+                            x:Name="OutgoingTitleText"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            MaxLines="1"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            x:Name="OutgoingDurationText"
+                            FontSize="11"
+                            FontWeight="Medium"
+                            Opacity="0.72" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
         <!-- Floating Netflix-Style Elevated Popout Card -->
         <Border
             x:Name="CardBorder"
@@ -30,7 +71,7 @@
             VerticalAlignment="Top"
             Width="320"
             Height="296"
-            CornerRadius="8"
+            CornerRadius="0"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
             Translation="0,0,0"
@@ -54,14 +95,14 @@
                 <Border
                     x:Name="MediaContainerBorder"
                     Grid.Row="0"
-                    CornerRadius="7,7,0,0"
+                    CornerRadius="0"
                     Background="#FF000000"
                     Tapped="OnMediaBannerTapped">
                     <Grid>
                         <!-- Previous Poster Image (for Cross-Fade Dissolve during Card Traversal) -->
                         <Border
                             x:Name="PreviousPosterBorder"
-                            CornerRadius="7,7,0,0"
+                            CornerRadius="0"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             Opacity="0">
@@ -72,10 +113,10 @@
                             </Border.Background>
                         </Border>
 
-                        <!-- High-Res Poster Image (Instant Placeholder with Native Rounded Corners) -->
+                        <!-- High-Res Poster Image (Instant Placeholder with Flush Sharp Corners) -->
                         <Border
                             x:Name="PreviewPosterBorder"
-                            CornerRadius="7,7,0,0"
+                            CornerRadius="0"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch">
                             <Border.Background>
@@ -88,7 +129,7 @@
                         <!-- Live Mini Video Player Element -->
                         <MediaPlayerElement
                             x:Name="PreviewVideoPlayer"
-                            CornerRadius="7,7,0,0"
+                            CornerRadius="0"
                             Stretch="Uniform"
                             AreTransportControlsEnabled="False"
                             AutoPlay="False"
@@ -101,7 +142,7 @@
                         <Border
                             VerticalAlignment="Top"
                             Height="48"
-                            CornerRadius="7,7,0,0"
+                            CornerRadius="0"
                             IsHitTestVisible="False">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -171,13 +212,22 @@
                     </Grid>
                 </Border>
 
+                <!-- ── Glassy Optical Refraction Layer behind Metadata Bottom & Episodes Drawer (Rows 1-2) ── -->
+                <Border
+                    x:Name="BottomGlassRefractionHost"
+                    Grid.Row="1"
+                    Grid.RowSpan="2"
+                    CornerRadius="0"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+
                 <!-- ── Metadata & Action Controls (Row 1) ── -->
                 <Border
                     x:Name="MetadataContainerBorder"
                     Grid.Row="1"
                     Background="Transparent"
                     MinHeight="104"
-                    CornerRadius="0,0,7,7">
+                    CornerRadius="0">
                     <Grid Padding="12,8,12,8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -399,7 +449,7 @@
                     Grid.Row="2"
                     Visibility="Collapsed"
                     Background="Transparent"
-                    CornerRadius="0,0,7,7">
+                    CornerRadius="0">
                     <Grid Margin="12,4,12,12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -490,8 +540,9 @@
 
                 <!-- Top Border Stroke Overlay -->
                 <Border
+                    x:Name="CardOuterStrokeBorder"
                     Grid.RowSpan="3"
-                    CornerRadius="8"
+                    CornerRadius="0"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     IsHitTestVisible="False" />

@@ -138,12 +138,8 @@ public class SettingsStressTests
         Assert.AreEqual((int)AccentColorOption.Purple, vm.SelectedAccentColorIndex);
 
         // Transport Bar options
-        Assert.IsFalse(_appSettings.AcrylicTransportBar);
         vm.AlwaysShowTransportBar = true;
         Assert.IsTrue(_appSettings.AlwaysShowTransportBar);
-
-        vm.AcrylicTransportBar = true;
-        Assert.IsTrue(_appSettings.AcrylicTransportBar);
 
         vm.AutoHideTransportBarInStreaming = true;
         Assert.IsTrue(_appSettings.AutoHideTransportBarInStreaming);
@@ -445,9 +441,11 @@ public class SettingsStressTests
         Assert.IsTrue(xaml.Contains("PreviewPosterBorder"), "Must use PreviewPosterBorder");
         Assert.IsTrue(xaml.Contains("PreviewPosterBrush"), "Must use PreviewPosterBrush for image rendering");
 
-        var cs = System.IO.File.ReadAllText(previewCsPath);
+        var coordinatorCsPath = System.IO.Path.Combine(projectRoot, "Services", "Display", "PreviewPlaybackCoordinator.cs");
+        var cs = System.IO.File.ReadAllText(previewCsPath)
+            + (System.IO.File.Exists(coordinatorCsPath) ? System.IO.File.ReadAllText(coordinatorCsPath) : string.Empty);
         Assert.IsTrue(cs.Contains("EnsureHardwareRoundedClip"), "Must implement EnsureHardwareRoundedClip");
-        Assert.IsTrue(cs.Contains("ClipAllPresenters"), "Must include presenter clip helper");
+        Assert.IsTrue(cs.Contains("playerVisual.Clip = null"), "EnsureHardwareRoundedClip must clear visual clip in favor of hardware Border CornerRadius");
         Assert.IsTrue(cs.Contains("UpdateResolutionBadge"), "Must include resolution badge updating helper");
         Assert.IsTrue(cs.Contains("CreateMediaSourceForPathAsync"), "Must include non-blocking streaming helper");
         Assert.IsTrue(cs.Contains("player.Play()"), "Must explicitly resume playback on player");
@@ -525,6 +523,7 @@ public class SettingsStressTests
         var stylesXaml = System.IO.File.ReadAllText(stylesPath);
         Assert.IsTrue(stylesXaml.Contains("BasedOn=\"{StaticResource DefaultMenuFlyoutPresenterStyle}\""), "MenuFlyoutPresenter style must inherit DefaultMenuFlyoutPresenterStyle to retain DesktopAcrylicBackdrop");
         Assert.IsTrue(stylesXaml.Contains("BasedOn=\"{StaticResource DefaultFlyoutPresenterStyle}\""), "FlyoutPresenter style must inherit DefaultFlyoutPresenterStyle");
+        Assert.IsTrue(stylesXaml.Contains("BasedOn=\"{StaticResource DefaultComboBoxStyle}\""), "ComboBox style must inherit DefaultComboBoxStyle to preserve ControlCornerRadius squircle corners and Fluent template");
         Assert.IsTrue(stylesXaml.Contains("Value=\"{ThemeResource SurfaceStrokeColorFlyoutBrush}\""), "Flyout presenters must use SurfaceStrokeColorFlyoutBrush for borders");
 
         var transportXaml = System.IO.File.ReadAllText(transportBarPath);
@@ -555,7 +554,7 @@ public class SettingsStressTests
         Assert.IsTrue(xaml.Contains("ColumnDefinition Width=\"24\""), "Must have fixed 24px icon column across all items");
         Assert.IsTrue(xaml.Contains("StreamingFlyoutItemButtonStyle"), "Must declare StreamingFlyoutItemButtonStyle");
 
-        var cs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var cs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         Assert.IsTrue(cs.Contains("UpdateStreamingFlyoutSelection"), "Must implement UpdateStreamingFlyoutSelection");
         Assert.IsTrue(cs.Contains("OnStreamingCompactFlyoutOpening"), "Must handle OnStreamingCompactFlyoutOpening");
         Assert.IsTrue(cs.Contains("StreamingCompactFlyout?.Hide()"), "Click handlers must hide StreamingCompactFlyout");
@@ -584,7 +583,7 @@ public class SettingsStressTests
         Assert.IsTrue(themeHelperCs.Contains("PivotHeaderItemForegroundSelected"), "ThemeHelper.cs must register PivotHeaderItemForegroundSelected");
         Assert.IsTrue(themeHelperCs.Contains("PivotHeaderItemSelectedPipeBrush"), "ThemeHelper.cs must register PivotHeaderItemSelectedPipeBrush");
 
-        var mainWindowCs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var mainWindowCs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         Assert.IsTrue(mainWindowCs.Contains("WM_SETTINGCHANGE"), "MainWindow.xaml.cs must hook WM_SETTINGCHANGE for desktop theme synchronization");
         Assert.IsTrue(mainWindowCs.Contains("WM_DWMCOLORIZATIONCOLORCHANGED"), "MainWindow.xaml.cs must hook WM_DWMCOLORIZATIONCOLORCHANGED for desktop accent synchronization");
     }
@@ -696,9 +695,11 @@ public class SettingsStressTests
         Assert.IsTrue(cs.Contains("CardBorder.VerticalAlignment = VerticalAlignment.Center;"), "CardBorder must be dead-centre aligned vertically");
         Assert.IsTrue(cs.Contains("CardBorder.Margin = new Thickness(0, 0, 0, 39);"), "CardBorder must maintain 39px transport bar bottom clearance in expanded mode");
 
-        // 4. Modal morph animation must use XAML TranslateTransform and Storyboard instead of invalid Visual Translation
-        Assert.IsTrue(cs.Contains("new TranslateTransform { X = deltaX, Y = deltaY }"), "Must use XAML TranslateTransform for smooth connected glide");
-        Assert.IsTrue(cs.Contains("CardBorder.Translation = System.Numerics.Vector3.Zero;"), "CardBorder.Translation must remain zero to avoid layout distortion");
+        // 4. Modal morph animation must use GPU Composition Translation + Scale + Clip without wiping Visual.Offset
+        Assert.IsTrue(cs.Contains("ElementCompositionPreview.SetIsTranslationEnabled(CardBorder, true);"), "Must enable Composition Translation channel for GPU-locked modal morph");
+        Assert.IsTrue(cs.Contains("cardVisual.StartAnimation(\"Translation\", transAnim);"), "Must animate GPU Composition Translation instead of UI-thread TranslateTransform");
+        Assert.IsTrue(cs.Contains("compositor.CreateRoundedRectangleGeometry()"), "Must animate Composition clip geometry for distortion-free hover/modal morph");
+        Assert.IsTrue(cs.Contains("CardBorder.Translation = System.Numerics.Vector3.Zero;"), "CardBorder.Translation must reset cleanly when un-elevated");
         Assert.IsFalse(cs.Contains("visual.Offset = System.Numerics.Vector3.Zero"), "Visual.Offset must not be wiped to (0,0) which breaks dead-centre placement");
 
         // 5. Mathematical verification of first title hover anchoring
@@ -821,7 +822,7 @@ public class SettingsStressTests
 
         // 3. Verify MainWindow code-behind title bar extension & DWM caption color elimination
         var mainWindowCsPath = System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs");
-        var mainWindowCs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var mainWindowCs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         Assert.IsTrue(mainWindowCs.Contains("DWMWA_CAPTION_COLOR"), "MainWindow must set DWMWA_CAPTION_COLOR");
         Assert.IsTrue(mainWindowCs.Contains("DWMWA_COLOR_NONE"), "MainWindow must define DWMWA_COLOR_NONE");
         Assert.IsTrue(mainWindowCs.Contains("titleBar.ExtendsContentIntoTitleBar = true"), "MainWindow must explicitly extend content into title bar via AppWindowTitleBar");

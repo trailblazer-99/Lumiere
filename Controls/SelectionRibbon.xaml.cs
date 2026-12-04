@@ -24,14 +24,116 @@ public sealed partial class SelectionRibbon : UserControl
     public event EventHandler? RemoveRequested;
     public event EventHandler? PropertiesRequested;
 
+    private static readonly List<WeakReference<SelectionRibbon>> _activeRibbons = new();
+    private static readonly object _ribbonLock = new();
+
     private List<MediaItem> _selectedItems = new();
     public IReadOnlyList<MediaItem> SelectedItems => _selectedItems;
     private bool _suppressMasterCheckEvents;
+    private ThemeShadow? _ribbonThemeShadow;
 
     public SelectionRibbon()
     {
         InitializeComponent();
-        SizeChanged += (_, e) => UpdateResponsiveRibbon(e.NewSize.Width);
+        TrackRibbon(this);
+        SizeChanged += (_, e) =>
+        {
+            UpdateResponsiveRibbon(e.NewSize.Width);
+            if (Visibility == Visibility.Visible &&
+                (AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica) == Models.AppThemeBackdrop.LiquidGlass)
+            {
+                RefreshBackdropTheming();
+            }
+        };
+        Loaded += (_, _) => RefreshBackdropTheming();
+        Unloaded += (_, _) => ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+    }
+
+    private static void TrackRibbon(SelectionRibbon ribbon)
+    {
+        lock (_ribbonLock)
+        {
+            _activeRibbons.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var wr in _activeRibbons)
+            {
+                if (wr.TryGetTarget(out var existing) && ReferenceEquals(existing, ribbon))
+                {
+                    return;
+                }
+            }
+            _activeRibbons.Add(new WeakReference<SelectionRibbon>(ribbon));
+        }
+    }
+
+    public static void RefreshAllSelectionRibbons()
+    {
+        List<SelectionRibbon> snapshot = new();
+        lock (_ribbonLock)
+        {
+            _activeRibbons.RemoveAll(w => !w.TryGetTarget(out _));
+            foreach (var wr in _activeRibbons)
+            {
+                if (wr.TryGetTarget(out var ribbon))
+                {
+                    snapshot.Add(ribbon);
+                }
+            }
+        }
+
+        foreach (var ribbon in snapshot)
+        {
+            try { ribbon.RefreshBackdropTheming(); } catch { }
+        }
+    }
+
+    public void RefreshBackdropTheming()
+    {
+        if (RibbonCard == null) return;
+        try
+        {
+            var backdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
+            var effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
+
+            if (backdrop == Models.AppThemeBackdrop.LiquidGlass && this.Visibility == Visibility.Visible)
+            {
+                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    RibbonCard,
+                    null,
+                    out effectiveTheme,
+                    out bool forceSmoked,
+                    out double readabilityLift);
+
+                if (RibbonCard.RequestedTheme != effectiveTheme)
+                {
+                    RibbonCard.RequestedTheme = effectiveTheme;
+                }
+                _ribbonThemeShadow ??= RibbonCard.Shadow as ThemeShadow;
+                RibbonCard.Shadow = null;
+                RibbonCard.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                    effectiveTheme == ElementTheme.Light,
+                    forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    RibbonGlassHost,
+                    true,
+                    cornerRadius: 7.0,
+                    forceDarkSmokedGlass: forceSmoked,
+                    readabilityLift: readabilityLift,
+                    materializeOnActivate: true);
+            }
+            else
+            {
+                ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+                if (RibbonCard.Shadow == null)
+                {
+                    RibbonCard.Shadow = _ribbonThemeShadow ??= new ThemeShadow();
+                }
+                RibbonCard.RequestedTheme = effectiveTheme;
+                RibbonCard.Background = ThemeHelper.GetFlyoutPresenterBackground(backdrop, effectiveTheme, hasSystemBackdrop: true);
+                RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
+            }
+        }
+        catch { }
     }
 
     public void UpdateSelection(IEnumerable<MediaItem> items)
@@ -81,11 +183,13 @@ public sealed partial class SelectionRibbon : UserControl
     {
         this.Opacity = 1.0;
         this.Visibility = Visibility.Visible;
+        RefreshBackdropTheming();
     }
 
     public void HideRibbon()
     {
         this.Visibility = Visibility.Collapsed;
+        ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
     }
 
     private void OnPlayClick(object sender, RoutedEventArgs e)

@@ -46,8 +46,8 @@ public class ResourceDictionaryHygieneTests
     public void ThemeHelper_GuardsAgainstMutatingSealedApplicationResources()
     {
         var root = GetProjectRoot();
-        var themeHelperCs = Path.Combine(root, "Helpers", "ThemeHelper.cs");
-        var content = File.ReadAllText(themeHelperCs);
+        var content = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"))
+            + File.ReadAllText(Path.Combine(root, "Helpers", "AccentPaletteHelper.cs"));
 
         // Application.Current.Resources is sealed in WinUI 3; mutations cause 0x800F0902
         Assert.IsTrue(content.Contains("Application.Current.Resources is sealed in WinUI 3; avoid mutation to prevent 0x800F0902"),
@@ -64,8 +64,8 @@ public class ResourceDictionaryHygieneTests
     public void ResourceDictionaryHelpers_CheckSourceNull_BeforeMutation()
     {
         var root = GetProjectRoot();
-        var themeHelperCs = Path.Combine(root, "Helpers", "ThemeHelper.cs");
-        var content = File.ReadAllText(themeHelperCs);
+        var content = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"))
+            + File.ReadAllText(Path.Combine(root, "Helpers", "AccentPaletteHelper.cs"));
 
         // Dictionaries with Source != null are compiled external dictionaries and must never be mutated
         Assert.IsTrue(content.Contains("dict.Source != null"),

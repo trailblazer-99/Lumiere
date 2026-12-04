@@ -44,7 +44,7 @@ namespace LumiereMediaPlayer.Helpers
             // India (IN)
             { "JioHotstar", "447" },
             { "Hotstar", "447" },
-            { "JioCinema", "445" },
+            { "JioCinema", "447" },
             { "SonyLIV", "459" },
             { "ZEE5", "450" },
 
@@ -536,12 +536,317 @@ namespace LumiereMediaPlayer.Helpers
             };
         }
 
+        private static readonly Dictionary<string, int> GlobalTmdbProviderIdMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Netflix", 8 },
+            { "Prime Video", 9 },
+            { "Amazon Prime Video", 119 },
+            { "Disney+", 337 },
+            { "Apple TV+", 350 },
+            { "Crunchyroll", 283 },
+            { "Paramount+", 531 },
+            { "YouTube", 192 },
+            { "Max", 1899 },
+            { "Hulu", 15 },
+            { "Peacock", 386 },
+            { "Tubi", 73 },
+            { "Pluto TV", 300 },
+            { "JioHotstar", 2336 },
+            { "Hotstar", 122 },
+            { "JioCinema", 220 },
+            { "SonyLIV", 237 },
+            { "ZEE5", 232 },
+            { "BBC iPlayer", 38 },
+            { "ITVX", 41 },
+            { "Channel 4", 103 },
+            { "NOW", 39 },
+            { "Discovery+", 520 },
+            { "Crave", 230 },
+            { "CBC Gem", 314 },
+            { "Stan", 21 },
+            { "Binge", 385 },
+            { "ABC iview", 132 }
+        };
+
+        private static readonly Dictionary<string, int> GlobalTmdbNetworkIdMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "HBO", 49 },
+            { "Netflix", 213 },
+            { "AMC", 174 },
+            { "FX", 88 },
+            { "BBC One", 4 },
+            { "BBC Two", 332 },
+            { "Showtime", 67 },
+            { "CBS", 16 },
+            { "ABC", 2 },
+            { "NBC", 6 },
+            { "The CW", 71 },
+            { "Fox", 19 },
+            { "Syfy", 77 },
+            { "ITV", 9 },
+            { "Channel 4", 26 },
+            { "Sky Atlantic", 1063 },
+            { "Channel 5", 99 },
+            { "Star Plus", 277 },
+            { "Zee TV", 1133 },
+            { "Colors", 1558 },
+            { "CTV", 110 },
+            { "CBC", 23 },
+            { "Global TV", 109 },
+            { "SBS", 234 },
+            { "Nine Network", 45 },
+            { "Seven Network", 118 },
+            { "Network 10", 44 }
+        };
+
+        private static readonly Dictionary<string, int> TmdbMovieGenreIdMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Action", 28 }, { "Adventure", 12 }, { "Animation", 16 }, { "Comedy", 35 },
+            { "Crime", 80 }, { "Documentary", 99 }, { "Drama", 18 }, { "Family", 10751 },
+            { "Fantasy", 14 }, { "History", 36 }, { "Horror", 27 }, { "Music", 10402 },
+            { "Mystery", 9648 }, { "Romance", 10749 }, { "Science Fiction", 878 },
+            { "Thriller", 53 }, { "War", 10752 }, { "Western", 37 }
+        };
+
+        private static readonly Dictionary<string, int> TmdbTvGenreIdMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Action", 10759 }, { "Adventure", 10759 }, { "Animation", 16 }, { "Comedy", 35 },
+            { "Crime", 80 }, { "Documentary", 99 }, { "Drama", 18 }, { "Family", 10751 },
+            { "Fantasy", 10765 }, { "History", 36 }, { "Horror", 9648 }, { "Music", 10402 },
+            { "Mystery", 9648 }, { "Romance", 10749 }, { "Science Fiction", 10765 },
+            { "Thriller", 80 }, { "War", 10768 }, { "Western", 37 }
+        };
+
+        public static string? GetTmdbProviderId(string? providerName, string? region = null)
+        {
+            if (string.IsNullOrWhiteSpace(providerName) || providerName.Equals("All Services", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (string.Equals(NormalizeIsoRegion(region), "IN", StringComparison.OrdinalIgnoreCase) &&
+                providerName.Equals("Prime Video", StringComparison.OrdinalIgnoreCase))
+            {
+                return "119";
+            }
+
+            return GlobalTmdbProviderIdMap.TryGetValue(providerName.Trim(), out int id) ? id.ToString() : null;
+        }
+
+        public static int? GetTmdbNetworkId(string? networkName)
+        {
+            if (string.IsNullOrWhiteSpace(networkName) || networkName.Equals("All Networks", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            return GlobalTmdbNetworkIdMap.TryGetValue(networkName.Trim(), out int id) ? id : null;
+        }
+
+        public static int? GetTmdbGenreId(string? genreName, bool isTvShow)
+        {
+            if (string.IsNullOrWhiteSpace(genreName) || genreName.Equals("All Genres", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var map = isTvShow ? TmdbTvGenreIdMap : TmdbMovieGenreIdMap;
+            return map.TryGetValue(genreName.Trim(), out int id) ? id : null;
+        }
+
+        public static int? MapWatchmodeGenreIdToTmdb(int watchmodeGenreId, bool isTvShow)
+        {
+            var pair = GenreMap.FirstOrDefault(kvp => kvp.Value == watchmodeGenreId);
+            if (string.IsNullOrEmpty(pair.Key)) return null;
+            return GetTmdbGenreId(pair.Key, isTvShow);
+        }
+
+        public static string MapAccessTypeToTmdbMonetization(string? accessType)
+        {
+            if (string.IsNullOrWhiteSpace(accessType) || accessType.StartsWith("All", StringComparison.OrdinalIgnoreCase))
+                return "flatrate|free|ads|rent|buy";
+            if (accessType.Contains("Free", StringComparison.OrdinalIgnoreCase))
+                return "free|ads";
+            if (accessType.Equals("Subscription", StringComparison.OrdinalIgnoreCase))
+                return "flatrate";
+            if (accessType.Contains("Rent", StringComparison.OrdinalIgnoreCase) || accessType.Contains("Buy", StringComparison.OrdinalIgnoreCase))
+                return "rent|buy";
+            return "flatrate|free|ads|rent|buy";
+        }
+
+        public static (string? Country, string? Certification) GetTmdbCertificationFilter(string? selectedOption, string? region, bool isTvShow)
+        {
+            if (string.IsNullOrWhiteSpace(selectedOption) ||
+                selectedOption.StartsWith("All", StringComparison.OrdinalIgnoreCase) ||
+                selectedOption.Contains("⭐"))
+            {
+                return (null, null);
+            }
+
+            string opt = selectedOption.ToLowerInvariant();
+            string bucket = NormalizeRegion(region);
+
+            if (isTvShow)
+            {
+                if (opt.Contains("family")) return ("US", "TV-G|TV-PG");
+                if (opt.Contains("teens")) return ("US", "TV-14");
+                if (opt.Contains("mature") || opt.Contains("restricted") || opt.Contains("adults")) return ("US", "TV-MA");
+                return (null, null);
+            }
+
+            return bucket switch
+            {
+                "IN" => opt.Contains("universal") ? ("IN", "U")
+                      : opt.Contains("guidance") ? ("IN", "UA|U/A 13+|UA 13+")
+                      : opt.Contains("young") ? ("IN", "UA 16+|U/A 16+")
+                      : opt.Contains("adults") ? ("IN", "A")
+                      : (null, null),
+                "GB" => opt.Contains("universal") ? ("GB", "U|PG")
+                      : opt.Contains("older") ? ("GB", "15")
+                      : opt.Contains("teens") ? ("GB", "12|12A")
+                      : opt.Contains("adults") ? ("GB", "18")
+                      : (null, null),
+                "CA" => opt.Contains("general") ? ("CA", "G|PG")
+                      : opt.Contains("teens") ? ("CA", "14A")
+                      : opt.Contains("mature") ? ("CA", "18A|R")
+                      : (null, null),
+                "AU" => opt.Contains("general") ? ("AU", "G|PG")
+                      : opt.Contains("mature") ? ("AU", "M")
+                      : opt.Contains("restricted") ? ("AU", "MA 15+|R 18+")
+                      : (null, null),
+                _ => opt.Contains("family") ? ("US", "G|PG")
+                   : opt.Contains("teens") ? ("US", "PG-13")
+                   : opt.Contains("mature") ? ("US", "R|NC-17")
+                   : (null, null)
+            };
+        }
+
+        public static bool IsTrendingSort(string? sortOption)
+        {
+            return !string.IsNullOrWhiteSpace(sortOption) &&
+                   sortOption.Contains("trending", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string MapSortOptionToTmdbParam(string? sortOption, bool isTvShow)
+        {
+            if (string.IsNullOrWhiteSpace(sortOption)) return "popularity.desc";
+            string lower = sortOption.ToLowerInvariant();
+            string dateField = isTvShow ? "first_air_date" : "primary_release_date";
+
+            if (lower.Contains("new") || lower.Contains("release date")) return $"{dateField}.desc";
+            if (lower.Contains("highest") || lower.Contains("user rating")) return "vote_average.desc";
+            if (lower.Contains("classic")) return $"{dateField}.asc";
+
+            return "popularity.desc";
+        }
+
+        public static string NormalizeIsoRegion(string? region)
+        {
+            return LumiereMediaPlayer.Services.Streaming.RegionHelper.NormalizeIsoRegion(region);
+        }
+
         public static string NormalizeRegion(string? region)
         {
             if (string.IsNullOrWhiteSpace(region)) return "US";
             var upper = region.Trim().ToUpperInvariant();
             if (upper is "US" or "GB" or "IN" or "CA" or "AU") return upper;
             return "US";
+        }
+
+        // ── MUSIC STREAMING REGIONAL PREFERENCES ─────────────────────────────────────────────
+
+        public sealed record MusicGenreDescriptor(string Name, int ITunesGenreId, int DeezerGenreId, string SearchTerm);
+
+        private static readonly Dictionary<string, MusicGenreDescriptor> MusicGenreMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Pop"] = new("Pop", 14, 132, "pop"),
+            ["Rock"] = new("Rock", 21, 152, "rock"),
+            ["Hip-Hop"] = new("Hip-Hop", 18, 116, "hip hop"),
+            ["Electronic"] = new("Electronic", 7, 106, "electronic"),
+            ["Dance"] = new("Dance", 17, 113, "dance"),
+            ["R&B/Soul"] = new("R&B/Soul", 15, 165, "r&b"),
+            ["Alternative"] = new("Alternative", 20, 85, "alternative"),
+            ["Soundtrack"] = new("Soundtrack", 16, 173, "soundtrack"),
+            ["Classical"] = new("Classical", 5, 98, "classical"),
+            ["Jazz"] = new("Jazz", 11, 129, "jazz"),
+            ["Country"] = new("Country", 6, 84, "country"),
+            ["Metal"] = new("Metal", 1153, 464, "metal"),
+            ["Reggae"] = new("Reggae", 24, 144, "reggae"),
+            ["Indian / Bollywood"] = new("Indian / Bollywood", 1262, 81, "bollywood hindi"),
+            ["Tamil"] = new("Tamil", 1264, 81, "tamil"),
+            ["Punjabi"] = new("Punjabi", 1265, 81, "punjabi"),
+            ["K-Pop"] = new("K-Pop", 51, 16, "k-pop"),
+            ["J-Pop"] = new("J-Pop", 27, 16, "j-pop"),
+            ["Latin"] = new("Latin", 12, 197, "latin")
+        };
+
+        public static List<string> GetMusicGenresForRegion(string? region)
+        {
+            string iso = NormalizeIsoRegion(region);
+            return iso switch
+            {
+                "IN" => new List<string>
+                {
+                    "All Genres", "Indian / Bollywood", "Tamil", "Punjabi", "Pop", "Hip-Hop", "Rock",
+                    "Soundtrack", "Electronic", "Dance", "R&B/Soul", "Classical", "Jazz", "K-Pop"
+                },
+                "GB" => new List<string>
+                {
+                    "All Genres", "Pop", "Rock", "Hip-Hop", "Electronic", "Dance", "Alternative",
+                    "R&B/Soul", "Classical", "Jazz", "Metal", "Reggae", "Indian / Bollywood"
+                },
+                "JP" or "KR" => new List<string>
+                {
+                    "All Genres", "K-Pop", "J-Pop", "Pop", "Rock", "Hip-Hop", "Electronic",
+                    "Dance", "R&B/Soul", "Soundtrack", "Classical", "Jazz"
+                },
+                "BR" or "MX" or "ES" => new List<string>
+                {
+                    "All Genres", "Latin", "Pop", "Rock", "Hip-Hop", "Electronic", "Dance",
+                    "R&B/Soul", "Alternative", "Classical", "Jazz", "Reggae"
+                },
+                _ => new List<string>
+                {
+                    "All Genres", "Pop", "Rock", "Hip-Hop", "Electronic", "Dance", "R&B/Soul",
+                    "Alternative", "Country", "Soundtrack", "Classical", "Jazz", "Metal", "Latin", "K-Pop"
+                }
+            };
+        }
+
+        public static MusicGenreDescriptor? ResolveMusicGenre(string? genreName)
+        {
+            if (string.IsNullOrWhiteSpace(genreName) || genreName.Equals("All Genres", StringComparison.OrdinalIgnoreCase))
+                return null;
+            return MusicGenreMap.TryGetValue(genreName.Trim(), out var d) ? d : null;
+        }
+
+        public static List<string> GetMusicSortOptions() => new()
+        {
+            "Popularity",
+            "Newest Releases",
+            "Title (A-Z)",
+            "Duration"
+        };
+
+        public static string GetMusicSurpriseSeedQuery(string? region, int indexSeed)
+        {
+            string iso = NormalizeIsoRegion(region);
+            string[] pool = iso switch
+            {
+                "IN" => new[] { "Arijit Singh", "Anirudh Ravichander", "A. R. Rahman", "Shreya Ghoshal", "Diljit Dosanjh", "Pritam" },
+                "GB" => new[] { "Dua Lipa", "Coldplay", "Ed Sheeran", "Arctic Monkeys", "Fred again..", "RAYE" },
+                _ => new[] { "The Weeknd", "Billie Eilish", "Kendrick Lamar", "Sabrina Carpenter", "Daft Punk", "Taylor Swift" }
+            };
+            return pool[Math.Abs(indexSeed) % pool.Length];
+        }
+
+        public static string GetDefaultPlaylistQueryForRegion(string? region)
+        {
+            string iso = NormalizeIsoRegion(region);
+            return iso switch
+            {
+                "IN" => "top india bollywood",
+                "GB" => "uk top hits",
+                "JP" => "top japan",
+                "KR" => "k-pop hits",
+                "FR" => "top france",
+                "DE" => "top germany",
+                _ => "today top hits"
+            };
         }
     }
 }

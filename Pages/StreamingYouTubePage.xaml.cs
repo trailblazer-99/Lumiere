@@ -2,8 +2,9 @@ using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
-using Microsoft.Web.WebView2.Core;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using Microsoft.Web.WebView2.Core;
 
 namespace LumiereMediaPlayer.Pages
 {
@@ -52,9 +53,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 GoBack();
             }
-            else if (Frame.CanGoBack)
+            else if (Frame.CanGoBack && App.MainWindowInstance?.CanGoBackHierarchically != false)
             {
                 Frame.GoBack();
+            }
+            else if (App.MainWindowInstance != null)
+            {
+                App.MainWindowInstance.NavigateTo(typeof(StreamingMoviesPage), isRootNavSwitch: true);
             }
             else
             {
@@ -83,6 +88,15 @@ namespace LumiereMediaPlayer.Pages
             }
         }
 
+        private void OnWebViewContainerSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (_webView != null && !_isDisposed)
+            {
+                _webView.InvalidateMeasure();
+                _webView.InvalidateArrange();
+            }
+        }
+
         private async System.Threading.Tasks.Task InitializeYouTubeWebViewAsync()
         {
             if (_isDisposed || _isInitializing) return;
@@ -91,29 +105,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (_webView == null)
                 {
-                    bool isDark = AppServices.Settings.Current.Theme switch
-                    {
-                        AppThemeOption.Light => false,
-                        AppThemeOption.Dark => true,
-                        _ => Application.Current.RequestedTheme == ApplicationTheme.Dark
-                    };
-
-                    var webView = new WebView2
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Stretch,
-                        VerticalAlignment = VerticalAlignment.Stretch,
-                        DefaultBackgroundColor = isDark
-                            ? Windows.UI.Color.FromArgb(255, 15, 15, 15)
-                            : Windows.UI.Color.FromArgb(255, 248, 248, 248)
-                    };
+                    bool isDark = StreamingWebViewHelper.IsDarkTheme();
+                    var webView = StreamingWebViewHelper.CreateHostControl(isDark);
 
                     _webView = webView;
                     WebViewContainer.Children.Add(webView);
 
-                    // Configure profile and persistent folder to save login state
-                    var localAppData = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-                    var userDataFolder = System.IO.Path.Combine(localAppData, "WebView2Data");
-                    var env = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, null);
+                    var env = await StreamingWebViewHelper.GetOrCreateEnvironmentAsync();
                     if (_isDisposed || !ReferenceEquals(_webView, webView))
                     {
                         WebViewContainer.Children.Remove(webView);
@@ -129,10 +127,8 @@ namespace LumiereMediaPlayer.Pages
                         return;
                     }
 
-                    // Sync dark/light theme with YouTube profile
-                    webView.CoreWebView2.Profile.PreferredColorScheme = isDark
-                        ? CoreWebView2PreferredColorScheme.Dark
-                        : CoreWebView2PreferredColorScheme.Light;
+                    // Sync dark/light theme and viewport settings with YouTube profile
+                    StreamingWebViewHelper.ConfigureCoreWebView2(webView.CoreWebView2, isDark);
 
                     // Hook navigation lifecycle
                     webView.CoreWebView2.NavigationStarting += OnNavigationStarting;
@@ -146,6 +142,9 @@ namespace LumiereMediaPlayer.Pages
 
                 if (_isInitialized && !_isDisposed && _webView?.CoreWebView2 != null)
                 {
+                    WebViewContainer.InvalidateMeasure();
+                    _webView.InvalidateMeasure();
+                    _webView.InvalidateArrange();
                     _webView.CoreWebView2.Navigate(_targetUrl);
                 }
             }
@@ -186,20 +185,27 @@ namespace LumiereMediaPlayer.Pages
 
         private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
         {
-            if (args.IsUserInitiated)
-            {
-                ErrorOverlay.Visibility = Visibility.Collapsed;
-            }
+            ErrorOverlay.Visibility = Visibility.Collapsed;
         }
 
         private void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
         {
+            if (_isDisposed) return;
+
             if (args.IsSuccess)
             {
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 ErrorOverlay.Visibility = Visibility.Collapsed;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (!_isDisposed && _webView != null)
+                    {
+                        _webView.InvalidateMeasure();
+                        _webView.InvalidateArrange();
+                    }
+                });
             }
-            else
+            else if (!StreamingWebViewHelper.IsBenignNavigationCancellation(args.WebErrorStatus))
             {
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 ErrorOverlay.Visibility = Visibility.Visible;
@@ -262,7 +268,10 @@ namespace LumiereMediaPlayer.Pages
             {
                 try
                 {
-                    App.MainWindowInstance?.SetFullScreenMode(false);
+                    if (StreamingWebViewHelper.ShouldExitFullscreenOnDispose())
+                    {
+                        App.MainWindowInstance?.SetFullScreenMode(false);
+                    }
                     if (_isInitialized && _webView.CoreWebView2 != null)
                     {
                         _webView.CoreWebView2.NavigationStarting -= OnNavigationStarting;

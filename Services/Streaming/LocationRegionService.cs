@@ -218,16 +218,7 @@ public sealed class LocationRegionService : IDisposable
 
     private static string MapCountryCodeToRegion(string countryCode)
     {
-        var upper = countryCode.Trim().ToUpperInvariant();
-        return upper switch
-        {
-            "US" => "US",
-            "GB" => "GB",
-            "IN" => "IN",
-            "CA" => "CA",
-            "AU" => "AU",
-            _ => "US"
-        };
+        return RegionHelper.NormalizeIsoRegion(countryCode);
     }
 
     public void Dispose()

@@ -1,0 +1,789 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
+using Microsoft.UI.Xaml.Media;
+
+namespace LumiereMediaPlayer.ViewModels.Settings;
+
+/// <summary>
+/// Domain ViewModel managing themes, backdrop materials (Mica, Acrylic, Studio),
+/// accent colors, presets, and specular / glass overlay styling.
+/// </summary>
+public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
+{
+    private readonly ISettingsService _settingsService;
+    private readonly EventHandler _settingsChangedHandler;
+    private readonly Action _batterySaverStatusChangedHandler;
+    private readonly Microsoft.UI.Xaml.DispatcherTimer? _customAccentDebounceTimer;
+    private bool _isSyncing;
+    private volatile bool _isDisposed;
+
+    public ObservableCollection<ThemePreset> ThemePresets { get; } = [];
+
+    [ObservableProperty] public partial AppThemeOption SelectedTheme { get; set; }
+    [ObservableProperty] public partial ThemePreset? SelectedThemePreset { get; set; }
+    public bool IsSelectedPresetCustom => SelectedThemePreset != null && !SelectedThemePreset.IsBuiltIn;
+
+    [ObservableProperty] public partial AppThemeBackdrop SelectedBackdrop { get; set; }
+    public bool IsBackdropStudioSelected => SelectedBackdrop == AppThemeBackdrop.BackdropStudio;
+
+    // ── Studio Modular Properties ──────────────────────────────────
+    [ObservableProperty] public partial AppThemeBackdrop StudioWindowBase { get; set; }
+    [ObservableProperty] public partial StudioNavRailStyle StudioNavRail { get; set; }
+    [ObservableProperty] public partial StudioCanvasStyle StudioCanvas { get; set; }
+    [ObservableProperty] public partial StudioTransportBarStyle StudioTransportBar { get; set; }
+
+    public int SelectedStudioWindowBaseIndex
+    {
+        get => (int)StudioWindowBase <= 3 ? (int)StudioWindowBase : 0;
+        set { if (value >= 0 && value <= 3 && (int)StudioWindowBase != value) StudioWindowBase = (AppThemeBackdrop)value; }
+    }
+
+    public int SelectedStudioNavRailIndex
+    {
+        get => (int)StudioNavRail;
+        set { if (value >= 0 && (int)StudioNavRail != value) StudioNavRail = (StudioNavRailStyle)value; }
+    }
+
+    public int SelectedStudioCanvasIndex
+    {
+        get => (int)StudioCanvas;
+        set { if (value >= 0 && (int)StudioCanvas != value) StudioCanvas = (StudioCanvasStyle)value; }
+    }
+
+    public int SelectedStudioTransportBarIndex
+    {
+        get => (int)StudioTransportBar;
+        set { if (value >= 0 && (int)StudioTransportBar != value) StudioTransportBar = (StudioTransportBarStyle)value; }
+    }
+
+    [ObservableProperty] public partial AccentColorOption SelectedAccentColor { get; set; }
+    [ObservableProperty] public partial Windows.UI.Color CurrentAccentColor { get; set; }
+    [ObservableProperty] public partial bool IsCustomAccentExpanded { get; set; }
+    [ObservableProperty] public partial bool AlwaysShowTransportBar { get; set; }
+    [ObservableProperty] public partial FullscreenControlsScheme SelectedFullscreenControlsScheme { get; set; }
+    [ObservableProperty] public partial bool LiquidGlassRefraction { get; set; }
+
+    public int SelectedFullscreenControlsSchemeIndex
+    {
+        get => (int)SelectedFullscreenControlsScheme;
+        set
+        {
+            if (value >= 0 && value <= 2 && (int)SelectedFullscreenControlsScheme != value)
+            {
+                SelectedFullscreenControlsScheme = (FullscreenControlsScheme)value;
+            }
+        }
+    }
+    [ObservableProperty] public partial double LiquidGlassBlurAmount { get; set; }
+    [ObservableProperty] public partial double LiquidGlassRefractionAmount { get; set; }
+    [ObservableProperty] public partial double LiquidGlassPassThroughAmount { get; set; }
+    [ObservableProperty] public partial double LiquidGlassSheenAmount { get; set; }
+    [ObservableProperty] public partial CardOrientation SelectedCardOrientation { get; set; }
+
+    public string LiquidGlassBlurAmountText => $"{LiquidGlassBlurAmount:0.#}";
+    public string LiquidGlassRefractionAmountText => $"{(int)Math.Round(LiquidGlassRefractionAmount)}";
+    public string LiquidGlassPassThroughAmountText => $"{(int)Math.Round(LiquidGlassPassThroughAmount)}";
+    public string LiquidGlassSheenAmountText => $"{(int)Math.Round(LiquidGlassSheenAmount)}";
+
+    public int SelectedCardOrientationIndex
+    {
+        get => (int)SelectedCardOrientation;
+        set
+        {
+            if (value >= 0 && (int)SelectedCardOrientation != value)
+            {
+                SelectedCardOrientation = (CardOrientation)value;
+            }
+        }
+    }
+
+    public bool IsLiquidGlassParametersVisible =>
+        SelectedFullscreenControlsScheme == FullscreenControlsScheme.Glassy
+        || LiquidGlassRefraction
+        || SelectedBackdrop == AppThemeBackdrop.LiquidGlass;
+
+    [ObservableProperty] public partial bool IsBatterySaverActive { get; set; }
+
+    public int SelectedThemeIndex
+    {
+        get => (int)SelectedTheme;
+        set { if (value >= 0 && SelectedTheme != (AppThemeOption)value) SelectedTheme = (AppThemeOption)value; }
+    }
+
+    public int SelectedBackdropIndex
+    {
+        get => (int)SelectedBackdrop;
+        set { if (value >= 0 && SelectedBackdrop != (AppThemeBackdrop)value) SelectedBackdrop = (AppThemeBackdrop)value; }
+    }
+
+    public int SelectedAccentColorIndex
+    {
+        get => (int)SelectedAccentColor;
+        set { if (value >= 0 && SelectedAccentColor != (AccentColorOption)value) SelectedAccentColor = (AccentColorOption)value; }
+    }
+
+    public AppearanceSettingsViewModel(ISettingsService settingsService)
+    {
+        _settingsService = settingsService;
+
+        try
+        {
+            _customAccentDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _customAccentDebounceTimer.Tick += (s, e) =>
+            {
+                _customAccentDebounceTimer.Stop();
+                _settingsService.Save();
+                AccessibilityHelper.Apply(_settingsService.Current);
+            };
+        }
+        catch
+        {
+            // Non-UI / unit test execution environment
+        }
+
+        SyncFromSettings();
+        _settingsChangedHandler = (_, _) => App.DispatchToMainUiThread(() =>
+        {
+            if (!_isDisposed) SyncFromSettings();
+        });
+        _settingsService.SettingsChanged += _settingsChangedHandler;
+
+        _batterySaverStatusChangedHandler = () =>
+        {
+            App.MainDispatcher?.TryEnqueue(() =>
+            {
+                IsBatterySaverActive = ThemeHelper.IsBatterySaverActive;
+                if (App.MainWindowInstance != null)
+                {
+                    ThemeHelper.ApplyFullscreenSpecularTheming(App.MainWindowInstance.IsFullscreenVideoActive, force: true);
+                    App.MainWindowInstance.TransportBarElement?.RefreshTheme();
+                    App.MainWindowInstance.TvEpisodeQueueOverlay?.UpdateTheming();
+                }
+            });
+        };
+        ThemeHelper.BatterySaverStatusChanged += _batterySaverStatusChangedHandler;
+    }
+
+    public AppearanceSettingsViewModel()
+        : this(AppServices.Settings)
+    {
+    }
+
+    public void Dispose()
+    {
+        _isDisposed = true;
+        _settingsService.SettingsChanged -= _settingsChangedHandler;
+        ThemeHelper.BatterySaverStatusChanged -= _batterySaverStatusChangedHandler;
+        _customAccentDebounceTimer?.Stop();
+    }
+
+    public void SyncFromSettings()
+    {
+        _isSyncing = true;
+        var c = _settingsService.Current;
+
+        SelectedTheme = c.Theme;
+        SelectedBackdrop = c.BackdropType;
+        StudioWindowBase = c.StudioWindowBase;
+        StudioNavRail = c.StudioNavRail;
+        StudioCanvas = c.StudioCanvas;
+        StudioTransportBar = c.StudioTransportBar;
+        SelectedAccentColor = c.AccentColor;
+
+        if (c.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(c.CustomAccentColorHex))
+        {
+            try
+            {
+                CurrentAccentColor = ColorHelper.FromHex(c.CustomAccentColorHex);
+                IsCustomAccentExpanded = true;
+            }
+            catch
+            {
+                CurrentAccentColor = ThemeHelper.GetAccentColor(c.AccentColor);
+            }
+        }
+        else
+        {
+            CurrentAccentColor = ThemeHelper.GetAccentColor(c.AccentColor);
+        }
+
+        AlwaysShowTransportBar = c.AlwaysShowTransportBar;
+        SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
+        LiquidGlassRefraction = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
+        LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
+        LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
+        LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
+        LiquidGlassSheenAmount = Math.Clamp(c.LiquidGlassSheenAmount, 0.0, 100.0);
+        SelectedCardOrientation = c.CardOrientation;
+        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
+        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
+        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
+        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
+        OnPropertyChanged(nameof(SelectedCardOrientationIndex));
+        IsBatterySaverActive = ThemeHelper.IsBatterySaverActive;
+
+        ThemePresets.Clear();
+        foreach (var preset in ThemePreset.GetBuiltInPresets())
+        {
+            ThemePresets.Add(preset);
+        }
+        if (c.CustomThemePresets != null)
+        {
+            foreach (var preset in c.CustomThemePresets)
+            {
+                ThemePresets.Add(preset);
+            }
+        }
+
+        ThemePreset? activePreset = null;
+        if (!string.IsNullOrEmpty(c.ActiveThemePresetId))
+        {
+            activePreset = ThemePresets.FirstOrDefault(p => p.Id == c.ActiveThemePresetId);
+        }
+        if (activePreset == null)
+        {
+            activePreset = ThemePresets.FirstOrDefault(p => MatchesPreset(p, c));
+        }
+        SelectedThemePreset = activePreset;
+
+        _isSyncing = false;
+
+        OnPropertyChanged(nameof(SelectedThemeIndex));
+        OnPropertyChanged(nameof(SelectedBackdropIndex));
+        OnPropertyChanged(nameof(SelectedAccentColorIndex));
+        OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(IsBackdropStudioSelected));
+        OnPropertyChanged(nameof(SelectedStudioWindowBaseIndex));
+        OnPropertyChanged(nameof(SelectedStudioNavRailIndex));
+        OnPropertyChanged(nameof(SelectedStudioCanvasIndex));
+        OnPropertyChanged(nameof(SelectedStudioTransportBarIndex));
+        OnPropertyChanged(nameof(SelectedThemePreset));
+        OnPropertyChanged(nameof(IsSelectedPresetCustom));
+    }
+
+    partial void OnSelectedThemeChanged(AppThemeOption value)
+    {
+        if (_isSyncing) return;
+        _settingsService.Current.Theme = value;
+        _settingsService.Save();
+        if (App.MainWindowContent != null)
+        {
+            try
+            {
+                ThemeHelper.ApplyTheme(App.MainWindowContent, value);
+                ThemeHelper.ApplyAccentColor(_settingsService.Current.AccentColor);
+                AccessibilityHelper.Apply(_settingsService.Current);
+            }
+            catch { }
+        }
+        App.MainWindowInstance?.UpdateTheme();
+        OnPropertyChanged(nameof(SelectedThemeIndex));
+        UpdateActivePresetMatch();
+    }
+
+    partial void OnSelectedThemePresetChanged(ThemePreset? value)
+    {
+        OnPropertyChanged(nameof(IsSelectedPresetCustom));
+        if (_isSyncing) return;
+
+        if (value == null)
+        {
+            _settingsService.Current.ActiveThemePresetId = null;
+            _settingsService.Save();
+            return;
+        }
+
+        _isSyncing = true;
+        try
+        {
+            _settingsService.Current.ActiveThemePresetId = value.Id;
+            if (value.BackdropType == AppThemeBackdrop.BackdropStudio)
+            {
+                if (value.StudioWindowBase.HasValue)
+                {
+                    StudioWindowBase = value.StudioWindowBase.Value;
+                    _settingsService.Current.StudioWindowBase = value.StudioWindowBase.Value;
+                }
+                if (value.StudioNavRail.HasValue)
+                {
+                    StudioNavRail = value.StudioNavRail.Value;
+                    _settingsService.Current.StudioNavRail = value.StudioNavRail.Value;
+                }
+                if (value.StudioCanvas.HasValue)
+                {
+                    StudioCanvas = value.StudioCanvas.Value;
+                    _settingsService.Current.StudioCanvas = value.StudioCanvas.Value;
+                }
+                if (value.StudioTransportBar.HasValue)
+                {
+                    StudioTransportBar = value.StudioTransportBar.Value;
+                    _settingsService.Current.StudioTransportBar = value.StudioTransportBar.Value;
+                }
+            }
+            ThemeHelper.ApplyThemePreset(value);
+
+            SelectedTheme = value.Theme;
+            SelectedBackdrop = value.BackdropType;
+            SelectedAccentColor = value.AccentColor;
+            _settingsService.Current.Theme = value.Theme;
+            _settingsService.Current.BackdropType = value.BackdropType;
+            _settingsService.Current.AccentColor = value.AccentColor;
+            _settingsService.Current.CustomAccentColorHex = value.CustomAccentColorHex;
+
+            if (value.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(value.CustomAccentColorHex))
+            {
+                try
+                {
+                    CurrentAccentColor = ColorHelper.FromHex(value.CustomAccentColorHex);
+                    IsCustomAccentExpanded = true;
+                }
+                catch
+                {
+                    CurrentAccentColor = ThemeHelper.GetAccentColor(value.AccentColor);
+                }
+            }
+            else
+            {
+                CurrentAccentColor = ThemeHelper.GetAccentColor(value.AccentColor);
+            }
+
+            _settingsService.Save();
+
+            OnPropertyChanged(nameof(SelectedThemeIndex));
+            OnPropertyChanged(nameof(SelectedBackdropIndex));
+            OnPropertyChanged(nameof(SelectedAccentColorIndex));
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    private static bool MatchesPreset(ThemePreset p, AppSettings c) =>
+        p.Theme == c.Theme &&
+        p.BackdropType == c.BackdropType &&
+        p.AccentColor == c.AccentColor &&
+        (p.AccentColor != AccentColorOption.Custom || string.Equals(p.CustomAccentColorHex, c.CustomAccentColorHex, StringComparison.OrdinalIgnoreCase)) &&
+        (c.BackdropType != AppThemeBackdrop.BackdropStudio ||
+         ((!p.StudioWindowBase.HasValue || p.StudioWindowBase.Value == c.StudioWindowBase) &&
+          (!p.StudioNavRail.HasValue || p.StudioNavRail.Value == c.StudioNavRail) &&
+          (!p.StudioCanvas.HasValue || p.StudioCanvas.Value == c.StudioCanvas) &&
+          (!p.StudioTransportBar.HasValue || p.StudioTransportBar.Value == c.StudioTransportBar)));
+
+    public void UpdateActivePresetMatch()
+    {
+        if (_isSyncing) return;
+        var c = _settingsService.Current;
+        var match = ThemePresets.FirstOrDefault(p => MatchesPreset(p, c));
+
+        c.ActiveThemePresetId = match?.Id;
+        if (SelectedThemePreset != match)
+        {
+            _isSyncing = true;
+            SelectedThemePreset = match;
+            _isSyncing = false;
+            OnPropertyChanged(nameof(IsSelectedPresetCustom));
+        }
+    }
+
+    [RelayCommand]
+    public void SavePreset(string? presetName)
+    {
+        if (!string.IsNullOrWhiteSpace(presetName))
+        {
+            SaveCurrentAsPreset(presetName);
+        }
+    }
+
+    public ThemePreset? SaveCurrentAsPreset(string presetName)
+    {
+        if (string.IsNullOrWhiteSpace(presetName))
+            return null;
+
+        var current = _settingsService.Current;
+        bool isStudio = current.BackdropType == AppThemeBackdrop.BackdropStudio;
+        var newPreset = new ThemePreset
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = presetName.Trim(),
+            Theme = current.Theme,
+            BackdropType = current.BackdropType,
+            AccentColor = current.AccentColor,
+            CustomAccentColorHex = current.CustomAccentColorHex,
+            IsBuiltIn = false,
+            StudioWindowBase = isStudio ? current.StudioWindowBase : null,
+            StudioNavRail = isStudio ? current.StudioNavRail : null,
+            StudioCanvas = isStudio ? current.StudioCanvas : null,
+            StudioTransportBar = isStudio ? current.StudioTransportBar : null
+        };
+
+        current.CustomThemePresets ??= [];
+        current.CustomThemePresets.Add(newPreset);
+        current.ActiveThemePresetId = newPreset.Id;
+
+        ThemePresets.Add(newPreset);
+        SelectedThemePreset = newPreset;
+        _settingsService.Save();
+        OnPropertyChanged(nameof(IsSelectedPresetCustom));
+
+        return newPreset;
+    }
+
+    [RelayCommand]
+    public void DeletePreset(ThemePreset? preset)
+    {
+        var target = preset ?? SelectedThemePreset;
+        if (target != null)
+        {
+            DeleteCustomPreset(target);
+        }
+    }
+
+    public void DeleteCustomPreset(ThemePreset preset)
+    {
+        if (preset == null || preset.IsBuiltIn)
+            return;
+
+        var current = _settingsService.Current;
+        current.CustomThemePresets?.RemoveAll(p => p.Id == preset.Id);
+        ThemePresets.Remove(preset);
+
+        if (SelectedThemePreset?.Id == preset.Id || current.ActiveThemePresetId == preset.Id)
+        {
+            var defaultPreset = ThemePresets.FirstOrDefault(p => p.IsBuiltIn)
+                             ?? ThemePreset.GetBuiltInPresets().FirstOrDefault();
+            SelectedThemePreset = defaultPreset;
+        }
+
+        _settingsService.Save();
+        OnPropertyChanged(nameof(IsSelectedPresetCustom));
+    }
+
+    partial void OnSelectedBackdropChanged(AppThemeBackdrop value)
+    {
+        if (_isSyncing) return;
+        bool wasLiquidGlass = _settingsService.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+        _settingsService.Current.BackdropType = value;
+        _settingsService.Save();
+        if (App.MainWindowInstance is MainWindow mainWindow)
+        {
+            mainWindow.ApplyBackdrop(value);
+            if (wasLiquidGlass || value == AppThemeBackdrop.LiquidGlass)
+            {
+                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo);
+            }
+        }
+        OnPropertyChanged(nameof(SelectedBackdropIndex));
+        OnPropertyChanged(nameof(IsBackdropStudioSelected));
+        OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        UpdateActivePresetMatch();
+    }
+
+    partial void OnStudioWindowBaseChanged(AppThemeBackdrop value)
+    {
+        OnPropertyChanged(nameof(SelectedStudioWindowBaseIndex));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.StudioWindowBase = value;
+            _settingsService.Save();
+            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            {
+                mainWindow.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
+                mainWindow.RefreshMicaThemeAccentSurfaces();
+            }
+            UpdateActivePresetMatch();
+        }
+    }
+
+    partial void OnStudioNavRailChanged(StudioNavRailStyle value)
+    {
+        OnPropertyChanged(nameof(SelectedStudioNavRailIndex));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.StudioNavRail = value;
+            _settingsService.Save();
+            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            {
+                mainWindow.RefreshMicaThemeAccentSurfaces();
+                mainWindow.UpdateTransportBarHeightSpacing();
+            }
+            UpdateActivePresetMatch();
+        }
+    }
+
+    partial void OnStudioCanvasChanged(StudioCanvasStyle value)
+    {
+        OnPropertyChanged(nameof(SelectedStudioCanvasIndex));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.StudioCanvas = value;
+            _settingsService.Save();
+            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            {
+                mainWindow.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
+            }
+            UpdateActivePresetMatch();
+        }
+    }
+
+    partial void OnStudioTransportBarChanged(StudioTransportBarStyle value)
+    {
+        OnPropertyChanged(nameof(SelectedStudioTransportBarIndex));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.StudioTransportBar = value;
+            _settingsService.Save();
+            if (SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            {
+                App.MainWindowInstance?.UpdateTransportBarHeightSpacing();
+                App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+            }
+            UpdateActivePresetMatch();
+        }
+    }
+
+    partial void OnSelectedAccentColorChanged(AccentColorOption value)
+    {
+        if (_isSyncing) return;
+        _settingsService.Current.AccentColor = value;
+        if (value == AccentColorOption.Custom)
+        {
+            IsCustomAccentExpanded = true;
+            if (!string.IsNullOrEmpty(_settingsService.Current.CustomAccentColorHex))
+            {
+                var color = ColorHelper.FromHex(_settingsService.Current.CustomAccentColorHex);
+                _isSyncing = true;
+                CurrentAccentColor = color;
+                _isSyncing = false;
+                ThemeHelper.ApplyAccentColor(color);
+            }
+            else
+            {
+                ThemeHelper.ApplyAccentColor(CurrentAccentColor);
+            }
+        }
+        else
+        {
+            IsCustomAccentExpanded = false;
+            var color = ThemeHelper.GetAccentColor(value);
+            _isSyncing = true;
+            CurrentAccentColor = color;
+            _isSyncing = false;
+            ThemeHelper.ApplyAccentColor(value);
+        }
+        _settingsService.Save();
+        AccessibilityHelper.Apply(_settingsService.Current);
+        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        OnPropertyChanged(nameof(SelectedAccentColorIndex));
+        UpdateActivePresetMatch();
+    }
+
+    partial void OnCurrentAccentColorChanged(Windows.UI.Color value)
+    {
+        if (_isSyncing) return;
+        var hex = ColorHelper.ToHex(value);
+        _settingsService.Current.CustomAccentColorHex = hex;
+        _settingsService.Current.AccentColor = AccentColorOption.Custom;
+        _isSyncing = true;
+        SelectedAccentColor = AccentColorOption.Custom;
+        IsCustomAccentExpanded = true;
+        _isSyncing = false;
+
+        ThemeHelper.ApplyAccentColor(value);
+
+        _customAccentDebounceTimer?.Stop();
+        _customAccentDebounceTimer?.Start();
+
+        OnPropertyChanged(nameof(SelectedAccentColorIndex));
+        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        UpdateActivePresetMatch();
+    }
+
+    partial void OnAlwaysShowTransportBarChanged(bool value)
+    {
+        if (!_isSyncing)
+        {
+            _settingsService.Current.AlwaysShowTransportBar = value;
+            _settingsService.Save();
+            App.MainWindowInstance?.ApplyTransportBarVisibility(value);
+        }
+    }
+
+    partial void OnSelectedFullscreenControlsSchemeChanged(FullscreenControlsScheme value)
+    {
+        OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+        if (_isSyncing)
+        {
+            OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+            return;
+        }
+
+        _isSyncing = true;
+        bool isGlassy = value == FullscreenControlsScheme.Glassy;
+        _settingsService.Current.FullscreenControlsScheme = value;
+        _settingsService.Current.LiquidGlassRefraction = isGlassy;
+        LiquidGlassRefraction = isGlassy;
+        _isSyncing = false;
+
+        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        _settingsService.Save();
+        ApplyFullscreenSchemeChanges();
+    }
+
+    partial void OnLiquidGlassRefractionChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        if (!_isSyncing)
+        {
+            _isSyncing = true;
+            _settingsService.Current.LiquidGlassRefraction = value;
+            var nextScheme = value
+                ? FullscreenControlsScheme.Glassy
+                : (_settingsService.Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy
+                    ? FullscreenControlsScheme.Acrylic
+                    : _settingsService.Current.FullscreenControlsScheme);
+            _settingsService.Current.FullscreenControlsScheme = nextScheme;
+            SelectedFullscreenControlsScheme = nextScheme;
+            _isSyncing = false;
+
+            OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+            _settingsService.Save();
+            ApplyFullscreenSchemeChanges();
+        }
+    }
+
+    private static void ApplyFullscreenSchemeChanges()
+    {
+        try
+        {
+            if (App.MainWindowInstance is MainWindow mw)
+            {
+                if (mw.IsFullscreenVideoActive)
+                {
+                    _ = mw.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+                }
+                else
+                {
+                    ThemeHelper.ApplyFullscreenSpecularTheming(false, force: true);
+                    mw.ApplyFullscreenSpecularOverlays(false);
+                    mw.TransportBarElement?.RefreshTheme();
+                    mw.TvShowQueueOverlay?.UpdateTheming();
+                }
+            }
+        }
+        catch { }
+    }
+
+    partial void OnLiquidGlassBlurAmountChanged(double value)
+    {
+        double clamped = Math.Clamp(value, 0.0, 100.0);
+        if (Math.Abs(clamped - value) > 0.001)
+        {
+            LiquidGlassBlurAmount = clamped;
+            return;
+        }
+        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.LiquidGlassBlurAmount = clamped;
+            _settingsService.Save();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+        }
+    }
+
+    partial void OnLiquidGlassRefractionAmountChanged(double value)
+    {
+        double clamped = Math.Clamp(value, 0.0, 100.0);
+        if (Math.Abs(clamped - value) > 0.001)
+        {
+            LiquidGlassRefractionAmount = clamped;
+            return;
+        }
+        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.LiquidGlassRefractionAmount = clamped;
+            _settingsService.Save();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+        }
+    }
+
+    partial void OnLiquidGlassPassThroughAmountChanged(double value)
+    {
+        double clamped = Math.Clamp(value, 0.0, 100.0);
+        if (Math.Abs(clamped - value) > 0.001)
+        {
+            LiquidGlassPassThroughAmount = clamped;
+            return;
+        }
+        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.LiquidGlassPassThroughAmount = clamped;
+            _settingsService.Save();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+        }
+    }
+
+    partial void OnLiquidGlassSheenAmountChanged(double value)
+    {
+        double clamped = Math.Clamp(value, 0.0, 100.0);
+        if (Math.Abs(clamped - value) > 0.001)
+        {
+            LiquidGlassSheenAmount = clamped;
+            return;
+        }
+        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.LiquidGlassSheenAmount = clamped;
+            _settingsService.Save();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+        }
+    }
+
+    public void SyncLiquidGlassFromSettings()
+    {
+        _isSyncing = true;
+        try
+        {
+            var c = _settingsService.Current;
+            SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
+            LiquidGlassRefraction = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
+            LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
+            LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
+            LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
+            LiquidGlassSheenAmount = Math.Clamp(c.LiquidGlassSheenAmount, 0.0, 100.0);
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+        OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
+        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
+        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
+        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
+        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+    }
+
+    partial void OnSelectedCardOrientationChanged(CardOrientation value)
+    {
+        OnPropertyChanged(nameof(SelectedCardOrientationIndex));
+        if (!_isSyncing)
+        {
+            _settingsService.Current.CardOrientation = value;
+            _settingsService.Save();
+            App.MainWindowInstance?.TransportBarElement?.RefreshMiniArtDimensions();
+        }
+    }
+}

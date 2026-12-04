@@ -29,56 +29,15 @@ public sealed class PlaybackSession : IPlaybackSession
 
 {
 
-    private static readonly object _logLock = new();
 
 
 
     private static void Log(string message)
-
     {
-
+        var appData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
+        var logFolder = System.IO.Path.Combine(appData, "LumiereMediaPlayer");
         var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n";
-
-        _ = Task.Run(() =>
-
-        {
-
-            lock (_logLock)
-
-            {
-
-                try
-
-                {
-
-                    var appData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
-
-                    var logFolder = System.IO.Path.Combine(appData, "LumiereMediaPlayer");
-
-                    System.IO.Directory.CreateDirectory(logFolder);
-
-                    var logPath = System.IO.Path.Combine(logFolder, "playback_log.txt");
-
-                    var fileInfo = new System.IO.FileInfo(logPath);
-
-                    if (fileInfo.Exists && fileInfo.Length > 2 * 1024 * 1024)
-
-                    {
-
-                        System.IO.File.Move(logPath, System.IO.Path.Combine(logFolder, "playback_log.bak.txt"), true);
-
-                    }
-
-                    System.IO.File.AppendAllText(logPath, line);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[PlaybackSession.Log] Error: {ex.Message}");
-                }
-            }
-
-        });
-
+        RollingFileLogger.Enqueue(logFolder, "playback_log.txt", "playback_log.bak.txt", line);
     }
 
 
@@ -376,7 +335,6 @@ public sealed class PlaybackSession : IPlaybackSession
             if (CurrentTrack == null) return 0.0;
             try
             {
-                CheckExternalAudioDrift();
                 return _mediaPlayer?.PlaybackSession?.Position.TotalSeconds ?? 0.0;
             }
             catch
@@ -862,9 +820,16 @@ public sealed class PlaybackSession : IPlaybackSession
         }
     }
 
+    private long _lastExternalAudioDriftSyncTicks;
+
     private void CheckExternalAudioDrift()
     {
         if (_externalAudioPlayer == null) return;
+        long nowTicks = Environment.TickCount64;
+        if (nowTicks - _lastExternalAudioDriftSyncTicks < 1000)
+        {
+            return;
+        }
         try
         {
             var mainSession = _mediaPlayer?.PlaybackSession;
@@ -875,8 +840,9 @@ public sealed class PlaybackSession : IPlaybackSession
                     extSession.PlaybackState == MediaPlaybackState.Playing)
                 {
                     double driftMs = Math.Abs((extSession.Position - mainSession.Position).TotalMilliseconds);
-                    if (driftMs > 50)
+                    if (driftMs > 100)
                     {
+                        _lastExternalAudioDriftSyncTicks = nowTicks;
                         extSession.Position = mainSession.Position;
                     }
                 }
@@ -1029,7 +995,9 @@ public sealed class PlaybackSession : IPlaybackSession
 
         bool startPlayback,
 
-        bool saveLastPlayed)
+        bool saveLastPlayed,
+
+        double? resumePositionOverrideSeconds = null)
 
     {
 
@@ -1170,32 +1138,27 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
-            // Ensure video frame server mode is disabled before setting the source so the media engine
-
-            // initializes using the native hardware MPO (Multi-Plane Overlay) pipeline for HDR.
-
+            // Configure frame server vs native hardware MPO pipeline before setting source.
+            bool enableFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo && track.IsVideo;
             try
-
             {
-
-                if (_mediaPlayer.IsVideoFrameServerEnabled)
-
+                if (_mediaPlayer.IsVideoFrameServerEnabled != enableFrameServer)
                 {
-
-                    _mediaPlayer.IsVideoFrameServerEnabled = false;
-
-                    Log("LoadCurrentTrackSourceAsync: Disabled VideoFrameServer for native MPO pipeline.");
-
+                    _mediaPlayer.IsVideoFrameServerEnabled = enableFrameServer;
+                    Log($"LoadCurrentTrackSourceAsync: Set VideoFrameServer={enableFrameServer}.");
                 }
-
+                if (enableFrameServer)
+                {
+                    Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+                }
+                else
+                {
+                    Display.LiquidGlassVideoFrameService.Instance.ClearFrames();
+                }
             }
-
             catch (Exception ex)
-
             {
-
-                Log($"LoadCurrentTrackSourceAsync: Failed to disable VideoFrameServer: {ex.Message}");
-
+                Log($"LoadCurrentTrackSourceAsync: Failed to configure VideoFrameServer: {ex.Message}");
             }
 
 
@@ -1207,7 +1170,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
-            var targetPos = GetResumePositionSeconds(track);
+            var targetPos = resumePositionOverrideSeconds ?? GetResumePositionSeconds(track);
 
             if (targetPos > 0)
             {
@@ -1245,10 +1208,13 @@ public sealed class PlaybackSession : IPlaybackSession
             }
 
             // Run audio effects and equalizer matching asynchronously without delaying playback start
-            _ = Task.Run(async () =>
+            if (!resumePositionOverrideSeconds.HasValue)
             {
-                try { await RunAiEqualizerMatcherAsync(track); } catch (Exception ex) { Log($"RunAiEqualizerMatcherAsync error: {ex.Message}"); }
-            });
+                _ = Task.Run(async () =>
+                {
+                    try { await RunAiEqualizerMatcherAsync(track); } catch (Exception ex) { Log($"RunAiEqualizerMatcherAsync error: {ex.Message}"); }
+                });
+            }
 
             try { ApplyAudioEffects(); } catch (Exception ex) { Log($"ApplyAudioEffects error: {ex.Message}"); }
 
@@ -1915,6 +1881,14 @@ public sealed class PlaybackSession : IPlaybackSession
 
                 if (track.IsVideo && mediaSource != null)
                 {
+                    // Pre-warm container track cache (HDR/audio/subtitle layout) off the UI thread so OnMediaOpened pays 0ms disk I/O
+                    string trackPathForWarm = playablePath;
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { Helpers.MediaTrackFormatHelper.GetContainerTracks(trackPathForWarm); }
+                        catch { }
+                    });
+
                     // Scan metadata in background
                     _ = Helpers.MediaMetadataScanner.ScanMetadataAsync(track);
 
@@ -1986,241 +1960,22 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
-    private static void AttachExternalSubtitlesAsync(MediaSource mediaSource, string playablePath)
+    private static void AttachExternalSubtitlesAsync(MediaSource mediaSource, string playablePath) =>
+        Playback.PlaybackChapterService.AttachExternalSubtitlesAsync(mediaSource, playablePath, Log);
 
-    {
+    public int GetActiveSubtitleTrackIndex() =>
+        Playback.PlaybackChapterService.GetActiveSubtitleTrackIndex(_mediaPlayer, ref _selectedSubtitleTrackIndex);
 
-        Task.Run(() =>
-
-        {
-
-            try
-
-            {
-
-                var directoryName = System.IO.Path.GetDirectoryName(playablePath);
-
-                if (string.IsNullOrEmpty(directoryName) || !System.IO.Directory.Exists(directoryName)) return;
-
-
-
-                var videoFileName = System.IO.Path.GetFileNameWithoutExtension(playablePath);
-
-                var srtFiles = System.IO.Directory.GetFiles(directoryName, $"{videoFileName}*.srt");
-
-
-
-                foreach (var srtPath in srtFiles)
-
-                {
-
-                    try
-
-                    {
-
-                        var fName = System.IO.Path.GetFileName(srtPath);
-
-                        var srtFileStream = System.IO.File.OpenRead(srtPath);
-
-                        var srtStream = srtFileStream.AsRandomAccessStream();
-
-                        if (!mediaSource.CustomProperties.TryGetValue("ActiveStreams", out var strObj) || strObj is not List<IDisposable> activeList)
-
-                        {
-
-                            activeList = new List<IDisposable>();
-
-                            mediaSource.CustomProperties["ActiveStreams"] = activeList;
-
-                        }
-
-                        lock (activeList)
-
-                        {
-
-                            activeList.Add(srtStream);
-
-                            activeList.Add(srtFileStream);
-
-                        }
-
-                        var timedTextSource = TimedTextSource.CreateFromStream(srtStream, "en");
-
-                        timedTextSource.Resolved += (sender, args) =>
-
-                        {
-
-                            if (args.Error == null && args.Tracks.Count > 0)
-
-                            {
-
-                                args.Tracks[0].Label = fName;
-
-                            }
-
-                        };
-
-
-
-                        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-                        dispatcher?.TryEnqueue(() =>
-                        {
-                            try
-                            {
-                                mediaSource.ExternalTimedTextSources.Add(timedTextSource);
-                            }
-                            catch (Exception ex)
-                            {
-                                Log($"Adding external timed text source failed: {ex.Message}");
-                            }
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        Log($"Processing subtitle file failed: {ex.Message}");
-                    }
-
-                }
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                System.Diagnostics.Debug.WriteLine($"Failed to scan for subtitles: {ex.Message}");
-
-            }
-
-        });
-
-    }
-
-
-
-    public int GetActiveSubtitleTrackIndex()
-
-    {
-
-        if (_mediaPlayer.Source is MediaPlaybackItem playbackItem)
-
-        {
-
-            var tracks = playbackItem.TimedMetadataTracks;
-
-            for (int i = 0; i < tracks.Count; i++)
-
-            {
-
-                if (tracks.GetPresentationMode((uint)i) == TimedMetadataTrackPresentationMode.PlatformPresented)
-
-                {
-
-                    _selectedSubtitleTrackIndex = i;
-
-                    return i;
-
-                }
-
-            }
-
-        }
-
-        return _selectedSubtitleTrackIndex;
-
-    }
-
-
-
-    public void SetSubtitleTrack(int trackIndex)
-
-    {
-        _selectedSubtitleTrackIndex = trackIndex;
-        try
-        {
-            if (_mediaPlayer.Source is MediaPlaybackItem playbackItem)
-            {
-                var tracks = playbackItem.TimedMetadataTracks;
-                for (uint i = 0; i < tracks.Count; i++)
-                {
-                    var targetMode = (trackIndex >= 0 && i == (uint)trackIndex)
-                        ? TimedMetadataTrackPresentationMode.PlatformPresented
-                        : TimedMetadataTrackPresentationMode.Disabled;
-
-                    try
-                    {
-                        if (tracks.GetPresentationMode(i) != targetMode)
-                        {
-                            tracks.SetPresentationMode(i, targetMode);
-                        }
-                    }
-                    catch (Exception exTrack)
-                    {
-                        Log($"SetSubtitleTrack presentation mode error for track {i}: {exTrack.Message}");
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"SetSubtitleTrack error: {ex.Message}");
-        }
-    }
-
-
+    public void SetSubtitleTrack(int trackIndex) =>
+        Playback.PlaybackChapterService.SetSubtitleTrack(_mediaPlayer, trackIndex, ref _selectedSubtitleTrackIndex, Log);
 
     public double SubtitleDelaySeconds { get; set; }
 
-
-
     public void AdjustSubtitleDelay(double deltaSeconds)
-
     {
-
         SubtitleDelaySeconds += deltaSeconds;
-
-        try
-
-        {
-
-            if (_mediaPlayer.Source is MediaPlaybackItem playbackItem && _selectedSubtitleTrackIndex >= 0 && _selectedSubtitleTrackIndex < playbackItem.TimedMetadataTracks.Count)
-
-            {
-
-                var track = playbackItem.TimedMetadataTracks[_selectedSubtitleTrackIndex];
-
-                foreach (var cue in track.Cues)
-
-                {
-
-                    if (cue is TimedTextCue textCue)
-
-                    {
-
-                        var newStart = textCue.StartTime + TimeSpan.FromSeconds(deltaSeconds);
-
-                        if (newStart < TimeSpan.Zero) newStart = TimeSpan.Zero;
-
-                        textCue.StartTime = newStart;
-
-                    }
-
-                }
-
-            }
-
-        }
-
-        catch (Exception ex)
-
-        {
-
-            System.Diagnostics.Debug.WriteLine($"[PlaybackSession] AdjustSubtitleDelay failed: {ex.Message}");
-
-        }
-
+        Playback.PlaybackChapterService.AdjustSubtitleDelay(_mediaPlayer, _selectedSubtitleTrackIndex, deltaSeconds);
         RaiseStateChanged();
-
     }
 
 
@@ -2890,6 +2645,235 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
+    internal async System.Threading.Tasks.Task<(IMediaPlaybackSource? Source, int RequestVersion)> PrepareModeSwitchSourceAsync(MediaItem track)
+    {
+        int requestVersion = BeginPlaybackRequest();
+        var source = await CreatePlaybackSourceAsync(track);
+        if (!IsCurrentPlaybackRequest(requestVersion) || CurrentTrack?.Id != track.Id)
+        {
+            if (source != null)
+            {
+                CleanupPlaybackSource(ref source);
+            }
+            return (null, requestVersion);
+        }
+        return (source, requestVersion);
+    }
+
+    internal void DiscardPreparedSource(ref IMediaPlaybackSource? source) =>
+        CleanupPlaybackSource(ref source);
+
+    internal bool CommitPreparedFrameServerSwitch(
+        IMediaPlaybackSource preparedSource,
+        int requestVersion,
+        bool enabled,
+        bool startPlayback,
+        out double committedResumePos)
+    {
+        committedResumePos = PositionSeconds;
+        var track = CurrentTrack;
+        if (track == null || !track.IsVideo || !IsCurrentPlaybackRequest(requestVersion))
+        {
+            CleanupPlaybackSource(ref preparedSource);
+            return false;
+        }
+
+        if (_mediaPlayer.IsVideoFrameServerEnabled == enabled)
+        {
+            CleanupPlaybackSource(ref preparedSource);
+            if (enabled)
+            {
+                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+            }
+            return false;
+        }
+
+        int preservedSubtitleIndex = _selectedSubtitleTrackIndex;
+        _isChangingSource = true;
+
+        try
+        {
+            if (_mediaPlayer.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing)
+            {
+                _mediaPlayer.Pause();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"CommitPreparedFrameServerSwitch pause error: {ex.Message}");
+        }
+
+        committedResumePos = PositionSeconds;
+
+        try { _mediaPlayer.Source = null; } catch { }
+        CleanupPlaybackSource(ref _currentPlaybackSource);
+
+        try
+        {
+            _mediaPlayer.IsVideoFrameServerEnabled = enabled;
+            Log($"CommitPreparedFrameServerSwitch: Set VideoFrameServer={enabled}.");
+            if (enabled)
+            {
+                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+            }
+            else
+            {
+                Display.LiquidGlassVideoFrameService.Instance.ClearFrames();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"CommitPreparedFrameServerSwitch failed to configure VideoFrameServer: {ex.Message}");
+        }
+
+        _currentPlaybackSource = preparedSource;
+        _selectedSubtitleTrackIndex = preservedSubtitleIndex;
+        _mediaPlayer.Source = preparedSource;
+
+        if (committedResumePos > 0)
+        {
+            try
+            {
+                if (_mediaPlayer?.PlaybackSession != null)
+                {
+                    _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(committedResumePos);
+                }
+                if (_externalAudioPlayer?.PlaybackSession?.CanSeek == true)
+                {
+                    _externalAudioPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(committedResumePos);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"CommitPreparedFrameServerSwitch resume seek error: {ex.Message}");
+            }
+        }
+
+        if (startPlayback)
+        {
+            try { _mediaPlayer?.Play(); }
+            catch (Exception exPlay) { Log($"CommitPreparedFrameServerSwitch Play error: {exPlay.Message}"); }
+        }
+
+        try { ApplyAudioEffects(); } catch (Exception ex) { Log($"CommitPreparedFrameServerSwitch ApplyAudioEffects error: {ex.Message}"); }
+        try
+        {
+            if (_mediaPlayer != null)
+            {
+                AccessibilityHelper.ApplyCaptionsPreference(_mediaPlayer);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"CommitPreparedFrameServerSwitch ApplyCaptionsPreference error: {ex.Message}");
+        }
+
+        UpdateDisplayRequestState();
+        RaiseStateChanged();
+        return true;
+    }
+
+    internal bool TryToggleFrameServerInline(bool enabled)
+    {
+        var track = CurrentTrack;
+        if (track == null || !track.IsVideo || _mediaPlayer == null || _mediaPlayer.Source == null)
+        {
+            return false;
+        }
+
+        if (enabled)
+        {
+            // Inline activation emits live VideoFrameAvailable callbacks only while actively playing.
+            MediaPlaybackState state = MediaPlaybackState.None;
+            try { state = _mediaPlayer.PlaybackSession?.PlaybackState ?? MediaPlaybackState.None; }
+            catch { }
+
+            if (state != MediaPlaybackState.Playing)
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            if (_mediaPlayer.IsVideoFrameServerEnabled != enabled)
+            {
+                _mediaPlayer.IsVideoFrameServerEnabled = enabled;
+                Log($"TryToggleFrameServerInline: Switched VideoFrameServer={enabled} live without reloading source.");
+            }
+
+            if (enabled)
+            {
+                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+            }
+            else
+            {
+                Display.LiquidGlassVideoFrameService.Instance.ClearFrames();
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"TryToggleFrameServerInline fallback required ({enabled}): {ex.Message}");
+            return false;
+        }
+    }
+
+    public async System.Threading.Tasks.Task ApplyLiquidGlassRefractionModeAsync(bool enabled)
+    {
+        var track = CurrentTrack;
+        if (track == null || !track.IsVideo || _mediaPlayer.Source == null)
+        {
+            try
+            {
+                bool target = enabled && track?.IsVideo == true;
+                if (_mediaPlayer.IsVideoFrameServerEnabled != target)
+                {
+                    _mediaPlayer.IsVideoFrameServerEnabled = target;
+                }
+                if (target)
+                {
+                    Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+                }
+                else
+                {
+                    Display.LiquidGlassVideoFrameService.Instance.ClearFrames();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"ApplyLiquidGlassRefractionModeAsync idle toggle error: {ex.Message}");
+            }
+            return;
+        }
+
+        if (_mediaPlayer.IsVideoFrameServerEnabled == enabled)
+        {
+            if (enabled)
+            {
+                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(_mediaPlayer);
+            }
+            return;
+        }
+
+        if (TryToggleFrameServerInline(enabled))
+        {
+            return;
+        }
+
+        // Prepare new MediaSource while current playback remains active so MediaPlayer.Source is never unbound before opening.
+        var (preparedSource, requestVersion) = await PrepareModeSwitchSourceAsync(track);
+        if (preparedSource == null)
+        {
+            return;
+        }
+
+        bool isPlaying = false;
+        try { isPlaying = _mediaPlayer.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch { }
+        CommitPreparedFrameServerSwitch(preparedSource, requestVersion, enabled, isPlaying, out _);
+    }
+
     public void Stop()
     {
         BeginPlaybackRequest();
@@ -2924,6 +2908,7 @@ public sealed class PlaybackSession : IPlaybackSession
             {
                 _mediaPlayer.Pause();
                 _mediaPlayer.Source = null;
+                Display.LiquidGlassVideoFrameService.Instance.ClearFrames();
             }
             catch (Exception ex)
             {
@@ -3046,6 +3031,7 @@ public sealed class PlaybackSession : IPlaybackSession
             _mediaPlayer.PlaybackSession.PlaybackRateChanged -= OnMediaPlayerPlaybackRateChanged;
 
             _mediaPlayer.PlaybackSession.SeekCompleted -= OnMediaPlayerSeekCompleted;
+            Display.LiquidGlassVideoFrameService.Instance.DetachMediaPlayer(_mediaPlayer);
             try { _mediaPlayer.Pause(); _mediaPlayer.Source = null; } catch { }
         }
         catch (Exception ex)

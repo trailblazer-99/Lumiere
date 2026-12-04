@@ -25,6 +25,9 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 {
     private readonly List<TvEpisodeQueueItem> _allEpisodeItems = new();
     private MediaItem? _currentSeries;
+    private ThemeShadow? _drawerThemeShadow;
+    private double _lastWindowedGlassW;
+    private double _lastWindowedGlassH;
     private bool _isProgrammaticSeasonChange;
     private bool _isProgrammaticToggle;
     private bool _isHiding;
@@ -50,6 +53,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         this.ActualThemeChanged += (_, _) => UpdateTheming();
         this.Unloaded += (_, _) =>
         {
+            ThemeHelper.UpdateHostLiquidGlassLens(DrawerTintOverlay, false);
             if (AppServices.PlaybackViewModel != null)
             {
                 AppServices.PlaybackViewModel.Session.StateChanged -= OnPlaybackStateChanged;
@@ -66,15 +70,52 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
         if (isFullscreen)
         {
+            var scheme = ThemeHelper.GetEffectiveFullscreenScheme();
+            bool isGlassy = scheme == FullscreenControlsScheme.Glassy;
+            bool hasVideo = AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true ||
+                            App.MainWindowInstance?.IsVideoPlaybackActive == true;
+
             this.RequestedTheme = ElementTheme.Dark;
             DrawerContainer.RequestedTheme = ElementTheme.Dark;
-            DrawerContainer.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            DrawerContainer.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush(forceRefresh: true);
-            DrawerContainer.BorderThickness = new Thickness(1.5);
+            DrawerContainer.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
+            DrawerContainer.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
+            DrawerContainer.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
             ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
             if (DrawerTintOverlay != null)
             {
                 DrawerTintOverlay.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                bool enableLens = scheme != FullscreenControlsScheme.Transparent && hasVideo;
+                if (enableLens)
+                {
+                    LiquidGlassVariant drawerVariant = isGlassy ? LiquidGlassVariant.Clear : LiquidGlassVariant.Acrylic;
+                    double drawerRefraction = isGlassy ? 1.0 : 0.0;
+                    if (DrawerTintOverlay.Child is not LiquidGlassRefractionLens lens)
+                    {
+                        lens = new LiquidGlassRefractionLens
+                        {
+                            LensCornerRadius = 16.0,
+                            Variant = drawerVariant,
+                            BlurScale = 1.0,
+                            RefractionScale = drawerRefraction,
+                            MaterializeOnActivate = isGlassy
+                        };
+                        DrawerTintOverlay.Child = lens;
+                    }
+                    else
+                    {
+                        lens.Variant = drawerVariant;
+                        lens.BlurScale = 1.0;
+                        lens.RefractionScale = drawerRefraction;
+                        lens.MaterializeOnActivate = isGlassy;
+                    }
+                    DrawerTintOverlay.Visibility = Visibility.Visible;
+                    lens.SetActive(true);
+                }
+                else if (DrawerTintOverlay.Child is LiquidGlassRefractionLens existingLens)
+                {
+                    existingLens.SetActive(false);
+                    DrawerTintOverlay.Visibility = Visibility.Collapsed;
+                }
             }
             if (SeasonFilterComboBox != null)
             {
@@ -86,27 +127,61 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 AutoplayToggle.RequestedTheme = ElementTheme.Dark;
                 ThemeHelper.ApplyFullscreenWhiteForegroundResources(AutoplayToggle);
             }
-            ApplyScrollButtonTheme(ElementTheme.Dark);
+            ApplyScrollButtonTheme(ElementTheme.Dark, isFullscreen: true);
         }
         else
         {
             var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
-            var baseTheme = ThemeHelper.GetEffectiveElementTheme();
-            var drawerTheme = (backdrop == AppThemeBackdrop.CinematicAdaptive && App.MainWindowInstance?.IsVideoPlaybackActive == true)
-                ? ElementTheme.Dark
-                : baseTheme;
+            var drawerTheme = ThemeHelper.GetEffectiveElementTheme();
+            bool isWindowedGlass = backdrop == AppThemeBackdrop.LiquidGlass;
+            bool forceSmoked = false;
+            double readabilityLift = 0.0;
+
+            if (isWindowedGlass)
+            {
+                if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
+                {
+                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                }
+
+                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    DrawerContainer,
+                    null,
+                    out drawerTheme,
+                    out forceSmoked,
+                    out readabilityLift);
+                _drawerThemeShadow ??= DrawerContainer.Shadow as ThemeShadow;
+                DrawerContainer.Shadow = null;
+                DrawerContainer.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                    drawerTheme == ElementTheme.Light,
+                    forceSmoked || (drawerTheme == ElementTheme.Dark && readabilityLift > 0.01));
+            }
+            else
+            {
+                if (DrawerContainer.Shadow == null && _drawerThemeShadow != null)
+                {
+                    DrawerContainer.Shadow = _drawerThemeShadow;
+                }
+                DrawerContainer.Background = ThemeHelper.GetFlyoutPresenterBackground(backdrop, drawerTheme, hasSystemBackdrop: false);
+                ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
+            }
 
             this.RequestedTheme = drawerTheme;
             DrawerContainer.RequestedTheme = drawerTheme;
-            DrawerContainer.Background = ThemeHelper.GetFlyoutPresenterBackground(backdrop, drawerTheme, hasSystemBackdrop: true);
-            DrawerContainer.BorderBrush = (backdrop == AppThemeBackdrop.CinematicAdaptive && App.MainWindowInstance?.IsVideoPlaybackActive == true)
-                ? ThemeHelper.CreateFullscreenSpecularBorderBrush(forceRefresh: true)
-                : ThemeHelper.GetFlyoutBorderBrush(backdrop, drawerTheme);
-            DrawerContainer.BorderThickness = new Thickness(1.5);
-            ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
+            DrawerContainer.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, drawerTheme);
+            DrawerContainer.BorderThickness = new Thickness(1.0);
             if (DrawerTintOverlay != null)
             {
                 DrawerTintOverlay.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(16.0, 1.0);
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    DrawerTintOverlay,
+                    enable: isWindowedGlass,
+                    cornerRadius: concentricRadius,
+                    explicitVariant: LiquidGlassVariant.Regular,
+                    forceDarkSmokedGlass: forceSmoked,
+                    readabilityLift: readabilityLift,
+                    materializeOnActivate: true);
             }
             if (SeasonFilterComboBox != null)
             {
@@ -120,21 +195,18 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 AutoplayToggle.RequestedTheme = drawerTheme;
                 AutoplayToggle.ClearValue(Control.ForegroundProperty);
             }
-            ApplyScrollButtonTheme(drawerTheme);
+            ApplyScrollButtonTheme(drawerTheme, isFullscreen: false);
         }
     }
 
-    private void ApplyScrollButtonTheme(ElementTheme theme)
+    private void ApplyScrollButtonTheme(ElementTheme theme, bool isFullscreen)
     {
         bool isLight = theme == ElementTheme.Light ||
             (theme == ElementTheme.Default && Application.Current?.RequestedTheme == ApplicationTheme.Light);
 
-        Brush bg = new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(220, 245, 245, 248)
-            : Microsoft.UI.ColorHelper.FromArgb(213, 24, 24, 32));
-        Brush border = new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(40, 0, 0, 0)
-            : Microsoft.UI.ColorHelper.FromArgb(69, 255, 255, 255));
+        var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
+        Brush bg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
+        Brush border = ThemeHelper.GetUnifiedAcrylicBorderBrush(backdrop, isLight, elevatedOverVideo: isFullscreen);
         Brush fg = new SolidColorBrush(isLight ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White);
 
         foreach (var btn in new[] { ScrollLeftButton, ScrollRightButton })
@@ -232,8 +304,21 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
         IsOpen = true;
         _isHiding = false;
+        this.HorizontalAlignment = HorizontalAlignment.Stretch;
+        this.VerticalAlignment = VerticalAlignment.Stretch;
+        if (RootOverlayGrid != null)
+        {
+            RootOverlayGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
+            RootOverlayGrid.VerticalAlignment = VerticalAlignment.Stretch;
+        }
+        if (DrawerContainer != null)
+        {
+            DrawerContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            DrawerContainer.VerticalAlignment = VerticalAlignment.Bottom;
+        }
         this.Visibility = Visibility.Visible;
         UpdateTheming();
+        App.MainWindowInstance?.RefreshFullscreenOverlayGlassActivity();
 
         // Sync Autoplay switch with settings without triggering Settings.Save()
         if (AppServices.Settings?.Current != null)
@@ -264,6 +349,13 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         });
     }
 
+    private void CollapseDrawerOverlay()
+    {
+        this.Visibility = Visibility.Collapsed;
+        ThemeHelper.UpdateHostLiquidGlassLens(DrawerTintOverlay, false);
+        App.MainWindowInstance?.RefreshFullscreenOverlayGlassActivity();
+    }
+
     public void Hide()
     {
         if (!IsOpen && _isHiding) return;
@@ -271,7 +363,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
         if (!ThemeHelper.IsAnimationEnabled)
         {
-            this.Visibility = Visibility.Collapsed;
+            CollapseDrawerOverlay();
             return;
         }
 
@@ -287,6 +379,18 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             {
                 visual.CenterPoint = new Vector3((float)e.NewSize.Width / 2f, (float)e.NewSize.Height / 2f, 0f);
             }
+
+            if (IsOpen &&
+                !ThemeHelper.IsFullscreenPresentationActive &&
+                (AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica) == AppThemeBackdrop.LiquidGlass &&
+                e.NewSize.Width > 1.0 &&
+                e.NewSize.Height > 1.0 &&
+                (Math.Abs(e.NewSize.Width - _lastWindowedGlassW) > 1.0 || Math.Abs(e.NewSize.Height - _lastWindowedGlassH) > 1.0))
+            {
+                _lastWindowedGlassW = e.NewSize.Width;
+                _lastWindowedGlassH = e.NewSize.Height;
+                UpdateTheming();
+            }
         }
         catch { }
     }
@@ -296,7 +400,6 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         if (DrawerContainer == null) return;
         try
         {
-            ThemeHelper.CreateFullscreenSpecularBorderBrush(forceRefresh: true);
             ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
             ElementCompositionPreview.SetIsTranslationEnabled(DrawerContainer, true);
             var drawerVisual = ElementCompositionPreview.GetElementVisual(DrawerContainer);
@@ -380,10 +483,14 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             var drawerVisual = ElementCompositionPreview.GetElementVisual(DrawerContainer);
             if (drawerVisual == null)
             {
-                this.Visibility = Visibility.Collapsed;
+                CollapseDrawerOverlay();
                 _isHiding = false;
                 return;
             }
+
+            drawerVisual.StopAnimation("Opacity");
+            drawerVisual.StopAnimation("Scale");
+            drawerVisual.StopAnimation("Translation");
 
             var compositor = drawerVisual.Compositor;
             var easeAccelerate = compositor.CreateCubicBezierEasingFunction(new Vector2(0.7f, 0.0f), new Vector2(1.0f, 0.5f));
@@ -398,7 +505,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 completedHandled = true;
                 if (!IsOpen)
                 {
-                    this.Visibility = Visibility.Collapsed;
+                    CollapseDrawerOverlay();
                     try
                     {
                         drawerVisual.Opacity = 1.0f;

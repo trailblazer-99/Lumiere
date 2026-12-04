@@ -2,8 +2,10 @@ using System;
 using System.Diagnostics;
 using System.Numerics;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 
 namespace LumiereMediaPlayer.Helpers;
@@ -156,5 +158,102 @@ public static class VisualDiagnosticsHelper
         }
 
         return (x, y);
+    }
+
+    /// <summary>
+    /// Applies or updates a DirectComposition rounded-rectangle geometric clip on <paramref name="element"/>
+    /// so swapchain-backed video surfaces stay cleanly clipped inside rounded container borders.
+    /// </summary>
+    public static void ApplyRoundedCornerClip(
+        UIElement? element,
+        float cornerRadius,
+        ref CompositionGeometricClip? clipCache,
+        float? explicitWidth = null,
+        float? explicitHeight = null)
+    {
+        if (element == null)
+        {
+            return;
+        }
+
+        float w = explicitWidth ?? (element is FrameworkElement feW ? (float)feW.ActualWidth : 0f);
+        float h = explicitHeight ?? (element is FrameworkElement feH ? (float)feH.ActualHeight : 0f);
+        if (!float.IsFinite(w) || !float.IsFinite(h) || w <= 1f || h <= 1f || !float.IsFinite(cornerRadius) || cornerRadius <= 0.1f)
+        {
+            ClearVisualClip(element, ref clipCache);
+            return;
+        }
+
+        try
+        {
+            Visual? visual = ElementCompositionPreview.GetElementVisual(element);
+            Compositor? compositor = visual?.Compositor;
+            if (visual == null || compositor == null)
+            {
+                return;
+            }
+
+            float clampedRadius = MathF.Min(cornerRadius, MathF.Min(w, h) * 0.5f);
+            Vector2 targetSize = new(w, h);
+            Vector2 targetRadius = new(clampedRadius, clampedRadius);
+
+            if (clipCache?.Geometry is CompositionRoundedRectangleGeometry existingGeom)
+            {
+                existingGeom.Offset = Vector2.Zero;
+                existingGeom.Size = targetSize;
+                existingGeom.CornerRadius = targetRadius;
+                if (!ReferenceEquals(visual.Clip, clipCache))
+                {
+                    visual.Clip = clipCache;
+                }
+                return;
+            }
+
+            ClearVisualClip(element, ref clipCache);
+            var geom = compositor.CreateRoundedRectangleGeometry();
+            geom.Offset = Vector2.Zero;
+            geom.Size = targetSize;
+            geom.CornerRadius = targetRadius;
+
+            var clip = compositor.CreateGeometricClip(geom);
+            visual.Clip = clip;
+            clipCache = clip;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[VisualDiagnostics] ApplyRoundedCornerClip failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Removes any active DirectComposition clip from <paramref name="element"/> and disposes cached clip resources.
+    /// </summary>
+    public static void ClearVisualClip(UIElement? element, ref CompositionGeometricClip? clipCache)
+    {
+        try
+        {
+            if (element != null)
+            {
+                Visual? visual = ElementCompositionPreview.GetElementVisual(element);
+                if (visual != null && visual.Clip != null)
+                {
+                    visual.Clip = null;
+                }
+            }
+        }
+        catch { }
+
+        var old = clipCache;
+        clipCache = null;
+        if (old != null)
+        {
+            try
+            {
+                var geom = old.Geometry;
+                old.Dispose();
+                geom?.Dispose();
+            }
+            catch { }
+        }
     }
 }

@@ -22,7 +22,24 @@ This repository implements **Lumière Media Player**, a native WinUI 3 / .NET 10
 - Zero rogue `async void` methods: only bounded UI event handlers with top-level `try-catch` may be `async void`.
 - Thread-safe collections: use `ConcurrentDictionary` and `lock (_lock)` snapshots.
 
-### 4. Build & Testing Standards
-- Release x64 compilation: 0 warnings, 0 errors.
-- Unit tests: 394/394 pass (`dotnet test Tests/LumiereMediaPlayer.Tests/LumiereMediaPlayer.Tests.csproj -c Release /p:Platform=x64`).
-- Sentinel health suite: 34/34 pass (`tools/MonitoringKit/AppHealthCheck.ps1 -Quick`).
+### 4. Build, Testing & Release Standards
+- Debug x64 & Release x64 compilation: 0 warnings, 0 errors (`dotnet build LumiereMediaPlayer.csproj -c Debug|Release -p:Platform=x64 --no-restore`).
+- Unit tests: Full suite passes cleanly with zero skips/failures — currently 449/449 (`dotnet test Tests/LumiereMediaPlayer.Tests/LumiereMediaPlayer.Tests.csproj -c Release -p:Platform=x64`).
+- Sentinel health suite: 35/35 pass (`powershell -ExecutionPolicy Bypass -File tools/MonitoringKit/AppHealthCheck.ps1 -Quick`).
+- AppX Synchronization: Sync both Debug and Release AppX packages via Robocopy (`scratch/sync_appx.ps1`).
+- Shader Recompilation: Recompile `.hlsl` shaders via Windows SDK `fxc.exe` whenever `.hlsl` sources are modified before building.
+- Strict Git Guardrail: ABSOLUTELY ZERO git commits under any circumstances (User manages all git commits).
+- Scope Guardrail: Completely exclude YouTube (`StreamingYouTube*`) and Twitch (`StreamingTwitch*`) integration files from refactoring, and keep `MediaCard` grid items and tooltips free of Win2D Glassy lenses.
+
+### 5. WinUI 3 Navigation Pane & Layout Rules
+- SplitView Pane Divider: Never place a dividing border directly on `_paneRoot` (its layout width is fixed at 256px). Place the moving border on `ContentGrid` (`BorderThickness = new Thickness(1, 0, 0, 0)`).
+- SplitView Ghost Clipping: On pane collapse, apply a `RectangleGeometry` clip to `_paneRoot` to prevent invisible layout overhang from intercepting pointer input on page controls.
+- Glassy Nav Pills & Selection Sync: Host `NavItemGlassPill` inside `LayoutRoot` only (purge `NVIRootGrid` orphans, zero margin, unified `8.0` DIP corners, `7.0` DIP inner lens) and call `EnsureSelectedNavItemMatchesCurrentPage()` after pane `MenuItems` mutations so `StreamingNavItem` stays highlighted across streaming subpages.
+- MVVM Dispatcher Contract: Inject `IUiDispatcherQueue` into ViewModels to ensure CLI headless unit tests run with `Task.Run` fallbacks without requiring an active Win32 message pump.
+- Shell Decoupling: Use domain events (e.g., `PlaybackInitiated`) rather than referencing Window or UI controls from ViewModels.
+- Service Interface Contracts: All core and streaming services must expose interfaces (`IWatchmodeService`, `IMusicStreamingService`, `ITmdbService`), be registered as singletons in DI, and bridge through `AppServices`.
+
+### 6. Theme Light & Dark Mode Parity
+- Always design, tune, and verify every theme, backdrop (`Mica`, `MicaAlt`, `Acrylic`, `Solid`, `Fluent`, `Cinematic Adaptive`, `Backdrop Studio`, `Glassy` [`AppThemeBackdrop.LiquidGlass`]), control surface, flyout, and chrome change for **both `ElementTheme.Light` and `ElementTheme.Dark`**.
+- Resolve `ThemeDictionaries` and code-behind theme brushes against the app's effective theme (`ThemeHelper.GetEffectiveElementTheme()`), never leaking Windows OS Light/Dark brushes when OS theme and App theme differ.
+- Keep all subtrees and interactive states in sync on theme switches (`RootGrid`, cached/active pages, nav rail icons, `TransportBar`, `HoverPreviewPopup`, `SplitButton`, ribbons, ComboBoxes, `ContentDialog`, `TvEpisodeQueueOverlay`, and overlays). For `Glassy`, use crystal-clear hover/rail lenses (hover preview bottom-only curves strictly in `Glassy`), live scroll sync, `PageGlassUnderlayHost` anti-self-capture, and Option 1 Smoked Obsidian Crystal over bright/busy regions instead of milky white hazes (`.agents/skills/lumiere-glassy-design/SKILL.md`).

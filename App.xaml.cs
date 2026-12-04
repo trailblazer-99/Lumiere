@@ -16,6 +16,22 @@ public partial class App : Application
     public static FrameworkElement MainWindowContent { get; private set; } = null!;
     public static MainWindow? MainWindowInstance { get; internal set; }
     public static Microsoft.UI.Dispatching.DispatcherQueue? MainDispatcher { get; private set; }
+    internal static int MainUiThreadId { get; private set; }
+
+    internal static bool IsOnMainUiThread =>
+        MainUiThreadId == 0 || Environment.CurrentManagedThreadId == MainUiThreadId;
+
+    internal static void DispatchToMainUiThread(Action action)
+    {
+        if (action == null) return;
+        var dispatcher = MainDispatcher;
+        if (dispatcher != null && !IsOnMainUiThread)
+        {
+            dispatcher.TryEnqueue(() => action());
+            return;
+        }
+        action();
+    }
 
     private Window? _window;
     private ILogger<App>? _logger;
@@ -31,10 +47,24 @@ public partial class App : Application
 
         _logger = Services.GetService<ILogger<App>>();
 
-        // First-chance COMException diagnostic logger
+        // First-chance diagnostic logger for COM and native argument exceptions
         int firstChanceComCount = 0;
+        int firstChanceArgCount = 0;
         AppDomain.CurrentDomain.FirstChanceException += (s, e) =>
         {
+            if (e.Exception is ArgumentException argEx && argEx.HResult == unchecked((int)0x80070057))
+            {
+                int count = System.Threading.Interlocked.Increment(ref firstChanceArgCount);
+                if (count <= 10)
+                {
+                    var threadStack = new System.Diagnostics.StackTrace(true);
+                    var details = $"[FIRST-CHANCE ArgumentException #{count}] HResult: 0x{argEx.HResult:X8}, Message: {argEx.Message}\nSource: {argEx.Source}\nTargetSite: {argEx.TargetSite}\nThreadStack:\n{threadStack}\n";
+                    System.Diagnostics.Debug.WriteLine(details);
+                    LogCrash("FirstChance_ArgumentException", argEx.Message, details);
+                }
+                return;
+            }
+
             if (e.Exception is System.Runtime.InteropServices.COMException comEx)
             {
                 int hr = comEx.HResult;
@@ -51,24 +81,8 @@ public partial class App : Application
                     var details = $"[FIRST-CHANCE COMException #{count}] HResult: 0x{comEx.HResult:X8}, Message: {comEx.Message}\nSource: {comEx.Source}\nTargetSite: {comEx.TargetSite}\nThreadStack:\n{threadStack}\n";
                     System.Diagnostics.Debug.WriteLine(details);
                     var logText = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {details}\n";
-                    Task.Run(() =>
-                    {
-                        try
-                        {
-                            var dir = System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer");
-                            var comLogPath = System.IO.Path.Combine(dir, "com_exceptions.log");
-                            lock (_comLogLock)
-                            {
-                                System.IO.Directory.CreateDirectory(dir);
-                                if (System.IO.File.Exists(comLogPath) && new System.IO.FileInfo(comLogPath).Length >= 2 * 1024 * 1024)
-                                {
-                                    System.IO.File.Move(comLogPath, comLogPath + ".old", overwrite: true);
-                                }
-                                System.IO.File.AppendAllText(comLogPath, logText);
-                            }
-                        }
-                        catch { }
-                    });
+                    var dir = System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer");
+                    RollingFileLogger.Enqueue(dir, "com_exceptions.log", "com_exceptions.log.old", logText, MaxLogRolloverBytes);
                 }
             }
         };
@@ -77,11 +91,13 @@ public partial class App : Application
         this.UnhandledException += (s, e) =>
         {
             var ex = e.Exception;
+            var callerStack = new System.Diagnostics.StackTrace(true);
             var details = ex != null
-                ? $"Type: {ex.GetType().FullName}\nHResult: 0x{ex.HResult:X8}\nMessage: {ex.Message}\nStackTrace:\n{ex.StackTrace}\nInnerException: {ex.InnerException}"
-                : "No Exception Object";
+                ? $"Type: {ex.GetType().FullName}\nHResult: 0x{ex.HResult:X8}\nMessage: {ex.Message}\nStackTrace:\n{ex.StackTrace}\nInnerException: {ex.InnerException}\nCallerStack:\n{callerStack}"
+                : $"No Exception Object\nCallerStack:\n{callerStack}";
 
             _logger?.LogCritical(ex, "Unhandled UI exception: {Message}", e.Message);
+            LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log($"[App.UnhandledException] {e.Message} | {details}");
             LogCrash("UI", e.Message, details);
 
             // Guard against masking catastrophic failures (unrecoverable layout cycle, heap corruption, access violation, OOM)
@@ -118,17 +134,17 @@ public partial class App : Application
         {
             e.SetObserved();
             var ex = e.Exception;
+            var callerStack = new System.Diagnostics.StackTrace(true);
             var details = ex != null
-                ? $"Type: {ex.GetType().FullName}\nHResult: 0x{ex.HResult:X8}\nMessage: {ex.Message}\nStackTrace:\n{ex.StackTrace}\nInnerException: {ex.InnerException}"
-                : "No Exception Object";
+                ? $"Type: {ex.GetType().FullName}\nHResult: 0x{ex.HResult:X8}\nMessage: {ex.Message}\nStackTrace:\n{ex.StackTrace}\nInnerException: {ex.InnerException}\nCallerStack:\n{callerStack}"
+                : $"No Exception Object\nCallerStack:\n{callerStack}";
 
             _logger?.LogWarning(ex, "Unobserved task exception");
             LogCrash("Task", "Unobserved Task Exception", details);
         };
     }
 
-    private static readonly object _crashLogLock = new();
-    private static readonly object _comLogLock = new();
+    private const long MaxLogRolloverBytes = 2 * 1024 * 1024;
     private static readonly object _startupCtsLock = new();
     private static System.Threading.CancellationTokenSource? _startupCts = new();
 
@@ -200,37 +216,24 @@ public partial class App : Application
         var logEntry = $"[{timestamp}] [{category}] {message}\n{details}\n\n";
         System.Diagnostics.Debug.WriteLine(logEntry);
 
-        // Offload disk I/O to background task so crashes or exceptions do not block UI thread message pump
-        Task.Run(() =>
+        try
         {
-            try
-            {
-                lock (_crashLogLock)
-                {
-                    string[] candidateDirs = [
-                        System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer"),
-                        System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), "LumiereMediaPlayer")
-                    ];
+            string[] candidateDirs = [
+                System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer"),
+                System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), "LumiereMediaPlayer")
+            ];
 
-                    foreach (var dir in candidateDirs)
-                    {
-                        try
-                        {
-                            System.IO.Directory.CreateDirectory(dir);
-                            var filePath = System.IO.Path.Combine(dir, "crash.txt");
-                            var fileInfo = new System.IO.FileInfo(filePath);
-                            if (fileInfo.Exists && fileInfo.Length > 2 * 1024 * 1024)
-                            {
-                                System.IO.File.Move(filePath, System.IO.Path.Combine(dir, "crash.bak.txt"), true);
-                            }
-                            System.IO.File.AppendAllText(filePath, logEntry);
-                        }
-                        catch { }
-                    }
-                }
+            foreach (var dir in candidateDirs)
+            {
+                RollingFileLogger.Enqueue(dir, "crash.txt", "crash.bak.txt", logEntry, MaxLogRolloverBytes);
             }
-            catch { }
-        });
+
+            if (string.Equals(category, "UI", StringComparison.Ordinal))
+            {
+                RollingFileLogger.FlushAsync(TimeSpan.FromMilliseconds(150)).GetAwaiter().GetResult();
+            }
+        }
+        catch { }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -238,6 +241,7 @@ public partial class App : Application
         try
         {
             MainDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            MainUiThreadId = Environment.CurrentManagedThreadId;
 
             // Kick off history load immediately in parallel so it's ready when HomePage renders
             var historyLoadTask = AppServices.History.LoadHistoryAsync();
@@ -278,8 +282,20 @@ public partial class App : Application
 
                     AudioPipelineHelper.CleanupTempTranscodedFiles();
 
+                    // Ensure Windows DXGI UserGpuPreferences matches saved GPU preference (including MSIX AUMID)
+                    try
+                    {
+                        var prefGpu = AppServices.Settings.Current.PreferredGpu;
+                        if (prefGpu != LumiereMediaPlayer.Models.GpuPreference.Auto ||
+                            HardwareDetectionService.GetCurrentWindowsGpuPreference() != LumiereMediaPlayer.Models.GpuPreference.Auto)
+                        {
+                            HardwareDetectionService.ApplyGpuPreferenceToWindows(prefGpu);
+                        }
+                    }
+                    catch { }
+
                     // Non-critical network sync deferred slightly to prevent network/socket contention
-                    await Task.Delay(1500, token);
+                    await Task.Delay(1500);
                     if (token.IsCancellationRequested) return;
 
                     await AppServices.WatchmodeSync.SyncLibraryAsync();
@@ -287,7 +303,7 @@ public partial class App : Application
 
                     if (AppServices.Settings.Current.AutomaticLibraryScan)
                     {
-                        await Task.Delay(2500, token);
+                        await Task.Delay(2500);
                         if (token.IsCancellationRequested) return;
 
                         await LumiereMediaPlayer.Services.MediaLibraryService.ScanAllLibraryFoldersAsync(token);
@@ -296,7 +312,7 @@ public partial class App : Application
                     // User-controlled background update check: only runs if explicitly toggled on by user and not on authoring device
                     if (AppServices.Settings.Current.AutoCheckForUpdates && !UpdateService.IsDevelopmentDevice)
                     {
-                        await Task.Delay(4000, token);
+                        await Task.Delay(4000);
                         if (!token.IsCancellationRequested)
                         {
                             var updateInfo = await UpdateService.CheckForUpdatesAsync();

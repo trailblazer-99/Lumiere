@@ -32,6 +32,8 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
     // ── Instance state ──────────────────────────────────────────────
     private readonly object _stateLock = new();
+    private PHYSICAL_MONITOR[]? _activeMonitors;
+    private uint _activeMonitorsCount;
     private IntPtr _physicalMonitorHandle;
     private IntPtr _lastHwnd;
     private uint? _savedDdcBrightness;
@@ -187,7 +189,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
                                 if (currentWmi.HasValue)
                                 {
-                                    if (await s_wmiGate.WaitAsync(TimeSpan.FromSeconds(3), token).ConfigureAwait(false))
+                                    if (await s_wmiGate.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false))
                                     {
                                         try
                                         {
@@ -244,6 +246,13 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                 }
                                 else
                                 {
+                                    if (!token.IsCancellationRequested)
+                                    {
+                                        lock (s_globalSyncLock)
+                                        {
+                                            s_wmiUnsupported = true;
+                                        }
+                                    }
                                     Debug.WriteLine("[HDR Brightness] WMI brightness unsupported or no WMI monitor instance found on this device.");
                                 }
                             }
@@ -307,17 +316,20 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                             return;
                         }
 
-                        if (_physicalMonitorHandle != IntPtr.Zero)
+                        if (_activeMonitors != null && _activeMonitorsCount > 0)
                         {
                             try
                             {
-                                var oldMon = new[] { new PHYSICAL_MONITOR { hPhysicalMonitor = _physicalMonitorHandle } };
-                                DestroyPhysicalMonitors(1, oldMon);
+                                DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors);
                             }
                             catch { }
+                            _activeMonitors = null;
+                            _activeMonitorsCount = 0;
                             _physicalMonitorHandle = IntPtr.Zero;
                         }
 
+                        _activeMonitors = monitors;
+                        _activeMonitorsCount = count;
                         _physicalMonitorHandle = hPhysical;
                     }
 
@@ -360,7 +372,6 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                         needsRevert = true;
                                         _ddcOverrideActive = false;
                                         s_isDdcOverrideActive = false;
-                                        _physicalMonitorHandle = IntPtr.Zero;
                                     }
                                     else
                                     {
@@ -376,26 +387,31 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                         {
                             await SafeSetMonitorBrightnessAsync(hPhysical, revertTarget, TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
                             ClearEmergencyBaseline();
-                            DestroyPhysicalMonitors(count, monitors);
+                            lock (_stateLock)
+                            {
+                                if (_activeMonitors != null && _activeMonitorsCount > 0)
+                                {
+                                    try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch { }
+                                    _activeMonitors = null;
+                                    _activeMonitorsCount = 0;
+                                    _physicalMonitorHandle = IntPtr.Zero;
+                                }
+                            }
                             return;
                         }
                     }
 
                     lock (_stateLock)
                     {
-                        if (_ddcOverrideActive)
+                        if (!_ddcOverrideActive)
                         {
-                            if (count > 1)
+                            if (_activeMonitors != null && _activeMonitorsCount > 0)
                             {
-                                var extraMonitors = new PHYSICAL_MONITOR[count - 1];
-                                Array.Copy(monitors, 1, extraMonitors, 0, (int)count - 1);
-                                DestroyPhysicalMonitors(count - 1, extraMonitors);
+                                try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch { }
+                                _activeMonitors = null;
+                                _activeMonitorsCount = 0;
+                                _physicalMonitorHandle = IntPtr.Zero;
                             }
-                        }
-                        else
-                        {
-                            DestroyPhysicalMonitors(count, monitors);
-                            _physicalMonitorHandle = IntPtr.Zero;
                         }
                     }
                 }
@@ -418,6 +434,8 @@ internal sealed class BrightnessOverrideHelper : IDisposable
         bool shouldRestoreDdc = false;
         uint targetDdc = 100;
         IntPtr hPhysical = IntPtr.Zero;
+        PHYSICAL_MONITOR[]? monitorsToDestroy = null;
+        uint countToDestroy = 0;
         Windows.Graphics.Display.BrightnessOverride? winRtToStop = null;
 
         lock (s_globalSyncLock)
@@ -439,10 +457,15 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                     shouldRestoreWmi = true;
                 }
 
-                if (_ddcOverrideActive)
+                if (_ddcOverrideActive || s_isDdcOverrideActive)
                 {
                     _ddcOverrideActive = false;
+                    s_isDdcOverrideActive = false;
                     shouldRestoreDdc = true;
+                    monitorsToDestroy = _activeMonitors;
+                    countToDestroy = _activeMonitorsCount;
+                    _activeMonitors = null;
+                    _activeMonitorsCount = 0;
                     hPhysical = _physicalMonitorHandle;
                     _physicalMonitorHandle = IntPtr.Zero;
                 }
@@ -450,10 +473,6 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 if (s_isWmiOverrideActive)
                 {
                     shouldRestoreWmi = true;
-                }
-                if (s_isDdcOverrideActive)
-                {
-                    shouldRestoreDdc = true;
                 }
                 targetWmi = s_persistentBaselineWmi ?? _savedWmiBrightness ?? (byte)70;
                 targetDdc = s_persistentBaselineDdc ?? _savedDdcBrightness ?? 100u;
@@ -539,19 +558,25 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             {
                 try
                 {
-                    if (hPhysical != IntPtr.Zero)
+                    if (monitorsToDestroy != null && countToDestroy > 0)
                     {
-                        var (getOk, min, cur, max) = await SafeGetMonitorBrightnessAsync(hPhysical, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                        if (getOk)
+                        try
                         {
-                            uint safeTarget = Math.Clamp(targetDdc, min, max);
-                            if (await SafeSetMonitorBrightnessAsync(hPhysical, safeTarget, TimeSpan.FromSeconds(3)).ConfigureAwait(false))
+                            IntPtr hMon = monitorsToDestroy[0].hPhysicalMonitor;
+                            var (getOk, min, cur, max) = await SafeGetMonitorBrightnessAsync(hMon, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                            if (getOk)
                             {
-                                Debug.WriteLine($"[HDR Brightness] DDC/CI monitor brightness restored to {safeTarget}");
+                                uint safeTarget = Math.Clamp(targetDdc, min, max);
+                                if (await SafeSetMonitorBrightnessAsync(hMon, safeTarget, TimeSpan.FromSeconds(3)).ConfigureAwait(false))
+                                {
+                                    Debug.WriteLine($"[HDR Brightness] DDC/CI monitor brightness restored to {safeTarget}");
+                                }
                             }
                         }
-                        var monitors = new[] { new PHYSICAL_MONITOR { hPhysicalMonitor = hPhysical } };
-                        DestroyPhysicalMonitors(1, monitors);
+                        finally
+                        {
+                            try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch { }
+                        }
                     }
                     else if (lastHwnd != IntPtr.Zero)
                     {
@@ -562,16 +587,22 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                             var monitors = new PHYSICAL_MONITOR[count];
                             if (GetPhysicalMonitorsFromHMONITOR(hMonitor, count, monitors))
                             {
-                                var (getOk, min, cur, max) = await SafeGetMonitorBrightnessAsync(monitors[0].hPhysicalMonitor, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-                                if (getOk)
+                                try
                                 {
-                                    uint safeTarget = Math.Clamp(targetDdc, min, max);
-                                    if (await SafeSetMonitorBrightnessAsync(monitors[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(3)).ConfigureAwait(false))
+                                    var (getOk, min, cur, max) = await SafeGetMonitorBrightnessAsync(monitors[0].hPhysicalMonitor, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                                    if (getOk)
                                     {
-                                        Debug.WriteLine($"[HDR Brightness] DDC/CI fallback restored to {safeTarget}");
+                                        uint safeTarget = Math.Clamp(targetDdc, min, max);
+                                        if (await SafeSetMonitorBrightnessAsync(monitors[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(3)).ConfigureAwait(false))
+                                        {
+                                            Debug.WriteLine($"[HDR Brightness] DDC/CI fallback restored to {safeTarget}");
+                                        }
                                     }
                                 }
-                                DestroyPhysicalMonitors(count, monitors);
+                                finally
+                                {
+                                    try { DestroyPhysicalMonitors(count, monitors); } catch { }
+                                }
                             }
                         }
                     }
@@ -585,7 +616,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[HDR Brightness] DDC/CI restore failed: {ex.Message}");
+                    Debug.WriteLine($"[HDR Brightness] DDC/CI background restore error: {ex.Message}");
                 }
             });
         }
@@ -600,7 +631,8 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             byte targetWmi = 70;
             bool shouldRestoreDdc = false;
             uint targetDdc = 100;
-            IntPtr hPhysical = IntPtr.Zero;
+            PHYSICAL_MONITOR[]? monitorsToDestroy = null;
+            uint countToDestroy = 0;
             IntPtr lastHwnd;
 
             lock (s_globalSyncLock)
@@ -621,8 +653,11 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                     {
                         _ddcOverrideActive = false;
                         shouldRestoreDdc = true;
-                        hPhysical = _physicalMonitorHandle;
                         _physicalMonitorHandle = IntPtr.Zero;
+                        monitorsToDestroy = _activeMonitors;
+                        countToDestroy = _activeMonitorsCount;
+                        _activeMonitors = null;
+                        _activeMonitorsCount = 0;
                     }
 
                     lastHwnd = _lastHwnd;
@@ -663,7 +698,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 {
                     byte safeTarget = Math.Clamp(targetWmi, (byte)0, (byte)100);
                     SetWmiBrightness(safeTarget);
-                    Debug.WriteLine($"[HDR Brightness] WMI laptop brightness synchronously restored â†’ {safeTarget}%");
+                    Debug.WriteLine($"[HDR Brightness] WMI laptop brightness synchronously restored -> {safeTarget}%");
                 }
                 catch { }
             }
@@ -672,16 +707,15 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             {
                 try
                 {
-                    if (hPhysical != IntPtr.Zero)
+                    if (monitorsToDestroy != null && countToDestroy > 0)
                     {
-                        var (getOk, min, cur, max) = SafeGetMonitorBrightnessSync(hPhysical, TimeSpan.FromSeconds(2));
+                        var (getOk, min, cur, max) = SafeGetMonitorBrightnessSync(monitorsToDestroy[0].hPhysicalMonitor, TimeSpan.FromSeconds(2));
                         if (getOk)
                         {
                             uint safeTarget = Math.Clamp(targetDdc, min, max);
-                            SafeSetMonitorBrightnessSync(hPhysical, safeTarget, TimeSpan.FromSeconds(2));
+                            SafeSetMonitorBrightnessSync(monitorsToDestroy[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(2));
                         }
-                        var monitors = new[] { new PHYSICAL_MONITOR { hPhysicalMonitor = hPhysical } };
-                        DestroyPhysicalMonitors(1, monitors);
+                        try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch { }
                     }
                     else if (lastHwnd != IntPtr.Zero)
                     {
@@ -697,7 +731,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                     uint safeTarget = Math.Clamp(targetDdc, min, max);
                                     SafeSetMonitorBrightnessSync(monitors[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(2));
                                 }
-                                DestroyPhysicalMonitors(count, monitors);
+                                try { DestroyPhysicalMonitors(count, monitors); } catch { }
                             }
                         }
                     }
@@ -720,9 +754,19 @@ internal sealed class BrightnessOverrideHelper : IDisposable
         {
             if (AppServices.Settings != null)
             {
-                AppServices.Settings.Current.EmergencyHdrBaselineBrightness = baseline;
-                AppServices.Settings.Save();
-                Debug.WriteLine($"[HDR Brightness] Saved emergency baseline to Settings: {baseline}%");
+                App.DispatchToMainUiThread(() =>
+                {
+                    try
+                    {
+                        AppServices.Settings.Current.EmergencyHdrBaselineBrightness = baseline;
+                        AppServices.Settings.Save();
+                        Debug.WriteLine($"[HDR Brightness] Saved emergency baseline to Settings: {baseline}%");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[HDR Brightness] Failed to persist emergency baseline: {ex.Message}");
+                    }
+                });
             }
         }
         catch (Exception ex)
@@ -737,9 +781,22 @@ internal sealed class BrightnessOverrideHelper : IDisposable
         {
             if (AppServices.Settings != null && AppServices.Settings.Current.EmergencyHdrBaselineBrightness.HasValue)
             {
-                AppServices.Settings.Current.EmergencyHdrBaselineBrightness = null;
-                AppServices.Settings.Save();
-                Debug.WriteLine("[HDR Brightness] Cleared emergency baseline from Settings");
+                App.DispatchToMainUiThread(() =>
+                {
+                    try
+                    {
+                        if (AppServices.Settings.Current.EmergencyHdrBaselineBrightness.HasValue)
+                        {
+                            AppServices.Settings.Current.EmergencyHdrBaselineBrightness = null;
+                            AppServices.Settings.Save();
+                            Debug.WriteLine("[HDR Brightness] Cleared emergency baseline from Settings");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[HDR Brightness] Failed to clear emergency baseline: {ex.Message}");
+                    }
+                });
             }
         }
         catch (Exception ex)
@@ -1043,7 +1100,8 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 int delayMs = (int)Math.Ceiling(MinDdcInterCommandDelayMs - elapsedMs);
                 if (delayMs > 0)
                 {
-                    await Task.Delay(delayMs, token).ConfigureAwait(false);
+                    await Task.Delay(delayMs).ConfigureAwait(false);
+                    if (token.IsCancellationRequested) return;
                 }
             }
         }
@@ -1069,9 +1127,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
     private static async Task<(bool success, uint min, uint current, uint max)> SafeGetMonitorBrightnessAsync(
         IntPtr hPhysicalMonitor, TimeSpan timeout, CancellationToken token = default)
     {
-        if (hPhysicalMonitor == IntPtr.Zero) return (false, 0, 0, 0);
+        if (hPhysicalMonitor == IntPtr.Zero || token.IsCancellationRequested) return (false, 0, 0, 0);
 
-        if (!await s_ddcGate.WaitAsync(timeout, token).ConfigureAwait(false))
+        if (!await s_ddcGate.WaitAsync(timeout).ConfigureAwait(false))
         {
             Debug.WriteLine("[HDR Brightness] DDC/CI gate timeout during GetMonitorBrightness");
             return (false, 0, 0, 0);
@@ -1079,7 +1137,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
         try
         {
+            if (token.IsCancellationRequested) return (false, 0, 0, 0);
             await EnforceDdcRateLimitAsync(token).ConfigureAwait(false);
+            if (token.IsCancellationRequested) return (false, 0, 0, 0);
             bool ok = GetMonitorBrightness(hPhysicalMonitor, out uint min, out uint current, out uint max);
             s_lastDdcTimestamp = Stopwatch.GetTimestamp();
             return (ok, min, current, max);
@@ -1098,9 +1158,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
     private static async Task<bool> SafeSetMonitorBrightnessAsync(
         IntPtr hPhysicalMonitor, uint brightness, TimeSpan timeout, CancellationToken token = default)
     {
-        if (hPhysicalMonitor == IntPtr.Zero) return false;
+        if (hPhysicalMonitor == IntPtr.Zero || token.IsCancellationRequested) return false;
 
-        if (!await s_ddcGate.WaitAsync(timeout, token).ConfigureAwait(false))
+        if (!await s_ddcGate.WaitAsync(timeout).ConfigureAwait(false))
         {
             Debug.WriteLine("[HDR Brightness] DDC/CI gate timeout during SetMonitorBrightness");
             return false;
@@ -1108,7 +1168,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
         try
         {
+            if (token.IsCancellationRequested) return false;
             await EnforceDdcRateLimitAsync(token).ConfigureAwait(false);
+            if (token.IsCancellationRequested) return false;
             bool ok = SetMonitorBrightness(hPhysicalMonitor, brightness);
             s_lastDdcTimestamp = Stopwatch.GetTimestamp();
             return ok;

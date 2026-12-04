@@ -1,0 +1,204 @@
+using System;
+using System.Numerics;
+using System.Threading.Tasks;
+using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Services;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Hosting;
+using Windows.Security.Credentials.UI;
+using WinRT.Interop;
+
+namespace LumiereMediaPlayer;
+
+public sealed partial class MainWindow
+{
+    private bool _isLocked;
+
+    private bool _isMinimizedForLock;
+
+    public void LockApp(bool autoPrompt = true)
+    {
+        AppWindow appWindow = AppWindow;
+        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
+        {
+            TogglePipMode();
+        }
+        _isLocked = true;
+        if (_playback.IsPlaying)
+        {
+            _playback.Pause();
+        }
+        if (AppLockOverlay != null)
+        {
+            AppLockOverlay.Opacity = 1.0;
+            AppLockOverlay.Visibility = Visibility.Visible;
+            ApplyAppLockCardGlassyChrome(true);
+            if (AppLockStatusMessage != null)
+            {
+                AppLockStatusMessage.Visibility = Visibility.Collapsed;
+            }
+            if (AppLockUnlockButton != null)
+            {
+                AppLockUnlockButton.IsEnabled = true;
+            }
+        }
+        if (autoPrompt)
+        {
+            _ = RequestAppUnlockAsync();
+        }
+    }
+
+    private async Task RequestAppUnlockAsync()
+    {
+        if (AppLockUnlockButton != null)
+        {
+            AppLockUnlockButton.IsEnabled = false;
+        }
+        if (AppLockStatusMessage != null)
+        {
+            AppLockStatusMessage.Text = "Waiting for Windows Hello verification...";
+            AppLockStatusMessage.Visibility = Visibility.Visible;
+        }
+        try
+        {
+            UserConsentVerificationResult userConsentVerificationResult = await WindowsHelloHelper.RequestVerificationAsync(WindowNative.GetWindowHandle(this));
+            if (userConsentVerificationResult == UserConsentVerificationResult.Verified)
+            {
+                _isLocked = false;
+                UnlockAppWithAnimation();
+                return;
+            }
+            if (AppLockStatusMessage != null)
+            {
+                AppLockStatusMessage.Text = ((userConsentVerificationResult == UserConsentVerificationResult.Canceled) ? "Authentication canceled. Click 'Unlock with Windows Hello' to try again." : "Authentication not recognized. Click 'Unlock with Windows Hello' to try again.");
+                AppLockStatusMessage.Visibility = Visibility.Visible;
+            }
+            if (AppLockUnlockButton != null)
+            {
+                AppLockUnlockButton.IsEnabled = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (AppLockStatusMessage != null)
+            {
+                AppLockStatusMessage.Text = "Authentication error: " + ex.Message;
+                AppLockStatusMessage.Visibility = Visibility.Visible;
+            }
+            if (AppLockUnlockButton != null)
+            {
+                AppLockUnlockButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void UnlockAppWithAnimation()
+    {
+        if (AppLockOverlay == null)
+        {
+            return;
+        }
+        try
+        {
+            if (AppServices.Settings.Current.ReduceMotion)
+            {
+                AppLockOverlay.Visibility = Visibility.Collapsed;
+                ApplyAppLockCardGlassyChrome(false);
+                return;
+            }
+            Visual elementVisual = ElementCompositionPreview.GetElementVisual(AppLockOverlay);
+            if (elementVisual != null)
+            {
+                Compositor compositor = elementVisual.Compositor;
+                if ((object)compositor != null)
+                {
+                    ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
+                    scalarKeyFrameAnimation.InsertKeyFrame(1f, 0f, compositor.CreateCubicBezierEasingFunction(new Vector2(1f, 0f), new Vector2(1f, 1f)));
+                    scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(250L);
+                    CompositionScopedBatch scopedBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+                    scopedBatch.Completed += (object s, CompositionBatchCompletedEventArgs e) =>
+                    {
+                        try
+                        {
+                            AppLockOverlay.Visibility = Visibility.Collapsed;
+                            AppLockOverlay.Opacity = 1.0;
+                            ApplyAppLockCardGlassyChrome(false);
+                        }
+                        finally
+                        {
+                            scopedBatch.Dispose();
+                        }
+                    };
+                    elementVisual.StartAnimation("Opacity", scalarKeyFrameAnimation);
+                    scopedBatch.End();
+                    return;
+                }
+            }
+            AppLockOverlay.Visibility = Visibility.Collapsed;
+            ApplyAppLockCardGlassyChrome(false);
+        }
+        catch
+        {
+            AppLockOverlay.Visibility = Visibility.Collapsed;
+            ApplyAppLockCardGlassyChrome(false);
+        }
+    }
+
+    internal void ApplyAppLockCardGlassyChrome(bool isOpen)
+    {
+        if (AppLockOverlay == null || AppLockCardBorder == null) return;
+        try
+        {
+            var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+            bool enable = isOpen &&
+                AppLockOverlay.Visibility == Visibility.Visible &&
+                backdrop == Models.AppThemeBackdrop.LiquidGlass;
+
+            if (enable)
+            {
+                Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    AppLockCardBorder,
+                    null,
+                    out ElementTheme lockTheme,
+                    out bool forceSmoked,
+                    out double readabilityLift);
+
+                AppLockOverlay.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                AppLockCardBorder.RequestedTheme = lockTheme;
+                AppLockCardBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                    lockTheme == ElementTheme.Light,
+                    forceSmoked || (lockTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                AppLockCardBorder.BorderBrush = Helpers.ThemeHelper.GetFlyoutBorderBrush(backdrop, lockTheme);
+                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(
+                    AppLockCardGlassHost,
+                    true,
+                    cornerRadius: 15.0,
+                    forceDarkSmokedGlass: forceSmoked,
+                    readabilityLift: readabilityLift,
+                    materializeOnActivate: true);
+            }
+            else
+            {
+                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(AppLockCardGlassHost, false);
+                AppLockOverlay.Background = Helpers.ThemeResourceHelper.GetThemeBrush("LayerFillColorDefaultBrush");
+                AppLockCardBorder.RequestedTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
+                AppLockCardBorder.Background = Helpers.ThemeResourceHelper.GetThemeBrush("CardBackgroundFillColorDefaultBrush");
+                AppLockCardBorder.BorderBrush = Helpers.ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush");
+            }
+        }
+        catch { }
+    }
+
+    private void OnAppLockUnlockClicked(object sender, RoutedEventArgs e)
+    {
+        _ = RequestAppUnlockAsync();
+    }
+
+    private void OnAppLockExitClicked(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+}

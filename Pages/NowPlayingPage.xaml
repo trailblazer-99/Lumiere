@@ -134,9 +134,16 @@
                         <Border.BackgroundTransition>
                             <BrushTransition />
                         </Border.BackgroundTransition>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <StackPanel x:Name="InternetMetadataPanel" Padding="20" Spacing="12" />
-                        </ScrollViewer>
+                        <Grid CornerRadius="11">
+                            <Border
+                                x:Name="NowPlayingMetadataGlassHost"
+                                CornerRadius="11"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="InternetMetadataPanel" Padding="20" Spacing="12" />
+                            </ScrollViewer>
+                        </Grid>
                     </Border>
                 </Grid>
 
@@ -151,7 +158,7 @@
                     <StackPanel.Resources>
                         <Style TargetType="Rectangle">
                             <Setter Property="Width" Value="8" />
-                            <Setter Property="Height" Value="6" />
+                            <Setter Property="Height" Value="60" />
                             <Setter Property="Fill" Value="{ThemeResource AccentFillColorDefaultBrush}" />
                             <Setter Property="RadiusX" Value="4" />
                             <Setter Property="RadiusY" Value="4" />

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services.Theme;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -45,6 +46,12 @@ public static class AccessibilityHelper
 
     public static void Apply(AppSettings settings)
     {
+        if (!App.IsOnMainUiThread)
+        {
+            App.DispatchToMainUiThread(() => Apply(settings));
+            return;
+        }
+
         try
         {
             if (Application.Current is null)
@@ -102,6 +109,13 @@ public static class AccessibilityHelper
 
     public static void ApplyToPage(object? page, AppSettings settings)
     {
+        if (page == null) return;
+        if (!App.IsOnMainUiThread)
+        {
+            App.DispatchToMainUiThread(() => ApplyToPage(page, settings));
+            return;
+        }
+
         if (page is not FrameworkElement fe) return;
         try
         {
@@ -605,7 +619,7 @@ public static class AccessibilityHelper
     {
         try
         {
-            if (App.MainWindowContent != null)
+            if (App.MainWindowContent != null && !WindowBackdropManager.IsImmutableDictionary(App.MainWindowContent.Resources))
             {
                 App.MainWindowContent.Resources[key] = value;
             }
@@ -626,7 +640,7 @@ public static class AccessibilityHelper
 
     private static void UpdateBrushResource(ResourceDictionary dictionary, string key, Color color, bool addIfMissing)
     {
-        if (dictionary.Source != null) return;
+        if (dictionary == null || dictionary.Source != null || WindowBackdropManager.IsImmutableDictionary(dictionary)) return;
 
         try
         {
@@ -640,16 +654,6 @@ public static class AccessibilityHelper
             }
         }
         catch { }
-
-        foreach (var themeDictionary in dictionary.ThemeDictionaries.Values.OfType<ResourceDictionary>())
-        {
-            try
-            {
-                if (themeDictionary.Source == null)
-                    UpdateBrushResource(themeDictionary, key, color, addIfMissing: false);
-            }
-            catch { }
-        }
     }
 
     private static void ClearHighContrastResources()
@@ -665,11 +669,11 @@ public static class AccessibilityHelper
     {
         try
         {
-            if (App.MainWindowContent?.Resources is not null)
+            if (App.MainWindowContent?.Resources is not null && !WindowBackdropManager.IsImmutableDictionary(App.MainWindowContent.Resources))
             {
                 RemoveBrushResource(App.MainWindowContent.Resources, key);
             }
-            if (Application.Current is not null)
+            if (Application.Current is not null && !WindowBackdropManager.IsImmutableDictionary(Application.Current.Resources))
             {
                 RemoveBrushResource(Application.Current.Resources, key);
             }
@@ -679,23 +683,13 @@ public static class AccessibilityHelper
 
     private static void RemoveBrushResource(ResourceDictionary dictionary, string key)
     {
-        if (dictionary.Source != null) return;
+        if (dictionary == null || dictionary.Source != null || WindowBackdropManager.IsImmutableDictionary(dictionary)) return;
 
         try
         {
             dictionary.Remove(key);
         }
         catch { }
-
-        foreach (var themeDictionary in dictionary.ThemeDictionaries.Values.OfType<ResourceDictionary>())
-        {
-            try
-            {
-                if (themeDictionary.Source == null)
-                    RemoveBrushResource(themeDictionary, key);
-            }
-            catch { }
-        }
     }
 
     private static Color Mix(Color from, Color to, double amount)

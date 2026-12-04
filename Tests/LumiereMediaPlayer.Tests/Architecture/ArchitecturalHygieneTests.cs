@@ -7,6 +7,10 @@ using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Display;
+using LumiereMediaPlayer.Services.Hardware;
+using LumiereMediaPlayer.Services.Search;
+using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Tests.Architecture;
@@ -21,12 +25,87 @@ public class ArchitecturalHygieneTests
         Assert.IsTrue(typeof(IConfigService).IsAssignableFrom(typeof(ConfigService)),
             "ConfigService must implement IConfigService for DI container contract.");
 
+        Assert.IsTrue(typeof(IDialogService).IsAssignableFrom(typeof(DialogService)),
+            "DialogService must implement IDialogService for DI container contract.");
+
+        Assert.IsTrue(typeof(IFilePickerService).IsAssignableFrom(typeof(FilePickerService)),
+            "FilePickerService must implement IFilePickerService for DI container contract.");
+
+        Assert.IsTrue(typeof(IUiDispatcherQueue).IsAssignableFrom(typeof(UiDispatcherQueue)),
+            "UiDispatcherQueue must implement IUiDispatcherQueue for DI container contract.");
+
+        Assert.IsTrue(typeof(INativeDisplayHAL).IsAssignableFrom(typeof(NativeDisplayHAL)),
+            "NativeDisplayHAL must implement INativeDisplayHAL for DI container contract.");
+
+        Assert.IsTrue(typeof(IWatchmodeService).IsAssignableFrom(typeof(WatchmodeService)),
+            "WatchmodeService must implement IWatchmodeService for DI container contract.");
+
+        Assert.IsTrue(typeof(IMusicStreamingService).IsAssignableFrom(typeof(MusicStreamingService)),
+            "MusicStreamingService must implement IMusicStreamingService for DI container contract.");
+
+        Assert.IsTrue(typeof(IMusicEnrichmentService).IsAssignableFrom(typeof(MusicEnrichmentService)),
+            "MusicEnrichmentService must implement IMusicEnrichmentService for DI container contract.");
+
+        Assert.IsTrue(typeof(IMusicApiService).IsAssignableFrom(typeof(MusicApiService)),
+            "MusicApiService must implement IMusicApiService for DI container contract.");
+
+        Assert.IsTrue(typeof(IMusicKeyedProvidersService).IsAssignableFrom(typeof(MusicKeyedProvidersService)),
+            "MusicKeyedProvidersService must implement IMusicKeyedProvidersService for DI container contract.");
+
+        Assert.IsTrue(typeof(ITmdbService).IsAssignableFrom(typeof(TmdbService)),
+            "TmdbService must implement ITmdbService for DI container contract.");
+
+        Assert.IsTrue(typeof(ISearchSuggestionController).IsAssignableFrom(typeof(SearchSuggestionController)),
+            "SearchSuggestionController must implement ISearchSuggestionController for DI container contract.");
+
+        Assert.IsTrue(typeof(IVideoSurfaceController).IsAssignableFrom(typeof(VideoSurfaceController)),
+            "VideoSurfaceController must implement IVideoSurfaceController for DI container contract.");
+
         // Assert that AppServices exposes the registered instances without null
         var configProp = typeof(AppServices).GetProperty(nameof(AppServices.Config));
         Assert.IsNotNull(configProp, "AppServices must expose Config.");
 
+        var dialogsProp = typeof(AppServices).GetProperty(nameof(AppServices.Dialogs));
+        Assert.IsNotNull(dialogsProp, "AppServices must expose Dialogs.");
+
+        var filePickersProp = typeof(AppServices).GetProperty(nameof(AppServices.FilePickers));
+        Assert.IsNotNull(filePickersProp, "AppServices must expose FilePickers.");
+
+        var dispatcherProp = typeof(AppServices).GetProperty(nameof(AppServices.Dispatcher));
+        Assert.IsNotNull(dispatcherProp, "AppServices must expose Dispatcher.");
+
+        var halProp = typeof(AppServices).GetProperty(nameof(AppServices.DisplayHAL));
+        Assert.IsNotNull(halProp, "AppServices must expose DisplayHAL.");
+
+        var watchmodeProp = typeof(AppServices).GetProperty(nameof(AppServices.WatchmodeService));
+        Assert.IsNotNull(watchmodeProp, "AppServices must expose WatchmodeService.");
+
+        var musicProp = typeof(AppServices).GetProperty(nameof(AppServices.MusicStreamingService));
+        Assert.IsNotNull(musicProp, "AppServices must expose MusicStreamingService.");
+
+        var musicEnrichProp = typeof(AppServices).GetProperty(nameof(AppServices.MusicEnrichmentService));
+        Assert.IsNotNull(musicEnrichProp, "AppServices must expose MusicEnrichmentService.");
+
+        var musicApiProp = typeof(AppServices).GetProperty(nameof(AppServices.MusicApiService));
+        Assert.IsNotNull(musicApiProp, "AppServices must expose MusicApiService.");
+
+        var keyedProvidersProp = typeof(AppServices).GetProperty(nameof(AppServices.MusicKeyedProvidersService));
+        Assert.IsNotNull(keyedProvidersProp, "AppServices must expose MusicKeyedProvidersService.");
+
+        var tmdbProp = typeof(AppServices).GetProperty(nameof(AppServices.TmdbService));
+        Assert.IsNotNull(tmdbProp, "AppServices must expose TmdbService.");
+
+        var searchProp = typeof(AppServices).GetProperty(nameof(AppServices.SearchSuggestionController));
+        Assert.IsNotNull(searchProp, "AppServices must expose SearchSuggestionController.");
+
+        var surfaceProp = typeof(AppServices).GetProperty(nameof(AppServices.VideoSurfaceController));
+        Assert.IsNotNull(surfaceProp, "AppServices must expose VideoSurfaceController.");
+
         var streamingDetailsProp = typeof(AppServices).GetProperty(nameof(AppServices.StreamingDetailsViewModel));
         Assert.IsNotNull(streamingDetailsProp, "AppServices must expose StreamingDetailsViewModel.");
+
+        var musicDetailsProp = typeof(AppServices).GetProperty(nameof(AppServices.StreamingMusicDetailsViewModel));
+        Assert.IsNotNull(musicDetailsProp, "AppServices must expose StreamingMusicDetailsViewModel.");
     }
 
     [TestMethod]
@@ -45,6 +124,8 @@ public class ArchitecturalHygieneTests
             nameof(HomeViewModel),
             nameof(StreamingMoviesViewModel),
             nameof(StreamingTvShowsViewModel),
+            nameof(StreamingMusicViewModel),
+            nameof(StreamingMusicDetailsViewModel),
             nameof(PlaybackViewModel),
             nameof(SettingsViewModel),
             nameof(VideoViewModel),
@@ -171,7 +252,7 @@ public class ArchitecturalHygieneTests
         Assert.IsTrue(File.Exists(mainWindowCs), "MainWindow.xaml.cs must exist.");
         Assert.IsTrue(File.Exists(videoPageCs), "Pages/VideoPage.xaml.cs must exist.");
 
-        var mainContent = File.ReadAllText(mainWindowCs);
+        var mainContent = string.Concat(Directory.GetFiles(root, "MainWindow*.cs").Select(File.ReadAllText));
         Assert.IsTrue(mainContent.Contains("VisualDiagnosticsHelper.ValidateVideoHostIntegrity"),
             "MainWindow.xaml.cs must call VisualDiagnosticsHelper.ValidateVideoHostIntegrity to guarantee native VideoPlayerHost docking without margin tracking.");
         Assert.IsFalse(mainContent.Contains("FloatingVideoContainer.Margin = new Microsoft.UI.Xaml.Thickness(posX"),
@@ -231,7 +312,7 @@ public class ArchitecturalHygieneTests
         Assert.IsTrue(File.Exists(videoPageCs), "Pages/VideoPage.xaml.cs must exist.");
         Assert.IsTrue(File.Exists(archDoc), "docs/ARCHITECTURE.md must exist.");
 
-        var mainContent = File.ReadAllText(mainWindowCs);
+        var mainContent = string.Concat(Directory.GetFiles(root, "MainWindow*.cs").Select(File.ReadAllText));
         var videoPageContent = File.ReadAllText(videoPageCs);
         var archContent = File.ReadAllText(archDoc);
 
@@ -307,6 +388,121 @@ public class ArchitecturalHygieneTests
         // Verify ExitFullscreenAnimatedAsync targets TransportControls.MiniPlayerHost rather than hardcoded (80, 49)
         Assert.IsTrue(csContent.Contains("TransportControls?.MiniPlayerHost is FrameworkElement miniHost"),
             "ExitFullscreenAnimatedAsync must target TransportControls.MiniPlayerHost when exiting fullscreen outside VideoPage.");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task HardwareHAL_And_UiDispatcher_ContractsAndFallbackBehavior()
+    {
+        // 1. UiDispatcherQueue headless fallback
+        var dispatcher = new UiDispatcherQueue();
+        Assert.IsTrue(dispatcher.HasThreadAccess);
+
+        int counter = 0;
+        await dispatcher.EnqueueAsync(() => counter++);
+        Assert.AreEqual(1, counter);
+
+        string result = await dispatcher.EnqueueAsync(() => "Hello Dispatcher");
+        Assert.AreEqual("Hello Dispatcher", result);
+
+        // 2. DialogService headless fallback without XamlRoot
+        var dialogService = new DialogService();
+        bool confirmed = await dialogService.ShowConfirmationAsync("Test", "Prompt");
+        Assert.IsFalse(confirmed, "Headless dialog service must return false safely when no XamlRoot is mounted.");
+
+        // 3. NativeDisplayHAL lifecycle and queries
+        using var hal = new NativeDisplayHAL();
+        Assert.IsTrue(hal.IsBrightnessControlSupported);
+        Assert.IsFalse(hal.IsBrightnessOverridden);
+        Assert.IsTrue(hal.GetDisplayCount() >= 1);
+        Assert.IsFalse(string.IsNullOrEmpty(hal.GetGpuAdapterDescription()));
+    }
+
+    [TestMethod]
+    public void VideoPlayerContainer_UsesCleanSharpCorners_WithoutMpoBleed()
+    {
+        var root = GetProjectRoot();
+        string videoPageXaml = File.ReadAllText(Path.Combine(root, "Pages", "VideoPage.xaml"));
+        string videoPageCs = File.ReadAllText(Path.Combine(root, "Pages", "VideoPage.xaml.cs"));
+        string mainWindowCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string hoverPreviewXaml = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml"));
+        string hoverPreviewCs = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+
+        Assert.IsTrue(videoPageXaml.Contains("x:Name=\"VideoPlayerContainer\"") &&
+                      videoPageXaml.Contains("CornerRadius=\"0\"") &&
+                      !videoPageXaml.Contains("CornerRadius=\"{StaticResource LargeCornerRadius}\"") &&
+                      videoPageXaml.Contains("x:Name=\"VideoListBorder\"") &&
+                      !videoPageXaml.Contains("CornerRadius=\"{StaticResource CardCornerRadiusFull}\""),
+            "VideoPlayerContainer, VideoPlayerHost, and VideoListBorder must use sharp 0px corners to match cleanly without hardware MPO bleed.");
+
+        Assert.IsTrue(hoverPreviewXaml.Contains("x:Name=\"CardBorder\"") &&
+                      hoverPreviewXaml.Contains("x:Name=\"MediaContainerBorder\"") &&
+                      hoverPreviewXaml.Contains("x:Name=\"PreviewVideoPlayer\"") &&
+                      hoverPreviewXaml.Contains("x:Name=\"CardOuterStrokeBorder\"") &&
+                      !hoverPreviewXaml.Contains("CornerRadius=\"7,7,0,0\"") &&
+                      !hoverPreviewXaml.Contains("CornerRadius=\"0,0,7,7\"") &&
+                      hoverPreviewCs.Contains("ApplyHoverCornerGeometry();") &&
+                      hoverPreviewCs.Contains("double outerBottomRadius = isLiquidGlass ? 12.0 : 0.0;") &&
+                      hoverPreviewCs.Contains("new CornerRadius(0.0, 0.0, outerBottomRadius, outerBottomRadius)") &&
+                      !hoverPreviewCs.Contains("new CornerRadius(0, 0, 7, 7)") &&
+                      hoverPreviewCs.Contains("resolvedPreviewBackdrop") &&
+                      hoverPreviewCs.Contains("? Models.AppThemeBackdrop.MicaAlt") &&
+                      !hoverPreviewCs.Contains("GetUnifiedAcrylicSurfaceBrush(Models.AppThemeBackdrop.Fluent") &&
+                      !hoverPreviewCs.Contains("useElevatedShadow = backdrop == Models.AppThemeBackdrop.Fluent"),
+            "VideoHoverPreviewHost must keep sharp 0px top/video corners, apply bottom-only curves strictly in Glassy mode, and use MicaAlt frosted acrylic without Fluent opaque tint/shadow.");
+
+        Assert.IsTrue(videoPageCs.Contains("VideoPlayerContainer.CornerRadius = new CornerRadius(0);") &&
+                      videoPageCs.Contains("VideoPlayerHost.CornerRadius = new CornerRadius(0);") &&
+                      mainWindowCs.Contains("return (new Rect(targetX, targetY, targetW, targetH), 0f, true);"),
+            "VideoPage presentation transitions and MainWindow dock bounds must preserve flush 0px corners.");
+    }
+
+    [TestMethod]
+    public void MusicProviderKeys_StayStrictlyInLumiereProxy_NeverInSettingsUi()
+    {
+        var root = GetProjectRoot();
+        string proxyCs = File.ReadAllText(Path.Combine(root, "LumiereProxy", "LumiereProxy.cs"));
+        string settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "SettingsPage.xaml"));
+
+        // LumiereProxy must own all music provider routes and server-side secrets
+        string[] requiredRoutesAndEnvVars =
+        {
+            "case \"spotify\":",
+            "case \"youtube\":",
+            "case \"tidal\":",
+            "case \"discogs\":",
+            "case \"genius\":",
+            "SPOTIFY_CLIENT_ID",
+            "SPOTIFY_CLIENT_SECRET",
+            "YOUTUBE_API_KEY",
+            "TIDAL_CLIENT_ID",
+            "TIDAL_CLIENT_SECRET",
+            "DISCOGS_TOKEN",
+            "GENIUS_ACCESS_TOKEN"
+        };
+
+        foreach (string token in requiredRoutesAndEnvVars)
+        {
+            Assert.IsTrue(proxyCs.Contains(token, StringComparison.Ordinal),
+                $"LumiereProxy.cs must define '{token}' so music provider secrets remain server-side.");
+        }
+
+        // Settings UI must only ask the user for Gemini AI key, never music provider keys
+        Assert.IsTrue(settingsXaml.Contains("GeminiApiKeyPasswordBox", StringComparison.Ordinal));
+        string[] forbiddenClientUiTokens =
+        {
+            "SPOTIFY_CLIENT",
+            "TIDAL_CLIENT",
+            "YOUTUBE_API_KEY",
+            "DISCOGS_TOKEN",
+            "GENIUS_ACCESS_TOKEN",
+            "MUSIC_CLIENT_ID"
+        };
+
+        foreach (string forbidden in forbiddenClientUiTokens)
+        {
+            Assert.IsFalse(settingsXaml.Contains(forbidden, StringComparison.OrdinalIgnoreCase),
+                $"SettingsPage.xaml must never expose music key '{forbidden}' to the user.");
+        }
     }
 
     private static string GetProjectRoot()

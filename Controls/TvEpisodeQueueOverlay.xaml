@@ -20,7 +20,7 @@
             x:Name="ScrimBackdrop"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
-            Margin="0,0,0,112"
+            Margin="0,0,0,120"
             Background="Transparent"
             Tapped="OnScrimTapped"
             IsHitTestVisible="True" />
@@ -30,13 +30,13 @@
             x:Name="DrawerContainer"
             VerticalAlignment="Bottom"
             HorizontalAlignment="Stretch"
-            Margin="16,0,16,132"
+            Margin="16,0,16,140"
             MaxWidth="1440"
             CornerRadius="16"
             Background="Transparent"
-            BorderBrush="{ThemeResource SpecularRimBorderBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1.5"
-            Translation="0,0,48">
+            Translation="0,0,0">
             <Border.Shadow>
                 <ThemeShadow />
             </Border.Shadow>
@@ -49,14 +49,14 @@
                     Background="Transparent" />
 
                 <!-- Drawer Content -->
-                <Grid RowSpacing="6" Padding="4,4,4,8">
+                <Grid RowSpacing="8" Padding="4,4,4,8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- Top Header Strip -->
-                        <Grid Grid.Row="0" Padding="16,12,16,6">
+                        <Grid Grid.Row="0" Padding="16,12,16,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -141,8 +141,8 @@
                                     AutomationProperties.Name="Scroll to current playing episode"
                                     ToolTipService.ToolTip="Scroll to current episode"
                                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                                    helpers:SpringAnimationHelper.HoverScale="1.08">
-                                    <FontIcon Glyph="&#xE895;" FontSize="15" />
+                                    helpers:SpringAnimationHelper.HoverScale="1.12">
+                                    <FontIcon Glyph="&#xE895;" FontSize="16" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </Button>
 
                                 <!-- Close Overlay Button -->
@@ -153,8 +153,8 @@
                                     AutomationProperties.Name="Close episode queue"
                                     ToolTipService.ToolTip="Close (Esc)"
                                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                                    helpers:SpringAnimationHelper.HoverScale="1.08">
-                                    <FontIcon Glyph="&#xE711;" FontSize="14" />
+                                    helpers:SpringAnimationHelper.HoverScale="1.12">
+                                    <FontIcon Glyph="&#xE711;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -185,18 +185,18 @@
                                 ToolTipService.ToolTip="Previous episodes"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Center"
-                                Width="36"
-                                Height="56"
-                                Margin="4,0,0,0"
+                                Width="34"
+                                Height="34"
+                                Margin="6,0,0,0"
                                 CornerRadius="8"
-                                Background="#D5181820"
-                                BorderBrush="#45FFFFFF"
+                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                 BorderThickness="1"
                                 Padding="0"
                                 Visibility="Collapsed"
                                 helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                                helpers:SpringAnimationHelper.HoverScale="1.08">
-                                <FontIcon Glyph="&#xE76B;" FontSize="16" Foreground="#FFFFFF" />
+                                helpers:SpringAnimationHelper.HoverScale="1.10">
+                                <FontIcon Glyph="&#xE76B;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             </Button>
 
                             <!-- Right Navigation Chevron -->
@@ -207,18 +207,18 @@
                                 ToolTipService.ToolTip="Next episodes"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
-                                Width="36"
-                                Height="56"
-                                Margin="0,0,4,0"
+                                Width="34"
+                                Height="34"
+                                Margin="0,0,6,0"
                                 CornerRadius="8"
-                                Background="#D5181820"
-                                BorderBrush="#45FFFFFF"
+                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                 BorderThickness="1"
                                 Padding="0"
                                 Visibility="Collapsed"
                                 helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                                helpers:SpringAnimationHelper.HoverScale="1.08">
-                                <FontIcon Glyph="&#xE76C;" FontSize="16" Foreground="#FFFFFF" />
+                                helpers:SpringAnimationHelper.HoverScale="1.10">
+                                <FontIcon Glyph="&#xE76C;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             </Button>
                         </Grid>
                     </Grid>

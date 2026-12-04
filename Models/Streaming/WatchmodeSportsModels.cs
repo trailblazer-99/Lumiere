@@ -1,10 +1,36 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace LumiereMediaPlayer.Models.Streaming
 {
+    public class WatchmodeLeagueJsonConverter : JsonConverter<string>
+    {
+        public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String)
+            {
+                return reader.GetString() ?? string.Empty;
+            }
+            if (reader.TokenType == JsonTokenType.StartObject)
+            {
+                using var doc = JsonDocument.ParseValue(ref reader);
+                if (doc.RootElement.TryGetProperty("name", out var nameProp))
+                {
+                    return nameProp.GetString() ?? string.Empty;
+                }
+            }
+            return string.Empty;
+        }
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+        {
+            writer.WriteStringValue(value);
+        }
+    }
+
     /// <summary>
     /// Response container for Watchmode live events list endpoint.
     /// </summary>
@@ -34,10 +60,18 @@ namespace LumiereMediaPlayer.Models.Streaming
         [JsonPropertyName("title")]
         public string Title { get; set; } = string.Empty;
 
+        [JsonPropertyName("name")]
+        public string? AltName
+        {
+            get => Title;
+            set { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(Title)) Title = value; }
+        }
+
         [JsonPropertyName("sport")]
         public string Sport { get; set; } = string.Empty;
 
         [JsonPropertyName("league")]
+        [JsonConverter(typeof(WatchmodeLeagueJsonConverter))]
         public string League { get; set; } = string.Empty;
 
         [JsonPropertyName("status")]

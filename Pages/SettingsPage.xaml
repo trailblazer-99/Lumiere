@@ -9,6 +9,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     mc:Ignorable="d"
     Loaded="OnPageLoaded">
@@ -95,11 +96,11 @@
                             <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
 
                             <!-- Uniform solid brushes (eliminates bottom-only gradient elevation brushes) -->
-                            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
-                            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="CardStrokeColorDefaultBrush" />
-                            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
-                            <StaticResource x:Key="TextControlElevationBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
-                            <StaticResource x:Key="TextControlElevationBorderFocusedBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                            <ThemeResource x:Key="TextControlBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
+                            <ThemeResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="CardStrokeColorDefaultBrush" />
+                            <ThemeResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentFillColorDefaultBrush" />
+                            <ThemeResource x:Key="TextControlElevationBorderBrush" ResourceKey="CardStrokeColorDefaultBrush" />
+                            <ThemeResource x:Key="TextControlElevationBorderFocusedBrush" ResourceKey="AccentFillColorDefaultBrush" />
                         </AutoSuggestBox.Resources>
                         <AutoSuggestBox.QueryIcon>
                             <AnimatedIcon x:Name="SettingsSearchAnimatedIcon">
@@ -170,7 +171,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Skip forward interval"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="How many seconds to skip when seeking forward."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SkipForwardIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SkipForwardIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="5 seconds"/>
                             <ComboBoxItem Content="10 seconds"/>
                             <ComboBoxItem Content="15 seconds"/>
@@ -191,7 +192,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Skip backward interval"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="How many seconds to skip when seeking backward."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SkipBackwardIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SkipBackwardIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="5 seconds"/>
                             <ComboBoxItem Content="10 seconds"/>
                             <ComboBoxItem Content="15 seconds"/>
@@ -264,7 +265,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Equalizer preset"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Select an equalizer curve for audio playback."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedEqualizerIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedEqualizerIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Flat"/>
                             <ComboBoxItem Content="Pop"/>
                             <ComboBoxItem Content="Rock"/>
@@ -332,7 +333,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Default aspect ratio"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Choose the default aspect ratio for video playback."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedAspectRatioIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedAspectRatioIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Auto"/>
                             <ComboBoxItem Content="16:9"/>
                             <ComboBoxItem Content="4:3"/>
@@ -366,7 +367,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Hardware decoding GPU preference"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="{x:Bind ViewModel.GpuSummaryText, Mode=OneWay}"/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="240" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedGpuPreferenceIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="240" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedGpuPreferenceIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Auto (Windows default)"/>
                             <ComboBoxItem Content="{x:Bind ViewModel.IntegratedGpuOptionText, Mode=OneWay}"/>
                             <ComboBoxItem Content="{x:Bind ViewModel.DiscreteGpuOptionText, Mode=OneWay}"/>
@@ -384,7 +385,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="HDR mode"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Control when HDR output is engaged. Auto enables HDR only on supported displays."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedHdrModeIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedHdrModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Auto (recommended)"/>
                             <ComboBoxItem Content="Always on"/>
                             <ComboBoxItem Content="Always SDR"/>
@@ -416,7 +417,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Tone mapping &amp; color grading"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Calibrates HDR highlights, midtone exposure, and color gamut to the display."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedToneMappingModeIndex, Mode=TwoWay}">
+                        <ComboBox Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedToneMappingModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Display-Adaptive (Auto)"/>
                             <ComboBoxItem Content="BT.2408 (ITU Reference)"/>
                             <ComboBoxItem Content="ACES Film"/>
@@ -541,18 +542,19 @@
                             <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE7B3;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Backdrop type"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Change window backdrop effect (Mica, Mica Alt, Acrylic, Solid, Fluent Symphony, Cinematic Adaptive, or Backdrop Studio)."/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Change window backdrop effect (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, or Glassy)."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" MinWidth="180" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedBackdropIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                        <ComboBox Grid.Column="2" MinWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedBackdropIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Mica"/>
                             <ComboBoxItem Content="Mica Alt"/>
                             <ComboBoxItem Content="Acrylic"/>
                             <ComboBoxItem Content="Solid"/>
-                            <ComboBoxItem Content="Fluent Symphony"/>
+                            <ComboBoxItem Content="Fluent"/>
                             <ComboBoxItem Content="Cinematic Adaptive"/>
                             <ComboBoxItem Content="Backdrop Studio"/>
+                            <ComboBoxItem Content="Glassy"/>
                         </ComboBox>
                     </Grid>
                 </Border>
@@ -576,18 +578,18 @@
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
-                        <StackPanel Spacing="16" Padding="16,12,16,16">
+                        <StackPanel Spacing="12" Padding="16,12,16,16">
                             <!-- 1. Window Base -->
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Window shell base"/>
-                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Root window material sampling the desktop wallpaper or solid background."/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Root window material sampling the desktop wallpaper or solid background."/>
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioWindowBaseIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                <ComboBox Grid.Column="1" MinWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioWindowBaseIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                                     <ComboBoxItem Content="Mica"/>
                                     <ComboBoxItem Content="Mica Alt"/>
                                     <ComboBoxItem Content="Acrylic"/>
@@ -595,22 +597,26 @@
                                 </ComboBox>
                             </Grid>
 
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+
                             <!-- 2. Navigation Rail -->
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Navigation rail"/>
-                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Left navigation menu surface styling."/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Left navigation menu surface styling."/>
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioNavRailIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                <ComboBox Grid.Column="1" MinWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioNavRailIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                                     <ComboBoxItem Content="Mica Alt Tint"/>
                                     <ComboBoxItem Content="Match Window"/>
                                     <ComboBoxItem Content="Solid Surface"/>
                                 </ComboBox>
                             </Grid>
+
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
 
                             <!-- 3. Content Surface -->
                             <Grid ColumnSpacing="16">
@@ -618,15 +624,17 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Content surface"/>
-                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Page canvas layer styling behind media cards and text."/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Page canvas layer styling behind media cards and text."/>
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioCanvasIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                <ComboBox Grid.Column="1" MinWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioCanvasIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                                     <ComboBoxItem Content="Solid Layer (High Contrast)"/>
                                     <ComboBoxItem Content="Match Window (Pass-Through)"/>
                                 </ComboBox>
                             </Grid>
+
+                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
 
                             <!-- 4. Playback Transport Bar -->
                             <Grid ColumnSpacing="16">
@@ -634,11 +642,11 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Playback transport bar"/>
-                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Bottom playback controls bar material."/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Bottom playback controls bar material."/>
                                 </StackPanel>
-                                <ComboBox Grid.Column="1" MinWidth="160" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioTransportBarIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                <ComboBox Grid.Column="1" MinWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedStudioTransportBarIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                                     <ComboBoxItem Content="Frosted Acrylic"/>
                                     <ComboBoxItem Content="Match Window"/>
                                     <ComboBoxItem Content="Solid Surface"/>
@@ -760,8 +768,7 @@
                 </Border>
 
                 <Expander x:Name="TransportBarExpander" Style="{StaticResource SettingsExpanderStyle}"
-                          IsExpanded="True"
-                          Visibility="{x:Bind ViewModel.AlwaysShowTransportBar, Mode=OneWay}">
+                          IsExpanded="True">
                     <Expander.Header>
                         <Grid ColumnSpacing="16" HorizontalAlignment="Stretch" Padding="0,12" MinHeight="60">
                             <Grid.ColumnDefinitions>
@@ -771,24 +778,106 @@
                             <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE793;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                                 <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Transport bar options"/>
-                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Customize material and streaming auto-hide behavior."/>
+                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Customize fullscreen Glassy refraction and streaming auto-hide behavior."/>
                             </StackPanel>
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
                         <StackPanel Spacing="16" Padding="12,12,12,16">
-                            <!-- Acrylic material -->
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4">
-                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Acrylic material"/>
-                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Use translucent frosted acrylic material for the playback transport bar instead of matching the window backdrop."/>
-                                </StackPanel>
-                                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsOn="{x:Bind ViewModel.AcrylicTransportBarEffective, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.IsAcrylicTransportBarOptionEnabled, Mode=OneWay}"/>
-                            </Grid>
+                            <!-- Modular 3-Scheme Fullscreen Controls Selector (Acrylic / Transparent / Glassy) -->
+                            <controls:FullscreenSchemeControl CompactLayout="False" />
+
+                            <!-- Blur & Refraction Strength (shown when Liquid glass refraction or Liquid Glass backdrop is active) -->
+                            <StackPanel Spacing="12" Padding="12,4,0,4"
+                                        Visibility="{x:Bind ViewModel.IsLiquidGlassParametersVisible, Mode=OneWay}">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Blur strength"/>
+                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust frosted Gaussian spread inside refracting liquid glass surfaces."/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" Value="{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}">
+                                            <Slider.Resources>
+                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
+                                            </Slider.Resources>
+                                        </Slider>
+                                        <TextBlock Width="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassBlurAmountText, Mode=OneWay}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Refraction strength"/>
+                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust curved meniscus light-bending intensity along menu and bar edges."/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" Value="{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}">
+                                            <Slider.Resources>
+                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
+                                            </Slider.Resources>
+                                        </Slider>
+                                        <TextBlock Width="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassRefractionAmountText, Mode=OneWay}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Pass-through clarity"/>
+                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Control glass transparency and tint density uniformly across all frosted surfaces."/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" Value="{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}">
+                                            <Slider.Resources>
+                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
+                                            </Slider.Resources>
+                                        </Slider>
+                                        <TextBlock Width="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassPassThroughAmountText, Mode=OneWay}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Specular sheen"/>
+                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Tune edge Fresnel highlights, surface gloss, and cursor shimmer across glass controls."/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" Value="{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}">
+                                            <Slider.Resources>
+                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
+                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
+                                            </Slider.Resources>
+                                        </Slider>
+                                        <TextBlock Width="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassSheenAmountText, Mode=OneWay}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
 
                             <!-- Auto-hide in Streaming -->
                             <Grid ColumnSpacing="16">
@@ -807,137 +896,6 @@
                 </Expander>
 
                 <Border Style="{StaticResource SettingsCardMiddleStyle}">
-                    <Grid RowSpacing="14" ColumnSpacing="16">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE740;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                            <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Fullscreen controls translucency"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust the background density from pure transparent specular glass to frosted acrylic over video for controls and flyouts."/>
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Slider Width="140" Minimum="0" Maximum="100" StepFrequency="1" SmallChange="1" LargeChange="5" VerticalAlignment="Center" Value="{x:Bind ViewModel.FullscreenControlsTranslucency, Mode=TwoWay}">
-                                <Slider.Resources>
-                                    <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                </Slider.Resources>
-                            </Slider>
-                            <TextBlock Text="{x:Bind ViewModel.FullscreenControlsTranslucencyText, Mode=OneWay}"
-                                       FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                       VerticalAlignment="Center" Width="150"/>
-                        </StackPanel>
-
-                        <!-- Live Real-Time Translucency Preview Container -->
-                        <Border Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
-                                Height="110"
-                                CornerRadius="8"
-                                BorderThickness="1"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                HorizontalAlignment="Stretch"
-                                Margin="0,2,0,2">
-                            <Grid>
-                                <!-- Rich Cinematic Movie Scene Background -->
-                                <Border CornerRadius="7">
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                            <GradientStop Color="#FF0B1021" Offset="0.0"/>
-                                            <GradientStop Color="#FF1B2845" Offset="0.25"/>
-                                            <GradientStop Color="#FF432C7A" Offset="0.50"/>
-                                            <GradientStop Color="#FFB83B5E" Offset="0.75"/>
-                                            <GradientStop Color="#FFF08A5D" Offset="1.0"/>
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-
-                                    <Grid>
-                                        <!-- Ambient horizon light streak -->
-                                        <Border Height="36" VerticalAlignment="Top" Margin="0,30,0,0" Opacity="0.45">
-                                            <Border.Background>
-                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                    <GradientStop Color="#006C5CE7" Offset="0.0"/>
-                                                    <GradientStop Color="#B3A29BFE" Offset="0.30"/>
-                                                    <GradientStop Color="#E6FD79A8" Offset="0.70"/>
-                                                    <GradientStop Color="#00FDCB6E" Offset="1.0"/>
-                                                </LinearGradientBrush>
-                                            </Border.Background>
-                                        </Border>
-
-                                        <!-- Scene Header Indicators -->
-                                        <Grid VerticalAlignment="Top" Margin="12,8,12,0">
-                                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left">
-                                                <Border Background="#66000000" CornerRadius="4" Padding="6,2">
-                                                    <TextBlock Text="4K ULTRA HD" FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFFFF"/>
-                                                </Border>
-                                                <Border Background="#4D2E1065" BorderBrush="#50FFFFFF" BorderThickness="1" CornerRadius="4" Padding="6,2">
-                                                    <TextBlock Text="HDR10+" FontSize="10" FontWeight="SemiBold" Foreground="#FFFBBF24"/>
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock Text="LIVE PREVIEW" FontSize="10" FontWeight="Medium" Foreground="#B3FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                        </Grid>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Docked Mock Transport Bar with Specular Top Highlight and Live Translucency -->
-                                <Border Height="44"
-                                        VerticalAlignment="Bottom"
-                                        CornerRadius="0,0,7,7"
-                                        BorderThickness="0,1.5,0,0"
-                                        BorderBrush="{x:Bind ViewModel.PreviewSpecularBorderBrush, Mode=OneWay}"
-                                        Background="{x:Bind ViewModel.PreviewControlsBackgroundBrush, Mode=OneWay}">
-                                    <Grid VerticalAlignment="Center" Padding="14,0" ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-
-                                        <!-- Miniature Play Icon -->
-                                        <Border Grid.Column="0" Width="26" Height="26" CornerRadius="13" Background="#26FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <FontIcon Glyph="&#xE768;" FontSize="11" Foreground="#FFFFFFFF" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-
-                                        <!-- Current Time "01:24" -->
-                                        <TextBlock Grid.Column="1" Text="01:24" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
-
-                                        <!-- Miniature Progress Bar / Slider -->
-                                        <Grid Grid.Column="2" VerticalAlignment="Center" Height="14" Margin="4,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="38*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="62*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border Grid.Column="0" Height="4" CornerRadius="2,0,0,2" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center"/>
-                                            <Ellipse Grid.Column="1" Width="8" Height="8" Fill="#FFFFFFFF" VerticalAlignment="Center"/>
-                                            <Border Grid.Column="2" Height="4" CornerRadius="0,2,2,0" Background="#4DFFFFFF" VerticalAlignment="Center"/>
-                                        </Grid>
-
-                                        <!-- Total Time "03:45" -->
-                                        <TextBlock Grid.Column="3" Text="03:45" FontSize="11" Foreground="#B3FFFFFF" VerticalAlignment="Center"/>
-
-                                        <!-- Volume Icon -->
-                                        <FontIcon Grid.Column="4" Glyph="&#xE995;" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
-
-                                        <!-- Fullscreen Icon -->
-                                        <FontIcon Grid.Column="5" Glyph="&#xE740;" FontSize="13" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                </Border>
-
-                <Border Style="{StaticResource SettingsCardMiddleStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
@@ -951,7 +909,7 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource SettingsCardBottomStyle}">
+                <Border Style="{StaticResource SettingsCardMiddleStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
@@ -962,12 +920,32 @@
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Choose the corner position for the Open file(s) button on Home."/>
                         </StackPanel>
                         <ComboBox Grid.Column="2" MinWidth="160" VerticalAlignment="Center"
+                                  helpers:ComboBoxHelper.FollowBackdrop="True"
                                   SelectedIndex="{x:Bind ViewModel.SelectedOpenFilePositionCornerIndex, Mode=TwoWay}"
                                   IsEnabled="{x:Bind ViewModel.ShowOpenFilesOnHome, Mode=OneWay}">
                             <ComboBoxItem Content="Top Left"/>
                             <ComboBoxItem Content="Top Right"/>
                             <ComboBoxItem Content="Bottom Left"/>
                             <ComboBoxItem Content="Bottom Right"/>
+                        </ComboBox>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource SettingsCardBottomStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xEB9F;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                            <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Poster &amp; video card layout"/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Choose vertical portrait posters (2:3) or widescreen landscape backdrops (16:9) for Home and Video libraries."/>
+                        </StackPanel>
+                        <ComboBox Grid.Column="2" MinWidth="180" VerticalAlignment="Center"
+                                  SelectedIndex="{x:Bind ViewModel.SelectedCardOrientationIndex, Mode=TwoWay}"
+                                  helpers:ComboBoxHelper.FollowBackdrop="True">
+                            <ComboBoxItem Content="Vertical (Portrait 2:3)"/>
+                            <ComboBoxItem Content="Horizontal (Widescreen 16:9)"/>
                         </ComboBox>
                     </Grid>
                 </Border>
@@ -1084,7 +1062,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Translation target language"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Select the language into which lyrics and subtitles should be translated."/>
                         </StackPanel>
-                        <ComboBox Grid.Column="2" x:Name="AiTranslationLanguageComboBox" SelectedIndex="{x:Bind ViewModel.SelectedAiTranslationLanguageIndex, Mode=TwoWay}" Width="150" VerticalAlignment="Center">
+                        <ComboBox Grid.Column="2" x:Name="AiTranslationLanguageComboBox" SelectedIndex="{x:Bind ViewModel.SelectedAiTranslationLanguageIndex, Mode=TwoWay}" Width="150" VerticalAlignment="Center" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Hindi"/>
                             <ComboBoxItem Content="Spanish"/>
                             <ComboBoxItem Content="French"/>

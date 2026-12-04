@@ -2,20 +2,46 @@ using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
 {
-    public sealed partial class StreamingSportsPage : Page
+    public sealed partial class StreamingSportsPage : Page, IGlassyOverlayRefreshable
     {
         public StreamingSportsViewModel ViewModel { get; }
+        private long _detailsVisibilityCallbackToken;
 
         public StreamingSportsPage()
         {
             ViewModel = AppServices.StreamingSportsViewModel;
             this.InitializeComponent();
+            this.KeyDown += OnPageKeyDown;
+            this.Unloaded += OnUnloaded;
+            this.Loaded += (_, _) => RefreshDetailsOverlayGlassyChrome();
+            if (DetailsOverlay != null)
+            {
+                _detailsVisibilityCallbackToken = DetailsOverlay.RegisterPropertyChangedCallback(
+                    UIElement.VisibilityProperty,
+                    (_, _) => RefreshDetailsOverlayGlassyChrome());
+            }
+            if (DetailsSheetBorder != null)
+            {
+                DetailsSheetBorder.SizeChanged += OnDetailsSheetSizeChanged;
+            }
+        }
+
+        private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape && ViewModel.IsDetailsOpen)
+            {
+                ViewModel.CloseDetails();
+                e.Handled = true;
+            }
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -23,11 +49,85 @@ namespace LumiereMediaPlayer.Pages
             try
             {
                 base.OnNavigatedTo(e);
+                this.KeyDown -= OnPageKeyDown;
+                this.KeyDown += OnPageKeyDown;
                 await ViewModel.LoadEventsAsync();
+                DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    UpdateLeagueFilterChips();
+                });
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[StreamingSportsPage] OnNavigatedTo error: {ex.Message}");
+            }
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            base.OnNavigatedFrom(e);
+            this.KeyDown -= OnPageKeyDown;
+            ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+            try
+            {
+                ViewModel.CancelLoading();
+            }
+            catch { }
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            this.Unloaded -= OnUnloaded;
+            this.KeyDown -= OnPageKeyDown;
+            if (DetailsOverlay != null && _detailsVisibilityCallbackToken != 0)
+            {
+                DetailsOverlay.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _detailsVisibilityCallbackToken);
+                _detailsVisibilityCallbackToken = 0;
+            }
+            if (DetailsSheetBorder != null)
+            {
+                DetailsSheetBorder.SizeChanged -= OnDetailsSheetSizeChanged;
+            }
+            ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+        }
+
+        public void RefreshGlassyOverlays() => RefreshDetailsOverlayGlassyChrome();
+
+        private void OnDetailsSheetSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (DetailsOverlay?.Visibility == Visibility.Visible)
+            {
+                RefreshDetailsOverlayGlassyChrome();
+            }
+        }
+
+        private void RefreshDetailsOverlayGlassyChrome()
+        {
+            if (DetailsOverlay == null || DetailsSheetBorder == null || DetailsPanelGlassHost == null) return;
+
+            bool isVisible = this.IsLoaded && DetailsOverlay.Visibility == Visibility.Visible;
+            ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+                DetailsSheetBorder,
+                DetailsPanelGlassHost,
+                isVisible: isVisible,
+                cornerRadius: 0.0,
+                customCornerRadius: new CornerRadius(11.0, 0.0, 0.0, 11.0),
+                bevelEdges: LensBevelEdges.Left | LensBevelEdges.Top | LensBevelEdges.Bottom,
+                fallbackBackground: ThemeResourceHelper.GetThemeBrush("LayerFillColorDefaultBrush"),
+                fallbackBorder: ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush"));
+        }
+
+        private void OnSportsSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+        {
+            ViewModel.SearchText = args.QueryText ?? sender.Text ?? string.Empty;
+            _ = ViewModel.LoadEventsAsync();
+        }
+
+        private void OnSportsSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+        {
+            if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+            {
+                ViewModel.SearchText = sender.Text ?? string.Empty;
             }
         }
 
@@ -36,13 +136,45 @@ namespace LumiereMediaPlayer.Pages
             if (sender is Button btn && btn.Tag is string league)
             {
                 ViewModel.SelectLeague(league);
+                UpdateLeagueFilterChips(league);
             }
+        }
+
+        private void UpdateLeagueFilterChips(string? selectedLeague = null)
+        {
+            try
+            {
+                string target = selectedLeague ?? ViewModel.SelectedLeague;
+                if (LeagueFilterItemsControl == null) return;
+
+                for (int i = 0; i < ViewModel.AvailableLeagues.Count; i++)
+                {
+                    if (LeagueFilterItemsControl.ContainerFromIndex(i) is FrameworkElement container)
+                    {
+                        Button? btn = container as Button ?? FindChild<Button>(container);
+                        if (btn != null && btn.Tag is string l)
+                        {
+                            bool isSel = string.Equals(l, target, StringComparison.OrdinalIgnoreCase);
+                            if (Application.Current.Resources.TryGetValue(isSel ? "AccentButtonStyle" : "DefaultButtonStyle", out var styleObj) && styleObj is Style style)
+                            {
+                                btn.Style = style;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         private async void OnMatchCardTapped(object sender, TappedRoutedEventArgs e)
         {
             try
             {
+                if (e.OriginalSource is DependencyObject dep && FindParentButton(dep) != null)
+                {
+                    return;
+                }
+
                 if (sender is FrameworkElement elem && elem.DataContext is WatchmodeLiveEvent ev)
                 {
                     await ViewModel.SelectEventAsync(ev);
@@ -52,6 +184,29 @@ namespace LumiereMediaPlayer.Pages
             {
                 System.Diagnostics.Debug.WriteLine($"[StreamingSportsPage] OnMatchCardTapped error: {ex.Message}");
             }
+        }
+
+        private static Button? FindParentButton(DependencyObject? current)
+        {
+            while (current != null)
+            {
+                if (current is Button btn) return btn;
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
+        }
+
+        private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            int count = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T typed) return typed;
+                var found = FindChild<T>(child);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private async void OnViewStreamsClick(object sender, RoutedEventArgs e)

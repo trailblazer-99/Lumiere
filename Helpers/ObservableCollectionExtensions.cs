@@ -6,11 +6,11 @@ namespace LumiereMediaPlayer.Helpers;
 
 public static class ObservableCollectionExtensions
 {
-    public static void UpdateInPlace<T>(this ObservableCollection<T> collection, IReadOnlyList<T> newItems) where T : class
+    public static bool UpdateInPlace<T>(this ObservableCollection<T> collection, IReadOnlyList<T> newItems) where T : class
     {
         if (collection.SequenceEqual(newItems))
         {
-            return;
+            return false;
         }
 
         int minCount = System.Math.Min(collection.Count, newItems.Count);
@@ -34,5 +34,7 @@ public static class ObservableCollectionExtensions
         {
             collection.Add(newItems[i]);
         }
+
+        return true;
     }
 }

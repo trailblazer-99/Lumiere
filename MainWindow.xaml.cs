@@ -3,6 +3,7 @@ using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -13,8 +14,13 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Pages;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Display;
+using LumiereMediaPlayer.Services.Search;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Theme;
 using LumiereMediaPlayer.ViewModels;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -37,6 +43,7 @@ using WinRT.Interop;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Graphics.DirectX;
 using Windows.Media.Playback;
 using Windows.Security.Credentials.UI;
 using Windows.Storage;
@@ -52,84 +59,21 @@ namespace LumiereMediaPlayer;
 
 public sealed partial class MainWindow : Window
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
-    {
-        public int X;
 
-        public int Y;
-    }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MINMAXINFO
-    {
-        public POINT ptReserved;
 
-        public POINT ptMaxSize;
 
-        public POINT ptMaxPosition;
 
-        public POINT ptMinTrackSize;
-
-        public POINT ptMaxTrackSize;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
-    {
-        public int Left;
-
-        public int Top;
-
-        public int Right;
-
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MONITORINFO
-    {
-        public int cbSize;
-
-        public RECT rcMonitor;
-
-        public RECT rcWork;
-
-        public uint dwFlags;
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate nint SUBCLASSPROC(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
-
-    private sealed class SearchResult
-    {
-        public string Title { get; init; } = string.Empty;
-
-        public string Subtitle { get; init; } = string.Empty;
-
-        public string Category { get; init; } = string.Empty;
-
-        public string Tag { get; init; } = string.Empty;
-
-        public MediaItem? Track { get; init; }
-
-        public override string ToString()
-        {
-            return Title;
-        }
-    }
-
+    private readonly ISearchSuggestionController _searchController = AppServices.SearchSuggestionController;
+    private readonly IVideoSurfaceController _videoSurfaceController = AppServices.VideoSurfaceController;
     private readonly PlaybackViewModel _playback = AppServices.PlaybackViewModel;
 
-    private readonly DispatcherTimer _positionTimer;
 
     private QueuePanel? _queuePanel;
 
     private Flyout? _queueFlyout;
 
-    private bool _isNavigating;
 
-    private VideoPage? _activeVideoPage;
 
     private AccentColorOption _lastAccentColor = AppServices.Settings.Current.AccentColor;
 
@@ -139,23 +83,16 @@ public sealed partial class MainWindow : Window
 
     private AppThemeBackdrop _lastBackdrop = AppServices.Settings.Current.BackdropType;
 
-    private readonly DispatcherTimer _videoControlsTimer;
 
     private readonly DispatcherTimer _miniPlayerInteractionTimer;
 
-    private readonly Dictionary<UIElement, double> _targetOpacities = new Dictionary<UIElement, double>();
 
     private DateTime _lastPresenterChangeTime = DateTime.MinValue;
 
-    private static readonly TimeSpan PositionSaveInterval = TimeSpan.FromSeconds(5L);
 
-    private static readonly TimeSpan VideoFrameCaptureInterval = TimeSpan.FromSeconds(5L);
 
-    private DateTime _lastPositionSaveTime = DateTime.MinValue;
 
-    private DateTime _lastVideoFrameCaptureTime = DateTime.MinValue;
 
-    private bool _isVideoFrameCaptureInProgress;
 
     private bool _isCleanedUp;
 
@@ -171,21 +108,16 @@ public sealed partial class MainWindow : Window
 
     private DispatcherTimer? _edgeSeekFeedbackTimer;
 
-    private DispatcherTimer? _bottomToastTimer;
-
-    private bool _isCursorHidden;
-
     private bool _isFullscreenTransitioning;
 
     private long _lastFullscreenTransitionTicks;
 
     private bool _isStreamingFullScreen;
+    private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
+    private volatile bool _cachedFullscreenVideoActive;
 
-    private AppWindowPresenterKind _expectedPresenterKind = AppWindowPresenterKind.Overlapped;
 
-    private Type? _streamingDetailsOriginPage;
 
-    private Type? _streamingOriginPage;
 
     private readonly PresentationModeStateMachine _presentationStateMachine = new PresentationModeStateMachine();
 
@@ -195,99 +127,53 @@ public sealed partial class MainWindow : Window
 
     private string _updateDownloadUri = string.Empty;
 
-    private const uint WM_GETMINMAXINFO = 36u;
 
-    private const uint SWP_NOZORDER = 4u;
 
-    private const uint SWP_NOACTIVATE = 16u;
 
-    private const uint SWP_FRAMECHANGED = 32u;
 
-    private const int SW_HIDE = 0;
 
-    private const int SW_SHOWNORMAL = 1;
 
-    private const int SW_SHOW = 5;
 
-    private const int SW_MAXIMIZE = 3;
 
-    private const int WM_SIZE = 5;
 
-    private const nuint SIZE_RESTORED = 0u;
 
-    private const nuint SIZE_MINIMIZED = 1u;
 
-    private const nuint SIZE_MAXIMIZED = 2u;
 
-    private const uint WM_NCDESTROY = 130u;
 
-    private const uint WM_SYSCOMMAND = 274u;
 
-    private const nuint SC_MINIMIZE = 61472u;
 
-    private const uint WM_NCHITTEST = 132u;
 
-    private const uint WM_NCLBUTTONDOWN = 161u;
 
-    private const uint WM_NCLBUTTONUP = 162u;
 
-    private const nuint HTCLIENT = 1u;
 
-    private const nuint HTCAPTION = 2u;
 
-    private const nuint HTSYSMENU = 3u;
 
-    private const nuint HTMINBUTTON = 8u;
 
-    private const nuint HTMAXBUTTON = 9u;
 
-    private const nuint HTCLOSE = 20u;
 
-    private const int SW_MINIMIZE = 6;
 
-    private const uint MONITOR_DEFAULTTONEAREST = 2u;
 
-    private const int WM_SETTINGCHANGE = 26;
 
-    private const int WM_DWMCOLORIZATIONCOLORCHANGED = 800;
 
-    private const uint WM_GETICON = 127u;
 
-    private const uint WM_DPICHANGED = 736u;
 
-    private const nuint ICON_SMALL = 0u;
 
-    private const nuint ICON_BIG = 1u;
 
-    private const nuint ICON_SMALL2 = 2u;
 
-    private const int GWL_STYLE = -16;
 
-    private const uint WS_MINIMIZEBOX = 131072u;
 
-    private const uint WS_MAXIMIZEBOX = 65536u;
 
-    private const uint WS_SYSMENU = 524288u;
 
-    private SUBCLASSPROC? _subclassProc;
 
-    private nint _subclassHwnd;
 
-    private bool _isPresenterSwitching;
 
-    private bool _isRestoringBounds;
 
-    private bool _wasMaximized;
 
     private bool _wasMaximizedBeforeFullscreen;
 
-    private SizeInt32? _prePipWindowSize;
 
-    private PointInt32? _prePipWindowPosition;
 
-    private bool _wasMaximizedBeforePip;
 
-    private bool _isMinimizing;
 
     private EventHandler? _settingsChangedHandler;
 
@@ -295,47 +181,33 @@ public sealed partial class MainWindow : Window
 
     private readonly SemaphoreSlim _fullscreenLock = new SemaphoreSlim(1, 1);
 
-    private const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20u;
 
-    private const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33u;
 
-    private const uint DWMWA_BORDER_COLOR = 34u;
 
-    private const uint DWMWA_CAPTION_COLOR = 35u;
 
-    private const uint DWMWA_COLOR_NONE = 4294967294u;
 
-    private const uint DWMWCP_DEFAULT = 0u;
 
-    private const uint DWMWCP_ROUND = 2u;
 
     private bool _isShowingUpdateNotification;
 
     private static bool _isBadgeNotificationSupported = true;
 
-    private bool _isPipTransitioning;
 
-    private int _pipTransitionCounter;
 
-    private DispatcherTimer? _saveBoundsTimer;
 
-    private bool _isLocked;
 
-    private bool _isMinimizedForLock;
 
-    private bool _isProgrammaticSelection;
 
     private bool _isHostLayoutPending;
+
+    private CompositionGeometricClip? _floatingMiniPlayerClip;
 
     private bool _isClosingAnimated;
 
     private int _exitScheduled;
 
-    private bool _wasInPipMode;
 
-    private bool _wasFullscreenBeforePip;
 
-    private bool _lastLayoutWasVideoActive;
 
     private bool _isMiniSliderSeeking;
 
@@ -344,6 +216,8 @@ public sealed partial class MainWindow : Window
     private bool _isNavPaneExpanded = true;
 
     private bool _isStreamingUserExpandedPane;
+
+    private bool _isUserExpandedDrawer;
 
     private bool _isUpdatingNavPaneResponsiveness;
 
@@ -361,13 +235,30 @@ public sealed partial class MainWindow : Window
 
     private Grid? _contentGrid;
 
+    private Rectangle? _lightDismissLayer;
+
+    private RectangleGeometry? _origPaneRootClip;
+
+    private bool _capturedOrigPaneClip;
+
+    private ThemeShadow? _navPaneShadow;
+
+    private ScrollViewer? _menuItemsScrollViewer;
+
+    private FrameworkElement? _menuItemsHost;
+
+    private bool _menuItemsLayoutHooked;
+
     private string _currentActiveNavTag = "home";
 
-    private double _swipeStartX;
 
-    private bool _isSwiping;
 
     private DispatcherTimer? _resizePerformanceTimer;
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liquidGlassBrushRefreshTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liquidGlassUiCaptureSettleTimer;
+    private LiquidGlassParameterChangeKind _pendingLiquidGlassRefreshKinds;
+    private bool _lastBlurWasBelowAcrylicThreshold;
 
     private bool _isSyncingFloatingPlayer;
 
@@ -380,7 +271,6 @@ public sealed partial class MainWindow : Window
 
     public bool IsStreamingSection => NavigationService.IsStreamingSection(ContentFrame?.CurrentSourcePageType, ContentFrame?.Content);
 
-    public AppWindowPresenterKind ExpectedPresenterKind => _expectedPresenterKind;
 
     public PresentationMode CurrentPresentationMode => _presentationStateMachine.CurrentMode;
 
@@ -404,16 +294,567 @@ public sealed partial class MainWindow : Window
 
     public TvEpisodeQueueOverlay? TvShowQueueOverlay => TvEpisodeQueueOverlay;
 
-    public bool IsVideoPlaybackActive
+    public bool IsVideoPlaybackActive =>
+        _playback != null && _playback.IsVideoPlayerActive && _playback.CurrentTrack?.IsVideo == true;
+
+    private FrameServerPresenterController? _frameServerPresenter;
+    private FrameServerModeSwitchCoordinator? _modeSwitchCoordinator;
+
+    private FrameServerPresenterController FrameServerPresenter =>
+        _frameServerPresenter ??= new FrameServerPresenterController(
+            () => DispatcherQueue,
+            () => _isCleanedUp,
+            () => IsVideoPlaybackActive,
+            () => GlobalVideoPlayer,
+            () => _playback?.VideoStretch ?? GlobalVideoPlayer?.Stretch ?? Stretch.Uniform,
+            RefreshFullscreenStateCaches);
+
+    private FrameServerModeSwitchCoordinator ModeSwitchCoordinator =>
+        _modeSwitchCoordinator ??= new FrameServerModeSwitchCoordinator(new FrameServerModeSwitchHost(
+            GetSession: () => _playback?.Session as PlaybackSession,
+            GetGlobalVideoPlayer: () => GlobalVideoPlayer,
+            GetVideoStretch: () => AppServices.PlaybackViewModel.VideoStretch,
+            GetFloatingVideoContainer: () => FloatingVideoContainer,
+            IsCleanedUp: () => _isCleanedUp,
+            IsFullscreenVideoActive: () => IsFullscreenVideoActive,
+            IsFullscreenTransitioning: () => IsFullscreenTransitioning,
+            GetPresenterKind: () => AppWindow?.Presenter?.Kind,
+            HasActiveTransitionFreezeBitmap: () => _transitionFreezeBitmap != null,
+            GetTransitionFreezeGeneration: () => Volatile.Read(ref _transitionFreezeGeneration),
+            SetSwitchingControlsIndicatorVisible: SetSwitchingControlsIndicatorVisible,
+            ApplyFullscreenSchemeUiVisuals: ApplyFullscreenSchemeUiVisuals,
+            RefreshFullscreenOverlayGlassActivity: RefreshFullscreenOverlayGlassActivity,
+            SyncFrameServerVideoSurface: SyncFrameServerVideoSurface,
+            RenderFrameServerSwapChain: RenderFrameServerSwapChain,
+            TryRunHdrPipelineOnFullscreenPlayer: TryRunHdrPipelineOnFullscreenPlayer,
+            DisposeTransitionFreezeResources: detach => DisposeTransitionFreezeResources(detach),
+            FlushTransitionFreezeVisual: () =>
+            {
+                try { FloatingVideoContainer?.UpdateLayout(); } catch { }
+                _transitionFreezeCanvas?.Invalidate();
+            },
+            CaptureAndAttachTransitionFreezeAsync: CaptureAndAttachTransitionFreezeAsync,
+            WaitForPlaybackSurfaceReadyAndDismissFreezeAsync: WaitForPlaybackSurfaceReadyAndDismissFreezeAsync));
+
+    private CanvasControl? _transitionFreezeCanvas;
+    private CanvasBitmap? _transitionFreezeBitmap;
+    private long _transitionFreezeGeneration;
+
+    private void ApplyFullscreenSchemeUiVisuals() =>
+        ApplyPresentationUiVisuals(IsFullscreenVideoActive, force: true);
+
+    private void ApplyPresentationUiVisuals(bool isFullscreen, bool force = false)
+    {
+        ApplyFullscreenSpecularOverlays(isFullscreen);
+        ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreen, force);
+    }
+
+    private bool _isSwitchingControlsVisible;
+    private bool _isSeekBackOverlayVisible;
+    private bool _isSeekForwardOverlayVisible;
+    private bool _miniControlsVisible;
+
+    private void SetSwitchingControlsIndicatorVisible(bool visible)
+    {
+        if (SwitchingControlsBadge == null || SwitchingControlsProgress == null)
+        {
+            return;
+        }
+
+        try
+        {
+            _isSwitchingControlsVisible = visible;
+            SwitchingControlsProgress.IsActive = visible;
+            if (visible)
+            {
+                SwitchingControlsBadge.Visibility = Visibility.Visible;
+                RefreshFullscreenSeekAndBadgeGlassyChrome();
+                FadeElement(SwitchingControlsBadge, 1.0, ThemeHelper.IsAnimationEnabled ? 110.0 : 0.0);
+            }
+            else
+            {
+                RefreshFullscreenSeekAndBadgeGlassyChrome();
+                FadeElement(SwitchingControlsBadge, 0.0, ThemeHelper.IsAnimationEnabled ? 90.0 : 0.0, collapseOnHide: true);
+            }
+        }
+        catch { }
+    }
+
+    internal Task ApplyLiquidGlassRefractionPreferenceAsync(bool enabled, bool refreshUiTheming = true) =>
+        ModeSwitchCoordinator.ApplyLiquidGlassRefractionPreferenceAsync(enabled, refreshUiTheming);
+
+    private Task<FreezeSnapshotData> PrewarmAndExtractFreezeSnapshotAsync(string filePath, double posSeconds) =>
+        ModeSwitchCoordinator.PrewarmAndExtractFreezeSnapshotAsync(filePath, posSeconds);
+
+    private void RebindMpoVideoSurface(MediaPlayer? player) =>
+        ModeSwitchCoordinator.RebindMpoVideoSurface(player);
+
+    private Task ExecuteBridgedModeSwitchAsync(
+        PlaybackSession session,
+        MediaItem currentTrack,
+        bool targetFrameServer,
+        Task<(IMediaPlaybackSource? Source, int RequestVersion)>? prestartedPrepTask,
+        Task<FreezeSnapshotData>? prestartedFreezeTask,
+        bool showPrepSlowBadge,
+        bool requireFullscreen,
+        long? preallocatedGen = null) =>
+        ModeSwitchCoordinator.ExecuteBridgedModeSwitchAsync(
+            session,
+            currentTrack,
+            targetFrameServer,
+            prestartedPrepTask,
+            prestartedFreezeTask,
+            showPrepSlowBadge,
+            requireFullscreen,
+            preallocatedGen);
+
+    internal void RefreshFullscreenOverlayGlassActivity()
+    {
+        if (!IsFullscreenVideoActive)
+        {
+            LiquidGlassVideoFrameService.Instance.SetFullscreenOverlaysVisible(true, hasCenterOverlay: false);
+            return;
+        }
+
+        bool controlsVisible = (FullscreenControlsOverlay?.Visibility == Visibility.Visible && FullscreenControlsOverlay.Opacity > 0.01) ||
+                               (TransportControls?.Visibility == Visibility.Visible && TransportControls.Opacity > 0.01);
+        bool hasCenterOverlay = (TvEpisodeQueueOverlay?.Visibility == Visibility.Visible) ||
+                                (FullscreenMetadataOverlay?.Visibility == Visibility.Visible) ||
+                                IsFullscreenOverlayFlyoutOpen ||
+                                ThemeHelper.HasOpenFullscreenPopups;
+        LiquidGlassVideoFrameService.Instance.SetFullscreenOverlaysVisible(controlsVisible || hasCenterOverlay, hasCenterOverlay);
+    }
+
+    internal void SyncFrameServerVideoSurface() => FrameServerPresenter.SyncFrameServerVideoSurface();
+
+    private void SyncFrameServerVideoSurfaceFast() => FrameServerPresenter.SyncFrameServerVideoSurfaceFast();
+
+    private void RenderFrameServerSwapChain() => FrameServerPresenter.RenderFrameServerSwapChain();
+
+    private void StopFrameServerRenderThread() => FrameServerPresenter.StopFrameServerRenderThread();
+
+    private void DisposeFrameServerSwapChain() => FrameServerPresenter.DisposeFrameServerSwapChain();
+
+    private void OnGlobalVideoPlayerSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        SyncFrameServerVideoSurfaceFast();
+    }
+
+    private void OnGlobalVideoPlayerLoaded(object sender, RoutedEventArgs e)
+    {
+        SyncFrameServerVideoSurfaceFast();
+    }
+
+    private void EnsureTransitionFreezeCanvas()
+    {
+        if (_transitionFreezeCanvas != null) return;
+        _transitionFreezeCanvas = new CanvasControl
+        {
+            UseSharedDevice = true,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            ClearColor = Colors.Transparent,
+            Visibility = Visibility.Collapsed
+        };
+        _transitionFreezeCanvas.Draw += OnTransitionFreezeCanvasDraw;
+        _transitionFreezeCanvas.SizeChanged += (_, _) => _transitionFreezeCanvas?.Invalidate();
+    }
+
+    private void OnTransitionFreezeCanvasDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        if (!sender.IsLoaded || sender.ActualWidth <= 1 || sender.ActualHeight <= 1)
+        {
+            return;
+        }
+
+        var snapshot = _transitionFreezeBitmap;
+        if (snapshot == null || !ReferenceEquals(snapshot.Device, sender.Device))
+        {
+            return;
+        }
+
+        try
+        {
+            double canvasW = sender.ActualWidth;
+            double canvasH = sender.ActualHeight;
+            if (!double.IsFinite(canvasW) || !double.IsFinite(canvasH) || canvasW <= 1 || canvasH <= 1)
+            {
+                return;
+            }
+
+            var stretch = _playback?.VideoStretch ?? GlobalVideoPlayer?.Stretch ?? Stretch.Uniform;
+            var destRect = LiquidGlassVideoFrameService.ComputeVideoRenderRect(
+                canvasW,
+                canvasH,
+                snapshot.Size.Width,
+                snapshot.Size.Height,
+                stretch);
+
+            args.DrawingSession.FillRectangle(0, 0, (float)canvasW, (float)canvasH, Colors.Black);
+            if (destRect.Width > 0 && destRect.Height > 0 &&
+                double.IsFinite(destRect.Width) && double.IsFinite(destRect.Height))
+            {
+                args.DrawingSession.DrawImage(snapshot, destRect);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void AttachTransitionFreezeToHost(Panel? targetPanel)
+    {
+        if (targetPanel == null || _transitionFreezeBitmap == null || _isCleanedUp)
+        {
+            return;
+        }
+
+        EnsureTransitionFreezeCanvas();
+        if (_transitionFreezeCanvas == null)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(_transitionFreezeCanvas.Parent, targetPanel))
+        {
+            if (_transitionFreezeCanvas.Parent is Panel oldPanel)
+            {
+                oldPanel.Children.Remove(_transitionFreezeCanvas);
+            }
+
+            // Place cleanly above GlobalVideoPlayer & FrameServer swapchain while staying below interactive overlay buttons.
+            int anchorIdx = -1;
+            var fsPanel = _frameServerPresenter?.SwapChainPanel;
+            if (fsPanel != null && ReferenceEquals(fsPanel.Parent, targetPanel))
+            {
+                anchorIdx = targetPanel.Children.IndexOf(fsPanel);
+            }
+            else if (GlobalVideoPlayer != null && ReferenceEquals(GlobalVideoPlayer.Parent, targetPanel))
+            {
+                anchorIdx = targetPanel.Children.IndexOf(GlobalVideoPlayer);
+            }
+
+            if (anchorIdx >= 0)
+            {
+                targetPanel.Children.Insert(Math.Min(anchorIdx + 1, targetPanel.Children.Count), _transitionFreezeCanvas);
+            }
+            else
+            {
+                targetPanel.Children.Add(_transitionFreezeCanvas);
+            }
+        }
+
+        _targetOpacities[_transitionFreezeCanvas] = 1.0;
+        var visual = ElementCompositionPreview.GetElementVisual(_transitionFreezeCanvas);
+        if (visual != null)
+        {
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1f;
+        }
+        _transitionFreezeCanvas.Opacity = 1.0;
+        Canvas.SetZIndex(_transitionFreezeCanvas, 20);
+        _transitionFreezeCanvas.Visibility = Visibility.Visible;
+        _transitionFreezeCanvas.Invalidate();
+    }
+
+    private void DisposeTransitionFreezeResources(bool detachCanvas)
+    {
+        if (detachCanvas && _transitionFreezeCanvas != null)
+        {
+            try
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(_transitionFreezeCanvas);
+                if (visual != null)
+                {
+                    visual.StopAnimation("Opacity");
+                    visual.Opacity = 0f;
+                }
+                _transitionFreezeCanvas.Visibility = Visibility.Collapsed;
+                if (_transitionFreezeCanvas.Parent is Panel oldPanel)
+                {
+                    oldPanel.Children.Remove(_transitionFreezeCanvas);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        var oldBitmap = _transitionFreezeBitmap;
+        _transitionFreezeBitmap = null;
+        if (oldBitmap != null)
+        {
+            try { oldBitmap.Dispose(); } catch { }
+        }
+    }
+
+    private async Task<long> CaptureAndAttachTransitionFreezeAsync(
+        MediaItem? track,
+        Panel? initialHost,
+        int mfExtractTimeoutMs = 140,
+        Task<FreezeSnapshotData>? prestartedSnapshotTask = null)
+    {
+        long gen = Interlocked.Increment(ref _transitionFreezeGeneration);
+        DisposeTransitionFreezeResources(detachCanvas: false);
+
+        CanvasBitmap? captured = LiquidGlassVideoFrameService.Instance.CloneCurrentUiFrameOnUiThread();
+
+        if (captured == null &&
+            track != null &&
+            track.IsVideo &&
+            !string.IsNullOrEmpty(track.SourcePath) &&
+            File.Exists(track.SourcePath))
+        {
+            string filePath = track.SourcePath;
+            double posSeconds = _playback?.Session?.PositionSeconds ?? 0.0;
+            var (snapW, snapH) = prestartedSnapshotTask == null
+                ? ModeSwitchCoordinator.ComputeFreezeExtractSize()
+                : (0, 0);
+
+            try
+            {
+                var extractTask = prestartedSnapshotTask ?? Task.Run(() =>
+                {
+                    byte[]? data = MediaFoundationThumbnailExtractor.ExtractThumbnailBgra(filePath, posSeconds, snapW, snapH);
+                    return new FreezeSnapshotData(data, snapW, snapH);
+                });
+                var completed = await Task.WhenAny(extractTask, Task.Delay(Math.Max(50, mfExtractTimeoutMs)));
+                if (ReferenceEquals(completed, extractTask) &&
+                    !_isCleanedUp &&
+                    gen == Volatile.Read(ref _transitionFreezeGeneration))
+                {
+                    FreezeSnapshotData snapshot = await extractTask;
+                    if (snapshot.Bgra != null &&
+                        snapshot.Width > 0 &&
+                        snapshot.Height > 0 &&
+                        snapshot.Bgra.Length == snapshot.Width * snapshot.Height * 4)
+                    {
+                        var device = CanvasDevice.GetSharedDevice();
+                        LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(device);
+                        captured = CanvasBitmap.CreateFromBytes(
+                            device,
+                            snapshot.Bgra,
+                            snapshot.Width,
+                            snapshot.Height,
+                            Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        if (_isCleanedUp || gen != Volatile.Read(ref _transitionFreezeGeneration))
+        {
+            if (captured != null)
+            {
+                try { captured.Dispose(); } catch { }
+            }
+            return gen;
+        }
+
+        _transitionFreezeBitmap = captured;
+        if (captured != null && initialHost != null)
+        {
+            AttachTransitionFreezeToHost(initialHost);
+        }
+        return gen;
+    }
+
+    private async Task WaitForPlaybackSurfaceReadyAndDismissFreezeAsync(
+        long bridgeGen,
+        Task? refractionTask,
+        bool targetFrameServer,
+        bool wasPlaying,
+        bool reloadedSource,
+        long initialFrameVersion,
+        double seekPositionSeconds = 0.0)
+    {
+        if (refractionTask != null)
+        {
+            int refractionWaitMs = seekPositionSeconds > 0.25 ? 2400 : 900;
+            await Task.WhenAny(refractionTask, Task.Delay(refractionWaitMs));
+        }
+
+        if (_isCleanedUp || bridgeGen != Volatile.Read(ref _transitionFreezeGeneration))
+        {
+            return;
+        }
+
+        if (_transitionFreezeBitmap == null || _transitionFreezeCanvas == null)
+        {
+            if (targetFrameServer || reloadedSource)
+            {
+                SyncFrameServerVideoSurface();
+            }
+            return;
+        }
+
+        try
+        {
+            var mp = _playback?.Session?.MediaPlayer;
+            var playbackSession = mp?.PlaybackSession;
+            bool needsSeek = reloadedSource &&
+                             (seekPositionSeconds > 0.25 ||
+                              (playbackSession != null && playbackSession.Position > TimeSpan.FromMilliseconds(250)));
+
+            if (targetFrameServer)
+            {
+                var frameService = LiquidGlassVideoFrameService.Instance;
+                if (reloadedSource || !frameService.HasReadyUiFrame)
+                {
+                    if (needsSeek || !(frameService.HasReadyUiFrame && frameService.FrameVersion > initialFrameVersion))
+                    {
+                        var frameTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        bool seekCompleted = !needsSeek;
+                        long postSeekMinVersion = initialFrameVersion;
+
+                        void CheckFrameReady()
+                        {
+                            if (seekCompleted &&
+                                LiquidGlassVideoFrameService.Instance.HasReadyUiFrame &&
+                                (!reloadedSource || LiquidGlassVideoFrameService.Instance.FrameVersion > postSeekMinVersion))
+                            {
+                                frameTcs.TrySetResult(true);
+                            }
+                        }
+
+                        void OnFirstFrame() => CheckFrameReady();
+                        void OnSeekDone(MediaPlaybackSession _, object __)
+                        {
+                            seekCompleted = true;
+                            postSeekMinVersion = Math.Max(initialFrameVersion, LiquidGlassVideoFrameService.Instance.FrameVersion);
+                            CheckFrameReady();
+                        }
+
+                        frameService.VideoPresenterFrameReady += OnFirstFrame;
+                        frameService.FrameUpdated += OnFirstFrame;
+                        if (needsSeek && playbackSession != null)
+                        {
+                            playbackSession.SeekCompleted += OnSeekDone;
+                        }
+                        try
+                        {
+                            if (!needsSeek && frameService.HasReadyUiFrame && (!reloadedSource || frameService.FrameVersion > initialFrameVersion))
+                            {
+                                frameTcs.TrySetResult(true);
+                            }
+                            else
+                            {
+                                int timeoutMs = needsSeek
+                                    ? (wasPlaying ? 2400 : 1200)
+                                    : (wasPlaying ? 900 : 400);
+                                await Task.WhenAny(frameTcs.Task, Task.Delay(timeoutMs));
+                            }
+                        }
+                        finally
+                        {
+                            frameService.VideoPresenterFrameReady -= OnFirstFrame;
+                            frameService.FrameUpdated -= OnFirstFrame;
+                            if (needsSeek && playbackSession != null)
+                            {
+                                try { playbackSession.SeekCompleted -= OnSeekDone; } catch { }
+                            }
+                        }
+                    }
+                }
+
+                SyncFrameServerVideoSurface();
+                RenderFrameServerSwapChain();
+                await Task.Delay(16);
+            }
+            else if (reloadedSource)
+            {
+                if (playbackSession != null && (wasPlaying || needsSeek))
+                {
+                    var readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void OnSeekDone(MediaPlaybackSession _, object __) => readyTcs.TrySetResult(true);
+                    void OnOpened(MediaPlayer _, object __)
+                    {
+                        if (!needsSeek)
+                        {
+                            readyTcs.TrySetResult(true);
+                        }
+                    }
+
+                    playbackSession.SeekCompleted += OnSeekDone;
+                    if (mp != null) mp.MediaOpened += OnOpened;
+                    try
+                    {
+                        int timeoutMs = wasPlaying
+                            ? (needsSeek ? 2400 : 500)
+                            : (needsSeek ? 1200 : 300);
+                        await Task.WhenAny(readyTcs.Task, Task.Delay(timeoutMs));
+                    }
+                    finally
+                    {
+                        try { playbackSession.SeekCompleted -= OnSeekDone; } catch { }
+                        if (mp != null) { try { mp.MediaOpened -= OnOpened; } catch { } }
+                    }
+                }
+                await Task.Delay(needsSeek ? 28 : 18);
+            }
+            else
+            {
+                await Task.Delay(24);
+            }
+        }
+        catch
+        {
+        }
+
+        if (_isCleanedUp || bridgeGen != Volatile.Read(ref _transitionFreezeGeneration))
+        {
+            return;
+        }
+
+        SetSwitchingControlsIndicatorVisible(false);
+
+        try
+        {
+            if (_transitionFreezeCanvas != null && _transitionFreezeCanvas.Visibility == Visibility.Visible)
+            {
+                if (ThemeHelper.IsAnimationEnabled)
+                {
+                    FadeElement(_transitionFreezeCanvas, 0.0, 55.0, collapseOnHide: false);
+                    await Task.Delay(58);
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        if (!_isCleanedUp && bridgeGen == Volatile.Read(ref _transitionFreezeGeneration))
+        {
+            DisposeTransitionFreezeResources(detachCanvas: true);
+        }
+    }
+
+    public bool IsAppMaximized
     {
         get
         {
-            PlaybackViewModel playback = _playback;
-            if (playback == null || playback.CurrentTrack?.IsVideo != true)
+            try
             {
-                return _playback?.IsVideoPlayerActive ?? false;
+                if (AppWindow?.Presenter is OverlappedPresenter presenter)
+                {
+                    if (presenter.State == OverlappedPresenterState.Maximized)
+                    {
+                        return true;
+                    }
+                }
+                if (_subclassHwnd != IntPtr.Zero && IsZoomed(_subclassHwnd))
+                {
+                    return true;
+                }
             }
-            return true;
+            catch
+            {
+            }
+            return false;
         }
     }
 
@@ -421,28 +862,60 @@ public sealed partial class MainWindow : Window
     {
         get
         {
-            bool isFullscreen = AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            if (!isFullscreen) return false;
-            if (!IsVideoPlaybackActive && !_isStreamingFullScreen)
+            // Media Foundation frame callbacks and worker threads cannot marshal WinRT AppWindow/UIElement proxies (0x8001010E).
+            if (Environment.CurrentManagedThreadId != _uiThreadId)
             {
-                PlaybackViewModel playback = _playback;
-                if ((playback == null || playback.CurrentTrack?.IsVideo != true) && !(ContentFrame?.Content is VideoPage))
-                {
-                    Grid fullscreenVideoContainer = FullscreenVideoContainer;
-                    if ((object)fullscreenVideoContainer == null)
-                    {
-                        return false;
-                    }
-                    return fullscreenVideoContainer.Visibility == Visibility.Visible;
-                }
+                return _cachedFullscreenVideoActive;
             }
-            return true;
+
+            try
+            {
+                bool active = ComputeFullscreenVideoActiveOnUiThread();
+                _cachedFullscreenVideoActive = active;
+                return active;
+            }
+            catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)
+            {
+                return _cachedFullscreenVideoActive;
+            }
         }
+    }
+
+    private bool ComputeFullscreenVideoActiveOnUiThread()
+    {
+        bool isFullscreen = AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
+        if (!isFullscreen) return false;
+        if (!IsVideoPlaybackActive && !_isStreamingFullScreen)
+        {
+            PlaybackViewModel playback = _playback;
+            if ((playback == null || playback.CurrentTrack?.IsVideo != true) && !(ContentFrame?.Content is VideoPage))
+            {
+                Grid fullscreenVideoContainer = FullscreenVideoContainer;
+                if ((object)fullscreenVideoContainer == null)
+                {
+                    return false;
+                }
+                return fullscreenVideoContainer.Visibility == Visibility.Visible;
+            }
+        }
+        return true;
+    }
+
+    internal void RefreshFullscreenStateCaches()
+    {
+        if (Environment.CurrentManagedThreadId != _uiThreadId)
+        {
+            return;
+        }
+
+        _ = IsFullscreenVideoActive;
+        Helpers.ThemeHelper.RefreshFullscreenPresentationActiveCache();
     }
 
     private void SetStreamingFullScreenFlag(bool value)
     {
         _isStreamingFullScreen = value;
+        RefreshFullscreenStateCaches();
         try
         {
             AppServices.Fullscreen.IsStreamingFullScreen = value;
@@ -487,16 +960,10 @@ public sealed partial class MainWindow : Window
         catch
         {
         }
+        RefreshFullscreenStateCaches();
     }
 
-    public void RestartVideoControlsTimer()
-    {
-        _videoControlsTimer?.Stop();
-        _videoControlsTimer?.Start();
-    }
 
-    [DllImport("user32.dll")]
-    private static extern int ShowCursor(bool bShow);
 
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
@@ -517,554 +984,40 @@ public sealed partial class MainWindow : Window
         return 300;
     }
 
-    private void SetCursorVisibility(bool visible)
-    {
-        try
-        {
-            if (visible && _isCursorHidden)
-            {
-                ShowCursor(bShow: true);
-                _isCursorHidden = false;
-            }
-            else if (!visible && !_isCursorHidden)
-            {
-                ShowCursor(bShow: false);
-                _isCursorHidden = true;
-            }
-        }
-        catch
-        {
-        }
-    }
 
-    private void NotifyActivityInFullscreen()
-    {
-        AppWindow appWindow = AppWindow;
-        if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen)
-        {
-            if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-            {
-                ShowVideoControls();
-                _videoControlsTimer.Stop();
-                _videoControlsTimer.Start();
-            }
-            return;
-        }
-        AppWindow appWindow2 = AppWindow;
-        if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-        {
-            ShowMiniPlayerControls();
-            _miniPlayerInteractionTimer?.Stop();
-            _miniPlayerInteractionTimer?.Start();
-        }
-    }
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, ref uint pvAttribute, uint cbAttribute);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsZoomed(nint hWnd);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsIconic(nint hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-    [DllImport("comctl32.dll", SetLastError = true)]
-    private static extern bool SetWindowSubclass(nint hWnd, SUBCLASSPROC pfnSubclass, nuint uIdSubclass, nuint dwRefData);
 
-    [DllImport("comctl32.dll", SetLastError = true)]
-    private static extern nint DefSubclassProc(nint hWnd, uint uMsg, nuint wParam, nint lParam);
 
-    [DllImport("comctl32.dll", SetLastError = true)]
-    private static extern bool RemoveWindowSubclass(nint hWnd, SUBCLASSPROC pfnSubclass, nuint uIdSubclass);
 
-    [DllImport("user32.dll")]
-    private static extern nint SendMessage(nint hWnd, uint msg, nuint wParam, nint lParam);
 
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromWindow(nint hWnd, uint dwFlags);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO lpmi);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PostMessage(nint hWnd, uint Msg, nuint wParam, nint lParam);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
-    private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
-    private static extern int GetWindowLong32(nint hWnd, int nIndex);
 
-    private static nint GetWindowLongPtr(nint hWnd, int nIndex)
-    {
-        if (IntPtr.Size != 8)
-        {
-            return GetWindowLong32(hWnd, nIndex);
-        }
-        return GetWindowLongPtr64(hWnd, nIndex);
-    }
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
-    private static extern nint SetWindowLongPtr64(nint hWnd, int nIndex, nint dwNewLong);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
-    private static extern int SetWindowLong32(nint hWnd, int nIndex, int dwNewLong);
 
-    private static nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong)
-    {
-        if (IntPtr.Size != 8)
-        {
-            return SetWindowLong32(hWnd, nIndex, (int)dwNewLong);
-        }
-        return SetWindowLongPtr64(hWnd, nIndex, dwNewLong);
-    }
 
-    private bool SafeSetPresenter(AppWindowPresenterKind kind)
-    {
-        _isPresenterSwitching = true;
-        try
-        {
-            if (AppWindow == null)
-            {
-                return false;
-            }
-            AppWindow.SetPresenter(kind);
-            _expectedPresenterKind = kind;
-            return true;
-        }
-        catch (Exception)
-        {
-            _expectedPresenterKind = AppWindow?.Presenter?.Kind ?? AppWindowPresenterKind.Overlapped;
-            return false;
-        }
-        finally
-        {
-            _isPresenterSwitching = false;
-        }
-    }
 
-    private void InitializeSubclassing()
-    {
-        try
-        {
-            nint windowHandle = WindowNative.GetWindowHandle(this);
-            if (windowHandle != IntPtr.Zero)
-            {
-                _subclassHwnd = windowHandle;
-                _subclassProc = SubclassWndProc;
-                SetWindowSubclass(windowHandle, _subclassProc, 1001u, 0u);
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private nint SubclassWndProc(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
-    {
-        if (_isPresenterSwitching)
-        {
-            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-        }
-        try
-        {
-            switch (uMsg)
-            {
-                case 130u:
-                    {
-                        nint result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                        try
-                        {
-                            if (_subclassProc != null)
-                            {
-                                RemoveWindowSubclass(hWnd, _subclassProc, uIdSubclass);
-                            }
-                        }
-                        catch
-                        {
-                        }
-                        _subclassHwnd = IntPtr.Zero;
-                        return result;
-                    }
-                case 127u:
-                    switch ((long)(nint)wParam)
-                    {
-                        case 1L:
-                            {
-                                nint currentBigHIcon = AppIconHelper.CurrentBigHIcon;
-                                if (currentBigHIcon != IntPtr.Zero)
-                                {
-                                    return currentBigHIcon;
-                                }
-                                break;
-                            }
-                        case 0L:
-                        case 2L:
-                            {
-                                nint currentSmallHIcon = AppIconHelper.CurrentSmallHIcon;
-                                if (currentSmallHIcon != IntPtr.Zero)
-                                {
-                                    return currentSmallHIcon;
-                                }
-                                break;
-                            }
-                    }
-                    break;
-                case 132u:
-                    {
-                        nint num = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                        if (num == 8 || num == 9 || num == 20)
-                        {
-                            return num;
-                        }
-                        AppWindow appWindow = AppWindow;
-                        bool num2 = (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen) && _expectedPresenterKind != AppWindowPresenterKind.Overlapped;
-                        AppWindow appWindow2 = AppWindow;
-                        bool flag = (object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay;
-                        if (num2 | flag)
-                        {
-                            return num;
-                        }
-                        short num3 = (short)(((IntPtr)lParam).ToInt64() & 0xFFFF);
-                        short num4 = (short)((((IntPtr)lParam).ToInt64() >> 16) & 0xFFFF);
-                        bool flag2 = IsZoomed(hWnd) || (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter2 && overlappedPresenter2.State == OverlappedPresenterState.Maximized);
-                        uint dpiForWindow = GetDpiForWindow(hWnd);
-                        float num5 = ((dpiForWindow != 0) ? ((float)dpiForWindow / 96f) : 1f);
-                        int num6 = (int)Math.Round(48.0 * (double)num5);
-                        int num7 = 0;
-                        try
-                        {
-                            num7 = ((AppWindow?.TitleBar != null) ? AppWindow.TitleBar.RightInset : 0);
-                        }
-                        catch
-                        {
-                        }
-                        if (num7 <= 0)
-                        {
-                            num7 = (int)Math.Round(140.0 * (double)num5);
-                        }
-                        int num9;
-                        int num10;
-                        if (flag2)
-                        {
-                            MONITORINFO lpmi = new MONITORINFO
-                            {
-                                cbSize = Marshal.SizeOf<MONITORINFO>()
-                            };
-                            nint num8 = MonitorFromWindow(hWnd, 2u);
-                            if (num8 != IntPtr.Zero && GetMonitorInfo(num8, ref lpmi))
-                            {
-                                num9 = lpmi.rcWork.Right;
-                                num10 = lpmi.rcWork.Top;
-                            }
-                            else
-                            {
-                                GetWindowRect(hWnd, out var lpRect);
-                                int num11 = (int)Math.Round(8.0 * (double)num5);
-                                num9 = lpRect.Right - num11;
-                                num10 = lpRect.Top + num11;
-                            }
-                            if (num4 < num10)
-                            {
-                                num4 = (short)num10;
-                            }
-                            if (num3 > num9)
-                            {
-                                num3 = (short)num9;
-                            }
-                        }
-                        else
-                        {
-                            GetWindowRect(hWnd, out var lpRect2);
-                            num9 = lpRect2.Right;
-                            num10 = lpRect2.Top;
-                        }
-                        int num12 = num10 + num6;
-                        int num13 = num9 - num7;
-                        if (num4 >= num10 && num4 < num12 && num3 >= num13 && num3 <= num9)
-                        {
-                            int num14 = num7 / 3;
-                            if (num14 > 0)
-                            {
-                                int num15 = num13 + num14;
-                                int num16 = num13 + 2 * num14;
-                                if (num3 < num15)
-                                {
-                                    return 8;
-                                }
-                                if (num3 < num16)
-                                {
-                                    return 9;
-                                }
-                                return 20;
-                            }
-                        }
-                        return num;
-                    }
-                case 161u:
-                    if (wParam == 8)
-                    {
-                        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                    }
-                    break;
-                case 162u:
-                    if (wParam != 8)
-                    {
-                        break;
-                    }
-                    if (AppWindow?.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized } overlappedPresenter)
-                    {
-                        _isMinimizing = true;
-                        try
-                        {
-                            overlappedPresenter.Minimize();
-                            return 0;
-                        }
-                        catch
-                        {
-                        }
-                        finally
-                        {
-                            _isMinimizing = false;
-                        }
-                    }
-                    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                case 274u:
-                    if ((wParam & 0xFFF0) != 61472)
-                    {
-                        break;
-                    }
-                    if (!_isMinimizing && AppWindow?.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized } overlappedPresenter3)
-                    {
-                        _isMinimizing = true;
-                        try
-                        {
-                            overlappedPresenter3.Minimize();
-                            return 0;
-                        }
-                        catch
-                        {
-                        }
-                        finally
-                        {
-                            _isMinimizing = false;
-                        }
-                    }
-                    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                case 36u:
-                    {
-                        nint result2 = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-                        if (lParam != IntPtr.Zero && !IsIconic(hWnd))
-                        {
-                            try
-                            {
-                                MINMAXINFO structure = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-                                uint dpiForWindow2 = GetDpiForWindow(hWnd);
-                                float num17 = ((dpiForWindow2 != 0) ? ((float)dpiForWindow2 / 96f) : 1f);
-                                AppWindow appWindow3 = AppWindow;
-                                int num18;
-                                int num19;
-                                if ((object)appWindow3 == null)
-                                {
-                                    num18 = 0;
-                                }
-                                else
-                                {
-                                    num18 = ((appWindow3.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) ? 1 : 0);
-                                    if (num18 != 0)
-                                    {
-                                        num19 = 240;
-                                        goto IL_0518;
-                                    }
-                                }
-                                num19 = 320;
-                                goto IL_0518;
-                            IL_0518:
-                                int num20 = (int)((float)num19 * num17);
-                                int num21 = (int)((float)((num18 != 0) ? 160 : 200) * num17);
-                                if (structure.ptMinTrackSize.X < num20)
-                                {
-                                    structure.ptMinTrackSize.X = num20;
-                                }
-                                if (structure.ptMinTrackSize.Y < num21)
-                                {
-                                    structure.ptMinTrackSize.Y = num21;
-                                }
-                                Marshal.StructureToPtr(structure, lParam, fDeleteOld: false);
-                            }
-                            catch
-                            {
-                            }
-                        }
-                        return result2;
-                    }
-                case 736u:
-                    DispatcherQueue?.TryEnqueue(() =>
-                    {
-                        UpdateTitleBarInsets();
-                        AppIconHelper.UpdateAppIcon(this);
-                    });
-                    break;
-                case 26u:
-                case 800u:
-                    if (AppServices.Settings.Current.AccentColor == AccentColorOption.SystemDefault)
-                    {
-                        DispatcherQueue?.TryEnqueue(() =>
-                        {
-                            ThemeHelper.InvalidateSystemAccentCache();
-                            ThemeHelper.ApplyAccentColor(AccentColorOption.SystemDefault);
-                            AppIconHelper.UpdateAppIcon(this);
-                        });
-                    }
-                    break;
-                case 5u:
-                    {
-                        switch ((long)(nint)wParam)
-                        {
-                            case 1L:
-                                _isMinimizing = false;
-                                try
-                                {
-                                    AppServices.HdrPipeline.SetSuspended(isSuspended: true);
-                                }
-                                catch
-                                {
-                                }
-                                goto end_IL_001a;
-                            case 2L:
-                                _wasMaximized = true;
-                                _isMinimizing = false;
-                                try
-                                {
-                                    AppServices.HdrPipeline.SetSuspended(isSuspended: false);
-                                }
-                                catch
-                                {
-                                }
-                                goto end_IL_001a;
-                            case 0L:
-                                if (_wasMaximized && !_isRestoringBounds && !_isClosingAnimated)
-                                {
-                                    _wasMaximized = false;
-                                    _isMinimizing = false;
-                                    try
-                                    {
-                                        AppServices.HdrPipeline.SetSuspended(isSuspended: false);
-                                    }
-                                    catch
-                                    {
-                                    }
-                                    if (Environment.OSVersion.Version.Build >= 22000)
-                                    {
-                                        uint pvAttribute = 0u;
-                                        DwmSetWindowAttribute(hWnd, 33u, ref pvAttribute, 4u);
-                                    }
-                                    goto end_IL_001a;
-                                }
-                                break;
-                        }
-                        if (wParam == 0)
-                        {
-                            try
-                            {
-                                AppServices.HdrPipeline.SetSuspended(isSuspended: false);
-                            }
-                            catch
-                            {
-                            }
-                        }
-                        break;
-                    }
-                end_IL_001a:
-                    break;
-            }
-        }
-        catch (Exception)
-        {
-        }
-        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
-    }
 
-    private void OnWindowActivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
-    {
-        if (_subclassHwnd != IntPtr.Zero && IsIconic(_subclassHwnd))
-        {
-            return;
-        }
-        if (AppTitleBar != null)
-        {
-            AppTitleBar.Opacity = ((args.WindowActivationState == WindowActivationState.Deactivated) ? 0.5 : 1.0);
-        }
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
-        {
-            return;
-        }
-        try
-        {
-            AppIconHelper.RefreshTaskbarIcon(this);
-        }
-        catch
-        {
-        }
-        try
-        {
-            AppleTvLifecycleService.Instance.CheckAndCleanupIfClosed();
-        }
-        catch
-        {
-        }
-        if (AppServices.Settings.Current.AccentColor == AccentColorOption.SystemDefault)
-        {
-            ThemeHelper.AccentPalette accentPalette = ThemeHelper.GetAccentPalette(AccentColorOption.SystemDefault);
-            ThemeHelper.InvalidateSystemAccentCache();
-            ThemeHelper.AccentPalette accentPalette2 = ThemeHelper.GetAccentPalette(AccentColorOption.SystemDefault);
-            if (accentPalette != accentPalette2)
-            {
-                ThemeHelper.ApplyAccentColor(AccentColorOption.SystemDefault);
-            }
-        }
-    }
 
-    private void SaveAndClearRowDefinitions()
-    {
-        if (RootGrid != null && RootGrid.RowDefinitions.Count > 1)
-        {
-            RootGrid.RowDefinitions[0].Height = new GridLength(1.0, GridUnitType.Star);
-            RootGrid.RowDefinitions[1].Height = new GridLength(0.0, GridUnitType.Pixel);
-        }
-    }
 
-    private void RestoreRowDefinitions()
-    {
-        if (RootGrid != null && RootGrid.RowDefinitions.Count > 1)
-        {
-            RootGrid.RowDefinitions[0].Height = new GridLength(1.0, GridUnitType.Star);
-            RootGrid.RowDefinitions[1].Height = GridLength.Auto;
-        }
-    }
 
     public MainWindow()
     {
         App.MainWindowInstance = this;
         InitializeComponent();
+        _lastBlurWasBelowAcrylicThreshold = LiquidGlassVideoFrameService.Instance.ActiveBlurAmount <= 2.0;
+        LiquidGlassVideoFrameService.Instance.ParametersChangedDetailed += OnLiquidGlassParametersChanged;
         GlobalVideoPlayer = new MediaPlayerElement
         {
             Stretch = Stretch.Uniform,
@@ -1078,6 +1031,8 @@ public sealed partial class MainWindow : Window
         GlobalVideoPlayer.DoubleTapped += OnGlobalVideoDoubleTapped;
         GlobalVideoPlayer.PointerMoved += OnFullscreenPointerMoved;
         GlobalVideoPlayer.PointerWheelChanged += OnGlobalVideoPointerWheelChanged;
+        GlobalVideoPlayer.SizeChanged += OnGlobalVideoPlayerSizeChanged;
+        GlobalVideoPlayer.Loaded += OnGlobalVideoPlayerLoaded;
         FullscreenVideoContainer.PointerMoved += OnFullscreenPointerMoved;
         FloatingVideoContainer = new Grid
         {
@@ -1106,13 +1061,33 @@ public sealed partial class MainWindow : Window
         };
         Grid.SetRow(FloatingVideoContainer, 0);
         Grid.SetRowSpan(FloatingVideoContainer, 1);
-        FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-        RootGrid.Children.Insert(RootGrid.Children.IndexOf(FullscreenVideoContainer), FloatingVideoContainer);
+        if (GlobalVideoPlayer.Parent is Panel gp) gp.Children.Remove(GlobalVideoPlayer);
+        else if (GlobalVideoPlayer.Parent is Border gb) gb.Child = null;
+        else if (GlobalVideoPlayer.Parent is ContentControl gcc) gcc.Content = null;
+        if (GlobalVideoPlayer.Parent == null && !FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
+        {
+            FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
+        }
+        if (!RootGrid.Children.Contains(FloatingVideoContainer))
+        {
+            int insertIdx = RootGrid.Children.IndexOf(FullscreenVideoContainer);
+            if (insertIdx >= 0)
+            {
+                RootGrid.Children.Insert(insertIdx, FloatingVideoContainer);
+            }
+            else
+            {
+                RootGrid.Children.Add(FloatingVideoContainer);
+            }
+        }
         Canvas.SetZIndex(FullscreenVideoContainer, 50);
-        FullscreenVideoContainer.Children.Remove(FullscreenMetadataOverlay);
-        RootGrid.Children.Add(FullscreenMetadataOverlay);
-        Grid.SetRowSpan(FullscreenMetadataOverlay, 2);
-        Canvas.SetZIndex(FullscreenMetadataOverlay, 650);
+        if (FullscreenMetadataOverlay != null)
+        {
+            FullscreenMetadataOverlay.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                UpdateFullscreenMetadataGlassState();
+            });
+        }
         CloseFullscreenMetadataButton.Click += (object _, RoutedEventArgs _) =>
         {
             HideMetadataOverlayGlobal();
@@ -1163,6 +1138,7 @@ public sealed partial class MainWindow : Window
         };
         _miniPlayerInteractionTimer.Tick += OnMiniPlayerInteractionTimerTick;
         _playback.PropertyChanged += OnPlaybackPropertyChanged;
+        _playback.PlaybackInitiated += OnPlaybackInitiated;
         _positionTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(1L)
@@ -1383,817 +1359,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ConfigureWindow()
-    {
-        Title = "Lumière Media Player";
-        ExtendsContentIntoTitleBar = true;
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            AppWindowTitleBar titleBar = AppWindow.TitleBar;
-            titleBar.ExtendsContentIntoTitleBar = true;
-            titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-            titleBar.BackgroundColor = Colors.Transparent;
-            titleBar.InactiveBackgroundColor = Colors.Transparent;
-            titleBar.ButtonBackgroundColor = Colors.Transparent;
-            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        }
-        ApplyTitleBarDragRegion();
-        UpdateTitleBarInsets();
-        try
-        {
-            ElementSoundPlayer.State = ((!AppServices.Settings.Current.EnableSoundEffects) ? ElementSoundPlayerState.Off : ElementSoundPlayerState.On);
-            ElementSoundPlayer.SpatialAudioMode = ElementSpatialAudioMode.Auto;
-        }
-        catch
-        {
-        }
-        try
-        {
-            nint windowHandle = WindowNative.GetWindowHandle(this);
-            if (windowHandle != IntPtr.Zero)
-            {
-                uint pvAttribute = 0u;
-                DwmSetWindowAttribute(windowHandle, 33u, ref pvAttribute, 4u);
-                nint windowLongPtr = GetWindowLongPtr(windowHandle, -16);
-                nint num = 720896;
-                if ((windowLongPtr & num) != num)
-                {
-                    SetWindowLongPtr(windowHandle, -16, windowLongPtr | num);
-                }
-            }
-        }
-        catch
-        {
-        }
-        InitializeSubclassing();
-        Activated += OnWindowActivated;
-        try
-        {
-            if (TitleBarBrandIcon != null)
-            {
-                AppIconHelper.RegisterBrandIcon(TitleBarBrandIcon);
-            }
-            if (CenteredBrandIcon != null)
-            {
-                AppIconHelper.RegisterBrandIcon(CenteredBrandIcon);
-            }
-            AppIconHelper.UpdateAppIcon(this);
-        }
-        catch
-        {
-        }
-        if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
-        {
-            overlappedPresenter.IsResizable = true;
-            overlappedPresenter.IsMaximizable = true;
-            overlappedPresenter.IsMinimizable = true;
-        }
-        RestoreWindowBounds();
-        if (!(AppWindow == null))
-        {
-            AppWindow.Closing += OnWindowClosing;
-            AppWindow.Changed += OnAppWindowChanged;
-            Closed += OnWindowClosed;
-        }
-    }
 
-    private void WireTransportBar()
-    {
-        TransportControls.PlayPauseRequested += (object? _, EventArgs _) =>
-        {
-            if ((object)_playback.CurrentTrack == null)
-            {
-                MediaItem mediaItem = MediaLibraryService.AudioTracks.FirstOrDefault();
-                if ((object)mediaItem != null)
-                {
-                    _playback.PlayTrack(mediaItem);
-                }
-            }
-            else
-            {
-                _playback.TogglePlayPauseCommand.Execute(null);
-            }
-        };
-        TransportControls.PreviousRequested += (object? _, EventArgs _) =>
-        {
-            _playback.PreviousCommand.Execute(null);
-        };
-        TransportControls.NextRequested += (object? _, EventArgs _) =>
-        {
-            _playback.NextCommand.Execute(null);
-        };
-        TransportControls.ShuffleRequested += (object? _, EventArgs _) =>
-        {
-            _playback.ToggleShuffleCommand.Execute(null);
-        };
-        TransportControls.RepeatRequested += (_, _) => _playback.CycleRepeatModeCommand.Execute(null);
-        bool _isStoppingPlayback = false;
-        TransportControls.StopRequested += (object? _, EventArgs _) =>
-        {
-            if (!_isStoppingPlayback)
-            {
-                _isStoppingPlayback = true;
-                DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-                {
-                    try
-                    {
-                        AppWindow appWindow = AppWindow;
-                        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-                        {
-                            await SetFullScreenModeAsync(isFullScreen: false);
-                        }
-                        else
-                        {
-                            AppWindow appWindow2 = AppWindow;
-                            if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-                            {
-                                TogglePipMode();
-                            }
-                        }
-                        _playback.Stop();
-                    }
-                    catch (Exception)
-                    {
-                    }
-                    finally
-                    {
-                        _isStoppingPlayback = false;
-                    }
-                }, "WireTransportBar", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1096);
-            }
-        };
-        bool _wasPlayingBeforeScrub = false;
-        TransportControls.ScrubbingPositionChanged += (object? _, double seconds) =>
-        {
-            if (_playback.IsPlaying)
-            {
-                _wasPlayingBeforeScrub = true;
-                _playback.Session.Pause();
-            }
-            _playback.Seek(seconds);
-        };
-        TransportControls.ScrubbingEnded += (object? _, double _) =>
-        {
-            if (_wasPlayingBeforeScrub)
-            {
-                _playback.Session.Play();
-                _wasPlayingBeforeScrub = false;
-            }
-            _playback.Session.SaveCurrentResumePosition();
-        };
-        TransportControls.PositionChanged += (object? _, double seconds) =>
-        {
-            _playback.Seek(seconds);
-            _playback.Session.SaveCurrentResumePosition();
-        };
-        TransportControls.VolumeChanged += (object? _, double volume) =>
-        {
-            _playback.SetVolume(volume);
-        };
-        TransportControls.MuteToggled += (object? _, EventArgs _) =>
-        {
-            ToggleMute();
-        };
-        TransportControls.QueueRequested += (object? _, EventArgs _) =>
-        {
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if ((object)currentTrack != null && currentTrack.IsVideo && (currentTrack.IsSeries || currentTrack.SeasonNumber > 0 || !string.IsNullOrWhiteSpace(currentTrack.SeriesTitle) || TvShowHelper.ExtractTvEpisodeInfo(currentTrack) != null))
-            {
-                TvEpisodeQueueOverlay?.Toggle();
-            }
-            else
-            {
-                if ((object)_queueFlyout == null)
-                {
-                    _queueFlyout = CreateQueueFlyout();
-                }
-                _queueFlyout.ShowAt(TransportControls.QueueButtonControl);
-            }
-        };
-        TransportControls.TvEpisodeQueueRequested += (object? _, EventArgs _) =>
-        {
-            TvEpisodeQueueOverlay?.Toggle();
-        };
-        TransportControls.PipRequested += (object? _, EventArgs _) =>
-        {
-            TogglePipMode();
-        };
-        TransportControls.FullscreenRequested += OnFullscreenRequested;
-        TransportControls.BarGridTapped += (object? _, EventArgs _) =>
-        {
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if ((object)currentTrack != null && currentTrack.IsVideo)
-            {
-                _playback.IsVideoPlayerActive = true;
-                if (ContentFrame.CurrentSourcePageType != typeof(VideoPage))
-                {
-                    RootNavigationView.SelectedItem = FindNavItem("videos");
-                    NavigateTo(typeof(VideoPage));
-                }
-            }
-        };
-        TransportControls.TrackClicked += (object? _, EventArgs _) =>
-        {
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if ((object)currentTrack != null)
-            {
-                if (currentTrack.IsVideo)
-                {
-                    _playback.IsVideoPlayerActive = true;
-                }
-                NavigateForTrack(currentTrack);
-            }
-        };
-        TransportControls.InfoButtonClicked += (object? _, EventArgs _) =>
-        {
-            ToggleMetadataOverlayGlobal();
-        };
-    }
 
-    private void SavePrePipWindowBounds()
-    {
-        try
-        {
-            if (AppWindow == null)
-            {
-                return;
-            }
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-            {
-                return;
-            }
-            AppWindow appWindow2 = AppWindow;
-            if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-            {
-                return;
-            }
-            if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
-            {
-                _wasMaximizedBeforePip = overlappedPresenter.State == OverlappedPresenterState.Maximized || (_subclassHwnd != IntPtr.Zero && IsZoomed(_subclassHwnd));
-            }
-            else
-            {
-                _wasMaximizedBeforePip = AppServices.Settings.Current.WindowIsMaximized;
-            }
-            AppWindow appWindow3 = AppWindow;
-            if (!_wasMaximizedBeforePip && appWindow3 != null && appWindow3.Size.Width >= 600 && appWindow3.Size.Height >= 450)
-            {
-                _prePipWindowSize = appWindow3.Size;
-                _prePipWindowPosition = appWindow3.Position;
-            }
-            else if (!_wasMaximizedBeforePip && !_prePipWindowSize.HasValue)
-            {
-                int num = (int)AppServices.Settings.Current.WindowWidth;
-                int num2 = (int)AppServices.Settings.Current.WindowHeight;
-                if (num < 600 || num2 < 400)
-                {
-                    num = 1200;
-                    num2 = 800;
-                }
-                _prePipWindowSize = new SizeInt32(num, num2);
-                _prePipWindowPosition = new PointInt32(AppServices.Settings.Current.WindowPositionX, AppServices.Settings.Current.WindowPositionY);
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private void RestorePrePipWindowBounds()
-    {
-        try
-        {
-            if (AppWindow == null)
-            {
-                return;
-            }
-            _isRestoringBounds = true;
-            _saveBoundsTimer?.Stop();
-            if (_wasMaximizedBeforePip)
-            {
-                if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
-                {
-                    overlappedPresenter.Maximize();
-                }
-                else if (_subclassHwnd != IntPtr.Zero)
-                {
-                    ShowWindow(_subclassHwnd, 3);
-                }
-                _wasMaximizedBeforePip = false;
-                _prePipWindowSize = null;
-                _prePipWindowPosition = null;
-                return;
-            }
-            int num = _prePipWindowSize?.Width ?? ((int)AppServices.Settings.Current.WindowWidth);
-            int num2 = _prePipWindowSize?.Height ?? ((int)AppServices.Settings.Current.WindowHeight);
-            if (num < 600 || num2 < 400)
-            {
-                num = 1200;
-                num2 = 800;
-            }
-            PointInt32 pointInt = _prePipWindowPosition ?? new PointInt32(AppServices.Settings.Current.WindowPositionX, AppServices.Settings.Current.WindowPositionY);
-            if (pointInt.X > -2000 && pointInt.Y > -2000 && pointInt.X < 20000 && pointInt.Y < 20000)
-            {
-                AppWindow.MoveAndResize(new RectInt32(pointInt.X, pointInt.Y, num, num2));
-            }
-            else
-            {
-                AppWindow.Resize(new SizeInt32(num, num2));
-            }
-            if (AppWindow.Size.Width >= 500 && AppWindow.Size.Height >= 350)
-            {
-                _wasMaximizedBeforePip = false;
-                _prePipWindowSize = null;
-                _prePipWindowPosition = null;
-            }
-        }
-        catch (Exception)
-        {
-        }
-        finally
-        {
-            _isRestoringBounds = false;
-        }
-    }
 
-    private void SetTransitionHitTestShield(bool shieldActive)
-    {
-        try
-        {
-            if (RootGrid != null)
-            {
-                RootGrid.IsHitTestVisible = !shieldActive;
-            }
-            if (GlobalVideoPlayer != null)
-            {
-                GlobalVideoPlayer.IsHitTestVisible = !shieldActive;
-            }
-            if (FloatingVideoContainer != null)
-            {
-                Grid floatingVideoContainer = FloatingVideoContainer;
-                int isHitTestVisible;
-                if (!shieldActive)
-                {
-                    AppWindow appWindow = AppWindow;
-                    isHitTestVisible = (((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay) ? 1 : 0);
-                }
-                else
-                {
-                    isHitTestVisible = 0;
-                }
-                floatingVideoContainer.IsHitTestVisible = (byte)isHitTestVisible != 0;
-            }
-            if (shieldActive)
-            {
-                if (RootNavigationView != null)
-                {
-                    RootNavigationView.IsHitTestVisible = false;
-                }
-                if (AppTitleBar != null)
-                {
-                    AppTitleBar.IsHitTestVisible = false;
-                }
-                if (MiniPlayerGrid != null)
-                {
-                    MiniPlayerGrid.IsHitTestVisible = false;
-                }
-                return;
-            }
-            AppWindow appWindow2 = AppWindow;
-            bool flag = ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode;
-            AppWindow appWindow3 = AppWindow;
-            bool flag2 = (object)appWindow3 != null && appWindow3.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            bool flag3 = _isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
-            if (RootNavigationView != null)
-            {
-                RootNavigationView.IsHitTestVisible = !flag && (!flag2 | flag3);
-            }
-            if (AppTitleBar != null)
-            {
-                AppTitleBar.IsHitTestVisible = !flag && !flag2;
-            }
-            if (MiniPlayerGrid != null)
-            {
-                MiniPlayerGrid.IsHitTestVisible = flag;
-            }
-        }
-        catch
-        {
-        }
-    }
 
-    private void TogglePipMode()
-    {
-        DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-        {
-            if (_isPipTransitioning || _isFullscreenTransitioning)
-            {
-                return;
-            }
-            _isPipTransitioning = true;
-            AppWindow appWindow = AppWindow;
-            bool flag = ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode;
-            bool skipCompletionInFinally = false;
-            if (!flag)
-            {
-                BeginPresentationTransition(PresentationMode.TransitioningToPip);
-            }
-            SetTransitionHitTestShield(shieldActive: true);
-            try
-            {
-                if (flag)
-                {
-                    ThemeHelper.StopFullscreenPopupWatcher();
-                    ThemeHelper.InvalidateSubMenuGeometryCache();
-                    bool restoreFullscreen = _wasFullscreenBeforePip;
-                    _wasFullscreenBeforePip = false;
-                    if (restoreFullscreen)
-                    {
-                        _presentationStateMachine.Reset(PresentationMode.Pip);
-                        skipCompletionInFinally = true;
-                        await EnterFullscreenAnimatedAsync();
-                    }
-                    else
-                    {
-                        BeginPresentationTransition(PresentationMode.TransitioningToWindowed);
-                        int transitionSeq = ++_pipTransitionCounter;
-                        _expectedPresenterKind = AppWindowPresenterKind.Overlapped;
-                        SafeSetPresenter(AppWindowPresenterKind.Overlapped);
-                        if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
-                        {
-                            overlappedPresenter.IsResizable = true;
-                            overlappedPresenter.IsMaximizable = true;
-                            overlappedPresenter.IsMinimizable = true;
-                        }
-                        await Task.Delay(50);
-                        if (transitionSeq == _pipTransitionCounter)
-                        {
-                            RestorePrePipWindowBounds();
-                            await Task.Delay(40);
-                            if (transitionSeq == _pipTransitionCounter)
-                            {
-                                TransportControls.IsInPipMode = false;
-                                _wasInPipMode = false;
-                                UpdateLayoutForPip(isPip: false);
-                                try
-                                {
-                                    Activate();
-                                    return;
-                                }
-                                catch
-                                {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    int transitionSeq = ++_pipTransitionCounter;
-                    bool isFromFullscreen = AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-                    _wasFullscreenBeforePip = isFromFullscreen;
-                    ThemeHelper.StopFullscreenPopupWatcher();
-                    ThemeHelper.InvalidateSubMenuGeometryCache();
-                    if (isFromFullscreen)
-                    {
-                        _videoControlsTimer?.Stop();
-                        if (FullscreenVideoContainer != null)
-                        {
-                            FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-                        }
-                        if (FullscreenControlsOverlay != null)
-                        {
-                            FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                        }
-                        if (FullscreenMetadataOverlay != null)
-                        {
-                            FullscreenMetadataOverlay.Visibility = Visibility.Collapsed;
-                        }
-                        AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
-                    }
-                    else
-                    {
-                        SavePrePipWindowBounds();
-                    }
-                    TransportControls.IsInPipMode = true;
-                    _wasInPipMode = true;
-                    _expectedPresenterKind = AppWindowPresenterKind.CompactOverlay;
-                    UpdateLayoutForPip(isPip: true);
-                    await Task.Delay(60);
-                    if (transitionSeq == _pipTransitionCounter)
-                    {
-                        SafeSetPresenter(AppWindowPresenterKind.CompactOverlay);
-                        await Task.Delay(30);
-                        if (transitionSeq == _pipTransitionCounter)
-                        {
-                            UpdateMiniPlayer();
-                            ApplyPipWindowSize(force: true);
-                        }
-                    }
-                }
-            }
-            catch (Exception)
-            {
-            }
-            finally
-            {
-                _isPipTransitioning = false;
-                int num;
-                if (!skipCompletionInFinally)
-                {
-                    if (!_wasInPipMode)
-                    {
-                        AppWindow appWindow3 = AppWindow;
-                        if ((object)appWindow3 == null || appWindow3.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay)
-                        {
-                            num = ((_expectedPresenterKind == AppWindowPresenterKind.FullScreen) ? 2 : 0);
-                            goto IL_0510;
-                        }
-                    }
-                    num = 5;
-                    goto IL_0510;
-                }
-                goto IL_0524;
-            IL_0524:
-                SetTransitionHitTestShield(shieldActive: false);
-                goto end_IL_04b1;
-            IL_0510:
-                PresentationMode steadyMode = (PresentationMode)num;
-                CompletePresentationTransition(steadyMode);
-                goto IL_0524;
-            end_IL_04b1:;
-            }
-        }, "TogglePipMode", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1338);
-    }
 
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
-    {
-        try
-        {
-            OverlappedPresenter obj = sender.Presenter as OverlappedPresenter;
-            bool flag = ((object)obj != null && obj.State == OverlappedPresenterState.Minimized) || (_subclassHwnd != IntPtr.Zero && IsIconic(_subclassHwnd));
-            try
-            {
-                AppServices.HdrPipeline.SetSuspended(flag);
-            }
-            catch
-            {
-            }
-            if (flag || (args.DidVisibilityChange && !sender.IsVisible))
-            {
-                MemoryTrimHelper.TrimWorkingSetAsync(150, deep: true);
-                if (AppServices.Settings.Current.EnableAppLock && AppServices.Settings.Current.AppLockWhenMinimized)
-                {
-                    _isMinimizedForLock = true;
-                }
-            }
-            else if (_isMinimizedForLock)
-            {
-                _isMinimizedForLock = false;
-                if (AppServices.Settings.Current.EnableAppLock && !_isLocked)
-                {
-                    LockApp();
-                }
-            }
-            if (flag)
-            {
-                _saveBoundsTimer?.Stop();
-                return;
-            }
-            if (args.DidSizeChange || args.DidPositionChange)
-            {
-                try
-                {
-                    UpdateTitleBarInsets();
-                }
-                catch
-                {
-                }
-                if (!_isRestoringBounds && !_isClosingAnimated)
-                {
-                    if (_saveBoundsTimer == null)
-                    {
-                        _saveBoundsTimer = new DispatcherTimer
-                        {
-                            Interval = TimeSpan.FromMilliseconds(500L)
-                        };
-                        _saveBoundsTimer.Tick += (object? s, object e) =>
-                        {
-                            _saveBoundsTimer?.Stop();
-                            if (!_isRestoringBounds && !_isClosingAnimated)
-                            {
-                                SaveWindowBounds();
-                            }
-                        };
-                    }
-                    _saveBoundsTimer?.Stop();
-                    _saveBoundsTimer?.Start();
-                }
-            }
-            if (!args.DidPresenterChange)
-            {
-                return;
-            }
-            try
-            {
-                UpdateTitleBarInsets();
-            }
-            catch
-            {
-            }
-            _lastPresenterChangeTime = DateTime.UtcNow;
-            bool isPip = (object)sender != null && sender.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay;
-            if (!_isPipTransitioning && !_isFullscreenTransitioning && isPip != _wasInPipMode)
-            {
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-                {
-                    try
-                    {
-                        TransportControls.IsInPipMode = isPip;
-                        UpdateLayoutForPip(isPip);
-                    }
-                    catch (Exception)
-                    {
-                    }
-                });
-            }
-            bool flag2 = (object)sender != null && sender.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            try
-            {
-                AppServices.HdrPipeline.SetFullscreenState(flag2);
-            }
-            catch
-            {
-            }
-            if (!flag2)
-            {
-                try
-                {
-                    SetCursorVisibility(visible: true);
-                }
-                catch
-                {
-                }
-            }
-            if (isPip)
-            {
-                _expectedPresenterKind = AppWindowPresenterKind.CompactOverlay;
-                return;
-            }
-            AppWindowPresenterKind? appWindowPresenterKind = sender?.Presenter?.Kind;
-            if (!appWindowPresenterKind.HasValue)
-            {
-                return;
-            }
-            AppWindowPresenterKind valueOrDefault = appWindowPresenterKind.GetValueOrDefault();
-            if (valueOrDefault == _expectedPresenterKind || _isFullscreenTransitioning || _wasInPipMode)
-            {
-                _expectedPresenterKind = valueOrDefault;
-            }
-            else if (flag2)
-            {
-                if (_expectedPresenterKind == AppWindowPresenterKind.Overlapped && Environment.TickCount64 - _lastFullscreenTransitionTicks < 600)
-                {
-                    return;
-                }
-                _expectedPresenterKind = AppWindowPresenterKind.FullScreen;
-                DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-                {
-                    try
-                    {
-                        await EnterFullscreenAnimatedAsync();
-                    }
-                    catch
-                    {
-                    }
-                }, "OnAppWindowChanged", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1575);
-            }
-            else if (_expectedPresenterKind == AppWindowPresenterKind.FullScreen)
-            {
-                _expectedPresenterKind = valueOrDefault;
-                DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-                {
-                    try
-                    {
-                        await ExitFullscreenAnimatedAsync();
-                    }
-                    catch
-                    {
-                    }
-                }, "OnAppWindowChanged", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1583);
-            }
-            else
-            {
-                _expectedPresenterKind = valueOrDefault;
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        try
-        {
-            if (e.PropertyName == nameof(PlaybackViewModel.Volume))
-            {
-                if (TransportControls.Volume != _playback.Volume)
-                {
-                    TransportControls.Volume = _playback.Volume;
-                }
-                if (AppWindow?.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-                {
-                    UpdateMiniVolumeIcon();
-                }
-                return;
-            }
-            if (e.PropertyName == nameof(PlaybackViewModel.IsMuted))
-            {
-                if (TransportControls.IsMuted != _playback.IsMuted)
-                {
-                    TransportControls.IsMuted = _playback.IsMuted;
-                }
-                if (AppWindow?.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-                {
-                    UpdateMiniVolumeIcon();
-                }
-                return;
-            }
-            if (e.PropertyName == "PositionSeconds")
-            {
-                if (TransportControls.Position != _playback.PositionSeconds)
-                {
-                    TransportControls.Position = _playback.PositionSeconds;
-                }
-                return;
-            }
-            if (e.PropertyName == "IsPlaying")
-            {
-                TransportControls.IsPlaying = _playback.IsPlaying;
-                UpdateMiniPlayPauseIcon();
-                if (_playback.IsPlaying)
-                {
-                    _positionTimer.Start();
-                    if (PlaybackInfoBadge != null)
-                    {
-                        PlaybackInfoBadge.Visibility = Visibility.Visible;
-                    }
-                }
-                else
-                {
-                    _positionTimer.Stop();
-                    if (PlaybackInfoBadge != null)
-                    {
-                        PlaybackInfoBadge.Visibility = Visibility.Collapsed;
-                    }
-                }
-                if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.CinematicAdaptive)
-                {
-                    UpdateRootGridBackground();
-                    TransportControls?.RefreshTheme();
-                }
-                return;
-            }
-            if (e.PropertyName == "CurrentTrack" || e.PropertyName == "PositionSeconds" || e.PropertyName == "Volume" || e.PropertyName == "IsMuted" || e.PropertyName == "IsShuffleEnabled" || e.PropertyName == "RepeatMode" || e.PropertyName == "Queue")
-            {
-                SyncTransportBar();
-                try
-                {
-                    Bindings.Update();
-                }
-                catch
-                {
-                }
-            }
-            if (e.PropertyName == "CurrentTrack")
-            {
-                MediaItem currentTrack = _playback.CurrentTrack;
-                if ((object)currentTrack != null)
-                {
-                    AppWindow appWindow3 = AppWindow;
-                    if (((object)appWindow3 == null || appWindow3.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay) && !_wasInPipMode && _expectedPresenterKind != AppWindowPresenterKind.CompactOverlay && CurrentPresentationMode != PresentationMode.Pip)
-                    {
-                        NavigateForTrack(currentTrack);
-                    }
-                }
-            }
-            if (e.PropertyName == "CurrentTrack" || e.PropertyName == "IsVideoPlayerActive" || e.PropertyName == "VideoStretch" || e.PropertyName == "SelectedAspectRatio")
-            {
-                UpdateLayoutForVideoMode();
-                if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.CinematicAdaptive)
-                {
-                    UpdateRootGridBackground();
-                    TransportControls?.RefreshTheme();
-                }
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
     private Flyout CreateQueueFlyout()
     {
@@ -2251,949 +1423,46 @@ public sealed partial class MainWindow : Window
         return flyout;
     }
 
-    private void SyncTransportBar()
-    {
-        TransportControls.CurrentTrack = _playback.CurrentTrack;
-        TransportControls.UpdateTrackInfo();
-        TransportControls.IsPlaying = _playback.IsPlaying;
-        TransportControls.Position = _playback.PositionSeconds;
-        TransportControls.Volume = _playback.Volume;
-        TransportControls.IsMuted = _playback.IsMuted;
-        TransportControls.IsShuffleEnabled = _playback.IsShuffleEnabled;
-        TransportControls.RepeatMode = _playback.RepeatMode;
-        UpdateMiniPlayPauseIcon();
-        UpdateTransportBarVisibility();
-        AppWindow appWindow = AppWindow;
-        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-        {
-            UpdateMiniPlayer();
-        }
-    }
 
-    private void OnPositionTimerTick(object? sender, object e)
-    {
-        try
-        {
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if (!_playback.IsPlaying || (object)currentTrack == null)
-            {
-                return;
-            }
-            _playback.PositionSeconds = _playback.Session.PositionSeconds;
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay && !_isMiniSliderSeeking)
-            {
-                double totalSeconds = currentTrack.Duration.TotalSeconds;
-                if (totalSeconds <= 0.0)
-                {
-                    MediaPlaybackSession mediaPlaybackSession = _playback.Session?.MediaPlayer?.PlaybackSession;
-                    if ((object)mediaPlaybackSession != null && mediaPlaybackSession.NaturalDuration.TotalSeconds > 0.0)
-                    {
-                        totalSeconds = mediaPlaybackSession.NaturalDuration.TotalSeconds;
-                    }
-                }
-                if (MiniPositionSlider != null)
-                {
-                    if (totalSeconds > 0.0 && Math.Abs(MiniPositionSlider.Maximum - totalSeconds) > 0.5)
-                    {
-                        MiniPositionSlider.Maximum = totalSeconds;
-                    }
-                    _isProgrammaticMiniSliderChange = true;
-                    MiniPositionSlider.Value = Math.Clamp(_playback.PositionSeconds, 0.0, MiniPositionSlider.Maximum);
-                    _isProgrammaticMiniSliderChange = false;
-                }
-                if (MiniPositionText != null)
-                {
-                    MiniPositionText.Text = TimeFormatting.Format(TimeSpan.FromSeconds(_playback.PositionSeconds));
-                }
-                if (MiniDurationText != null && totalSeconds > 0.0)
-                {
-                    MiniDurationText.Text = TimeFormatting.Format(TimeSpan.FromSeconds(totalSeconds));
-                }
-            }
-            DateTime utcNow = DateTime.UtcNow;
-            if (utcNow - _lastPositionSaveTime >= PositionSaveInterval)
-            {
-                try
-                {
-                    if (AppServices.Settings.Current.ResumePlaybackPosition && AppServices.Settings.Current.RememberPlaybackPositionPerTrack && !string.IsNullOrEmpty(currentTrack.Id))
-                    {
-                        ApplicationData.Current.LocalSettings.Values["TrackPos_" + currentTrack.Id] = _playback.PositionSeconds;
-                        _lastPositionSaveTime = utcNow;
-                    }
-                }
-                catch
-                {
-                }
-            }
-            if (currentTrack.IsVideo)
-            {
-                _ = TriggerVideoFrameCapture();
-                if (IsFullscreenVideoActive || TransportControls?.IsFullscreenPresentation == true)
-                {
-                    _ = ThemeHelper.UpdateLiveSceneSpecularColorAsync();
-                }
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    public async Task TriggerVideoFrameCapture()
-    {
-        try
-        {
-            if (_isVideoFrameCaptureInProgress || DateTime.UtcNow - _lastVideoFrameCaptureTime < VideoFrameCaptureInterval || !(ContentFrame.Content is VideoPage videoPage))
-            {
-                return;
-            }
-            _isVideoFrameCaptureInProgress = true;
-            try
-            {
-                ImageSource imageSource = await videoPage.CaptureCurrentFrameAsync();
-                if (imageSource != null)
-                {
-                    TransportControls.SetArtImageSource(imageSource);
-                    _lastVideoFrameCaptureTime = DateTime.UtcNow;
-                }
-            }
-            catch (Exception)
-            {
-            }
-            finally
-            {
-                _isVideoFrameCaptureInProgress = false;
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    public void NavigateToYouTube(string? initialUrl = null)
-    {
-        if (DispatcherQueue.HasThreadAccess)
-        {
-            DoNavigate();
-        }
-        else
-        {
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, DoNavigate);
-        }
-        void DoNavigate()
-        {
-            try
-            {
-                _isNavigating = true;
-                if (RootNavigationView?.MenuItems != null)
-                {
-                    NavigationViewItem navigationViewItem = RootNavigationView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault((NavigationViewItem i) => i.Tag?.ToString() == "streamYouTube");
-                    if (navigationViewItem != null)
-                    {
-                        RootNavigationView.SelectedItem = navigationViewItem;
-                    }
-                }
-            }
-            catch (Exception)
-            {
-            }
-            finally
-            {
-                _isNavigating = false;
-            }
-            NavigateTo(typeof(StreamingYouTubePage), initialUrl);
-        }
-    }
 
-    public void StopActiveVideoPlayback()
-    {
-        try
-        {
-            MediaItem mediaItem = _playback?.CurrentTrack;
-            if ((object)mediaItem == null || !mediaItem.IsVideo)
-            {
-                PlaybackViewModel playback = _playback;
-                if (playback == null || !playback.IsVideoPlayerActive)
-                {
-                    return;
-                }
-            }
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-            {
-                SetFullScreenMode(isFullScreen: false);
-            }
-            else
-            {
-                AppWindow appWindow2 = AppWindow;
-                if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-                {
-                    TogglePipMode();
-                }
-            }
-            _playback?.Stop();
-            if (FloatingVideoContainer != null)
-            {
-                FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                FloatingVideoContainer.Clip = null;
-            }
-            if (FullscreenVideoContainer != null)
-            {
-                FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-            }
-            TransportControls?.SetMiniVideoPlayer(null);
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    public void NavigateTo(Type pageType, object? parameter = null)
-    {
-        if (ContentFrame == null || _isNavigating)
-        {
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Aborted: ContentFrame==null({ContentFrame == null}) or _isNavigating({_isNavigating}) for {pageType.Name}");
-            return;
-        }
-        if (NavigationService.IsStreamingSection(pageType))
-        {
-            StopActiveVideoPlayback();
-        }
-        if (!(ContentFrame.CurrentSourcePageType != pageType) && parameter == null)
-        {
-            return;
-        }
-        try
-        {
-            _isNavigating = true;
-            if (pageType == typeof(StreamingDetailsPage) && ContentFrame.Content is VideoPage)
-            {
-                _streamingDetailsOriginPage = typeof(VideoPage);
-            }
-            if ((pageType == typeof(StreamingTwitchPage) || pageType == typeof(StreamingYouTubePage)) && ContentFrame.CurrentSourcePageType != null && ContentFrame.CurrentSourcePageType != typeof(StreamingTwitchPage) && ContentFrame.CurrentSourcePageType != typeof(StreamingYouTubePage))
-            {
-                _streamingOriginPage = ContentFrame.CurrentSourcePageType;
-            }
-            NavigationTransitionInfo infoOverride = (AppServices.Settings.Current.ReduceMotion ? ((NavigationTransitionInfo)new SuppressNavigationTransitionInfo()) : ((NavigationTransitionInfo)new EntranceNavigationTransitionInfo()));
-            if (pageType == typeof(HomePage))
-            {
-                ContentFrame.BackStack.Clear();
-                ContentFrame.ForwardStack.Clear();
-            }
-            if (pageType != typeof(VideoPage))
-            {
-                MediaItem? mediaItem = _playback?.CurrentTrack;
-                if ((mediaItem == null || !mediaItem.IsVideo || _playback?.IsVideoPlayerActive != true) && FloatingVideoContainer != null)
-                {
-                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                }
-                MemoryTrimHelper.TrimWorkingSetAsync(300);
-            }
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
-            bool navSuccess = ContentFrame.Navigate(pageType, parameter, infoOverride);
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] ContentFrame.Navigate returned {navSuccess}");
-        }
-        catch (Exception ex)
-        {
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Exception during navigate: {ex}");
-            System.Diagnostics.Debug.WriteLine($"[MainWindow.NavigateTo] Exception during navigate: {ex}");
-        }
-        finally
-        {
-            _isNavigating = false;
-        }
-    }
 
-    private void OnNavigationItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
-    {
-        VideoHoverPreview?.ClosePreview();
-        if (!_isNavigating && !_isProgrammaticSelection)
-        {
-            if (args.IsSettingsInvoked || args.InvokedItemContainer == SettingsNavItem)
-            {
-                NavigateToSettingsPage();
-            }
-            else if (args.InvokedItemContainer is NavigationViewItem item)
-            {
-                NavigateForNavItem(item);
-            }
-        }
-    }
 
-    private void NavigateForNavItem(NavigationViewItem item)
-    {
-        string? text = item.Tag?.ToString();
-        if (text == null)
-        {
-            return;
-        }
-        switch (text)
-        {
-            case "home":
-                NavigateToHome();
-                break;
-            case "music":
-                NavigateToMusicLibrary();
-                break;
-            case "videos":
-                NavigateToVideos();
-                break;
-            case "playlists":
-                NavigateToPlaylists();
-                break;
-            case "nowPlaying":
-                NavigateToNowPlaying();
-                break;
-            case "settings":
-                NavigateToSettingsPage();
-                break;
-            case "streaming":
-                if (!RootNavigationView.IsPaneOpen)
-                {
-                    UpdateStreamingFlyoutSelection();
-                    StreamingCompactFlyout.ShowAt(item, new FlyoutShowOptions
-                    {
-                        Placement = FlyoutPlacementMode.RightEdgeAlignedTop
-                    });
-                }
-                break;
-            case "streamMusic":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingMusicPage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-            case "streamMovies":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingMoviesPage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-            case "streamTvShows":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingTvShowsPage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-            case "streamYouTube":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingYouTubePage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-            case "streamTwitch":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingTwitchPage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-            case "streamSports":
-                StopActiveVideoPlayback();
-                NavigateTo(typeof(StreamingSportsPage));
-                if (AppSearchBox != null) AppSearchBox.Visibility = Visibility.Collapsed;
-                break;
-        }
-    }
 
-    private void OnStreamMusicFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingMusicPage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamMoviesFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingMoviesPage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamTvShowsFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingTvShowsPage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamYouTubeFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingYouTubePage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamTwitchFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingTwitchPage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamSportsFlyoutClick(object sender, RoutedEventArgs e)
-    {
-        StopActiveVideoPlayback();
-        StreamingCompactFlyout?.Hide();
-        if (StreamingNavItem != null)
-        {
-            StreamingNavItem.IsExpanded = false;
-        }
-        NavigateTo(typeof(StreamingSportsPage));
-        if (AppSearchBox != null)
-        {
-            AppSearchBox.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnStreamingNavItemTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
-    {
-        if (RootNavigationView.IsPaneOpen)
-        {
-            return;
-        }
-        e.Handled = true;
-        UpdateStreamingFlyoutSelection();
-        if (StreamingCompactFlyout != null)
-        {
-            if (StreamingCompactFlyout.IsOpen)
-            {
-                StreamingCompactFlyout.Hide();
-                return;
-            }
-            StreamingCompactFlyout.ShowAt(StreamingNavItem, new FlyoutShowOptions
-            {
-                Placement = FlyoutPlacementMode.RightEdgeAlignedTop
-            });
-        }
-    }
 
-    private void OnStreamingCompactFlyoutOpening(object? sender, object? e)
-    {
-        if (StreamingCompactFlyout != null)
-        {
-            ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
-            ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
-        }
-        UpdateStreamingFlyoutSelection();
-    }
 
-    private void OnStreamingCompactFlyoutOpened(object? sender, object? e)
-    {
-        if (StreamingCompactFlyout != null)
-        {
-            ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
-            ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
-            UpdateStreamingFlyoutSelection();
-            StreamingCompactFlyout.DispatcherQueue?.TryEnqueue(() =>
-            {
-                try
-                {
-                    ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
-                    ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
-                    UpdateStreamingFlyoutSelection();
-                }
-                catch
-                {
-                }
-            });
-        }
-        if (StreamingFlyoutContainer != null && FlyoutStreamMusicBtn != null)
-        {
-            SpringAnimationHelper.SetupStackedAccordionButtons(new Button[6] { FlyoutStreamMusicBtn, FlyoutStreamMoviesBtn, FlyoutStreamTvShowsBtn, FlyoutStreamYouTubeBtn, FlyoutStreamTwitchBtn, FlyoutStreamSportsBtn }, 40f, 1.06f);
-        }
-    }
 
-    private void UpdateStreamingFlyoutSelection()
-    {
-        Type? current = ContentFrame?.CurrentSourcePageType;
-        object? obj = ContentFrame?.Content;
-        bool flag = current == typeof(StreamingMusicPage) || obj is StreamingMusicPage || string.Equals(_currentActiveNavTag, "streamMusic", StringComparison.OrdinalIgnoreCase);
-        bool flag2 = current == typeof(StreamingMoviesPage) || obj is StreamingMoviesPage || string.Equals(_currentActiveNavTag, "streamMovies", StringComparison.OrdinalIgnoreCase);
-        bool flag3 = current == typeof(StreamingTvShowsPage) || obj is StreamingTvShowsPage || string.Equals(_currentActiveNavTag, "streamTvShows", StringComparison.OrdinalIgnoreCase);
-        bool flag4 = current == typeof(StreamingYouTubePage) || obj is StreamingYouTubePage || string.Equals(_currentActiveNavTag, "streamYouTube", StringComparison.OrdinalIgnoreCase);
-        bool flag5 = current == typeof(StreamingTwitchPage) || obj is StreamingTwitchPage || string.Equals(_currentActiveNavTag, "streamTwitch", StringComparison.OrdinalIgnoreCase);
-        bool flag6 = current == typeof(StreamingSportsPage) || obj is StreamingSportsPage || string.Equals(_currentActiveNavTag, "streamSports", StringComparison.OrdinalIgnoreCase);
-        Brush navAccentBrush = GetNavAccentBrush();
-        Brush navNeutralBrush = GetNavNeutralBrush();
-        Brush youTubeBrandBrush = GetYouTubeBrandBrush();
-        Brush twitchBrandBrush = GetTwitchBrandBrush();
-        Color color = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
-        ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
-        SolidColorBrush solidColorBrush = ((effectiveElementTheme == ElementTheme.Light || (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light)) ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(32, color.R, color.G, color.B)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(48, color.R, color.G, color.B)));
-        SolidColorBrush solidColorBrush2 = new SolidColorBrush(Colors.Transparent);
-        if (FlyoutStreamMusicBtn != null)
-        {
-            FlyoutStreamMusicBtn.Background = (flag ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutStreamMoviesBtn != null)
-        {
-            FlyoutStreamMoviesBtn.Background = (flag2 ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutStreamTvShowsBtn != null)
-        {
-            FlyoutStreamTvShowsBtn.Background = (flag3 ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutStreamYouTubeBtn != null)
-        {
-            FlyoutStreamYouTubeBtn.Background = (flag4 ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutStreamTwitchBtn != null)
-        {
-            FlyoutStreamTwitchBtn.Background = (flag5 ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutStreamSportsBtn != null)
-        {
-            FlyoutStreamSportsBtn.Background = (flag6 ? solidColorBrush : solidColorBrush2);
-        }
-        if (FlyoutMusicIndicator != null)
-        {
-            FlyoutMusicIndicator.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
-            FlyoutMusicIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutMusicText != null)
-        {
-            FlyoutMusicText.Foreground = (flag ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutMusicNavIcon != null)
-        {
-            FlyoutMusicNavIcon.Glyph = (flag ? "\uec4f" : "\ue8d6");
-            FlyoutMusicNavIcon.Foreground = (flag ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutMoviesIndicator != null)
-        {
-            FlyoutMoviesIndicator.Visibility = ((!flag2) ? Visibility.Collapsed : Visibility.Visible);
-            FlyoutMoviesIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutMoviesText != null)
-        {
-            FlyoutMoviesText.Foreground = (flag2 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutMoviesNavIcon != null)
-        {
-            FlyoutMoviesNavIcon.Glyph = "\ue8b2";
-            FlyoutMoviesNavIcon.Foreground = (flag2 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutTvShowsIndicator != null)
-        {
-            FlyoutTvShowsIndicator.Visibility = ((!flag3) ? Visibility.Collapsed : Visibility.Visible);
-            FlyoutTvShowsIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutTvShowsText != null)
-        {
-            FlyoutTvShowsText.Foreground = (flag3 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutTvShowsNavIcon != null)
-        {
-            FlyoutTvShowsNavIcon.Glyph = (flag3 ? "\uec77" : "\ue7f4");
-            FlyoutTvShowsNavIcon.Foreground = (flag3 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutYouTubeIndicator != null)
-        {
-            FlyoutYouTubeIndicator.Visibility = ((!flag4) ? Visibility.Collapsed : Visibility.Visible);
-            FlyoutYouTubeIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutYouTubeText != null)
-        {
-            FlyoutYouTubeText.Foreground = (flag4 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutYouTubeNavIcon != null)
-        {
-            FlyoutYouTubeNavIcon.Glyph = (flag4 ? "\uea0c" : "\ue714");
-            FlyoutYouTubeNavIcon.Foreground = youTubeBrandBrush;
-        }
-        if (FlyoutTwitchIndicator != null)
-        {
-            FlyoutTwitchIndicator.Visibility = ((!flag5) ? Visibility.Collapsed : Visibility.Visible);
-            FlyoutTwitchIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutTwitchText != null)
-        {
-            FlyoutTwitchText.Foreground = (flag5 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutTwitchNavIcon != null)
-        {
-            FlyoutTwitchNavIcon.Glyph = "\ue7fc";
-            FlyoutTwitchNavIcon.Foreground = twitchBrandBrush;
-        }
-        if (FlyoutSportsIndicator != null)
-        {
-            FlyoutSportsIndicator.Visibility = (current == typeof(StreamingSportsPage)) || flag6 ? Visibility.Visible : Visibility.Collapsed;
-            FlyoutSportsIndicator.Fill = navAccentBrush;
-        }
-        if (FlyoutSportsText != null)
-        {
-            FlyoutSportsText.Foreground = (flag6 ? navAccentBrush : navNeutralBrush);
-        }
-        if (FlyoutSportsNavIcon != null)
-        {
-            FlyoutSportsNavIcon.Glyph = "\uf131";
-            FlyoutSportsNavIcon.Foreground = (flag6 ? navAccentBrush : navNeutralBrush);
-        }
-    }
 
-    private void OnNavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
-    {
-    }
 
-    public void NavigateToSettingsPage(string? target = null)
-    {
-        try
-        {
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-            {
-                SetFullScreenMode(isFullScreen: false);
-            }
-            AppWindow appWindow2 = AppWindow;
-            if (((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode)
-            {
-                TogglePipMode();
-            }
-            if (_playback.IsVideoPlayerActive)
-            {
-                _playback.IsVideoPlayerActive = false;
-            }
-            ClearUpdateNotification();
-            SafeSetSelectedItem(SettingsNavItem);
-            NavigateTo(typeof(SettingsPage), target);
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private void NavigateToHome()
-    {
-        NavigateTo(typeof(HomePage));
-    }
 
-    private void NavigateToMusicLibrary()
-    {
-        NavigateTo(typeof(MusicLibraryPage));
-    }
 
-    private void NavigateToVideos()
-    {
-        NavigateTo(typeof(VideoPage));
-    }
 
-    private void NavigateToPlaylists()
-    {
-        NavigateTo(typeof(PlaylistsPage));
-    }
 
-    private void NavigateToNowPlaying()
-    {
-        NavigateTo(typeof(NowPlayingPage));
-    }
 
-    private void NavigateForTrack(MediaItem track)
-    {
-        Type currentSourcePageType = ContentFrame.CurrentSourcePageType;
-        bool flag = currentSourcePageType == typeof(NowPlayingPage) || currentSourcePageType == typeof(VideoPage);
-        if (track.IsVideo)
-        {
-            _playback.IsVideoPlayerActive = true;
-            if (AppServices.VideoViewModel.CurrentVideo != track)
-            {
-                AppServices.VideoViewModel.CurrentVideo = track;
-            }
-            AppServices.VideoViewModel.ShowNoSourceOverlay = false;
-            _isNavigating = true;
-            try
-            {
-                SafeSetSelectedItem(FindNavItem("videos"));
-            }
-            finally
-            {
-                _isNavigating = false;
-            }
-            if (ContentFrame.CurrentSourcePageType != typeof(VideoPage))
-            {
-                NavigateTo(typeof(VideoPage));
-            }
-            else
-            {
-                SyncFloatingVideoPlayer(force: true);
-            }
-            return;
-        }
-        _playback.IsVideoPlayerActive = false;
-        if (flag)
-        {
-            _isNavigating = true;
-            try
-            {
-                SafeSetSelectedItem(NowPlayingNavItem);
-            }
-            finally
-            {
-                _isNavigating = false;
-            }
-            NavigateTo(typeof(NowPlayingPage));
-        }
-    }
 
-    private void SafeSetSelectedItem(object? item)
-    {
-        if (item == null)
-        {
-            return;
-        }
-        try
-        {
-            if (item is NavigationViewItem target)
-            {
-                NavigationViewItem navigationViewItem = FindParentNavItem(RootNavigationView.MenuItems, target);
-                if (navigationViewItem != null)
-                {
-                    if (RootNavigationView.IsPaneOpen)
-                    {
-                        if (!navigationViewItem.IsExpanded)
-                        {
-                            navigationViewItem.IsExpanded = true;
-                        }
-                    }
-                    else
-                    {
-                        navigationViewItem.IsExpanded = false;
-                        StreamingCompactFlyout?.Hide();
-                    }
-                }
-            }
-            object obj = item;
-            if (item is NavigationViewItem target2 && !RootNavigationView.IsPaneOpen)
-            {
-                NavigationViewItem navigationViewItem2 = FindParentNavItem(RootNavigationView.MenuItems, target2);
-                if (navigationViewItem2 != null)
-                {
-                    obj = navigationViewItem2;
-                }
-            }
-            if (RootNavigationView.SelectedItem != obj)
-            {
-                _isProgrammaticSelection = true;
-                try
-                {
-                    RootNavigationView.SelectedItem = obj;
-                }
-                catch (Exception)
-                {
-                }
-                finally
-                {
-                    _isProgrammaticSelection = false;
-                }
-            }
-            if (item is NavigationViewItem { Tag: not null } navigationViewItem3)
-            {
-                UpdateNavIconsState(navigationViewItem3.Tag.ToString());
-            }
-            else if (obj is NavigationViewItem { Tag: not null } navigationViewItem4)
-            {
-                UpdateNavIconsState(navigationViewItem4.Tag.ToString());
-            }
-        }
-        catch (Exception)
-        {
-        }
-        finally
-        {
-            _isProgrammaticSelection = false;
-        }
-    }
 
-    private NavigationViewItem? FindParentNavItem(IList<object> items, NavigationViewItem target)
-    {
-        foreach (NavigationViewItem item in items.OfType<NavigationViewItem>())
-        {
-            if (item.MenuItems.Contains(target))
-            {
-                return item;
-            }
-            NavigationViewItem navigationViewItem = FindParentNavItem(item.MenuItems, target);
-            if (navigationViewItem != null)
-            {
-                return navigationViewItem;
-            }
-        }
-        return null;
-    }
 
-    private NavigationViewItem? FindNavItem(string tag)
-    {
-        return FindNavItemRecursive(RootNavigationView.MenuItems, tag);
-    }
 
-    private NavigationViewItem? FindNavItemRecursive(IList<object> items, string tag)
-    {
-        foreach (NavigationViewItem item in items.OfType<NavigationViewItem>())
-        {
-            if (string.Equals(item.Tag?.ToString(), tag, StringComparison.Ordinal))
-            {
-                return item;
-            }
-            NavigationViewItem navigationViewItem = FindNavItemRecursive(item.MenuItems, tag);
-            if (navigationViewItem != null)
-            {
-                return navigationViewItem;
-            }
-        }
-        return null;
-    }
 
     private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         try
         {
-            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
-            {
-                return;
-            }
-            string text = sender.Text?.Trim();
-            if (string.IsNullOrEmpty(text) || text.Length < 2)
-            {
-                sender.ItemsSource = null;
-                return;
-            }
-            List<SearchResult> list = new List<SearchResult>();
-            string text2 = text;
-            List<MediaItem> source = MediaLibraryService.AllTracks.ToList();
-            if (AppServices.Settings.Current.AiSemanticSearchEnabled && text2.Length >= 2)
-            {
-                list.Add(new SearchResult
-                {
-                    Title = "✨ Ask AI: \"" + text2 + "\"",
-                    Subtitle = "Semantic search across songs, genres, mood & library",
-                    Category = "✨ AI Semantic Search",
-                    Tag = "ai_search:" + text2
-                });
-            }
-            foreach (MediaItem item in source.Where((MediaItem t) => t.Kind == MediaKind.Audio))
-            {
-                if (item.Title.Contains(text2, StringComparison.OrdinalIgnoreCase) || item.Artist.Contains(text2, StringComparison.OrdinalIgnoreCase) || item.Album.Contains(text2, StringComparison.OrdinalIgnoreCase))
-                {
-                    list.Add(new SearchResult
-                    {
-                        Title = item.Title,
-                        Subtitle = item.Artist + " · " + item.Album,
-                        Category = "\ud83c\udfb5 Music",
-                        Track = item
-                    });
-                }
-                if (list.Count >= 25)
-                {
-                    break;
-                }
-            }
-            foreach (MediaItem item2 in source.Where((MediaItem t) => t.Kind == MediaKind.Video))
-            {
-                if (item2.Title.Contains(text2, StringComparison.OrdinalIgnoreCase) || item2.Artist.Contains(text2, StringComparison.OrdinalIgnoreCase))
-                {
-                    list.Add(new SearchResult
-                    {
-                        Title = item2.Title,
-                        Subtitle = item2.Artist,
-                        Category = "\ud83c\udfac Videos",
-                        Track = item2
-                    });
-                }
-                if (list.Count >= 30)
-                {
-                    break;
-                }
-            }
-            foreach (Playlist item3 in MediaLibraryService.Playlists.ToList())
-            {
-                if (!item3.Name.Contains(text2, StringComparison.OrdinalIgnoreCase))
-                {
-                    string description = item3.Description;
-                    if (description == null || !description.Contains(text2, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                }
-                list.Add(new SearchResult
-                {
-                    Title = item3.Name,
-                    Subtitle = $"{item3.Tracks.Count} tracks",
-                    Category = "\ud83d\udccb Playlists",
-                    Tag = "playlists"
-                });
-            }
-            (string, string, string)[] array = new (string, string, string)[9]
-            {
-                ("Home", "home", "\ud83c\udfe0"),
-                ("Music Library", "music", "\ud83c\udfb5"),
-                ("Videos", "videos", "\ud83c\udfac"),
-                ("Playlists", "playlists", "\ud83d\udccb"),
-                ("Now Playing", "nowPlaying", "▶\ufe0f"),
-                ("Settings", "settings", "⚙\ufe0f"),
-                ("Streaming Music", "streamMusic", "\ud83c\udfa7"),
-                ("Streaming Movies", "streamMovies", "\ud83c\udf7f"),
-                ("Streaming TV Shows", "streamTvShows", "\ud83d\udcfa")
-            };
-            for (int num = 0; num < array.Length; num++)
-            {
-                var (text3, tag, text4) = array[num];
-                if (text3.Contains(text2, StringComparison.OrdinalIgnoreCase))
-                {
-                    list.Add(new SearchResult
-                    {
-                        Title = text3,
-                        Subtitle = "Go to page",
-                        Category = text4 + " Pages",
-                        Tag = tag
-                    });
-                }
-            }
-            List<object> list2 = new List<object>();
-            foreach (IGrouping<string, SearchResult> item4 in from r in list
-                                                              group r by r.Category)
-            {
-                list2.Add("── " + item4.Key + " ──");
-                foreach (SearchResult item5 in item4.Take(5))
-                {
-                    list2.Add(item5);
-                }
-            }
-            sender.ItemsSource = ((list2.Count > 0) ? list2 : null);
+            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            sender.ItemsSource = _searchController.BuildSuggestions(
+                sender.Text,
+                AppServices.Settings.Current.AiSemanticSearchEnabled,
+                MediaLibraryService.AllTracks,
+                MediaLibraryService.Playlists);
         }
         catch (Exception)
         {
@@ -3204,19 +1473,19 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (args.ChosenSuggestion is SearchResult result)
+            var action = _searchController.ResolveSubmission(args.QueryText, args.ChosenSuggestion, MediaLibraryService.AllTracks);
+            switch (action.ActionType)
             {
-                HandleSearchResult(result);
-            }
-            else if (!string.IsNullOrWhiteSpace(args.QueryText))
-            {
-                string q = args.QueryText.Trim();
-                MediaItem mediaItem = MediaLibraryService.AllTracks.FirstOrDefault((MediaItem t) => t.Title.Contains(q, StringComparison.OrdinalIgnoreCase));
-                if (mediaItem != null)
-                {
-                    _playback.PlayTrack(mediaItem);
-                    NavigateForTrack(mediaItem);
-                }
+                case SearchActionType.AiSearch:
+                    NavigateTo(typeof(MusicLibraryPage), action.Query, isRootNavSwitch: true);
+                    break;
+                case SearchActionType.PlayTrack when action.Track != null:
+                    _playback.PlayTrack(action.Track);
+                    NavigateForTrack(action.Track);
+                    break;
+                case SearchActionType.SelectNavTag:
+                    NavigateToTag(action.Tag);
+                    break;
             }
             sender.Text = string.Empty;
         }
@@ -3238,7 +1507,7 @@ public sealed partial class MainWindow : Window
         if (result.Tag != null && result.Tag.StartsWith("ai_search:"))
         {
             string parameter = result.Tag.Substring("ai_search:".Length);
-            NavigateTo(typeof(MusicLibraryPage), parameter);
+            NavigateTo(typeof(MusicLibraryPage), parameter, isRootNavSwitch: true);
             return;
         }
         if (result.Track != null)
@@ -3247,7 +1516,13 @@ public sealed partial class MainWindow : Window
             NavigateForTrack(result.Track);
             return;
         }
-        switch (result.Tag)
+        NavigateToTag(result.Tag);
+    }
+
+    private void NavigateToTag(string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return;
+        switch (tag)
         {
             case "home":
                 NavigateToHome();
@@ -3268,25 +1543,25 @@ public sealed partial class MainWindow : Window
                 NavigateToSettingsPage();
                 break;
             case "streamMusic":
-                NavigateTo(typeof(StreamingMusicPage));
+                NavigateToStreamingOption(typeof(StreamingMusicPage));
                 break;
             case "streamMovies":
-                NavigateTo(typeof(StreamingMoviesPage));
+                NavigateToStreamingOption(typeof(StreamingMoviesPage));
                 break;
             case "streamTvShows":
-                NavigateTo(typeof(StreamingTvShowsPage));
+                NavigateToStreamingOption(typeof(StreamingTvShowsPage));
                 break;
         }
         _isNavigating = true;
         try
         {
-            if (result.Tag == "settings")
+            if (tag == "settings")
             {
                 SafeSetSelectedItem(SettingsNavItem);
             }
-            else if (result.Tag != null)
+            else
             {
-                NavigationViewItem navigationViewItem = FindNavItem(result.Tag);
+                NavigationViewItem navigationViewItem = FindNavItem(tag);
                 if (navigationViewItem != null)
                 {
                     SafeSetSelectedItem(navigationViewItem);
@@ -3299,1031 +1574,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public async Task OpenFilePickerAndPlay()
-    {
-        _ = 1;
-        try
-        {
-            FileOpenPicker fileOpenPicker = new FileOpenPicker
-            {
-                SuggestedStartLocation = PickerLocationId.MusicLibrary,
-                ViewMode = PickerViewMode.List,
-                FileTypeFilter =
-                {
-                    ".mp3", ".mp4", ".wav", ".wma", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".alac",
-                    ".mkv", ".avi", ".mov", ".wmv", ".webm"
-                }
-            };
-            InitializeWithWindow.Initialize(fileOpenPicker, WindowHelper.GetWindowHandle(this));
-            StorageFile storageFile = await fileOpenPicker.PickSingleFileAsync();
-            if ((object)storageFile != null)
-            {
-                await PlayLocalFileAsync(storageFile);
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private async Task PlayLocalFileAsync(StorageFile file)
-    {
-        string title = file.DisplayName;
-        string artist = string.Empty;
-        string album = string.Empty;
-        TimeSpan duration = TimeSpan.Zero;
-        MediaKind kind = MediaKind.Audio;
-        bool flag;
-        switch (file.FileType.ToLowerInvariant())
-        {
-            case ".mp4":
-            case ".mkv":
-            case ".avi":
-            case ".mov":
-            case ".wmv":
-            case ".webm":
-                flag = true;
-                break;
-            default:
-                flag = false;
-                break;
-        }
-        if (flag)
-        {
-            kind = MediaKind.Video;
-            try
-            {
-                duration = (await file.Properties.GetVideoPropertiesAsync()).Duration;
-                if (string.IsNullOrEmpty(title))
-                {
-                    title = file.Name;
-                }
-            }
-            catch
-            {
-            }
-        }
-        else
-        {
-            artist = "Local File";
-            album = "Local Playback";
-            try
-            {
-                MusicProperties musicProperties = await file.Properties.GetMusicPropertiesAsync();
-                duration = musicProperties.Duration;
-                if (!string.IsNullOrEmpty(musicProperties.Title))
-                {
-                    title = musicProperties.Title;
-                }
-                if (!string.IsNullOrEmpty(musicProperties.Artist))
-                {
-                    artist = musicProperties.Artist;
-                }
-                if (!string.IsNullOrEmpty(musicProperties.Album))
-                {
-                    album = musicProperties.Album;
-                }
-            }
-            catch
-            {
-            }
-        }
-        if (duration == TimeSpan.Zero)
-        {
-            duration = TimeSpan.FromMinutes(3L);
-        }
-        long fileSize = 0L;
-        try
-        {
-            fileSize = (long)(await file.GetBasicPropertiesAsync()).Size;
-        }
-        catch
-        {
-        }
-        MediaItem item = new MediaItem
-        {
-            Id = Guid.NewGuid().ToString(),
-            Title = title,
-            Artist = artist,
-            Album = album,
-            Duration = duration,
-            AccentColor = "#FFF76B1C",
-            Kind = kind,
-            SourcePath = file.Path,
-            FileSize = fileSize
-        };
-        try
-        {
-            StorageApplicationPermissions.FutureAccessList.AddOrReplace(item.Id, file);
-        }
-        catch
-        {
-        }
-        await MediaLibraryService.AddTrackAsync(item);
-        _playback.PlayTrack(item);
-        if (kind == MediaKind.Video)
-        {
-            NavigateToVideos();
-        }
-    }
 
-    private void OnRootGridDragOver(object sender, DragEventArgs e)
-    {
-        if (e.DataView.Contains(StandardDataFormats.StorageItems))
-        {
-            e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "Play in Lumière";
-            e.DragUIOverride.IsCaptionVisible = true;
-            e.DragUIOverride.IsContentVisible = true;
-        }
-        else
-        {
-            e.AcceptedOperation = DataPackageOperation.None;
-        }
-    }
 
-    private async void OnRootGridDrop(object sender, DragEventArgs e)
-    {
-        DragOperationDeferral deferral = null;
-        try
-        {
-            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-            {
-                return;
-            }
-            deferral = e.GetDeferral();
-            IReadOnlyList<IStorageItem> readOnlyList = await e.DataView.GetStorageItemsAsync();
-            if (readOnlyList == null || readOnlyList.Count == 0)
-            {
-                return;
-            }
-            List<StorageFile> mediaFiles = new List<StorageFile>();
-            foreach (IStorageItem item in readOnlyList)
-            {
-                if (item is StorageFile storageFile)
-                {
-                    if (IsSupportedMediaFile(storageFile.FileType))
-                    {
-                        mediaFiles.Add(storageFile);
-                    }
-                }
-                else
-                {
-                    if (!(item is StorageFolder storageFolder))
-                    {
-                        continue;
-                    }
-                    try
-                    {
-                        foreach (StorageFile item2 in await storageFolder.GetFilesAsync())
-                        {
-                            if (IsSupportedMediaFile(item2.FileType))
-                            {
-                                mediaFiles.Add(item2);
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-            if (mediaFiles.Count == 1)
-            {
-                await PlayLocalFileAsync(mediaFiles[0]);
-            }
-            else
-            {
-                if (mediaFiles.Count <= 1)
-                {
-                    return;
-                }
-                List<MediaItem> mediaItems = new List<MediaItem>();
-                foreach (StorageFile item3 in mediaFiles)
-                {
-                    MediaItem mediaItem = await CreateMediaItemFromFileAsync(item3);
-                    if (mediaItem != null)
-                    {
-                        mediaItems.Add(mediaItem);
-                        await MediaLibraryService.AddTrackAsync(mediaItem);
-                    }
-                }
-                if (mediaItems.Count > 0)
-                {
-                    _playback.SetQueue(mediaItems);
-                }
-            }
-        }
-        catch (Exception)
-        {
-        }
-        finally
-        {
-            deferral?.Complete();
-        }
-    }
 
-    private static bool IsSupportedMediaFile(string? ext)
-    {
-        if (string.IsNullOrEmpty(ext))
-        {
-            return false;
-        }
-        string text = ext.ToLowerInvariant();
-        if (text != null)
-        {
-            int length = text.Length;
-            if (length != 4)
-            {
-                if (length == 5)
-                {
-                    char c = text[1];
-                    if ((uint)c <= 102u)
-                    {
-                        if (c != 'a')
-                        {
-                            if (c == 'f' && text == ".flac")
-                            {
-                                goto IL_01ae;
-                            }
-                        }
-                        else if (text == ".alac")
-                        {
-                            goto IL_01ae;
-                        }
-                    }
-                    else if (c != 'o')
-                    {
-                        if (c == 'w' && text == ".webm")
-                        {
-                            goto IL_01ae;
-                        }
-                    }
-                    else if (text == ".opus")
-                    {
-                        goto IL_01ae;
-                    }
-                }
-            }
-            else
-            {
-                switch (text[2])
-                {
-                    case 'p':
-                        break;
-                    case 'k':
-                        goto IL_00dc;
-                    case 'v':
-                        goto IL_00f1;
-                    case 'o':
-                        goto IL_0106;
-                    case 'm':
-                        goto IL_011b;
-                    case 'a':
-                        goto IL_013a;
-                    case '4':
-                        goto IL_0156;
-                    case 'g':
-                        goto IL_0165;
-                    default:
-                        goto IL_01b2;
-                }
-                if (text == ".mp4" || text == ".mp3")
-                {
-                    goto IL_01ae;
-                }
-            }
-        }
-        goto IL_01b2;
-    IL_00f1:
-        if (text == ".avi")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_0156:
-        if (text == ".m4a")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_01b2:
-        return false;
-    IL_0165:
-        if (text == ".ogg")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_00dc:
-        if (text == ".mkv")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_011b:
-        if (text == ".wmv" || text == ".wma")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_01ae:
-        return true;
-    IL_0106:
-        if (text == ".mov")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_013a:
-        if (text == ".wav" || text == ".aac")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    }
 
-    private async Task<MediaItem?> CreateMediaItemFromFileAsync(StorageFile file)
-    {
-        _ = 2;
-        try
-        {
-            string title = file.DisplayName;
-            string artist = string.Empty;
-            string album = string.Empty;
-            TimeSpan duration = TimeSpan.Zero;
-            MediaKind kind = MediaKind.Audio;
-            bool flag;
-            switch (file.FileType.ToLowerInvariant())
-            {
-                case ".mp4":
-                case ".mkv":
-                case ".avi":
-                case ".mov":
-                case ".wmv":
-                case ".webm":
-                    flag = true;
-                    break;
-                default:
-                    flag = false;
-                    break;
-            }
-            if (flag)
-            {
-                kind = MediaKind.Video;
-                try
-                {
-                    duration = (await file.Properties.GetVideoPropertiesAsync()).Duration;
-                    if (string.IsNullOrEmpty(title))
-                    {
-                        title = file.Name;
-                    }
-                }
-                catch
-                {
-                }
-            }
-            else
-            {
-                artist = "Local File";
-                album = "Local Playback";
-                try
-                {
-                    MusicProperties musicProperties = await file.Properties.GetMusicPropertiesAsync();
-                    duration = musicProperties.Duration;
-                    if (!string.IsNullOrEmpty(musicProperties.Title))
-                    {
-                        title = musicProperties.Title;
-                    }
-                    if (!string.IsNullOrEmpty(musicProperties.Artist))
-                    {
-                        artist = musicProperties.Artist;
-                    }
-                    if (!string.IsNullOrEmpty(musicProperties.Album))
-                    {
-                        album = musicProperties.Album;
-                    }
-                }
-                catch
-                {
-                }
-            }
-            if (duration == TimeSpan.Zero)
-            {
-                duration = TimeSpan.FromMinutes(3L);
-            }
-            long fileSize = 0L;
-            try
-            {
-                fileSize = (long)(await file.GetBasicPropertiesAsync()).Size;
-            }
-            catch
-            {
-            }
-            MediaItem mediaItem = new MediaItem
-            {
-                Id = Guid.NewGuid().ToString(),
-                Title = title,
-                Artist = artist,
-                Album = album,
-                Duration = duration,
-                AccentColor = "#FFF76B1C",
-                Kind = kind,
-                SourcePath = file.Path,
-                FileSize = fileSize
-            };
-            try
-            {
-                StorageApplicationPermissions.FutureAccessList.AddOrReplace(mediaItem.Id, file);
-            }
-            catch
-            {
-            }
-            return mediaItem;
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
-    public async void OnOpenFolderClick(object sender, RoutedEventArgs e)
-    {
-        _ = 4;
-        try
-        {
-            FolderPicker folderPicker = new FolderPicker
-            {
-                SuggestedStartLocation = PickerLocationId.MusicLibrary,
-                ViewMode = PickerViewMode.List,
-                FileTypeFilter = { "*" }
-            };
-            InitializeWithWindow.Initialize(folderPicker, WindowHelper.GetWindowHandle(this));
-            StorageFolder folder = await folderPicker.PickSingleFolderAsync();
-            if ((object)folder == null)
-            {
-                return;
-            }
-            IReadOnlyList<StorageFile> readOnlyList = await folder.GetFilesAsync();
-            List<MediaItem> mediaItems = new List<MediaItem>();
-            foreach (StorageFile file in readOnlyList)
-            {
-                string text = file.FileType.ToLowerInvariant();
-                if (text != null)
-                {
-                    int length = text.Length;
-                    if (length != 4)
-                    {
-                        if (length == 5)
-                        {
-                            char c = text[1];
-                            if (c != 'a')
-                            {
-                                if (c != 'f')
-                                {
-                                    if (c == 'o' && text == ".opus")
-                                    {
-                                        goto IL_0290;
-                                    }
-                                }
-                                else if (text == ".flac")
-                                {
-                                    goto IL_0290;
-                                }
-                            }
-                            else if (text == ".alac")
-                            {
-                                goto IL_0290;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        char c = text[2];
-                        if ((uint)c <= 97u)
-                        {
-                            if (c != '4')
-                            {
-                                if (c == 'a' && (text == ".wav" || text == ".aac"))
-                                {
-                                    goto IL_0290;
-                                }
-                            }
-                            else if (text == ".m4a")
-                            {
-                                goto IL_0290;
-                            }
-                        }
-                        else if (c != 'g')
-                        {
-                            if (c != 'm')
-                            {
-                                if (c == 'p' && text == ".mp3")
-                                {
-                                    goto IL_0290;
-                                }
-                            }
-                            else if (text == ".wma")
-                            {
-                                goto IL_0290;
-                            }
-                        }
-                        else if (text == ".ogg")
-                        {
-                            goto IL_0290;
-                        }
-                    }
-                }
-                bool flag = false;
-                goto IL_0298;
-            IL_0298:
-                bool flag2 = flag;
-                switch (text)
-                {
-                    case ".mp4":
-                    case ".mkv":
-                    case ".avi":
-                    case ".mov":
-                    case ".wmv":
-                    case ".webm":
-                        flag = true;
-                        break;
-                    default:
-                        flag = false;
-                        break;
-                }
-                bool flag3 = flag;
-                if (!(flag2 | flag3))
-                {
-                    continue;
-                }
-                string title = file.DisplayName;
-                string artist = string.Empty;
-                string album = string.Empty;
-                TimeSpan duration = TimeSpan.Zero;
-                MediaKind kind = (flag3 ? MediaKind.Video : MediaKind.Audio);
-                if (flag3)
-                {
-                    try
-                    {
-                        duration = (await file.Properties.GetVideoPropertiesAsync()).Duration;
-                        if (string.IsNullOrEmpty(title))
-                        {
-                            title = file.Name;
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-                else
-                {
-                    artist = "Local File";
-                    album = folder.Name;
-                    try
-                    {
-                        MusicProperties musicProperties = await file.Properties.GetMusicPropertiesAsync();
-                        duration = musicProperties.Duration;
-                        if (!string.IsNullOrEmpty(musicProperties.Title))
-                        {
-                            title = musicProperties.Title;
-                        }
-                        if (!string.IsNullOrEmpty(musicProperties.Artist))
-                        {
-                            artist = musicProperties.Artist;
-                        }
-                        if (!string.IsNullOrEmpty(musicProperties.Album))
-                        {
-                            album = musicProperties.Album;
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-                if (duration == TimeSpan.Zero)
-                {
-                    duration = TimeSpan.FromMinutes(3L);
-                }
-                MediaItem mediaItem = new MediaItem
-                {
-                    Id = Guid.NewGuid().ToString(),
-                    Title = title,
-                    Artist = artist,
-                    Album = album,
-                    Duration = duration,
-                    AccentColor = "#FFF76B1C",
-                    Kind = kind,
-                    SourcePath = file.Path
-                };
-                try
-                {
-                    StorageApplicationPermissions.FutureAccessList.AddOrReplace(mediaItem.Id, file);
-                }
-                catch
-                {
-                }
-                mediaItems.Add(mediaItem);
-                continue;
-            IL_0290:
-                flag = true;
-                goto IL_0298;
-            }
-            if (mediaItems.Count <= 0)
-            {
-                return;
-            }
-            foreach (MediaItem item in mediaItems)
-            {
-                await MediaLibraryService.AddTrackAsync(item);
-            }
-            _playback.SetQueue(mediaItems);
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    public void NavigateBack()
-    {
-        if (_isNavigating || _isFullscreenTransitioning)
-        {
-            return;
-        }
-        if (!_isStreamingFullScreen)
-        {
-            AppWindow appWindow = AppWindow;
-            if (((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen) && _expectedPresenterKind != AppWindowPresenterKind.FullScreen)
-            {
-                if (ContentFrame.Content is StreamingTwitchPage { CanGoBack: not false } streamingTwitchPage)
-                {
-                    streamingTwitchPage.GoBack();
-                    return;
-                }
-                if (ContentFrame.Content is StreamingYouTubePage { CanGoBack: not false } streamingYouTubePage)
-                {
-                    streamingYouTubePage.GoBack();
-                    return;
-                }
-                if (ContentFrame.CanGoBack)
-                {
-                    _isNavigating = true;
-                    try
-                    {
-                        ContentFrame.GoBack();
-                        return;
-                    }
-                    catch (Exception)
-                    {
-                        return;
-                    }
-                    finally
-                    {
-                        _isNavigating = false;
-                    }
-                }
-                if (ContentFrame.Content is StreamingDetailsPage streamingDetailsPage)
-                {
-                    if (_streamingDetailsOriginPage != null)
-                    {
-                        Type streamingDetailsOriginPage = _streamingDetailsOriginPage;
-                        _streamingDetailsOriginPage = null;
-                        NavigateTo(streamingDetailsOriginPage);
-                    }
-                    else if (string.Equals(streamingDetailsPage.CurrentTitleType, "tv_series", StringComparison.OrdinalIgnoreCase) || string.Equals(streamingDetailsPage.CurrentTitleType, "tv_miniseries", StringComparison.OrdinalIgnoreCase) || string.Equals(streamingDetailsPage.CurrentTitleType, "tv", StringComparison.OrdinalIgnoreCase))
-                    {
-                        NavigateTo(typeof(StreamingTvShowsPage));
-                    }
-                    else
-                    {
-                        NavigateTo(typeof(StreamingMoviesPage));
-                    }
-                }
-                else if (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage)
-                {
-                    if (_streamingOriginPage != null)
-                    {
-                        Type streamingOriginPage = _streamingOriginPage;
-                        _streamingOriginPage = null;
-                        NavigateTo(streamingOriginPage);
-                    }
-                    else
-                    {
-                        NavigateToHome();
-                    }
-                }
-                else if (!(ContentFrame.Content is HomePage))
-                {
-                    NavigateToHome();
-                }
-                return;
-            }
-        }
-        SetFullScreenMode(isFullScreen: false);
-    }
 
-    public void NavigateForward()
-    {
-        if (ContentFrame.CanGoForward)
-        {
-            try
-            {
-                ContentFrame.GoForward();
-            }
-            catch (Exception)
-            {
-            }
-        }
-    }
 
-    public void UpdateBackButtonState()
-    {
-        if (!(RootNavigationView == null) && !(ContentFrame == null))
-        {
-            AppWindow appWindow = AppWindow;
-            bool flag = (object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            if (_isStreamingFullScreen || (flag && (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage)))
-            {
-                RootNavigationView.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
-                return;
-            }
-            bool num = ContentFrame.Content is VideoPage && ((_playback?.CurrentTrack)?.IsVideo ?? false);
-            bool flag2 = ContentFrame.Content is StreamingTwitchPage streamingTwitchPage && streamingTwitchPage.CanGoBack;
-            bool flag3 = ContentFrame.Content is StreamingYouTubePage streamingYouTubePage && streamingYouTubePage.CanGoBack;
-            bool flag4 = ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage || ContentFrame.Content is StreamingDetailsPage;
-            bool flag5 = (num | flag2 | flag3 | flag4) || ContentFrame.CanGoBack || _streamingOriginPage != null;
-            RootNavigationView.IsBackEnabled = flag5;
-            RootNavigationView.IsBackButtonVisible = (flag5 ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
-        }
-    }
 
-    private void OnBackRequested(NavigationView sender, NavigationViewBackRequestedEventArgs args)
-    {
-        NavigateBack();
-    }
 
-    private void OnContentFrameNavigating(object sender, NavigatingCancelEventArgs e)
-    {
-        VideoHoverPreview?.ClosePreview();
-        if (e.SourcePageType != typeof(VideoPage))
-        {
-            TvEpisodeQueueOverlay?.Hide();
-            try
-            {
-                AppServices.HdrPipeline.SetVideoPageActive(isActive: false);
-            }
-            catch
-            {
-            }
-        }
-        if (Services.NavigationService.IsStreamingSection(e.SourcePageType))
-        {
-            StopActiveVideoPlayback();
-            if (AppServices.Settings.Current.AutoHideTransportBarInStreaming && TransportControls != null)
-            {
-                TransportControls.Visibility = Visibility.Collapsed;
-            }
-        }
-    }
 
-    private void OnContentFrameNavigationFailed(object sender, NavigationFailedEventArgs e)
-    {
-        AntiGravityLogger.Log($"[OnContentFrameNavigationFailed] {e.SourcePageType?.Name} failed: {e.Exception}");
-        System.Diagnostics.Debug.WriteLine($"[OnContentFrameNavigationFailed] {e.SourcePageType?.Name} failed: {e.Exception}");
-        e.Handled = true;
-        _isNavigating = false;
-    }
 
-    private void OnContentFrameNavigated(object sender, NavigationEventArgs e)
-    {
-        AntiGravityLogger.Log($"[OnContentFrameNavigated] Successfully navigated to {e.SourcePageType?.Name}");
-        VideoHoverPreview?.ClosePreview();
-        _isNavigating = true;
-        try
-        {
-            string? activeNavTag = null;
-            if (ContentFrame.Content is HomePage)
-            {
-                activeNavTag = "home";
-                SafeSetSelectedItem(FindNavItem("home"));
-            }
-            else if (ContentFrame.Content is MusicLibraryPage)
-            {
-                activeNavTag = "music";
-                SafeSetSelectedItem(FindNavItem("music"));
-            }
-            else if (ContentFrame.Content is VideoPage)
-            {
-                activeNavTag = "videos";
-                SafeSetSelectedItem(FindNavItem("videos"));
-            }
-            else if (ContentFrame.Content is PlaylistsPage)
-            {
-                activeNavTag = "playlists";
-                SafeSetSelectedItem(FindNavItem("playlists"));
-            }
-            else if (ContentFrame.Content is NowPlayingPage)
-            {
-                activeNavTag = "nowPlaying";
-                SafeSetSelectedItem(NowPlayingNavItem);
-            }
-            else if (ContentFrame.Content is SettingsPage)
-            {
-                activeNavTag = "settings";
-                ClearUpdateNotification();
-                SafeSetSelectedItem(SettingsNavItem);
-            }
-            else if (ContentFrame.Content is StreamingMusicPage)
-            {
-                activeNavTag = "streamMusic";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingMoviesPage)
-            {
-                activeNavTag = "streamMovies";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingTvShowsPage)
-            {
-                activeNavTag = "streamTvShows";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingYouTubePage)
-            {
-                activeNavTag = "streamYouTube";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingTwitchPage)
-            {
-                activeNavTag = "streamTwitch";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingSportsPage)
-            {
-                activeNavTag = "streamSports";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            else if (ContentFrame.Content is StreamingDetailsPage)
-            {
-                activeNavTag = "streaming";
-                SafeSetSelectedItem(StreamingNavItem);
-                UpdateStreamingFlyoutSelection();
-            }
-            if (!string.IsNullOrEmpty(activeNavTag))
-            {
-                UpdateNavIconsState(activeNavTag);
-            }
-            bool isStreaming = NavigationService.IsStreamingSection(ContentFrame.CurrentSourcePageType, ContentFrame.Content);
-            if (isStreaming)
-            {
-                _isStreamingUserExpandedPane = false;
-                if (AppSearchBox != null)
-                {
-                    AppSearchBox.Visibility = Visibility.Collapsed;
-                }
-                StreamingCompactFlyout?.Hide();
-                if (StreamingNavItem != null)
-                {
-                    StreamingNavItem.IsExpanded = false;
-                }
-            }
-            else
-            {
-                _isStreamingUserExpandedPane = false;
-            }
-            if (_activeVideoPage != null)
-            {
-                _activeVideoPage.VideoPlayerHostLayoutChanged -= OnVideoPlayerHostLayoutChanged;
-                _activeVideoPage = null;
-            }
-            if (ContentFrame.Content is VideoPage activeVideoPage)
-            {
-                _activeVideoPage = activeVideoPage;
-                _activeVideoPage.VideoPlayerHostLayoutChanged += OnVideoPlayerHostLayoutChanged;
-            }
-            bool videoPageActive = ContentFrame.Content is VideoPage;
-            try
-            {
-                AppServices.HdrPipeline.SetVideoPageActive(videoPageActive);
-            }
-            catch
-            {
-            }
-            bool isVideo = ContentFrame.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
-            bool flag = ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage || ContentFrame.Content is StreamingDetailsPage;
-            if (isVideo | flag)
-            {
-                _ = 1;
-            }
-            else
-                _ = ContentFrame.CanGoBack;
-            AppWindow appWindow = AppWindow;
-            bool isFullScreen = (object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            if (_isStreamingFullScreen || (isFullScreen && (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage)))
-            {
-                RootNavigationView.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
-                RootNavigationView.IsPaneToggleButtonVisible = false;
-                RootNavigationView.IsPaneVisible = false;
-                RootNavigationView.IsPaneOpen = false;
-                if (AppSearchBox != null)
-                {
-                    AppSearchBox.Visibility = Visibility.Collapsed;
-                }
-                if (AppTitleBar != null)
-                {
-                    AppTitleBar.Visibility = Visibility.Collapsed;
-                }
-                if (TransportControls != null)
-                {
-                    TransportControls.Visibility = Visibility.Collapsed;
-                }
-            }
-            else
-            {
-                UpdateBackButtonState();
-                RootNavigationView.IsPaneToggleButtonVisible = true;
-                RootNavigationView.Margin = new Thickness(0.0, 0.0, 0.0, 0.0);
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    try
-                    {
-                        if (!isFullScreen && !isVideo)
-                        {
-                            RootNavigationView.PaneDisplayMode = ((!isStreaming) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
-                            RootNavigationView.IsPaneVisible = true;
-                            if (isStreaming)
-                            {
-                                if (!_isStreamingUserExpandedPane)
-                                {
-                                    RootNavigationView.IsPaneOpen = false;
-                                }
-                            }
-                            else
-                            {
-                                RootNavigationView.IsPaneOpen = _isNavPaneExpanded;
-                            }
-                        }
-                        UpdateTitleBarLayout();
-                        UpdateNavigationPaneTheming();
-                    }
-                    catch (Exception)
-                    {
-                    }
-                });
-            }
-            UpdateLayoutForVideoMode();
-            UpdateTransportBarVisibility();
-            AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
-            ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
-            if (_lastAppliedNavBackdrop != backdropType || _lastAppliedNavTheme != effectiveElementTheme)
-            {
-                _lastAppliedNavBackdrop = backdropType;
-                _lastAppliedNavTheme = effectiveElementTheme;
-                ThemeHelper.ApplyBackdropTheme(backdropType, effectiveElementTheme);
-            }
-            if (backdropType == AppThemeBackdrop.CinematicAdaptive)
-            {
-                UpdateRootGridBackground();
-                UpdateNavigationPaneTheming();
-                TransportControls?.RefreshTheme();
-            }
-            object content = ContentFrame.Content;
-            FrameworkElement page = content as FrameworkElement;
-            if ((object)page != null)
-            {
-                ThemeHelper.ApplyTextControlFocusedBrushes(ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor));
-                page.DispatcherQueue?.TryEnqueue(() =>
-                {
-                    try
-                    {
-                        LumiereMediaPlayer.Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(page);
-                        AccessibilityHelper.ApplyToPage(page, AppServices.Settings.Current);
-                    }
-                    catch
-                    {
-                    }
-                });
-            }
-            MediaItem? mediaItem = _playback?.CurrentTrack;
-            if (mediaItem != null && mediaItem.IsVideo && _playback?.IsVideoPlayerActive == true && !(ContentFrame?.Content is VideoPage))
-            {
-                SyncFloatingVideoPlayer(force: true);
-            }
-        }
-        catch (Exception)
-        {
-        }
-        finally
-        {
-            _isNavigating = false;
-        }
-    }
 
     private void OnVideoPlayerHostLayoutChanged(object? sender, EventArgs e)
     {
@@ -4342,15 +1605,29 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    public void SelectStreamingTabForTitleType(string? type)
-    {
-    }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         AnimateWindowEntrance();
         UpdateTitleBarLayout();
         UpdateTransportBarVisibility();
+        UpdateTransportBarHeightSpacing();
+        if (TransportControls != null)
+        {
+            TransportControls.SizeChanged += (s, ev) => UpdateTransportBarHeightSpacing();
+            if (TransportControls.MiniPlayerHost != null)
+            {
+                TransportControls.MiniPlayerHost.SizeChanged += (_, _) =>
+                {
+                    if (_playback?.IsVideoPlayerActive == true &&
+                        !(ContentFrame?.Content is VideoPage videoPage && !videoPage.IsNavigatedFrom) &&
+                        !IsFullscreenVideoActive)
+                    {
+                        SyncFloatingVideoPlayer(force: true);
+                    }
+                };
+            }
+        }
         SliderHelper.ApplyCircularThumb(MiniPositionSlider);
         if (MiniPositionSlider != null)
         {
@@ -4373,6 +1650,8 @@ public sealed partial class MainWindow : Window
         {
             LockApp();
         }
+        HookStreamingNavItemHitHandlers();
+        UpdateCollapsedRailSearchVisibility();
         RootGrid.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnWindowGlobalPointerPressed), handledEventsToo: true);
     }
 
@@ -4387,7 +1666,7 @@ public sealed partial class MainWindow : Window
             Point position = e.GetCurrentPoint(RootGrid).Position;
             if (!VideoHoverPreview.IsPointOverCard(position))
             {
-                VideoHoverPreview.ClosePreview();
+                VideoHoverPreview.DismissPreview();
             }
         }
         catch
@@ -4395,138 +1674,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public void LockApp(bool autoPrompt = true)
-    {
-        AppWindow appWindow = AppWindow;
-        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-        {
-            TogglePipMode();
-        }
-        _isLocked = true;
-        if (_playback.IsPlaying)
-        {
-            _playback.Pause();
-        }
-        if (AppLockOverlay != null)
-        {
-            AppLockOverlay.Opacity = 1.0;
-            AppLockOverlay.Visibility = Visibility.Visible;
-            if (AppLockStatusMessage != null)
-            {
-                AppLockStatusMessage.Visibility = Visibility.Collapsed;
-            }
-            if (AppLockUnlockButton != null)
-            {
-                AppLockUnlockButton.IsEnabled = true;
-            }
-        }
-        if (autoPrompt)
-        {
-            _ = RequestAppUnlockAsync();
-        }
-    }
 
-    private async Task RequestAppUnlockAsync()
-    {
-        if (AppLockUnlockButton != null)
-        {
-            AppLockUnlockButton.IsEnabled = false;
-        }
-        if (AppLockStatusMessage != null)
-        {
-            AppLockStatusMessage.Text = "Waiting for Windows Hello verification...";
-            AppLockStatusMessage.Visibility = Visibility.Visible;
-        }
-        try
-        {
-            UserConsentVerificationResult userConsentVerificationResult = await WindowsHelloHelper.RequestVerificationAsync(WindowNative.GetWindowHandle(this));
-            if (userConsentVerificationResult == UserConsentVerificationResult.Verified)
-            {
-                _isLocked = false;
-                UnlockAppWithAnimation();
-                return;
-            }
-            if (AppLockStatusMessage != null)
-            {
-                AppLockStatusMessage.Text = ((userConsentVerificationResult == UserConsentVerificationResult.Canceled) ? "Authentication canceled. Click 'Unlock with Windows Hello' to try again." : "Authentication not recognized. Click 'Unlock with Windows Hello' to try again.");
-                AppLockStatusMessage.Visibility = Visibility.Visible;
-            }
-            if (AppLockUnlockButton != null)
-            {
-                AppLockUnlockButton.IsEnabled = true;
-            }
-        }
-        catch (Exception ex)
-        {
-            if (AppLockStatusMessage != null)
-            {
-                AppLockStatusMessage.Text = "Authentication error: " + ex.Message;
-                AppLockStatusMessage.Visibility = Visibility.Visible;
-            }
-            if (AppLockUnlockButton != null)
-            {
-                AppLockUnlockButton.IsEnabled = true;
-            }
-        }
-    }
 
-    private void UnlockAppWithAnimation()
-    {
-        if (AppLockOverlay == null)
-        {
-            return;
-        }
-        try
-        {
-            if (AppServices.Settings.Current.ReduceMotion)
-            {
-                AppLockOverlay.Visibility = Visibility.Collapsed;
-                return;
-            }
-            Visual elementVisual = ElementCompositionPreview.GetElementVisual(AppLockOverlay);
-            if (elementVisual != null)
-            {
-                Compositor compositor = elementVisual.Compositor;
-                if ((object)compositor != null)
-                {
-                    ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
-                    scalarKeyFrameAnimation.InsertKeyFrame(1f, 0f, compositor.CreateCubicBezierEasingFunction(new Vector2(1f, 0f), new Vector2(1f, 1f)));
-                    scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(250L);
-                    CompositionScopedBatch scopedBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-                    scopedBatch.Completed += (object s, CompositionBatchCompletedEventArgs e) =>
-                    {
-                        try
-                        {
-                            AppLockOverlay.Visibility = Visibility.Collapsed;
-                            AppLockOverlay.Opacity = 1.0;
-                        }
-                        finally
-                        {
-                            scopedBatch.Dispose();
-                        }
-                    };
-                    elementVisual.StartAnimation("Opacity", scalarKeyFrameAnimation);
-                    scopedBatch.End();
-                    return;
-                }
-            }
-            AppLockOverlay.Visibility = Visibility.Collapsed;
-        }
-        catch
-        {
-            AppLockOverlay.Visibility = Visibility.Collapsed;
-        }
-    }
 
-    private void OnAppLockUnlockClicked(object sender, RoutedEventArgs e)
-    {
-        _ = RequestAppUnlockAsync();
-    }
 
-    private void OnAppLockExitClicked(object sender, RoutedEventArgs e)
-    {
-        Close();
-    }
 
     private void RestoreWindowBounds()
     {
@@ -4534,68 +1685,15 @@ public sealed partial class MainWindow : Window
         {
             _isRestoringBounds = true;
             _saveBoundsTimer?.Stop();
-            AppSettings current = AppServices.Settings.Current;
-            OverlappedPresenter overlappedPresenter = AppWindow?.Presenter as OverlappedPresenter;
-            nint windowHandle = WindowNative.GetWindowHandle(this);
-            if (current.WindowIsMaximized && overlappedPresenter != null)
-            {
-                overlappedPresenter.Maximize();
-                return;
-            }
-            int num = (int)current.WindowWidth;
-            int num2 = (int)current.WindowHeight;
-            if (num < 320 || num2 < 200)
-            {
-                num = 1200;
-                num2 = 800;
-            }
-            num = Math.Clamp(num, 320, 7680);
-            num2 = Math.Clamp(num2, 200, 4320);
-            int num3 = -1;
-            int num4 = -1;
-            if (current.WindowPositionX != -1 && current.WindowPositionY != -1)
-            {
-                PointInt32 point = new PointInt32(current.WindowPositionX, current.WindowPositionY);
-                if (DisplayArea.GetFromPoint(point, DisplayAreaFallback.None) != null)
+            WindowBoundsPersistenceService.RestoreWindowBounds(
+                AppWindow,
+                WindowNative.GetWindowHandle(this),
+                AppServices.Settings.Current,
+                static hwnd =>
                 {
-                    num3 = point.X;
-                    num4 = point.Y;
-                }
-                else
-                {
-                    DisplayArea primary = DisplayArea.Primary;
-                    if (primary != null)
-                    {
-                        num3 = primary.WorkArea.X + (primary.WorkArea.Width - num) / 2;
-                        num4 = primary.WorkArea.Y + (primary.WorkArea.Height - num2) / 2;
-                    }
-                }
-            }
-            else
-            {
-                DisplayArea primary2 = DisplayArea.Primary;
-                if (primary2 != null)
-                {
-                    num3 = primary2.WorkArea.X + (primary2.WorkArea.Width - num) / 2;
-                    num4 = primary2.WorkArea.Y + (primary2.WorkArea.Height - num2) / 2;
-                }
-            }
-            if (num3 != -1 && num4 != -1)
-            {
-                AppWindow?.MoveAndResize(new RectInt32(num3, num4, num, num2));
-            }
-            else
-            {
-                AppWindow?.Resize(new SizeInt32(num, num2));
-            }
-            if (windowHandle != IntPtr.Zero && Environment.OSVersion.Version.Build >= 22000)
-            {
-                uint pvAttribute = 0u;
-                DwmSetWindowAttribute(windowHandle, 33u, ref pvAttribute, 4u);
-            }
-        }
-        catch (Exception)
-        {
+                    uint pvAttribute = 0u;
+                    DwmSetWindowAttribute(hwnd, 33u, ref pvAttribute, 4u);
+                });
         }
         finally
         {
@@ -4662,6 +1760,13 @@ public sealed partial class MainWindow : Window
         _isCleanedUp = true;
         try
         {
+            AppServices.Settings?.SaveImmediate();
+        }
+        catch
+        {
+        }
+        try
+        {
             AppServices.HdrPipeline.ResetContentState();
             AppServices.HdrPipeline.WaitForPendingBrightnessRestore(TimeSpan.FromMilliseconds(800L));
         }
@@ -4696,8 +1801,7 @@ public sealed partial class MainWindow : Window
         _saveBoundsTimer = null;
         _edgeSeekFeedbackTimer?.Stop();
         _edgeSeekFeedbackTimer = null;
-        _bottomToastTimer?.Stop();
-        _bottomToastTimer = null;
+        StopToastTimers();
         _resizePerformanceTimer?.Stop();
         _resizePerformanceTimer = null;
         _navPaneResponsivenessTimer?.Stop();
@@ -4706,9 +1810,13 @@ public sealed partial class MainWindow : Window
         _videoControlsTimer.Tick -= OnVideoControlsTimerTick;
         _miniPlayerInteractionTimer.Tick -= OnMiniPlayerInteractionTimerTick;
         _playback.PropertyChanged -= OnPlaybackPropertyChanged;
+        _playback.PlaybackInitiated -= OnPlaybackInitiated;
         if (_settingsChangedHandler != null)
         {
-            AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
+            if (AppServices.Settings is { } settingsService)
+            {
+                settingsService.SettingsChanged -= _settingsChangedHandler;
+            }
             _settingsChangedHandler = null;
         }
         try
@@ -4748,6 +1856,45 @@ public sealed partial class MainWindow : Window
                 RootGrid.SizeChanged -= RootGrid_SizeChanged;
                 RootGrid.PreviewKeyDown -= OnMainWindowKeyDown;
             }
+            if (_menuItemsLayoutHooked)
+            {
+                if (_menuItemsScrollViewer != null)
+                {
+                    _menuItemsScrollViewer.SizeChanged -= OnMenuItemsLayoutChanged;
+                }
+                if (_menuItemsHost != null)
+                {
+                    _menuItemsHost.SizeChanged -= OnMenuItemsLayoutChanged;
+                }
+                _menuItemsLayoutHooked = false;
+            }
+        }
+        catch
+        {
+        }
+        try
+        {
+            if (GlobalVideoPlayer != null)
+            {
+                GlobalVideoPlayer.SizeChanged -= OnGlobalVideoPlayerSizeChanged;
+                GlobalVideoPlayer.Loaded -= OnGlobalVideoPlayerLoaded;
+            }
+            _liquidGlassBrushRefreshTimer?.Stop();
+            _liquidGlassUiCaptureSettleTimer?.Stop();
+            LiquidGlassVideoFrameService.Instance.ParametersChangedDetailed -= OnLiquidGlassParametersChanged;
+            _frameServerPresenter?.Dispose();
+            _frameServerPresenter = null;
+            _modeSwitchCoordinator?.AdvanceGeneration();
+            SetSwitchingControlsIndicatorVisible(false);
+            Interlocked.Increment(ref _transitionFreezeGeneration);
+            DisposeTransitionFreezeResources(detachCanvas: true);
+            if (_transitionFreezeCanvas != null)
+            {
+                _transitionFreezeCanvas.Draw -= OnTransitionFreezeCanvasDraw;
+                _transitionFreezeCanvas.RemoveFromVisualTree();
+                _transitionFreezeCanvas = null;
+            }
+            LiquidGlassVideoFrameService.Instance.DisposeUiFrameOnUiThread();
         }
         catch
         {
@@ -4808,807 +1955,59 @@ public sealed partial class MainWindow : Window
         ScheduleSwiftProcessExit();
     }
 
-    private void UpdateLayoutForPip(bool isPip)
+
+
+
+
+
+
+
+
+    internal void ReparentGlobalVideoPlayer(Panel targetPanel, int insertIndex = -1)
     {
-        try
-        {
-            try
-            {
-                if (AppWindow != null && AppWindow.TitleBar != null)
-                {
-                    AppWindow.TitleBar.ExtendsContentIntoTitleBar = true;
-                    AppWindow.TitleBar.PreferredHeightOption = ((!isPip) ? TitleBarHeightOption.Tall : TitleBarHeightOption.Standard);
-                }
-            }
-            catch
-            {
-            }
-            try
-            {
-                VideoHoverPreview?.ClosePreview();
-            }
-            catch
-            {
-            }
-            _isSwiping = false;
-            try
-            {
-                RootGrid?.ReleasePointerCaptures();
-            }
-            catch
-            {
-            }
-            if (isPip)
-            {
-                _wasInPipMode = true;
-                ThemeHelper.StopFullscreenPopupWatcher();
-                ThemeHelper.InvalidateSubMenuGeometryCache();
-                if (RootNavigationView != null)
-                {
-                    RootNavigationView.Visibility = Visibility.Collapsed;
-                    RootNavigationView.IsHitTestVisible = false;
-                }
-                if (TransportControls != null)
-                {
-                    TransportControls.Visibility = Visibility.Collapsed;
-                    TransportControls.IsHitTestVisible = false;
-                }
-                if (AppTitleBar != null)
-                {
-                    AppTitleBar.Visibility = Visibility.Collapsed;
-                    AppTitleBar.IsHitTestVisible = false;
-                }
-                if (FloatingVideoContainer != null)
-                {
-                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                }
-                SaveAndClearRowDefinitions();
-                if (MiniPlayerGrid != null)
-                {
-                    Canvas.SetZIndex(MiniPlayerGrid, 500);
-                    MiniPlayerGrid.Visibility = Visibility.Visible;
-                    MiniPlayerGrid.IsHitTestVisible = true;
-                }
-                UpdateMiniPlayer();
-                SyncMiniPlayerCaptionButtons();
-                ShowMiniPlayerControls();
-                _miniPlayerInteractionTimer?.Start();
-                try
-                {
-                    if (!_prePipWindowSize.HasValue && !_wasMaximizedBeforePip)
-                    {
-                        SavePrePipWindowBounds();
-                    }
-                    ApplyPipWindowSize(force: true);
-                    return;
-                }
-                catch
-                {
-                    return;
-                }
-            }
-            _wasInPipMode = false;
-            ThemeHelper.StopFullscreenPopupWatcher();
-            ThemeHelper.InvalidateSubMenuGeometryCache();
-            _miniPlayerInteractionTimer?.Stop();
-            AppWindow appWindow = AppWindow;
-            if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen || _isFullscreenTransitioning)
-            {
-                return;
-            }
-            DockVideoPlayerDesktop();
-            if (MiniVideoHost != null)
-            {
-                if (GlobalVideoPlayer != null && GlobalVideoPlayer.Parent == MiniVideoHost)
-                {
-                    MiniVideoHost.Children.Remove(GlobalVideoPlayer);
-                }
-                MiniVideoHost.Visibility = Visibility.Collapsed;
-            }
-            if (MiniPlayerGrid != null)
-            {
-                MiniPlayerGrid.Visibility = Visibility.Collapsed;
-                MiniPlayerGrid.IsHitTestVisible = false;
-            }
-            if (MiniOverlayControls != null)
-            {
-                MiniOverlayControls.IsHitTestVisible = false;
-            }
-            if (MiniControlsDimmer != null)
-            {
-                MiniControlsDimmer.IsHitTestVisible = false;
-            }
-            try
-            {
-                MiniPositionSlider?.ReleasePointerCaptures();
-            }
-            catch
-            {
-            }
-            try
-            {
-                if (AppWindowTitleBar.IsCustomizationSupported() && AppWindow?.TitleBar != null)
-                {
-                    AppWindowTitleBar titleBar = AppWindow.TitleBar;
-                    titleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-                    titleBar.ButtonForegroundColor = null;
-                    titleBar.ButtonHoverForegroundColor = null;
-                    titleBar.ButtonPressedForegroundColor = null;
-                    titleBar.ButtonInactiveForegroundColor = null;
-                    titleBar.ButtonHoverBackgroundColor = null;
-                    titleBar.ButtonPressedBackgroundColor = null;
-                }
-            }
-            catch
-            {
-            }
-            AppWindow appWindow2 = AppWindow;
-            if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-            {
-                return;
-            }
-            if (AppWindow != null && AppWindow.Size.Width < 600)
-            {
-                RestorePrePipWindowBounds();
-            }
-            RestoreRowDefinitions();
-            if (RootNavigationView != null)
-            {
-                RootNavigationView.Visibility = Visibility.Visible;
-                RootNavigationView.IsHitTestVisible = true;
-                RootNavigationView.Opacity = 1.0;
-                try
-                {
-                    Visual elementVisual = ElementCompositionPreview.GetElementVisual(RootNavigationView);
-                    elementVisual.Opacity = 1f;
-                    elementVisual.StopAnimation("Opacity");
-                }
-                catch
-                {
-                }
-                RootNavigationView.IsPaneVisible = true;
-                RootNavigationView.IsPaneOpen = (IsStreamingSection ? _isStreamingUserExpandedPane : _isNavPaneExpanded);
-                if (AppSearchBox != null)
-                {
-                    AppSearchBox.Visibility = ((!RootNavigationView.IsPaneOpen) ? Visibility.Collapsed : Visibility.Visible);
-                }
-                bool flag = ContentFrame?.CanGoBack ?? false;
-                RootNavigationView.IsBackEnabled = flag;
-                RootNavigationView.IsBackButtonVisible = (flag ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
-                RootNavigationView.IsPaneToggleButtonVisible = true;
-                RootNavigationView.ClearValue(Control.BackgroundProperty);
-            }
-            if (ContentFrame != null)
-            {
-                ContentFrame.IsHitTestVisible = true;
-            }
-            if (TransportControls != null)
-            {
-                TransportControls.IsHitTestVisible = true;
-            }
-            if (AppTitleBar != null)
-            {
-                AppTitleBar.Visibility = Visibility.Visible;
-                AppTitleBar.IsHitTestVisible = true;
-                AppTitleBar.Opacity = 1.0;
-                AppTitleBar.Height = 48.0;
-                try
-                {
-                    Visual elementVisual2 = ElementCompositionPreview.GetElementVisual(AppTitleBar);
-                    elementVisual2.Opacity = 1f;
-                    elementVisual2.StopAnimation("Opacity");
-                }
-                catch
-                {
-                }
-                AppTitleBar.Background = null;
-                try
-                {
-                    AppTitleBar.UpdateLayout();
-                }
-                catch
-                {
-                }
-                ApplyTitleBarDragRegion();
-            }
-            UpdateTitleBarLayout();
-            DockVideoPlayerDesktop();
-            RestorePrePipWindowBounds();
-            UpdateLayoutForVideoMode();
-            UpdateTransportBarVisibility();
-            ApplyConfiguredTheme();
-            UpdateRootGridBackground();
-            ForceRefreshNavigationViewLayout();
-            if (AppWindow?.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Minimized } overlappedPresenter && (_subclassHwnd == IntPtr.Zero || !IsIconic(_subclassHwnd)))
-            {
-                overlappedPresenter.IsResizable = true;
-                overlappedPresenter.IsMaximizable = true;
-                overlappedPresenter.IsMinimizable = true;
-                try
-                {
-                    Activate();
-                }
-                catch
-                {
-                }
-            }
-            int settleSeq = _pipTransitionCounter;
-            DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
-            {
-                try
-                {
-                    if (settleSeq == _pipTransitionCounter && !_isPipTransitioning && !_wasInPipMode)
-                    {
-                        AppWindow appWindow3 = AppWindow;
-                        if ((object)appWindow3 == null || appWindow3.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay)
-                        {
-                            if (AppTitleBar != null && DragRegion != null && RootGrid?.XamlRoot != null)
-                            {
-                                AppTitleBar.UpdateLayout();
-                                ApplyTitleBarDragRegion();
-                            }
-                            SyncFloatingVideoPlayer(force: true);
-                            await Task.Delay(100);
-                            if (settleSeq == _pipTransitionCounter && !_isPipTransitioning && !_wasInPipMode)
-                            {
-                                AppWindow appWindow4 = AppWindow;
-                                if ((object)appWindow4 == null || appWindow4.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay)
-                                {
-                                    SyncFloatingVideoPlayer(force: true);
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                }
-            }, "UpdateLayoutForPip", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 4239);
-        }
-        catch (Exception)
-        {
-        }
+        _videoSurfaceController.Reparent(GlobalVideoPlayer, targetPanel, insertIndex);
     }
 
-    private void DockVideoPlayerDesktop()
-    {
-        MediaItem currentTrack = _playback.CurrentTrack;
-        bool flag = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-        bool flag2 = ContentFrame?.Content is VideoPage videoPage && videoPage.FindName("VideoPlayerHost") is Panel;
-        if (!(GlobalVideoPlayer != null))
-        {
-            return;
-        }
-        GlobalVideoPlayer.IsHitTestVisible = false;
-        GlobalVideoPlayer.Visibility = Visibility.Visible;
-        if (flag & flag2 && ContentFrame?.Content is VideoPage videoPage2 && videoPage2.FindName("VideoPlayerHost") is Panel host)
-        {
-            _activeVideoPage = videoPage2;
-            VisualDiagnosticsHelper.ValidateVideoHostIntegrity(videoPage2, host, FloatingVideoContainer, RootNavigationView);
-            if (GlobalVideoPlayer.Parent != host)
-            {
-                if (GlobalVideoPlayer.Parent is Panel panel2)
-                {
-                    panel2.Children.Remove(GlobalVideoPlayer);
-                }
-                host.Children.Insert(0, GlobalVideoPlayer);
-            }
-            GlobalVideoPlayer.IsHitTestVisible = true;
-            if (FloatingVideoContainer != null && FloatingVideoContainer.Visibility != Visibility.Collapsed)
-            {
-                FloatingVideoContainer.Visibility = Visibility.Collapsed;
-            }
-            SyncFloatingVideoPlayer(force: true);
-        }
-        else if (FloatingVideoContainer != null && GlobalVideoPlayer.Parent != FloatingVideoContainer)
-        {
-            if (GlobalVideoPlayer.Parent is Panel panel3)
-            {
-                panel3.Children.Remove(GlobalVideoPlayer);
-            }
-            else if (GlobalVideoPlayer.Parent is Border border)
-            {
-                border.Child = null;
-            }
-            else if (GlobalVideoPlayer.Parent is ContentControl contentControl)
-            {
-                contentControl.Content = null;
-            }
-            if (GlobalVideoPlayer.Parent == null && !FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
-            {
-                FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-            }
-        }
-        if (_playback?.Session?.MediaPlayer != null && GlobalVideoPlayer.MediaPlayer != _playback.Session.MediaPlayer)
-        {
-            try
-            {
-                GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
-            }
-            catch
-            {
-            }
-        }
-    }
-
-    private void UpdateLayoutForVideoMode()
-    {
-        try
-        {
-            AppWindow appWindow = AppWindow;
-            if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode || TransportControls.IsInPipMode || _expectedPresenterKind == AppWindowPresenterKind.CompactOverlay)
-            {
-                return;
-            }
-            AppWindow appWindow2 = AppWindow;
-            bool flag = (((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen) && _expectedPresenterKind != AppWindowPresenterKind.Overlapped;
-            MediaItem currentTrack = _playback.CurrentTrack;
-            bool flag2 = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-            if (_isFullscreenTransitioning)
-            {
-                return;
-            }
-            bool flag3 = (RootGrid != null && RootGrid.RowDefinitions.Count > 1 && RootGrid.RowDefinitions[1].Height.GridUnitType == GridUnitType.Pixel && RootGrid.RowDefinitions[1].Height.Value == 0.0) || (TransportControls != null && Grid.GetRow(TransportControls) == 0 && Grid.GetRowSpan(TransportControls) > 1) || (RootNavigationView != null && RootNavigationView.Visibility == Visibility.Collapsed) || (AppTitleBar != null && AppTitleBar.Visibility == Visibility.Collapsed);
-            if (!flag2 && !_lastLayoutWasVideoActive && !flag && !flag3)
-            {
-                return;
-            }
-            _lastLayoutWasVideoActive = flag2;
-            if (flag2)
-            {
-                if (flag)
-                {
-                    AppServices.HdrPipeline.SetFullscreenState(isFullscreen: true);
-                    TransportControls?.SetMiniVideoPlayer(null);
-                    if (GlobalVideoPlayer != null && GlobalVideoPlayer.MediaPlayer == null && _playback?.Session?.MediaPlayer != null)
-                    {
-                        try
-                        {
-                            GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
-                        }
-                        catch
-                        {
-                        }
-                    }
-                    if (FloatingVideoContainer != null)
-                    {
-                        FloatingVideoContainer.Visibility = ((ContentFrame?.Content is VideoPage) ? Visibility.Collapsed : Visibility.Visible);
-                    }
-                    SystemBackdrop = null;
-                    if (RootGrid != null)
-                    {
-                        RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
-                    }
-                    if (FullscreenVideoContainer != null)
-                    {
-                        Canvas.SetZIndex(FullscreenVideoContainer, 50);
-                        FullscreenVideoContainer.RequestedTheme = ElementTheme.Dark;
-                        FullscreenVideoContainer.Visibility = Visibility.Visible;
-                        FullscreenVideoContainer.Background = _cachedTransparentBrush ?? (_cachedTransparentBrush = new SolidColorBrush(Colors.Transparent));
-                    }
-                    SaveAndClearRowDefinitions();
-                    if (FloatingVideoContainer != null)
-                    {
-                        Grid.SetRow(FloatingVideoContainer, 0);
-                        Grid.SetRowSpan(FloatingVideoContainer, 2);
-                        FloatingVideoContainer.Margin = new Thickness(0.0);
-                        FloatingVideoContainer.Width = double.NaN;
-                        FloatingVideoContainer.Height = double.NaN;
-                        FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
-                        FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
-                        FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-                        FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
-                        FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
-                    }
-                    UpdateFullscreenPlayerLayout();
-                    MoveTransportControlsToFullscreenOverlay();
-                    if (RootNavigationView != null)
-                    {
-                        RootNavigationView.Visibility = Visibility.Collapsed;
-                    }
-                    if (AppTitleBar != null)
-                    {
-                        AppTitleBar.Visibility = Visibility.Collapsed;
-                    }
-                    if (VideoBackButton != null)
-                    {
-                        VideoBackButton.Visibility = Visibility.Collapsed;
-                    }
-                    ShowVideoControls();
-                    _videoControlsTimer.Stop();
-                    _videoControlsTimer.Start();
-                    TryRunHdrPipelineOnFullscreenPlayer();
-                    ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreenVideo: true);
-                    ApplyFullscreenSpecularOverlays(isFullscreenVideo: true);
-                    TransportControls?.RefreshTheme();
-                    return;
-                }
-                AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
-                _videoControlsTimer.Stop();
-                if (FullscreenVideoContainer != null)
-                {
-                    FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-                }
-                if (FullscreenControlsOverlay != null)
-                {
-                    FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                    FullscreenControlsOverlay.Opacity = 0.0;
-                }
-                if (flag3)
-                {
-                    RestoreRowDefinitions();
-                    MoveTransportControlsToNormalLayout();
-                    if (FloatingVideoContainer != null)
-                    {
-                        if (ContentFrame?.Content is VideoPage)
-                        {
-                            Grid.SetRow(FloatingVideoContainer, 0);
-                            Grid.SetRowSpan(FloatingVideoContainer, 1);
-                            FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                        }
-                        else
-                        {
-                            // For non-video library pages, immediately sync dock coordinates to the transport bar
-                            // rather than resetting to unanchored Top/Left (0,0)
-                            SyncFloatingVideoPlayer(force: true);
-                        }
-                    }
-                    int num;
-                    if (_expectedPresenterKind != AppWindowPresenterKind.CompactOverlay)
-                    {
-                        num = (_wasInPipMode ? 1 : 0);
-                        if (num == 0 && RootNavigationView != null)
-                        {
-                            RootNavigationView.Visibility = Visibility.Visible;
-                            RootNavigationView.Opacity = 1.0;
-                            Visual elementVisual = ElementCompositionPreview.GetElementVisual(RootNavigationView);
-                            elementVisual.Opacity = 1f;
-                            elementVisual.StopAnimation("Opacity");
-                            RootNavigationView.PaneDisplayMode = ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
-                            RootNavigationView.IsPaneVisible = true;
-                            RootNavigationView.IsPaneOpen = (IsStreamingSection ? _isStreamingUserExpandedPane : _isNavPaneExpanded);
-                            UpdateNavigationPaneTheming();
-                            if (AppSearchBox != null)
-                            {
-                                AppSearchBox.Visibility = ((!RootNavigationView.IsPaneOpen) ? Visibility.Collapsed : Visibility.Visible);
-                            }
-                            UpdateTransportBarVisibility();
-                            bool flag4 = ContentFrame?.CanGoBack ?? false;
-                            RootNavigationView.IsBackEnabled = flag4;
-                            RootNavigationView.IsBackButtonVisible = (flag4 ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
-                            RootNavigationView.IsPaneToggleButtonVisible = true;
-                            RootNavigationView.ClearValue(Control.BackgroundProperty);
-                        }
-                    }
-                    else
-                    {
-                        num = 1;
-                    }
-                    if (ContentFrame != null)
-                    {
-                        ContentFrame.ClearValue(Control.BackgroundProperty);
-                    }
-                    if (VideoBackButton != null)
-                    {
-                        VideoBackButton.Visibility = Visibility.Collapsed;
-                    }
-                    if (num == 0 && AppTitleBar != null)
-                    {
-                        AppTitleBar.Visibility = Visibility.Visible;
-                        AppTitleBar.Opacity = 1.0;
-                        Visual elementVisual2 = ElementCompositionPreview.GetElementVisual(AppTitleBar);
-                        elementVisual2.Opacity = 1f;
-                        elementVisual2.StopAnimation("Opacity");
-                        AppTitleBar.Background = null;
-                    }
-                    UpdateRootGridBackground();
-                    ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreenVideo: false);
-                    ApplyFullscreenSpecularOverlays(isFullscreenVideo: false);
-                    TransportControls?.RefreshTheme();
-                }
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
-                {
-                    SyncFloatingVideoPlayer(force: true);
-                });
-                return;
-            }
-            if (flag)
-            {
-                if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-                {
-                    _videoControlsTimer.Stop();
-                    if (FullscreenVideoContainer != null)
-                    {
-                        FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-                    }
-                    if (FullscreenControlsOverlay != null)
-                    {
-                        FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                        FullscreenControlsOverlay.Opacity = 0.0;
-                    }
-                    if (FloatingVideoContainer != null)
-                    {
-                        FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                        FloatingVideoContainer.Clip = null;
-                        Grid.SetRow(FloatingVideoContainer, 0);
-                        Grid.SetRowSpan(FloatingVideoContainer, 1);
-                        FloatingVideoContainer.Width = double.NaN;
-                        FloatingVideoContainer.Height = double.NaN;
-                        FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
-                        FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
-                        FloatingVideoContainer.Margin = new Thickness(0.0);
-                        FloatingVideoContainer.IsHitTestVisible = false;
-                        Canvas.SetZIndex(FloatingVideoContainer, 10);
-                    }
-                    TransportControls?.SetMiniVideoPlayer(null);
-                    SetFullScreenMode(isFullScreen: false);
-                }
-                return;
-            }
-            TransportControls?.SetMiniVideoPlayer(null);
-            if (FloatingVideoContainer != null)
-            {
-                FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                FloatingVideoContainer.Clip = null;
-                Grid.SetRow(FloatingVideoContainer, 0);
-                Grid.SetRowSpan(FloatingVideoContainer, 1);
-                FloatingVideoContainer.Width = double.NaN;
-                FloatingVideoContainer.Height = double.NaN;
-                FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
-                FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
-                FloatingVideoContainer.Margin = new Thickness(0.0);
-                FloatingVideoContainer.IsHitTestVisible = false;
-                Canvas.SetZIndex(FloatingVideoContainer, 10);
-            }
-            if (FullscreenVideoContainer != null)
-            {
-                FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-            }
-            if (FullscreenControlsOverlay != null)
-            {
-                FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                FullscreenControlsOverlay.Opacity = 0.0;
-            }
-            if (_isStreamingFullScreen)
-            {
-                return;
-            }
-            if (flag3)
-            {
-                RestoreRowDefinitions();
-                MoveTransportControlsToNormalLayout();
-                int num2;
-                if (_expectedPresenterKind != AppWindowPresenterKind.CompactOverlay)
-                {
-                    num2 = (_wasInPipMode ? 1 : 0);
-                    if (num2 == 0 && RootNavigationView != null)
-                    {
-                        RootNavigationView.Visibility = Visibility.Visible;
-                        RootNavigationView.Opacity = 1.0;
-                        Visual elementVisual3 = ElementCompositionPreview.GetElementVisual(RootNavigationView);
-                        elementVisual3.Opacity = 1f;
-                        elementVisual3.StopAnimation("Opacity");
-                        RootNavigationView.PaneDisplayMode = ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
-                        RootNavigationView.IsPaneVisible = true;
-                        RootNavigationView.IsPaneOpen = (IsStreamingSection ? _isStreamingUserExpandedPane : _isNavPaneExpanded);
-                        if (AppSearchBox != null)
-                        {
-                            AppSearchBox.Visibility = ((!RootNavigationView.IsPaneOpen) ? Visibility.Collapsed : Visibility.Visible);
-                        }
-                        UpdateTransportBarVisibility();
-                        ForceRefreshNavigationViewLayout();
-                        bool flag5 = ContentFrame?.CanGoBack ?? false;
-                        RootNavigationView.IsBackEnabled = flag5;
-                        RootNavigationView.IsBackButtonVisible = (flag5 ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
-                        RootNavigationView.IsPaneToggleButtonVisible = true;
-                        RootNavigationView.ClearValue(Control.BackgroundProperty);
-                    }
-                }
-                else
-                {
-                    num2 = 1;
-                }
-                if (ContentFrame != null)
-                {
-                    ContentFrame.ClearValue(Control.BackgroundProperty);
-                }
-                if (VideoBackButton != null)
-                {
-                    VideoBackButton.Visibility = Visibility.Collapsed;
-                }
-                if (num2 == 0 && AppTitleBar != null)
-                {
-                    AppTitleBar.Visibility = Visibility.Visible;
-                    AppTitleBar.Opacity = 1.0;
-                    Visual elementVisual4 = ElementCompositionPreview.GetElementVisual(AppTitleBar);
-                    elementVisual4.Opacity = 1f;
-                    elementVisual4.StopAnimation("Opacity");
-                    AppTitleBar.Background = null;
-                }
-                if (FullscreenControlsOverlay != null)
-                {
-                    FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                    FullscreenControlsOverlay.Opacity = 0.0;
-                }
-                ApplyConfiguredTheme();
-                UpdateRootGridBackground();
-            }
-            else
-            {
-                UpdateTransportBarVisibility();
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private void MoveTransportControlsToFullscreenOverlay()
-    {
-        if (!(TransportControls == null) && !(RootGrid == null))
-        {
-            Grid.SetRow(TransportControls, 0);
-            Grid.SetRowSpan(TransportControls, 2);
-            TransportControls.HorizontalAlignment = HorizontalAlignment.Stretch;
-            TransportControls.VerticalAlignment = VerticalAlignment.Bottom;
-            TransportControls.Visibility = Visibility.Visible;
-            TransportControls.Opacity = 1.0;
-            TransportControls.SetBorderThickness(new Thickness(0.0));
-            TransportControls.SetFullscreenPresentation(isFullscreen: true);
-            TransportControls.ClearValue(Control.BackgroundProperty);
-            Canvas.SetZIndex(TransportControls, 70);
-            ElementCompositionPreview.GetElementVisual(TransportControls).Opacity = 1f;
-        }
-    }
-
-    private void UpdateFullscreenPlayerLayout()
-    {
-        if (GlobalVideoPlayer == null || FullscreenVideoContainer == null)
-        {
-            return;
-        }
-        AspectRatioOption selectedAspectRatio = _playback.SelectedAspectRatio;
-        Stretch videoStretch = _playback.VideoStretch;
-        if (selectedAspectRatio == AspectRatioOption.Auto || selectedAspectRatio == AspectRatioOption.Fill)
-        {
-            GlobalVideoPlayer.Width = double.NaN;
-            GlobalVideoPlayer.Height = double.NaN;
-            GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Stretch;
-            GlobalVideoPlayer.VerticalAlignment = VerticalAlignment.Stretch;
-            GlobalVideoPlayer.Stretch = ((selectedAspectRatio == AspectRatioOption.Fill) ? Stretch.Fill : videoStretch);
-            return;
-        }
-        double actualWidth = FullscreenVideoContainer.ActualWidth;
-        double actualHeight = FullscreenVideoContainer.ActualHeight;
-        if (actualWidth <= 0.0 || actualHeight <= 0.0)
-        {
-            GlobalVideoPlayer.Width = double.NaN;
-            GlobalVideoPlayer.Height = double.NaN;
-            GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Stretch;
-            GlobalVideoPlayer.VerticalAlignment = VerticalAlignment.Stretch;
-            GlobalVideoPlayer.Stretch = videoStretch;
-            return;
-        }
-        double num = 1.7777777777777777;
-        switch (selectedAspectRatio)
-        {
-            case AspectRatioOption.Ratio16x9:
-                num = 1.7777777777777777;
-                break;
-            case AspectRatioOption.Ratio4x3:
-                num = 1.3333333333333333;
-                break;
-            case AspectRatioOption.Ratio21x9:
-                num = 2.3333333333333335;
-                break;
-        }
-        double width = actualWidth;
-        double num2 = actualWidth / num;
-        if (num2 > actualHeight)
-        {
-            num2 = actualHeight;
-            width = actualHeight * num;
-        }
-        GlobalVideoPlayer.Width = width;
-        GlobalVideoPlayer.Height = num2;
-        GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Center;
-        GlobalVideoPlayer.VerticalAlignment = VerticalAlignment.Center;
-        GlobalVideoPlayer.Stretch = videoStretch;
-    }
-
-    private void MoveTransportControlsToNormalLayout()
-    {
-        if (!(TransportControls == null) && !(RootGrid == null))
-        {
-            Grid.SetRow(TransportControls, 1);
-            Grid.SetRowSpan(TransportControls, 1);
-            TransportControls.HorizontalAlignment = HorizontalAlignment.Stretch;
-            TransportControls.VerticalAlignment = VerticalAlignment.Stretch;
-            UpdateTransportBarVisibility();
-            TransportControls.Opacity = 1.0;
-            TransportControls.SetBorderThickness(new Thickness(0.0, 1.0, 0.0, 0.0));
-            TransportControls.SetFullscreenPresentation(isFullscreen: false);
-            TransportControls.ClearValue(Control.BackgroundProperty);
-            TransportControls.ClearValue(Canvas.ZIndexProperty);
-            ElementCompositionPreview.GetElementVisual(TransportControls).Opacity = 1f;
-        }
-    }
-
-    private void TryRunHdrPipelineOnFullscreenPlayer()
-    {
-        try
-        {
-            MediaPlayer mediaPlayer = _playback.Session.MediaPlayer;
-            MediaPlaybackItem item = null;
-            if (mediaPlayer.Source is MediaPlaybackItem mediaPlaybackItem)
-            {
-                item = mediaPlaybackItem;
-            }
-            else if (mediaPlayer.Source is MediaPlaybackList mediaPlaybackList)
-            {
-                item = mediaPlaybackList.CurrentItem;
-            }
-            AppServices.HdrPipeline.ConfigurePipeline(mediaPlayer, item);
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private async Task ExitVideoPlayback()
-    {
-        try
-        {
-            TvEpisodeQueueOverlay?.Hide();
-            if (!_isNavigating)
-            {
-                AppWindow appWindow = AppWindow;
-                if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen || _isFullscreenTransitioning)
-                {
-                    await SetFullScreenModeAsync(isFullScreen: false);
-                }
-                AppServices.Playback.Stop();
-                AppServices.PlaybackViewModel.IsVideoPlayerActive = false;
-                if (ContentFrame?.Content is VideoPage videoPage)
-                {
-                    videoPage.SetFullscreenPresentation(isFullscreen: false);
-                    videoPage.SyncMediaPlayer(forceRefresh: true);
-                }
-                else if (ContentFrame?.CanGoBack ?? false)
-                {
-                    ContentFrame.GoBack();
-                }
-                else
-                {
-                    NavigateTo(typeof(HomePage));
-                }
-            }
-        }
-        catch (Exception)
-        {
-        }
-    }
+    private bool _isVideoBackClickInProgress;
 
     private async void OnVideoBackButtonClick(object sender, RoutedEventArgs e)
     {
+        if (_isVideoBackClickInProgress) return;
+        _isVideoBackClickInProgress = true;
         try
         {
             TvEpisodeQueueOverlay?.Hide();
-            if (!_isFullscreenTransitioning && Environment.TickCount64 - _lastFullscreenTransitionTicks >= 500)
+            if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen)
             {
-                AppWindow appWindow = AppWindow;
-                if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen)
-                {
-                    await SetFullScreenModeAsync(isFullScreen: false);
-                }
-                else
-                {
-                    NavigateBack();
-                }
+                return;
+            }
+            if (Environment.TickCount64 - _lastFullscreenTransitionTicks < FullscreenToggleCooldownMs)
+            {
+                return;
+            }
+            AppWindow appWindow = AppWindow;
+            bool isFullscreen = _isStreamingFullScreen ||
+                                ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) ||
+                                _expectedPresenterKind == AppWindowPresenterKind.FullScreen ||
+                                CurrentPresentationMode == PresentationMode.Fullscreen ||
+                                IsFullscreenVideoActive ||
+                                (FullscreenVideoContainer != null && FullscreenVideoContainer.Visibility == Visibility.Visible);
+            if (isFullscreen)
+            {
+                await SetFullScreenModeAsync(isFullScreen: false);
+            }
+            else
+            {
+                NavigateBack();
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            AntiGravityLogger.Log($"[OnVideoBackButtonClick] Handled exception during transition: {ex.Message}");
+        }
+        finally
+        {
+            _isVideoBackClickInProgress = false;
         }
     }
 
@@ -5639,9 +2038,12 @@ public sealed partial class MainWindow : Window
         }
         if (FullscreenBackButton != null)
         {
-            FullscreenBackButton.Background = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            FullscreenBackButton.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush();
-            FullscreenBackButton.BorderThickness = new Thickness(1.0);
+            bool isGlassy = IsFullscreenLiquidGlassEnabled;
+            FullscreenBackButton.Background = isGlassy
+                ? new SolidColorBrush(Colors.Transparent)
+                : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            FullscreenBackButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenBackButton.BorderThickness = new Thickness(0.0);
         }
     }
 
@@ -5660,11 +2062,107 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnFullscreenSchemeButtonPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        OnControlsPointerEntered(sender, e);
+        if (FullscreenSchemeButton != null)
+        {
+            bool isGlassy = IsFullscreenLiquidGlassEnabled;
+            FullscreenSchemeButton.Background = isGlassy
+                ? new SolidColorBrush(Colors.Transparent)
+                : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            FullscreenSchemeButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButton.BorderThickness = new Thickness(0.0);
+        }
+    }
+
+    private void OnFullscreenSchemeButtonPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        OnControlsPointerExited(sender, e);
+        if (FullscreenSchemeButton != null)
+        {
+            FullscreenSchemeButton.Background = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButton.BorderThickness = new Thickness(0.0);
+        }
+    }
+
+    private void OnFullscreenSchemeFlyoutOpening(object? sender, object e)
+    {
+        _videoControlsTimer.Stop();
+        FullscreenSchemeSwitcher?.SyncSelectionVisuals();
+        ApplyFullscreenSchemeFlyoutTheming();
+    }
+
+    private void OnFullscreenSchemeFlyoutOpened(object? sender, object e)
+    {
+        _videoControlsTimer.Stop();
+        FullscreenSchemeSwitcher?.SyncSelectionVisuals();
+        ApplyFullscreenSchemeFlyoutTheming();
+        ThemeHelper.ProcessFullscreenPopups();
+        RefreshFullscreenOverlayGlassActivity();
+    }
+
+    private void OnFullscreenSchemeFlyoutClosed(object? sender, object e)
+    {
+        if (IsFullscreenVideoActive)
+        {
+            _videoControlsTimer.Stop();
+            _videoControlsTimer.Start();
+        }
+        RefreshFullscreenOverlayGlassActivity();
+    }
+
+    private void ApplyFullscreenSchemeFlyoutTheming()
+    {
+        if (FullscreenSchemeFlyout == null) return;
+        ThemeHelper.ApplySystemBackdropToFlyout(FullscreenSchemeFlyout);
+        ThemeHelper.UpdateFlyoutPresenterInstance(FullscreenSchemeFlyout);
+        if (!FullscreenSchemeFlyout.IsOpen)
+        {
+            var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
+            var thickness = ThemeHelper.GetFullscreenControlsBorderThickness();
+            try
+            {
+                var style = new Style(typeof(FlyoutPresenter));
+                if (Application.Current?.Resources.TryGetValue("FullscreenFlyoutPresenterStyle", out var baseObj) == true &&
+                    baseObj is Style fsBase)
+                {
+                    style.BasedOn = fsBase;
+                }
+                style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, ElementTheme.Dark));
+                style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 12, 14, 12)));
+                style.Setters.Add(new Setter(Control.BackgroundProperty, ThemeHelper.CreateFullscreenFlyoutBackgroundBrush()));
+                style.Setters.Add(new Setter(Control.BorderBrushProperty, ThemeHelper.GetFullscreenControlsBorderBrush()));
+                style.Setters.Add(new Setter(Control.BorderThicknessProperty, thickness));
+                style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
+                if (ThemeHelper.ShouldUsePopupDesktopAcrylic(backdrop, isFullscreenVideo: true))
+                {
+                    style.Setters.Add(new Setter(FlyoutHelper.MicaAutoBackdropProperty, true));
+                }
+                FullscreenSchemeFlyout.FlyoutPresenterStyle = style;
+            }
+            catch { }
+        }
+    }
+
+    private NavigationViewItem? _hoveredNavItem;
+    private bool _navRailPillsHooked;
+    private bool _hasActiveNavPills;
+
+    private bool ShouldRefreshNavPills() =>
+        _hasActiveNavPills || AppServices.Settings.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+
     private void OnSettingsNavItemPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (SettingsNavAnimatedIcon != null)
+        // Hover animation removed per request: do not animate icon on hover
+        if (sender is NavigationViewItem item)
         {
-            AnimatedIcon.SetState(SettingsNavAnimatedIcon, "PointerOver");
+            _hoveredNavItem = item;
+            if (ShouldRefreshNavPills())
+            {
+                UpdateNavigationRailItemPills();
+            }
         }
     }
 
@@ -5674,19 +2172,39 @@ public sealed partial class MainWindow : Window
         {
             AnimatedIcon.SetState(SettingsNavAnimatedIcon, "Normal");
         }
+        if (ReferenceEquals(_hoveredNavItem, sender))
+        {
+            _hoveredNavItem = null;
+            if (ShouldRefreshNavPills())
+            {
+                UpdateNavigationRailItemPills();
+            }
+        }
     }
 
     private void OnNavItemPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        try
+        // Hover animation removed per user request: no spin or bounce on hover.
+        // Click animations and color fills remain active in OnNavItemPointerPressed.
+        if (sender is NavigationViewItem item)
         {
-            if (sender is NavigationViewItem navigationViewItem && (navigationViewItem.MenuItems.Count <= 0 || (!navigationViewItem.IsExpanded && !IsInsideChildNavItem(e.OriginalSource as DependencyObject, navigationViewItem))) && navigationViewItem.Icon is FontIcon { RenderTransform: CompositeTransform renderTransform })
+            _hoveredNavItem = item;
+            if (ShouldRefreshNavPills())
             {
-                AnimateIconSpinAndBounce(renderTransform, fullSpin: false);
+                UpdateNavigationRailItemPills();
             }
         }
-        catch
+    }
+
+    private void OnNavItemPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (ReferenceEquals(_hoveredNavItem, sender))
         {
+            _hoveredNavItem = null;
+            if (ShouldRefreshNavPills())
+            {
+                UpdateNavigationRailItemPills();
+            }
         }
     }
 
@@ -5710,7 +2228,7 @@ public sealed partial class MainWindow : Window
                     UpdateNavIconsState(tag);
                 }
             }
-            if ((navigationViewItem.MenuItems.Count <= 0 || (!navigationViewItem.IsExpanded && !IsInsideChildNavItem(e.OriginalSource as DependencyObject, navigationViewItem))) && navigationViewItem.Icon is FontIcon { RenderTransform: CompositeTransform renderTransform })
+            if ((navigationViewItem.MenuItems.Count <= 0 || (!navigationViewItem.IsExpanded && !IsInsideChildNavItem(e.OriginalSource as DependencyObject, navigationViewItem))) && navigationViewItem.Icon is IconElement { RenderTransform: CompositeTransform renderTransform })
             {
                 AnimateIconSpinAndBounce(renderTransform, fullSpin: true);
             }
@@ -5740,28 +2258,6 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private void OnFlyoutItemPointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        try
-        {
-            if (!(sender is Button { Content: Grid content }))
-            {
-                return;
-            }
-            foreach (UIElement child in content.Children)
-            {
-                if (child is FontIcon { RenderTransform: CompositeTransform renderTransform })
-                {
-                    AnimateIconSpinAndBounce(renderTransform, fullSpin: false);
-                    break;
-                }
-            }
-        }
-        catch
-        {
-        }
-    }
-
     private void OnFlyoutItemPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         try
@@ -5772,7 +2268,7 @@ public sealed partial class MainWindow : Window
             }
             foreach (UIElement child in content.Children)
             {
-                if (child is FontIcon { RenderTransform: CompositeTransform renderTransform })
+                if (child is IconElement { RenderTransform: CompositeTransform renderTransform })
                 {
                     AnimateIconSpinAndBounce(renderTransform, fullSpin: true);
                     break;
@@ -5934,76 +2430,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRootGridPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!((DateTime.UtcNow - _lastPresenterChangeTime).TotalMilliseconds < 1000.0))
-        {
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-            {
-                ShowVideoControls();
-                _videoControlsTimer.Stop();
-                _videoControlsTimer.Start();
-            }
-        }
-    }
 
-    private void OnFullscreenPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        AppWindow appWindow = AppWindow;
-        bool num = ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen;
-        MediaItem currentTrack = _playback.CurrentTrack;
-        bool flag = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-        if (num && flag && !_isStreamingFullScreen)
-        {
-            ShowVideoControls();
-            _videoControlsTimer.Stop();
-            _videoControlsTimer.Start();
-        }
-    }
 
-    private void OnControlsPointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-        {
-            _videoControlsTimer.Stop();
-        }
-    }
 
-    private void OnControlsPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-        {
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-            {
-                _videoControlsTimer.Stop();
-                _videoControlsTimer.Start();
-            }
-        }
-    }
 
-    private void OnControlsTapped(object sender, TappedRoutedEventArgs e)
-    {
-        e.Handled = true;
-    }
 
-    private void OnControlsDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        e.Handled = true;
-    }
 
     public string? CurrentStreamingTargetId { get; set; }
 
     private bool IsSourceInsideOverlay(DependencyObject? source, Point? tapPointInRoot = null)
     {
-        if (tapPointInRoot.HasValue && FullscreenMetadataOverlay != null && FullscreenMetadataOverlay.Visibility == Visibility.Visible)
+        if (tapPointInRoot.HasValue && RootGrid != null && FullscreenMetadataOverlay != null && FullscreenMetadataOverlay.Visibility == Visibility.Visible)
         {
             try
             {
-                GeneralTransform transform = FullscreenMetadataOverlay.TransformToVisual(RootGrid);
-                Point origin = transform.TransformPoint(new Point(0, 0));
-                Rect bounds = new Rect(origin.X, origin.Y, FullscreenMetadataOverlay.ActualWidth, FullscreenMetadataOverlay.ActualHeight);
+                Rect bounds = FullscreenMetadataOverlay.TransformToVisual(RootGrid)
+                    .TransformBounds(new Rect(0, 0, FullscreenMetadataOverlay.ActualWidth, FullscreenMetadataOverlay.ActualHeight));
                 if (bounds.Contains(tapPointInRoot.Value))
                 {
                     return true;
@@ -6045,96 +2487,6 @@ public sealed partial class MainWindow : Window
     {
     }
 
-    public async Task NavigateToStreamingDetailsAsync(string? targetId = null)
-    {
-        AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Starting. Passed targetId='{targetId}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
-        try
-        {
-            // 1. Capture target and preferred region before tearing down any playback or clearing session state
-            string? target = targetId ?? CurrentStreamingTargetId;
-            if (string.IsNullOrWhiteSpace(target))
-            {
-                var cur = AppServices.PlaybackViewModel.CurrentTrack ?? (_activeVideoPage ?? ContentFrame?.Content as VideoPage)?.ViewModel.CurrentVideo;
-                if (cur != null)
-                {
-                    var (cleanTitle, _, _) = Helpers.VideoMetadataHelper.CleanTitleAndExtractYear(cur.Title, cur.SourcePath);
-                    target = !string.IsNullOrWhiteSpace(cleanTitle) ? cleanTitle : cur.Title;
-                }
-            }
-
-            string region = AppServices.Settings.Current.PreferredStreamingRegion ?? "US";
-            object? navParam = !string.IsNullOrWhiteSpace(target)
-                ? (target, region)
-                : null;
-
-            AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Resolved target='{target}', region='{region}'");
-
-            // 2. Hide all metadata overlays immediately
-            HideMetadataOverlayGlobal();
-            if (FullscreenInternetMetadataPoster != null) FullscreenInternetMetadataPoster.Source = null;
-
-            // 3. Exit fullscreen if active or container is visible
-            bool isFs = (AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen) ||
-                        _expectedPresenterKind == AppWindowPresenterKind.FullScreen ||
-                        CurrentPresentationMode == PresentationMode.Fullscreen ||
-                        (FullscreenVideoContainer != null && FullscreenVideoContainer.Visibility == Visibility.Visible);
-
-            if (isFs)
-            {
-                AntiGravityLogger.Log("[NavigateToStreamingDetailsAsync] Exiting fullscreen mode...");
-                await SetFullScreenModeAsync(false);
-            }
-
-            // Ensure containers and navigation views are in proper state for streaming content
-            if (FullscreenVideoContainer != null)
-            {
-                FullscreenVideoContainer.Visibility = Visibility.Collapsed;
-            }
-            if (FullscreenControlsOverlay != null)
-            {
-                FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
-                FullscreenControlsOverlay.Opacity = 0.0;
-            }
-            if (RootNavigationView != null)
-            {
-                RootNavigationView.Visibility = Visibility.Visible;
-                RootNavigationView.Opacity = 1.0;
-                RootNavigationView.IsHitTestVisible = true;
-            }
-            if (AppTitleBar != null)
-            {
-                AppTitleBar.Visibility = Visibility.Visible;
-                AppTitleBar.IsHitTestVisible = true;
-            }
-
-            // 4. Stop playback cleanly
-            AppServices.Playback.Stop();
-            AppServices.PlaybackViewModel.IsVideoPlayerActive = false;
-            if (FloatingVideoContainer != null)
-            {
-                FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                FloatingVideoContainer.Clip = null;
-            }
-
-            // 5. Navigate to StreamingDetailsPage (or StreamingMoviesPage fallback)
-            _isNavigating = false; // ensure clean navigation state
-            if (navParam != null)
-            {
-                AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Navigating to StreamingDetailsPage with parameter tuple ({target}, {region})");
-                NavigateTo(typeof(StreamingDetailsPage), navParam);
-            }
-            else
-            {
-                AntiGravityLogger.Log("[NavigateToStreamingDetailsAsync] No target found; navigating to StreamingMoviesPage fallback");
-                NavigateTo(typeof(StreamingMoviesPage));
-            }
-        }
-        catch (Exception ex)
-        {
-            AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Exception: {ex}");
-            System.Diagnostics.Debug.WriteLine($"[NavigateToStreamingDetailsAsync] Exception: {ex}");
-        }
-    }
 
     internal void OnFullscreenStreamingDetailsButtonClick(object sender, RoutedEventArgs e)
     {
@@ -6143,223 +2495,14 @@ public sealed partial class MainWindow : Window
         _ = NavigateToStreamingDetailsAsync(target);
     }
 
-    private void OnVideoControlsTimerTick(object? sender, object e)
-    {
-        HideVideoControls();
-    }
 
-    private void ShowVideoControls()
-    {
-        AppWindow appWindow = AppWindow;
-        if ((((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen) && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-        {
-            if (FullscreenControlsOverlay != null)
-            {
-                FadeElement(FullscreenControlsOverlay, 1.0);
-            }
-            if (TransportControls != null)
-            {
-                FadeElement(TransportControls, 1.0);
-            }
-            SetCursorVisibility(visible: true);
-        }
-    }
 
-    private void HideVideoControls()
-    {
-        AppWindow appWindow = AppWindow;
-        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-        {
-            if (FullscreenControlsOverlay != null)
-            {
-                FadeElement(FullscreenControlsOverlay, 0.0);
-            }
-            if (TransportControls != null)
-            {
-                FadeElement(TransportControls, 0.0);
-            }
-            _videoControlsTimer.Stop();
-            SetCursorVisibility(visible: false);
-            HideMetadataOverlayGlobal();
-        }
-    }
 
-    private void FadeElement(UIElement? element, double targetOpacity, double durationMs = 200.0, bool collapseOnHide = true)
-    {
-        if (element == null)
-        {
-            return;
-        }
-        try
-        {
-            _targetOpacities[element] = targetOpacity;
-            Visual visual = ElementCompositionPreview.GetElementVisual(element);
-            if (visual == null)
-            {
-                return;
-            }
-            Compositor compositor = visual.Compositor;
-            if (compositor == null)
-            {
-                return;
-            }
-            if (!ThemeHelper.IsAnimationEnabled || durationMs <= 0.0)
-            {
-                visual.StopAnimation("Opacity");
-                if (targetOpacity > 0.01)
-                {
-                    element.Visibility = Visibility.Visible;
-                    element.Opacity = targetOpacity;
-                    visual.Opacity = (float)targetOpacity;
-                    element.IsHitTestVisible = true;
-                    return;
-                }
-                if (collapseOnHide)
-                {
-                    element.Visibility = Visibility.Collapsed;
-                }
-                element.Opacity = 0.0;
-                visual.Opacity = 0f;
-                element.IsHitTestVisible = false;
-                return;
-            }
-            if (targetOpacity > 0.01)
-            {
-                if (element.Visibility == Visibility.Collapsed)
-                {
-                    visual.Opacity = 0f;
-                }
-                element.Opacity = 1.0;
-                element.Visibility = Visibility.Visible;
-                element.IsHitTestVisible = true;
-            }
-            else
-            {
-                element.IsHitTestVisible = false;
-            }
-            ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
-            scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(durationMs);
-            CubicBezierEasingFunction easingFunction = ((targetOpacity > 0.01) ? compositor.CreateCubicBezierEasingFunction(new Vector2(0f, 0f), new Vector2(0f, 1f)) : compositor.CreateCubicBezierEasingFunction(new Vector2(1f, 0f), new Vector2(1f, 1f)));
-            scalarKeyFrameAnimation.InsertKeyFrame(0f, visual.Opacity);
-            scalarKeyFrameAnimation.InsertKeyFrame(1f, (float)targetOpacity, easingFunction);
-            CompositionScopedBatch batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            visual.StartAnimation("Opacity", scalarKeyFrameAnimation);
-            batch.Completed += (object s, CompositionBatchCompletedEventArgs e) =>
-            {
-                try
-                {
-                    element.DispatcherQueue?.TryEnqueue(() =>
-                    {
-                        try
-                        {
-                            if (_targetOpacities.TryGetValue(element, out var value))
-                            {
-                                if (value <= 0.01)
-                                {
-                                    if (collapseOnHide)
-                                    {
-                                        element.Visibility = Visibility.Collapsed;
-                                    }
-                                    element.Opacity = 0.0;
-                                    visual.Opacity = 0f;
-                                }
-                                else
-                                {
-                                    element.Opacity = value;
-                                    element.Visibility = Visibility.Visible;
-                                    visual.Opacity = (float)value;
-                                }
-                            }
-                        }
-                        catch
-                        {
-                        }
-                    });
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    try
-                    {
-                        batch.Dispose();
-                    }
-                    catch
-                    {
-                    }
-                }
-            };
-            batch.End();
-        }
-        catch (Exception)
-        {
-        }
-    }
 
-    private void AnimateFullscreenControlsOverlay(UIElement? overlay, bool show, int durationMs = 160, bool collapseOnHide = false)
-    {
-        if (overlay == null)
-        {
-            return;
-        }
-        Visual visual = ElementCompositionPreview.GetElementVisual(overlay);
-        if (visual == null)
-        {
-            return;
-        }
-        Compositor compositor = visual.Compositor;
-        if (compositor == null)
-        {
-            return;
-        }
-        visual.StopAnimation("Offset");
-        visual.StopAnimation("Opacity");
-        if (!ThemeHelper.IsAnimationEnabled || durationMs <= 0)
-        {
-            if (show)
-            {
-                overlay.Visibility = Visibility.Visible;
-                visual.Opacity = 1f;
-                visual.Offset = Vector3.Zero;
-            }
-            else if (collapseOnHide)
-            {
-                overlay.Visibility = Visibility.Collapsed;
-                visual.Opacity = 0f;
-            }
-            return;
-        }
-        if (show)
-        {
-            overlay.Visibility = Visibility.Visible;
-        }
-        CubicBezierEasingFunction easingFunction = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.3f, 1f));
-        ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
-        scalarKeyFrameAnimation.InsertKeyFrame(1f, show ? 1f : 0f, easingFunction);
-        scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(durationMs);
-        Vector3KeyFrameAnimation vector3KeyFrameAnimation = compositor.CreateVector3KeyFrameAnimation();
-        vector3KeyFrameAnimation.InsertKeyFrame(1f, show ? Vector3.Zero : new Vector3(0f, -20f, 0f), easingFunction);
-        vector3KeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(durationMs);
-        visual.StartAnimation("Opacity", scalarKeyFrameAnimation);
-        visual.StartAnimation("Offset", vector3KeyFrameAnimation);
-        if (!(!show & collapseOnHide))
-        {
-            return;
-        }
-        DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
-        {
-            await Task.Delay(durationMs);
-            if (!_isFullscreenTransitioning && overlay != null && visual != null && visual.Opacity < 0.05f)
-            {
-                overlay.Visibility = Visibility.Collapsed;
-            }
-        }, "AnimateFullscreenControlsOverlay", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 5377);
-    }
 
     private void StartPaneTransitionTracking(int durationMs = 400)
     {
-        if (durationMs <= 0)
+        if (durationMs <= 0 || !IsVideoPlaybackActive || FloatingVideoContainer == null || FloatingVideoContainer.Visibility != Visibility.Visible)
         {
             return;
         }
@@ -6381,10 +2524,23 @@ public sealed partial class MainWindow : Window
 
     public void UpdateTheme()
     {
-        ElementTheme elementTheme = ThemeHelper.ToElementTheme(AppServices.Settings.Current.Theme);
+        AppThemeBackdrop activeBackdrop = AppServices.Settings.Current.BackdropType;
+        bool isCinematicVideo = activeBackdrop == AppThemeBackdrop.CinematicAdaptive && IsVideoPlaybackActive;
+        _lastCinemaModeState = activeBackdrop == AppThemeBackdrop.CinematicAdaptive ? IsVideoPlaybackActive : null;
+        ElementTheme elementTheme = isCinematicVideo
+            ? ElementTheme.Dark
+            : ThemeHelper.ToElementTheme(AppServices.Settings.Current.Theme);
+        ElementTheme effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
+
         if (RootGrid != null)
         {
             RootGrid.RequestedTheme = elementTheme;
+            ApplyActiveSurfaceStylingToSubtree(RootGrid, activeBackdrop, effectiveTheme);
+        }
+        if (ContentFrame?.Content is FrameworkElement activePage)
+        {
+            activePage.RequestedTheme = elementTheme;
+            ApplyActiveSurfaceStylingToSubtree(activePage, activeBackdrop, effectiveTheme);
         }
         if (MiniPlayerGrid != null)
         {
@@ -6392,7 +2548,7 @@ public sealed partial class MainWindow : Window
         }
         if (FullscreenMetadataOverlay != null)
         {
-            FullscreenMetadataOverlay.RequestedTheme = ElementTheme.Dark;
+            FullscreenMetadataOverlay.RequestedTheme = IsFullscreenVideoActive ? ElementTheme.Dark : elementTheme;
         }
         _queueFlyout = null;
         if (_queuePanel != null)
@@ -6400,14 +2556,23 @@ public sealed partial class MainWindow : Window
             _queuePanel.RequestedTheme = elementTheme;
         }
         UpdateWindowFrameTheme(elementTheme);
-        ThemeHelper.ApplyBackdropTheme(AppServices.Settings.Current.BackdropType, elementTheme);
+        ThemeHelper.ApplyBackdropTheme(activeBackdrop, effectiveTheme);
         ApplyFullscreenSpecularOverlays(IsFullscreenVideoActive);
         TransportControls?.RefreshTheme();
         VideoHoverPreview?.RefreshBackdropTheming();
+        TvEpisodeQueueOverlay?.UpdateTheming();
+        Controls.SelectionRibbon.RefreshAllSelectionRibbons();
+        Helpers.ComboBoxHelper.RefreshAllComboBoxes();
         UpdateRootGridBackground();
         UpdateNavigationPaneTheming();
+        UpdateNavIconsState();
+        UpdateStreamingFlyoutSelection();
         UpdateMiniPlayerTheming(elementTheme);
+        RefreshAllGlassyOverlayChrome();
     }
+
+    private static void ApplyActiveSurfaceStylingToSubtree(DependencyObject? target, AppThemeBackdrop backdropType, ElementTheme effectiveTheme) =>
+        WindowBackdropManager.ApplyActiveSurfaceStyling(target, backdropType, effectiveTheme);
 
     private void UpdateMiniPlayerTheming(ElementTheme theme)
     {
@@ -6444,40 +2609,7 @@ public sealed partial class MainWindow : Window
         UpdateTheme();
     }
 
-    public void ApplyTransportBarVisibility(bool show)
-    {
-        UpdateTransportBarVisibility(show);
-    }
 
-    public void UpdateTransportBarVisibility(bool? isExplicitVisible = null)
-    {
-        if (TransportControls == null)
-        {
-            return;
-        }
-        if (MiniPlayerGrid != null && MiniPlayerGrid.Visibility == Visibility.Visible)
-        {
-            TransportControls.Visibility = Visibility.Collapsed;
-            return;
-        }
-        AppWindow appWindow = AppWindow;
-        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-        {
-            if (_isStreamingFullScreen || IsStreamingSection)
-            {
-                TransportControls.Visibility = Visibility.Collapsed;
-            }
-        }
-        else if (AppServices.Settings.Current.AutoHideTransportBarInStreaming && IsStreamingSection)
-        {
-            TransportControls.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            bool flag = (isExplicitVisible.HasValue ? isExplicitVisible.Value : (AppServices.Settings.Current.AlwaysShowTransportBar || _playback.CurrentTrack != null));
-            TransportControls.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
-        }
-    }
 
     private void UpdateWindowFrameTheme(ElementTheme theme)
     {
@@ -6525,52 +2657,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ApplyPipWindowSize(bool force = false)
-    {
-        AppWindow appWindow = AppWindow;
-        if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.CompactOverlay)
-        {
-            return;
-        }
-        try
-        {
-            double num = RootGrid?.XamlRoot?.RasterizationScale ?? 1.0;
-            if (num <= 0.0)
-            {
-                num = 1.0;
-            }
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if ((object)currentTrack != null && currentTrack.IsVideo)
-            {
-                int num2 = 16;
-                int num3 = 9;
-                MediaPlaybackSession mediaPlaybackSession = _playback.Session.MediaPlayer?.PlaybackSession;
-                if ((object)mediaPlaybackSession != null && mediaPlaybackSession.NaturalVideoWidth != 0 && mediaPlaybackSession.NaturalVideoHeight != 0)
-                {
-                    num2 = (int)mediaPlaybackSession.NaturalVideoWidth;
-                    num3 = (int)mediaPlaybackSession.NaturalVideoHeight;
-                }
-                int num4 = (int)Math.Round(384.0 * num);
-                int num5 = Math.Clamp((int)Math.Round((double)num4 * ((double)num3 / (double)num2)), (int)Math.Round(180.0 * num), (int)Math.Round(380.0 * num));
-                if (force || Math.Abs(AppWindow.Size.Width - num4) > 4 || Math.Abs(AppWindow.Size.Height - num5) > 4)
-                {
-                    AppWindow.Resize(new SizeInt32(num4, num5));
-                }
-            }
-            else
-            {
-                int num6 = (int)Math.Round(340.0 * num);
-                int num7 = (int)Math.Round(280.0 * num);
-                if (force || Math.Abs(AppWindow.Size.Width - num6) > 4 || Math.Abs(AppWindow.Size.Height - num7) > 4)
-                {
-                    AppWindow.Resize(new SizeInt32(num6, num7));
-                }
-            }
-        }
-        catch
-        {
-        }
-    }
 
     private void UpdateMiniPlayer()
     {
@@ -6856,6 +2942,13 @@ public sealed partial class MainWindow : Window
         UpdateMiniPlayPauseIcon();
         UpdateMiniVolumeIcon();
         ApplyPipWindowSize();
+        RefreshMiniPlayerGlassyChrome();
+        if (MiniPlayerGrid?.Visibility == Visibility.Visible &&
+            MiniAudioHost?.Visibility == Visibility.Visible &&
+            AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass)
+        {
+            LiquidGlassUiBackdropService.Instance.ScheduleCapture(MiniAudioHost, 48);
+        }
     }
 
     private void UpdateMiniPlayPauseIcon()
@@ -7010,6 +3103,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowMiniPlayerControls()
     {
+        _miniControlsVisible = true;
         if (MiniOverlayControls != null)
         {
             MiniOverlayControls.IsHitTestVisible = true;
@@ -7023,10 +3117,12 @@ public sealed partial class MainWindow : Window
                 FadeElement(MiniControlsDimmer, 1.0, 120.0);
             }
         }
+        RefreshMiniPlayerGlassyChrome();
     }
 
     private void HideMiniPlayerControls()
     {
+        _miniControlsVisible = false;
         if (MiniOverlayControls != null)
         {
             FadeElement(MiniOverlayControls, 0.0, 250.0);
@@ -7035,6 +3131,7 @@ public sealed partial class MainWindow : Window
         {
             FadeElement(MiniControlsDimmer, 0.0, 250.0);
         }
+        RefreshMiniPlayerGlassyChrome();
     }
 
     private void OnMiniPlayPauseClick(object sender, RoutedEventArgs e)
@@ -7266,35 +3363,165 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private bool IsFullscreenLiquidGlassEnabled =>
+        IsFullscreenVideoActive
+            ? ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Glassy && IsVideoPlaybackActive
+            : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass && IsVideoPlaybackActive;
+
+    internal bool IsFullscreenOverlayFlyoutOpen =>
+        FullscreenSchemeFlyout?.IsOpen == true || TransportBarElement?.HasOpenFlyout == true;
+
+    private static void UpdateHostLiquidGlassLens(
+        Border? host,
+        bool active,
+        float cornerRadius,
+        float blurScale,
+        float refractionScale,
+        LiquidGlassVariant variant = LiquidGlassVariant.Regular)
+    {
+        ThemeHelper.UpdateHostLiquidGlassLens(
+            host,
+            active,
+            cornerRadius: cornerRadius,
+            explicitVariant: variant,
+            blurScale: blurScale,
+            refractionScale: refractionScale);
+    }
+
+    private void UpdateFullscreenMetadataGlassState(bool? forceFullscreenVideo = null)
+    {
+        bool isFs = forceFullscreenVideo ?? IsFullscreenVideoActive;
+        var fsScheme = ThemeHelper.GetEffectiveFullscreenScheme();
+        bool shouldActivate = (isFs
+                ? fsScheme != FullscreenControlsScheme.Transparent
+                : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass)
+            && IsVideoPlaybackActive
+            && FullscreenMetadataOverlay?.Visibility == Visibility.Visible;
+        LiquidGlassVariant variant = isFs
+            ? (fsScheme == FullscreenControlsScheme.Acrylic ? LiquidGlassVariant.Acrylic : LiquidGlassVariant.Clear)
+            : LiquidGlassVariant.Regular;
+        float refractionScale = variant == LiquidGlassVariant.Acrylic ? 0f : 1.0f;
+        UpdateHostLiquidGlassLens(
+            FullscreenMetadataRefractionHost,
+            shouldActivate,
+            cornerRadius: 11f,
+            blurScale: 1.0f,
+            refractionScale: refractionScale,
+            variant: variant);
+        RefreshFullscreenOverlayGlassActivity();
+    }
+
     public void ApplyFullscreenSpecularOverlays() => ApplyFullscreenSpecularOverlays(IsFullscreenVideoActive);
 
     public void ApplyFullscreenSpecularOverlays(bool isFullscreenVideo)
     {
+        var fsScheme = ThemeHelper.GetEffectiveFullscreenScheme();
+        bool glassActive = isFullscreenVideo && fsScheme == FullscreenControlsScheme.Glassy && IsVideoPlaybackActive;
+        bool acrylicLensActive = isFullscreenVideo && fsScheme == FullscreenControlsScheme.Acrylic && IsVideoPlaybackActive;
+        bool useButtonSurface = isFullscreenVideo && !glassActive;
+
         if (isFullscreenVideo)
         {
+            Brush seekBg = fsScheme == FullscreenControlsScheme.Acrylic
+                ? ThemeHelper.GetUnifiedAcrylicSurfaceBrush(isLight: false)
+                : ThemeHelper.GetFullscreenControlsBackgroundBrush();
+            Brush seekBorder = ThemeHelper.GetFullscreenControlsBorderBrush();
+            Thickness seekThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
+
             if (FullscreenSeekBackOverlay != null)
             {
-                FullscreenSeekBackOverlay.Background = ThemeHelper.CreateFullscreenTransparentSpecularBackgroundBrush();
-                FullscreenSeekBackOverlay.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush();
-                FullscreenSeekBackOverlay.BorderThickness = new Thickness(1.5);
+                FullscreenSeekBackOverlay.Background = seekBg;
+                FullscreenSeekBackOverlay.BorderBrush = seekBorder;
+                FullscreenSeekBackOverlay.BorderThickness = seekThickness;
             }
             if (FullscreenSeekForwardOverlay != null)
             {
-                FullscreenSeekForwardOverlay.Background = ThemeHelper.CreateFullscreenTransparentSpecularBackgroundBrush();
-                FullscreenSeekForwardOverlay.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush();
-                FullscreenSeekForwardOverlay.BorderThickness = new Thickness(1.5);
+                FullscreenSeekForwardOverlay.Background = seekBg;
+                FullscreenSeekForwardOverlay.BorderBrush = seekBorder;
+                FullscreenSeekForwardOverlay.BorderThickness = seekThickness;
             }
-            if (FullscreenMetadataOverlay != null)
+            ThemeHelper.ApplyMetadataOverlayTheming(FullscreenMetadataOverlay, FullscreenMetadataRefractionHost, isFullscreenVideo: true, hostHasSystemBackdrop: false);
+            if (FullscreenTopBar != null)
             {
-                FullscreenMetadataOverlay.RequestedTheme = ElementTheme.Dark;
-                FullscreenMetadataOverlay.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
-                FullscreenMetadataOverlay.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush();
-                FullscreenMetadataOverlay.BorderThickness = new Thickness(1.5);
+                FullscreenTopBar.Background = glassActive
+                    ? (_cachedTransparentBrush ?? (_cachedTransparentBrush = new SolidColorBrush(Colors.Transparent)))
+                    : new LinearGradientBrush
+                    {
+                        StartPoint = new Windows.Foundation.Point(0, 0),
+                        EndPoint = new Windows.Foundation.Point(0, 1),
+                        GradientStops =
+                        {
+                            new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(0x99, 0, 0, 0), Offset = 0 },
+                            new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(0x00, 0, 0, 0), Offset = 1 }
+                        }
+                    };
+            }
+            CornerRadius fsBtnRadius = new CornerRadius(glassActive ? 11.0 : 8.0);
+            Brush fsBtnBg = useButtonSurface && !acrylicLensActive ? seekBg : new SolidColorBrush(Colors.Transparent);
+            Brush fsBtnBorder = useButtonSurface ? seekBorder : new SolidColorBrush(Colors.Transparent);
+            Thickness fsBtnBorderThickness = useButtonSurface ? new Thickness(1.0) : new Thickness(0.0);
+            bool anyLensActive = glassActive || acrylicLensActive;
+            float fsLensRadius = glassActive ? 11f : 7f;
+            float fsLensRefraction = acrylicLensActive ? 0f : 1.0f;
+            LiquidGlassVariant fsBtnVariant = acrylicLensActive ? LiquidGlassVariant.Acrylic : LiquidGlassVariant.Clear;
+
+            if (FullscreenBackButtonContainer != null)
+            {
+                FullscreenBackButtonContainer.CornerRadius = fsBtnRadius;
+                FullscreenBackButtonContainer.Background = fsBtnBg;
+                FullscreenBackButtonContainer.BorderBrush = fsBtnBorder;
+                FullscreenBackButtonContainer.BorderThickness = fsBtnBorderThickness;
             }
             if (FullscreenBackButton != null)
             {
-                FullscreenBackButton.CornerRadius = new CornerRadius(8.0);
+                FullscreenBackButton.CornerRadius = fsBtnRadius;
+                FullscreenBackButton.Background = new SolidColorBrush(Colors.Transparent);
+                FullscreenBackButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+                FullscreenBackButton.BorderThickness = new Thickness(0.0);
             }
+            if (FullscreenBackGlassHost != null)
+            {
+                FullscreenBackGlassHost.CornerRadius = new CornerRadius(fsLensRadius);
+                FullscreenBackGlassHost.BorderBrush = new SolidColorBrush(Colors.Transparent);
+                FullscreenBackGlassHost.BorderThickness = new Thickness(0.0);
+            }
+            UpdateHostLiquidGlassLens(
+                FullscreenBackGlassHost,
+                anyLensActive,
+                cornerRadius: fsLensRadius,
+                blurScale: 1.0f,
+                refractionScale: fsLensRefraction,
+                variant: fsBtnVariant);
+
+            if (FullscreenSchemeButtonContainer != null)
+            {
+                FullscreenSchemeButtonContainer.CornerRadius = fsBtnRadius;
+                FullscreenSchemeButtonContainer.Background = fsBtnBg;
+                FullscreenSchemeButtonContainer.BorderBrush = fsBtnBorder;
+                FullscreenSchemeButtonContainer.BorderThickness = fsBtnBorderThickness;
+            }
+            if (FullscreenSchemeButton != null)
+            {
+                FullscreenSchemeButton.CornerRadius = fsBtnRadius;
+                FullscreenSchemeButton.Background = new SolidColorBrush(Colors.Transparent);
+                FullscreenSchemeButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+                FullscreenSchemeButton.BorderThickness = new Thickness(0.0);
+            }
+            if (FullscreenSchemeGlassHost != null)
+            {
+                FullscreenSchemeGlassHost.CornerRadius = new CornerRadius(fsLensRadius);
+                FullscreenSchemeGlassHost.BorderBrush = new SolidColorBrush(Colors.Transparent);
+                FullscreenSchemeGlassHost.BorderThickness = new Thickness(0.0);
+            }
+            UpdateHostLiquidGlassLens(
+                FullscreenSchemeGlassHost,
+                anyLensActive,
+                cornerRadius: fsLensRadius,
+                blurScale: 1.0f,
+                refractionScale: fsLensRefraction,
+                variant: fsBtnVariant);
+            ApplyFullscreenSchemeFlyoutTheming();
+            RefreshFullscreenSeekAndBadgeGlassyChrome();
             return;
         }
         if (FullscreenSeekBackOverlay != null)
@@ -7309,20 +3536,253 @@ public sealed partial class MainWindow : Window
             FullscreenSeekForwardOverlay.BorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(51, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             FullscreenSeekForwardOverlay.BorderThickness = new Thickness(1.0);
         }
-        if (FullscreenMetadataOverlay != null)
+        ThemeHelper.ApplyMetadataOverlayTheming(FullscreenMetadataOverlay, FullscreenMetadataRefractionHost, isFullscreenVideo: false, hostHasSystemBackdrop: false);
+        if (FullscreenTopBar != null)
         {
-            FullscreenMetadataOverlay.RequestedTheme = ElementTheme.Dark;
-            FullscreenMetadataOverlay.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
-            FullscreenMetadataOverlay.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush();
-            FullscreenMetadataOverlay.BorderThickness = new Thickness(1.0);
+            FullscreenTopBar.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(0x99, 0, 0, 0), Offset = 0 },
+                    new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(0x00, 0, 0, 0), Offset = 1 }
+                }
+            };
+        }
+        if (FullscreenBackButtonContainer != null)
+        {
+            FullscreenBackButtonContainer.CornerRadius = new CornerRadius(8.0);
+            FullscreenBackButtonContainer.Background = new SolidColorBrush(Colors.Transparent);
+            FullscreenBackButtonContainer.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenBackButtonContainer.BorderThickness = new Thickness(0.0);
         }
         if (FullscreenBackButton != null)
         {
             FullscreenBackButton.Background = new SolidColorBrush(Colors.Transparent);
             FullscreenBackButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
             FullscreenBackButton.BorderThickness = new Thickness(0.0);
-            FullscreenBackButton.CornerRadius = new CornerRadius(4.0);
+            FullscreenBackButton.CornerRadius = new CornerRadius(8.0);
         }
+        if (FullscreenBackGlassHost != null)
+        {
+            FullscreenBackGlassHost.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenBackGlassHost.BorderThickness = new Thickness(0.0);
+        }
+        if (FullscreenSchemeButtonContainer != null)
+        {
+            FullscreenSchemeButtonContainer.CornerRadius = new CornerRadius(8.0);
+            FullscreenSchemeButtonContainer.Background = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButtonContainer.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButtonContainer.BorderThickness = new Thickness(0.0);
+        }
+        if (FullscreenSchemeButton != null)
+        {
+            FullscreenSchemeButton.Background = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButton.BorderBrush = new SolidColorBrush(Colors.Transparent);
+            FullscreenSchemeButton.BorderThickness = new Thickness(0.0);
+            FullscreenSchemeButton.CornerRadius = new CornerRadius(8.0);
+        }
+        UpdateHostLiquidGlassLens(FullscreenBackGlassHost, active: false, cornerRadius: 8f, blurScale: 1.0f, refractionScale: 1.0f);
+        UpdateHostLiquidGlassLens(FullscreenSchemeGlassHost, active: false, cornerRadius: 8f, blurScale: 1.0f, refractionScale: 1.0f);
+        RefreshFullscreenSeekAndBadgeGlassyChrome();
+    }
+
+    private void RefreshFullscreenSeekAndBadgeGlassyChrome()
+    {
+        try
+        {
+            var fsScheme = ThemeHelper.GetEffectiveFullscreenScheme();
+            var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.MicaAlt;
+            bool fsVideoGlass = IsFullscreenVideoActive && IsVideoPlaybackActive &&
+                (fsScheme == FullscreenControlsScheme.Glassy || fsScheme == FullscreenControlsScheme.Acrylic);
+            bool windowedVideoGlass = !IsFullscreenVideoActive && IsVideoPlaybackActive && backdrop == AppThemeBackdrop.LiquidGlass;
+            bool seekLensSupported = fsVideoGlass || windowedVideoGlass;
+            bool useAcrylicVariant = IsFullscreenVideoActive && fsScheme == FullscreenControlsScheme.Acrylic;
+            LiquidGlassVariant seekVariant = useAcrylicVariant
+                ? LiquidGlassVariant.Acrylic
+                : (IsFullscreenVideoActive ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular);
+            double seekRefraction = useAcrylicVariant ? 0.0 : 1.0;
+
+            var seekOverlays = new (Border? Overlay, Border? GlassHost, bool IsVisible)[]
+            {
+                (FullscreenSeekBackOverlay, FullscreenSeekBackGlassHost, _isSeekBackOverlayVisible),
+                (FullscreenSeekForwardOverlay, FullscreenSeekForwardGlassHost, _isSeekForwardOverlayVisible)
+            };
+
+            Brush seekFallbackBg = IsFullscreenVideoActive
+                ? (fsScheme == FullscreenControlsScheme.Acrylic
+                    ? ThemeHelper.GetUnifiedAcrylicSurfaceBrush(isLight: false)
+                    : ThemeHelper.GetFullscreenControlsBackgroundBrush())
+                : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(179, 26, 26, 26));
+            Brush seekBorderBrush = IsFullscreenVideoActive
+                ? ThemeHelper.GetFullscreenControlsBorderBrush()
+                : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(51, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            Thickness seekBorderThickness = IsFullscreenVideoActive
+                ? ThemeHelper.GetFullscreenControlsBorderThickness()
+                : new Thickness(1.0);
+
+            foreach (var (overlay, glassHost, isVisible) in seekOverlays)
+            {
+                if (overlay == null) continue;
+                bool active = seekLensSupported && isVisible && overlay.Visibility == Visibility.Visible;
+                overlay.Background = active ? new SolidColorBrush(Colors.Transparent) : seekFallbackBg;
+                overlay.BorderBrush = seekBorderBrush;
+                overlay.BorderThickness = active ? new Thickness(1.0) : seekBorderThickness;
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    glassHost,
+                    active,
+                    cornerRadius: 31.0,
+                    explicitVariant: seekVariant,
+                    blurScale: 1.0,
+                    refractionScale: seekRefraction,
+                    forceDarkSmokedGlass: true,
+                    readabilityLift: 0.25);
+            }
+
+            if (SwitchingControlsBadge != null)
+            {
+                bool badgeGlass = _isSwitchingControlsVisible &&
+                    SwitchingControlsBadge.Visibility == Visibility.Visible &&
+                    (fsVideoGlass || backdrop == AppThemeBackdrop.LiquidGlass);
+                LiquidGlassVariant badgeVariant = useAcrylicVariant
+                    ? LiquidGlassVariant.Acrylic
+                    : (IsFullscreenVideoActive ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular);
+                SwitchingControlsBadge.Background = badgeGlass
+                    ? new SolidColorBrush(Colors.Transparent)
+                    : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xCC, 0x12, 0x14, 0x1A));
+                SwitchingControlsBadge.BorderBrush = badgeGlass
+                    ? ThemeHelper.GetFullscreenControlsBorderBrush()
+                    : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x38, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    SwitchingControlsGlassHost,
+                    badgeGlass,
+                    cornerRadius: 15.0,
+                    explicitVariant: badgeVariant,
+                    blurScale: 1.0,
+                    refractionScale: useAcrylicVariant ? 0.0 : 1.0,
+                    forceDarkSmokedGlass: true,
+                    readabilityLift: 0.30);
+            }
+        }
+        catch { }
+    }
+
+    private void RefreshMiniPlayerGlassyChrome()
+    {
+        try
+        {
+            if (MiniPlayerGrid == null) return;
+
+            bool isPipVisible = MiniPlayerGrid.Visibility == Visibility.Visible && _miniControlsVisible;
+            bool overVideo = IsVideoPlaybackActive && MiniVideoHost?.Visibility == Visibility.Visible;
+            bool isLiquidGlass = overVideo
+                ? Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo
+                : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
+            bool active = isPipVisible && isLiquidGlass;
+
+            LiquidGlassVariant variant = overVideo ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular;
+            bool forceSmoked = !overVideo;
+            double lift = !overVideo ? 0.25 : 0.0;
+            Brush glassBorder = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(72, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+
+            var iconButtons = new (Button? Btn, Border? Host, double Radius, Color RestoreBg)[]
+            {
+                (MiniExpandButton, MiniExpandGlassHost, 8.0, Colors.Transparent),
+                (MiniPrevOrSkipBackButton, MiniPrevGlassHost, 18.0, Microsoft.UI.ColorHelper.FromArgb(0x38, 0, 0, 0)),
+                (MiniNextOrSkipForwardButton, MiniNextGlassHost, 18.0, Microsoft.UI.ColorHelper.FromArgb(0x38, 0, 0, 0)),
+                (MiniVolumeButton, MiniVolumeGlassHost, 15.0, Colors.Transparent)
+            };
+
+            foreach (var (btn, host, radius, restoreBg) in iconButtons)
+            {
+                if (btn == null) continue;
+                btn.Background = active ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(restoreBg);
+                btn.BorderBrush = active ? glassBorder : null;
+                btn.BorderThickness = active ? new Thickness(1.0) : new Thickness(0.0);
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    host,
+                    active,
+                    cornerRadius: radius,
+                    explicitVariant: variant,
+                    forceDarkSmokedGlass: forceSmoked,
+                    readabilityLift: lift);
+            }
+
+            if (MiniPlayPauseButton != null)
+            {
+                MiniPlayPauseButton.ApplyTemplate();
+                var outerRing = FindVisualChild<Border>(MiniPlayPauseButton, "OuterRing");
+                var innerCircle = FindVisualChild<Border>(MiniPlayPauseButton, "InnerCircle");
+                if (active)
+                {
+                    var transparent = new SolidColorBrush(Colors.Transparent);
+                    MiniPlayPauseButton.Resources["SubtleFillColorSecondaryBrush"] = transparent;
+                    MiniPlayPauseButton.Resources["SubtleFillColorTertiaryBrush"] = transparent;
+                    if (outerRing != null)
+                    {
+                        outerRing.CornerRadius = new CornerRadius(22.0);
+                        outerRing.BorderBrush = glassBorder;
+                        outerRing.BorderThickness = new Thickness(1.0);
+                    }
+                    if (innerCircle != null)
+                    {
+                        innerCircle.Background = transparent;
+                        innerCircle.Visibility = Visibility.Collapsed;
+                    }
+                }
+                else
+                {
+                    MiniPlayPauseButton.Resources.Remove("SubtleFillColorSecondaryBrush");
+                    MiniPlayPauseButton.Resources.Remove("SubtleFillColorTertiaryBrush");
+                    if (outerRing != null)
+                    {
+                        outerRing.ClearValue(Border.CornerRadiusProperty);
+                        outerRing.ClearValue(Border.BorderBrushProperty);
+                        outerRing.ClearValue(Border.BorderThicknessProperty);
+                    }
+                    if (innerCircle != null)
+                    {
+                        innerCircle.Visibility = Visibility.Visible;
+                        innerCircle.ClearValue(Border.BackgroundProperty);
+                    }
+                }
+
+                ThemeHelper.UpdateHostLiquidGlassLens(
+                    MiniPlayPauseGlassHost,
+                    active,
+                    cornerRadius: 22.0,
+                    explicitVariant: variant,
+                    forceDarkSmokedGlass: forceSmoked,
+                    readabilityLift: lift);
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyVideoBackButtonGlassyChrome()
+    {
+        if (VideoBackButton == null || VideoBackGlassHost == null) return;
+        bool isVisible = VideoBackButton.Visibility == Visibility.Visible && !IsFullscreenVideoActive;
+        ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+            VideoBackButton,
+            VideoBackGlassHost,
+            isVisible: isVisible,
+            cornerRadius: 8.0,
+            overVideo: IsVideoPlaybackActive,
+            fallbackBackground: ThemeResourceHelper.GetThemeBrush("ControlFillColorDefaultBrush"),
+            fallbackBorder: ThemeResourceHelper.GetThemeBrush("ControlStrokeColorDefaultBrush"));
+    }
+
+    private void RefreshAllGlassyOverlayChrome()
+    {
+        ApplyBottomToastGlassyChrome(BottomToastHost?.Visibility == Visibility.Visible);
+        ApplyAppLockCardGlassyChrome(AppLockOverlay?.Visibility == Visibility.Visible);
+        ApplyVideoBackButtonGlassyChrome();
+        RefreshFullscreenSeekAndBadgeGlassyChrome();
+        RefreshMiniPlayerGlassyChrome();
+        Controls.SelectionRibbon.RefreshAllSelectionRibbons();
+        (ContentFrame?.Content as Helpers.IGlassyOverlayRefreshable)?.RefreshGlassyOverlays();
     }
 
     private static bool IsStudioBackdropMatching(SystemBackdrop? current)
@@ -7345,10 +3805,10 @@ public sealed partial class MainWindow : Window
             if (!(backdropType switch
             {
                 AppThemeBackdrop.Mica => SystemBackdrop is MicaBackdrop micaBackdrop && micaBackdrop.Kind == MicaKind.Base,
-                AppThemeBackdrop.MicaAlt => SystemBackdrop is MicaBackdrop micaBackdrop2 && micaBackdrop2.Kind == MicaKind.BaseAlt,
+                AppThemeBackdrop.MicaAlt or AppThemeBackdrop.LiquidGlass => SystemBackdrop is MicaBackdrop micaBackdrop2 && micaBackdrop2.Kind == MicaKind.BaseAlt,
                 AppThemeBackdrop.Acrylic => SystemBackdrop is DesktopAcrylicBackdrop,
                 AppThemeBackdrop.Solid => SystemBackdrop == null,
-                AppThemeBackdrop.FluentSymphony => SystemBackdrop is MicaBackdrop micaBackdrop3 && micaBackdrop3.Kind == MicaKind.Base,
+                AppThemeBackdrop.Fluent => SystemBackdrop is MicaBackdrop micaBackdrop3 && micaBackdrop3.Kind == MicaKind.BaseAlt,
                 AppThemeBackdrop.CinematicAdaptive => SystemBackdrop is MicaBackdrop micaBackdrop4 && micaBackdrop4.Kind == MicaKind.Base,
                 AppThemeBackdrop.BackdropStudio => IsStudioBackdropMatching(SystemBackdrop),
                 _ => false,
@@ -7356,17 +3816,69 @@ public sealed partial class MainWindow : Window
             {
                 SystemBackdrop = ThemeHelper.CreateSystemBackdrop(backdropType);
             }
-            else if (SystemBackdrop is CustomAcrylicBackdrop customAcrylicBackdrop)
+            try
             {
-                customAcrylicBackdrop.Refresh();
+                IntPtr hwnd = WindowHelper.GetWindowHandle(this);
+                bool isDarkMode = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
+                WindowBackdropManager.ConfigureDwmGlassSurface(hwnd, backdropType, isDarkMode);
+            }
+            catch { }
+            bool isCinematicAdaptiveBackdrop = backdropType == AppThemeBackdrop.CinematicAdaptive;
+            _lastCinemaModeState = isCinematicAdaptiveBackdrop ? IsVideoPlaybackActive : null;
+            ElementTheme resolvedWindowTheme = (isCinematicAdaptiveBackdrop && IsVideoPlaybackActive)
+                ? ElementTheme.Dark
+                : ThemeHelper.ToElementTheme(AppServices.Settings.Current.Theme);
+            if (RootGrid != null && RootGrid.RequestedTheme != resolvedWindowTheme)
+            {
+                RootGrid.RequestedTheme = resolvedWindowTheme;
+                if (ContentFrame?.Content is FrameworkElement activeBackdropPage)
+                {
+                    activeBackdropPage.RequestedTheme = resolvedWindowTheme;
+                }
+                if (MiniPlayerGrid != null)
+                {
+                    MiniPlayerGrid.RequestedTheme = resolvedWindowTheme;
+                }
+                if (_queuePanel != null)
+                {
+                    _queuePanel.RequestedTheme = resolvedWindowTheme;
+                }
+                UpdateWindowFrameTheme(resolvedWindowTheme);
+                UpdateNavIconsState();
+                UpdateStreamingFlyoutSelection();
+                UpdateMiniPlayerTheming(resolvedWindowTheme);
             }
             UpdateRootGridBackground();
-            ThemeHelper.ApplyBackdropTheme(backdropType, ThemeHelper.GetEffectiveElementTheme());
+            ElementTheme effectiveBackdropTheme = ThemeHelper.GetEffectiveElementTheme();
+            ThemeHelper.ApplyBackdropTheme(backdropType, effectiveBackdropTheme);
+            bool isLiquidGlassBackdrop = backdropType == AppThemeBackdrop.LiquidGlass;
+            LiquidGlassUiBackdropService.Instance.SetDefaultHost(ContentFrameHost);
+            WindowBackdropManager.ApplyActiveSurfaceStyling(RootGrid, backdropType, effectiveBackdropTheme);
+            if (ContentFrame?.Content is DependencyObject pageDep)
+            {
+                WindowBackdropManager.ApplyActiveSurfaceStyling(pageDep, backdropType, effectiveBackdropTheme);
+                if (isLiquidGlassBackdrop)
+                {
+                    WindowBackdropManager.RegisterScrollViewerCapture(pageDep, () =>
+                        LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                }
+            }
+            UpdateTransportBarHeightSpacing();
             TransportControls?.RefreshTheme();
             TvEpisodeQueueOverlay?.UpdateTheming();
             VideoHoverPreview?.RefreshBackdropTheming();
             RefreshFlyoutTheming();
             UpdateNavigationPaneTheming();
+            if (isLiquidGlassBackdrop && !IsVideoPlaybackActive)
+            {
+                try { ContentFrameHost?.UpdateLayout(); } catch { }
+                LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 16);
+            }
+            else if (!isLiquidGlassBackdrop)
+            {
+                LiquidGlassUiBackdropService.Instance.ClearSnapshot();
+            }
+            RefreshAllGlassyOverlayChrome();
         }
         catch (Exception)
         {
@@ -7398,15 +3910,174 @@ public sealed partial class MainWindow : Window
                 ThemeHelper.UpdateFlyoutPresenterInstance(_queueFlyout);
             }
             LumiereMediaPlayer.Helpers.ComboBoxHelper.RefreshAllComboBoxes();
-            DependencyObject content = Content;
-            if ((object)content != null)
-            {
-                LumiereMediaPlayer.Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(content);
-            }
         }
         catch (Exception)
         {
         }
+    }
+
+    private void OnLiquidGlassParametersChanged(LiquidGlassParameterChangeKind kinds)
+    {
+        bool isLiquidGlassTheme = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
+        bool isVideoGlass = Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo && IsVideoPlaybackActive;
+        if ((!isLiquidGlassTheme && !isVideoGlass) || _isCleanedUp)
+        {
+            return;
+        }
+
+        bool isBelowThreshold = Services.Display.LiquidGlassVideoFrameService.Instance.ActiveBlurAmount <= 2.0;
+        bool blurCrossedThreshold = (kinds & LiquidGlassParameterChangeKind.Blur) != 0 && isBelowThreshold != _lastBlurWasBelowAcrylicThreshold;
+        _lastBlurWasBelowAcrylicThreshold = isBelowThreshold;
+
+        bool affectsUiSurfaces = blurCrossedThreshold ||
+            (kinds & (LiquidGlassParameterChangeKind.PassThrough | LiquidGlassParameterChangeKind.Sheen | LiquidGlassParameterChangeKind.SystemPolicy)) != 0;
+        if (!affectsUiSurfaces)
+        {
+            return;
+        }
+
+        _pendingLiquidGlassRefreshKinds |= kinds;
+        if (_liquidGlassBrushRefreshTimer == null)
+        {
+            _liquidGlassBrushRefreshTimer = DispatcherQueue.CreateTimer();
+            _liquidGlassBrushRefreshTimer.Interval = TimeSpan.FromMilliseconds(36);
+            _liquidGlassBrushRefreshTimer.IsRepeating = false;
+            _liquidGlassBrushRefreshTimer.Tick += (_, _) => ApplyLiveLiquidGlassParameterRefresh();
+        }
+
+        if (!_liquidGlassBrushRefreshTimer.IsRunning)
+        {
+            _liquidGlassBrushRefreshTimer.Start();
+        }
+    }
+
+    private void ApplyLiveLiquidGlassParameterRefresh()
+    {
+        var kinds = _pendingLiquidGlassRefreshKinds;
+        _pendingLiquidGlassRefreshKinds = LiquidGlassParameterChangeKind.None;
+
+        bool isLiquidGlassTheme = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
+        bool isVideoGlass = Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo && IsVideoPlaybackActive;
+        if (_isCleanedUp || (!isLiquidGlassTheme && !isVideoGlass))
+        {
+            return;
+        }
+
+        try
+        {
+            if (isLiquidGlassTheme)
+            {
+                ElementTheme effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
+                _cachedOverlayBrush = null;
+                ThemeHelper.ApplyBackdropTheme(AppThemeBackdrop.LiquidGlass, effectiveTheme);
+                WindowBackdropManager.ApplyActiveSurfaceStyling(RootGrid, AppThemeBackdrop.LiquidGlass, effectiveTheme);
+                if (ContentFrame?.Content is DependencyObject pageDep)
+                {
+                    WindowBackdropManager.ApplyActiveSurfaceStyling(pageDep, AppThemeBackdrop.LiquidGlass, effectiveTheme);
+                }
+                UpdateNavigationPaneTheming();
+                RefreshFlyoutTheming();
+                if (!IsVideoPlaybackActive)
+                {
+                    if ((kinds & LiquidGlassParameterChangeKind.SystemPolicy) != 0)
+                    {
+                        LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 16);
+                    }
+                    else
+                    {
+                        if (_liquidGlassUiCaptureSettleTimer == null)
+                        {
+                            _liquidGlassUiCaptureSettleTimer = DispatcherQueue.CreateTimer();
+                            _liquidGlassUiCaptureSettleTimer.Interval = TimeSpan.FromMilliseconds(120);
+                            _liquidGlassUiCaptureSettleTimer.IsRepeating = false;
+                            _liquidGlassUiCaptureSettleTimer.Tick += (_, _) =>
+                            {
+                                if (!_isCleanedUp && !IsVideoPlaybackActive &&
+                                    AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass)
+                                {
+                                    LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 0);
+                                }
+                            };
+                        }
+                        _liquidGlassUiCaptureSettleTimer.Stop();
+                        _liquidGlassUiCaptureSettleTimer.Start();
+                    }
+                }
+            }
+            TransportControls?.RefreshTheme();
+            if (VideoHoverPreview?.Visibility == Visibility.Visible)
+            {
+                VideoHoverPreview.RefreshBackdropTheming();
+            }
+            TvEpisodeQueueOverlay?.UpdateTheming();
+            RefreshAllGlassyOverlayChrome();
+        }
+        catch { }
+    }
+
+    public void RefreshMicaThemeAccentSurfaces()
+    {
+        var activeBackdrop = AppServices.Settings?.Current?.BackdropType;
+        if (_isCleanedUp ||
+            (activeBackdrop != AppThemeBackdrop.Mica &&
+             activeBackdrop != AppThemeBackdrop.MicaAlt &&
+             activeBackdrop != AppThemeBackdrop.Acrylic &&
+             activeBackdrop != AppThemeBackdrop.Solid &&
+             activeBackdrop != AppThemeBackdrop.Fluent &&
+             activeBackdrop != AppThemeBackdrop.CinematicAdaptive &&
+             activeBackdrop != AppThemeBackdrop.BackdropStudio))
+        {
+            return;
+        }
+        try
+        {
+            _cachedOverlayBrush = null;
+            UpdateFluentLayerHost();
+            UpdateNavigationPaneTheming();
+            TransportControls?.RefreshTheme();
+            if (VideoHoverPreview?.Visibility == Visibility.Visible)
+            {
+                VideoHoverPreview.RefreshBackdropTheming();
+            }
+            TvEpisodeQueueOverlay?.UpdateTheming();
+            Controls.SelectionRibbon.RefreshAllSelectionRibbons();
+            RefreshAllGlassyOverlayChrome();
+        }
+        catch { }
+    }
+
+    private bool? _lastCinemaModeState;
+
+    internal void SyncCinematicAdaptiveTransition(bool fromNavigation = false)
+    {
+        if (AppServices.Settings.Current.BackdropType != AppThemeBackdrop.CinematicAdaptive)
+        {
+            _lastCinemaModeState = null;
+            return;
+        }
+
+        bool isCinemaActive = IsVideoPlaybackActive;
+        if (_lastCinemaModeState != isCinemaActive)
+        {
+            _lastCinemaModeState = isCinemaActive;
+            try
+            {
+                IntPtr hwnd = WindowHelper.GetWindowHandle(this);
+                bool isDarkMode = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
+                WindowBackdropManager.ConfigureDwmGlassSurface(hwnd, AppThemeBackdrop.CinematicAdaptive, isDarkMode);
+            }
+            catch { }
+            UpdateTheme();
+            RefreshFlyoutTheming();
+            return;
+        }
+
+        UpdateRootGridBackground();
+        if (fromNavigation)
+        {
+            UpdateNavigationPaneTheming();
+        }
+        TransportControls?.RefreshTheme();
     }
 
     private void UpdateRootGridBackground()
@@ -7422,34 +4093,34 @@ public sealed partial class MainWindow : Window
             {
                 ContentFrame.Background = null;
             }
+            UpdateFluentLayerHost();
             return;
         }
         AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
-        bool flag = (RootGrid?.ActualTheme ?? ElementTheme.Default) switch
-        {
-            ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-            ElementTheme.Light => true,
-            _ => false,
-        };
+        bool flag = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
         if (backdropType == AppThemeBackdrop.Solid || (backdropType == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioWindowBase == AppThemeBackdrop.Solid))
         {
             if (RootGrid != null)
             {
-                RootGrid.Background = ThemeResourceHelper.GetThemeBrush("SolidBackgroundFillColorBaseBrush");
+                RootGrid.Background = new SolidColorBrush(flag
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 243, 243, 243)
+                    : Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 32));
             }
         }
         else if (RootGrid != null)
         {
             RootGrid.Background = null;
         }
+        UpdateFluentLayerHost();
         if (!(ContentFrame != null))
         {
             return;
         }
         switch (backdropType)
         {
-            case AppThemeBackdrop.FluentSymphony:
-                ContentFrame.Background = new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(240, 248, 248, 252) : Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 24));
+            case AppThemeBackdrop.Fluent:
+                // Null Frame background so FluentLayerHost provides the LayerOnMicaBaseAlt canvas sheet cleanly below the titlebar
+                ContentFrame.Background = null;
                 break;
             case AppThemeBackdrop.CinematicAdaptive:
                 if (IsVideoPlaybackActive)
@@ -7458,23 +4129,63 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    ContentFrame.Background = new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(240, 248, 248, 252) : Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 24));
+                    ContentFrame.Background = new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(64, 250, 250, 254) : Microsoft.UI.ColorHelper.FromArgb(88, 14, 14, 18));
                 }
                 break;
             case AppThemeBackdrop.BackdropStudio:
-                if (AppServices.Settings.Current.StudioCanvas == StudioCanvasStyle.SolidLayer)
-                {
-                    ContentFrame.Background = new SolidColorBrush(flag ? Microsoft.UI.ColorHelper.FromArgb(240, 248, 248, 252) : Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 24));
-                }
-                else
-                {
-                    ContentFrame.Background = null;
-                }
+                // Null Frame background so FluentLayerHost handles StudioCanvas.SolidLayer cleanly below the TitleBar
+                ContentFrame.Background = null;
                 break;
             default:
                 ContentFrame.Background = null;
                 break;
         }
+    }
+
+    private void UpdateFluentLayerHost()
+    {
+        if (FluentLayerHost == null) return;
+        try
+        {
+            bool isFullscreenPresenter = AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
+            var activeBackdrop = AppServices.Settings?.Current?.BackdropType;
+            bool isStudioSolidLayer = activeBackdrop == AppThemeBackdrop.BackdropStudio
+                && (AppServices.Settings?.Current?.StudioCanvas ?? StudioCanvasStyle.SolidLayer) == StudioCanvasStyle.SolidLayer;
+            bool shouldShow = !_isCleanedUp
+                && (activeBackdrop == AppThemeBackdrop.Fluent || isStudioSolidLayer)
+                && !IsFullscreenVideoActive
+                && !_isStreamingFullScreen
+                && !isFullscreenPresenter
+                && ContentFrame?.Content is not VideoPage;
+
+            if (!shouldShow)
+            {
+                FluentLayerHost.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            bool hasLeftRail = RootNavigationView != null
+                && RootNavigationView.IsPaneVisible
+                && RootNavigationView.PaneDisplayMode != NavigationViewPaneDisplayMode.LeftMinimal
+                && RootNavigationView.DisplayMode != NavigationViewDisplayMode.Minimal;
+
+            bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+            FluentLayerHost.CornerRadius = hasLeftRail ? new CornerRadius(8.0, 0.0, 0.0, 0.0) : new CornerRadius(0.0);
+            FluentLayerHost.BorderThickness = hasLeftRail ? new Thickness(1.0, 1.0, 0.0, 0.0) : new Thickness(0.0, 1.0, 0.0, 0.0);
+            if (isStudioSolidLayer)
+            {
+                var studioBase = WindowBackdropManager.ResolveStudioWindowBase();
+                FluentLayerHost.Background = WindowBackdropManager.GetStudioLayerBackgroundBrush(isLight, studioBase);
+                FluentLayerHost.BorderBrush = WindowBackdropManager.GetStudioLayerBorderBrush(isLight, studioBase);
+            }
+            else
+            {
+                FluentLayerHost.Background = WindowBackdropManager.GetFluentLayerBackgroundBrush(isLight);
+                FluentLayerHost.BorderBrush = WindowBackdropManager.GetFluentLayerBorderBrush(isLight);
+            }
+            FluentLayerHost.Visibility = Visibility.Visible;
+        }
+        catch { }
     }
 
     public void UpdateAccentColor()
@@ -7551,21 +4262,23 @@ public sealed partial class MainWindow : Window
         _playback.Session?.SaveCurrentResumePosition();
     }
 
+    private const long FullscreenToggleCooldownMs = 180;
+
     internal void ToggleFullscreen()
     {
-        if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || Environment.TickCount64 - _lastFullscreenTransitionTicks < 500)
+        if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || Environment.TickCount64 - _lastFullscreenTransitionTicks < FullscreenToggleCooldownMs)
         {
             return;
         }
         DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
         {
-            if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || Environment.TickCount64 - _lastFullscreenTransitionTicks < 500 || !(await _fullscreenLock.WaitAsync(0)))
+            if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || Environment.TickCount64 - _lastFullscreenTransitionTicks < FullscreenToggleCooldownMs || !(await _fullscreenLock.WaitAsync(0)))
             {
                 return;
             }
             try
             {
-                if (!_isFullscreenTransitioning && CurrentPresentationMode != PresentationMode.TransitioningToFullscreen && CurrentPresentationMode != PresentationMode.TransitioningToWindowed && Environment.TickCount64 - _lastFullscreenTransitionTicks >= 500)
+                if (!_isFullscreenTransitioning && CurrentPresentationMode != PresentationMode.TransitioningToFullscreen && CurrentPresentationMode != PresentationMode.TransitioningToWindowed && Environment.TickCount64 - _lastFullscreenTransitionTicks >= FullscreenToggleCooldownMs)
                 {
                     VideoHoverPreview?.ClosePreview();
                     AppWindow appWindow = AppWindow;
@@ -7593,7 +4306,6 @@ public sealed partial class MainWindow : Window
                         }
                         await EnterFullscreenAnimatedAsync();
                     }
-                    await Task.Delay(150);
                 }
             }
             catch (Exception)
@@ -7621,7 +4333,7 @@ public sealed partial class MainWindow : Window
         _ = 1;
         try
         {
-            if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || (isFullScreen && Environment.TickCount64 - _lastFullscreenTransitionTicks < 500))
+            if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.TransitioningToWindowed || (isFullScreen && Environment.TickCount64 - _lastFullscreenTransitionTicks < FullscreenToggleCooldownMs))
             {
                 if (!isFullScreen && _isStreamingFullScreen)
                 {
@@ -7659,13 +4371,14 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                bool wasStreamingFullScreen = _isStreamingFullScreen;
                 SetStreamingFullScreenFlag(value: false);
                 bool flag4 = (FullscreenVideoContainer != null && FullscreenVideoContainer.Visibility == Visibility.Visible) || (RootNavigationView != null && RootNavigationView.Visibility == Visibility.Collapsed);
                 if (flag || flag4)
                 {
                     await ExitFullscreenAnimatedAsync();
                 }
-                else if (flag3)
+                else if (flag3 && wasStreamingFullScreen)
                 {
                     ApplyStreamingFullscreenChrome(isFullScreen: false);
                 }
@@ -7795,9 +4508,16 @@ public sealed partial class MainWindow : Window
             }
             if (RootNavigationView != null)
             {
-                RootNavigationView.PaneDisplayMode = ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
+                bool isMaximized = IsAppMaximized;
+                bool isStreaming = NavigationService.IsStreamingSection(ContentFrame?.CurrentSourcePageType, ContentFrame?.Content);
+                double paneWidth = RootGrid?.ActualWidth > 0 ? RootGrid.ActualWidth : (AppWindow?.Size.Width ?? 1280.0);
+                RootNavigationView.PaneDisplayMode = isStreaming
+                    ? (paneWidth < 540.0 ? NavigationViewPaneDisplayMode.LeftMinimal : NavigationViewPaneDisplayMode.LeftCompact)
+                    : (isMaximized ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
                 RootNavigationView.IsPaneVisible = true;
-                RootNavigationView.IsPaneOpen = (IsStreamingSection ? _isStreamingUserExpandedPane : _isNavPaneExpanded);
+                RootNavigationView.IsPaneOpen = isStreaming
+                    ? (paneWidth >= 540.0 && _isStreamingUserExpandedPane)
+                    : (isMaximized ? true : _isUserExpandedDrawer);
                 UpdateNavigationPaneTheming();
                 RootNavigationView.IsPaneToggleButtonVisible = true;
                 RootNavigationView.Visibility = Visibility.Visible;
@@ -7806,11 +4526,7 @@ public sealed partial class MainWindow : Window
                 Visual elementVisual3 = ElementCompositionPreview.GetElementVisual(RootNavigationView);
                 elementVisual3.Opacity = 1f;
                 elementVisual3.StopAnimation("Opacity");
-                bool num = ContentFrame?.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
-                bool flag = ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage || ContentFrame?.Content is StreamingDetailsPage;
-                bool flag2 = (num | flag) || (ContentFrame?.CanGoBack ?? false);
-                RootNavigationView.IsBackEnabled = flag2;
-                RootNavigationView.IsBackButtonVisible = (flag2 ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
+                UpdateBackButtonState();
             }
             if (ContentFrame?.Content is StreamingYouTubePage streamingYouTubePage2)
             {
@@ -7929,7 +4645,7 @@ public sealed partial class MainWindow : Window
                 return new Rect((float)(playerHostBoundsInWindow.X + rect.X), (float)(playerHostBoundsInWindow.Y + rect.Y), (float)rect.Width, (float)rect.Height);
             }
         }
-        if (playerElement is FrameworkElement { IsLoaded: not false, ActualWidth: > 0.0, ActualHeight: > 0.0 } frameworkElement)
+        if (playerElement is FrameworkElement { IsLoaded: not false, ActualWidth: > 0.0, ActualHeight: > 0.0 } frameworkElement && RootGrid != null && frameworkElement.XamlRoot == RootGrid.XamlRoot)
         {
             try
             {
@@ -8015,6 +4731,421 @@ public sealed partial class MainWindow : Window
         return flag;
     }
 
+    private async Task WaitForPresenterGeometrySettleAsync(
+        bool expectFullscreen,
+        Size? expectedSize = null,
+        bool expectMaximizedOverlapped = false,
+        int maxWaitMs = 220)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AppWindow? aw = AppWindow;
+        Grid? root = RootGrid;
+
+        void CheckReady()
+        {
+            bool presenterReady = aw == null ||
+                (expectFullscreen
+                    ? aw.Presenter?.Kind == AppWindowPresenterKind.FullScreen
+                    : aw.Presenter?.Kind != AppWindowPresenterKind.FullScreen);
+            if (!presenterReady)
+            {
+                return;
+            }
+
+            if (!expectFullscreen &&
+                expectMaximizedOverlapped &&
+                aw?.Presenter is OverlappedPresenter ov &&
+                ov.State != OverlappedPresenterState.Maximized)
+            {
+                return;
+            }
+
+            if (root != null && (root.ActualWidth <= 100.0 || root.ActualHeight <= 100.0))
+            {
+                return;
+            }
+
+            if (expectedSize.HasValue && expectedSize.Value.Width > 100.0 && expectedSize.Value.Height > 100.0 && root != null)
+            {
+                bool rootMatches = Math.Abs(root.ActualWidth - expectedSize.Value.Width) <= 8.0 &&
+                                   Math.Abs(root.ActualHeight - expectedSize.Value.Height) <= 8.0;
+                if (!rootMatches)
+                {
+                    try { root.UpdateLayout(); } catch { }
+                    rootMatches = Math.Abs(root.ActualWidth - expectedSize.Value.Width) <= 8.0 &&
+                                  Math.Abs(root.ActualHeight - expectedSize.Value.Height) <= 8.0;
+                }
+                if (!rootMatches)
+                {
+                    return;
+                }
+            }
+
+            tcs.TrySetResult(true);
+        }
+
+        void OnRootSizeChanged(object _, SizeChangedEventArgs __) => CheckReady();
+        void OnAppWindowChanged(AppWindow _, AppWindowChangedEventArgs args)
+        {
+            if (args.DidPresenterChange || args.DidSizeChange || args.DidPositionChange)
+            {
+                CheckReady();
+            }
+        }
+
+        if (root != null) root.SizeChanged += OnRootSizeChanged;
+        if (aw != null) aw.Changed += OnAppWindowChanged;
+        try
+        {
+            CheckReady();
+            if (!tcs.Task.IsCompleted)
+            {
+                await Task.WhenAny(tcs.Task, Task.Delay(Math.Max(16, maxWaitMs)));
+            }
+            try { root?.UpdateLayout(); } catch { }
+        }
+        finally
+        {
+            if (root != null) root.SizeChanged -= OnRootSizeChanged;
+            if (aw != null) aw.Changed -= OnAppWindowChanged;
+        }
+    }
+
+    private Size? ResolveOverlappedWorkAreaViewportSize()
+    {
+        DisplayArea? displayArea = AppWindow != null ? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) : null;
+        if (displayArea == null || displayArea.WorkArea.Width <= 0 || displayArea.WorkArea.Height <= 0)
+        {
+            return null;
+        }
+
+        double scale = RootGrid?.XamlRoot?.RasterizationScale ?? 1.0;
+        if (scale <= 0.0 || !double.IsFinite(scale))
+        {
+            scale = 1.0;
+        }
+
+        return new Size(
+            Math.Max(1.0, displayArea.WorkArea.Width / scale),
+            Math.Max(1.0, displayArea.WorkArea.Height / scale));
+    }
+
+    private Size ResolveFullscreenTargetViewportSize()
+    {
+        DisplayArea? displayArea = AppWindow != null ? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) : null;
+        double scale = RootGrid?.XamlRoot?.RasterizationScale ?? 1.0;
+        if (scale <= 0.0 || !double.IsFinite(scale))
+        {
+            scale = 1.0;
+        }
+
+        double w = (displayArea != null && displayArea.OuterBounds.Width > 0)
+            ? displayArea.OuterBounds.Width / scale
+            : ((RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1920.0);
+        double h = (displayArea != null && displayArea.OuterBounds.Height > 0)
+            ? displayArea.OuterBounds.Height / scale
+            : ((RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 1080.0);
+        return new Size(Math.Max(1.0, w), Math.Max(1.0, h));
+    }
+
+    private (Rect DockRect, float CornerRadius, bool IsVideoPageTarget) ResolveWindowedDockBounds()
+    {
+        double rootWidth = (RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1280.0;
+        double rootHeight = (RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 720.0;
+
+        if (ContentFrame?.Content is VideoPage videoPage &&
+            !videoPage.IsNavigatedFrom &&
+            videoPage.FindName("VideoPlayerHost") is FrameworkElement host)
+        {
+            GetVideoPageDockBounds(videoPage, host, out double targetX, out double targetY, out double targetW, out double targetH);
+            return (new Rect(targetX, targetY, targetW, targetH), 0f, true);
+        }
+
+        if (FloatingVideoContainer != null &&
+            FloatingVideoContainer.Visibility == Visibility.Visible &&
+            FloatingVideoContainer.Margin.Left >= 12.0 &&
+            FloatingVideoContainer.Margin.Top >= 30.0 &&
+            FloatingVideoContainer.ActualWidth >= 100.0 &&
+            FloatingVideoContainer.ActualHeight >= 100.0)
+        {
+            return (
+                new Rect(
+                    FloatingVideoContainer.Margin.Left,
+                    FloatingVideoContainer.Margin.Top,
+                    FloatingVideoContainer.ActualWidth,
+                    FloatingVideoContainer.ActualHeight),
+                8f,
+                false);
+        }
+
+        if (TransportControls?.MiniPlayerHost is FrameworkElement miniHost &&
+            miniHost.IsLoaded &&
+            RootGrid != null &&
+            miniHost.XamlRoot == RootGrid.XamlRoot)
+        {
+            double barHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
+            double minExpectedY = Math.Max(100.0, rootHeight - 200.0);
+            double w = miniHost.ActualWidth > 0.0 ? miniHost.ActualWidth : 80.0;
+            double h = miniHost.ActualHeight > 0.0 ? miniHost.ActualHeight : 48.0;
+            try
+            {
+                Point pt = miniHost.TransformToVisual(RootGrid).TransformPoint(new Point(0f, 0f));
+                if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y) && pt.Y >= minExpectedY)
+                {
+                    return (new Rect(pt.X, pt.Y, w, h), 4f, false);
+                }
+            }
+            catch { }
+
+            double fallbackY = Math.Max(0.0, rootHeight - barHeight + Math.Max(0.0, (barHeight - h) / 2.0));
+            return (new Rect(16.0, fallbackY, w, h), 4f, false);
+        }
+
+        double defaultBarHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
+        return (new Rect(16.0, Math.Max(0.0, rootHeight - defaultBarHeight + 8.0), 80.0, 48.0), 4f, false);
+    }
+
+    private async Task RunUnifiedContainerMorphAsync(
+        bool enteringFullscreen,
+        Rect dockRect,
+        Size fullSize,
+        float dockCornerRadius,
+        int durationMs = 220)
+    {
+        if (FloatingVideoContainer == null)
+        {
+            return;
+        }
+
+        FloatingVideoContainer.Margin = new Thickness(0.0);
+        FloatingVideoContainer.Width = fullSize.Width;
+        FloatingVideoContainer.Height = fullSize.Height;
+        FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
+        FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
+        FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+        FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
+        FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
+        FloatingVideoContainer.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+        FloatingVideoContainer.Opacity = 1.0;
+        FloatingVideoContainer.Visibility = Visibility.Visible;
+        FloatingVideoContainer.Clip = null;
+
+        Visual? visual = ElementCompositionPreview.GetElementVisual(FloatingVideoContainer);
+        Compositor? compositor = visual?.Compositor;
+        bool canAnimate = ThemeHelper.IsAnimationEnabled &&
+                          visual != null &&
+                          compositor != null &&
+                          dockRect.Width > 10.0 &&
+                          dockRect.Height > 10.0 &&
+                          fullSize.Width > 10.0 &&
+                          fullSize.Height > 10.0;
+
+        if (!canAnimate)
+        {
+            if (visual != null)
+            {
+                VisualDiagnosticsHelper.ResetAndValidateVisualTransform(visual);
+                visual.Clip = null;
+            }
+            return;
+        }
+
+        bool useFillStretch = _playback?.SelectedAspectRatio == AspectRatioOption.Fill ||
+                              (_playback?.VideoStretch ?? Stretch.Uniform) == Stretch.Fill;
+
+        Vector3 dockScale;
+        Vector3 dockOffset;
+        Vector2 dockClipOffset = Vector2.Zero;
+        Vector2 dockClipSize = new Vector2((float)fullSize.Width, (float)fullSize.Height);
+        Vector2 dockClipCorner = Vector2.Zero;
+        bool useRoundedClip = false;
+
+        if (useFillStretch)
+        {
+            float sx = (float)Math.Clamp(dockRect.Width / fullSize.Width, 0.01, 1.0);
+            float sy = (float)Math.Clamp(dockRect.Height / fullSize.Height, 0.01, 1.0);
+            dockScale = new Vector3(sx, sy, 1f);
+            dockOffset = new Vector3((float)dockRect.X, (float)dockRect.Y, 0f);
+            if (dockCornerRadius > 0.5f)
+            {
+                dockClipCorner = new Vector2(dockCornerRadius / sx, dockCornerRadius / sy);
+                useRoundedClip = true;
+            }
+        }
+        else
+        {
+            // Keep video aspect ratio strictly uniform throughout the morph so circles never squash into ovals.
+            double videoAspect = GetActiveVideoAspectRatio();
+            Rect fullVideoRect = CalculateUniformVideoRect(fullSize.Width, fullSize.Height, videoAspect);
+            Rect dockVideoLocal = CalculateUniformVideoRect(dockRect.Width, dockRect.Height, videoAspect);
+
+            float uniformScale = (float)Math.Clamp(
+                Math.Min(dockVideoLocal.Width / Math.Max(1.0, fullVideoRect.Width),
+                         dockVideoLocal.Height / Math.Max(1.0, fullVideoRect.Height)),
+                0.01,
+                1.0);
+
+            dockScale = new Vector3(uniformScale, uniformScale, 1f);
+            float ox = (float)(dockRect.X + dockVideoLocal.X - fullVideoRect.X * uniformScale);
+            float oy = (float)(dockRect.Y + dockVideoLocal.Y - fullVideoRect.Y * uniformScale);
+            dockOffset = new Vector3(ox, oy, 0f);
+
+            float invScale = 1f / Math.Max(0.01f, uniformScale);
+            float localLeft = Math.Clamp((float)((dockRect.X - ox) * invScale), 0f, (float)fullSize.Width);
+            float localTop = Math.Clamp((float)((dockRect.Y - oy) * invScale), 0f, (float)fullSize.Height);
+            float localW = Math.Clamp((float)(dockRect.Width * invScale), 4f, (float)fullSize.Width - localLeft);
+            float localH = Math.Clamp((float)(dockRect.Height * invScale), 4f, (float)fullSize.Height - localTop);
+
+            bool clipNeeded = dockCornerRadius > 0.5f ||
+                              localLeft > 1f ||
+                              localTop > 1f ||
+                              localW < (float)fullSize.Width - 1.5f ||
+                              localH < (float)fullSize.Height - 1.5f;
+            if (clipNeeded)
+            {
+                dockClipOffset = new Vector2(localLeft, localTop);
+                dockClipSize = new Vector2(localW, localH);
+                dockClipCorner = dockCornerRadius > 0.5f ? new Vector2(dockCornerRadius * invScale) : Vector2.Zero;
+                useRoundedClip = true;
+            }
+        }
+
+        Vector3 startOffset = enteringFullscreen ? dockOffset : Vector3.Zero;
+        Vector3 endOffset = enteringFullscreen ? Vector3.Zero : dockOffset;
+        Vector3 startScale = enteringFullscreen ? dockScale : Vector3.One;
+        Vector3 endScale = enteringFullscreen ? Vector3.One : dockScale;
+
+        visual!.StopAnimation("Offset");
+        visual.StopAnimation("Scale");
+        visual.CenterPoint = Vector3.Zero;
+        visual.Offset = startOffset;
+        visual.Scale = startScale;
+
+        CompositionRoundedRectangleGeometry? clipGeom = null;
+        CompositionGeometricClip? geomClip = null;
+        if (useRoundedClip)
+        {
+            try
+            {
+                clipGeom = compositor!.CreateRoundedRectangleGeometry();
+                Vector2 fullVec = new Vector2((float)fullSize.Width, (float)fullSize.Height);
+                clipGeom.Offset = enteringFullscreen ? dockClipOffset : Vector2.Zero;
+                clipGeom.Size = enteringFullscreen ? dockClipSize : fullVec;
+                clipGeom.CornerRadius = enteringFullscreen ? dockClipCorner : Vector2.Zero;
+                geomClip = compositor.CreateGeometricClip(clipGeom);
+                visual.Clip = geomClip;
+            }
+            catch
+            {
+                try { clipGeom?.Dispose(); } catch { }
+                try { geomClip?.Dispose(); } catch { }
+                clipGeom = null;
+                geomClip = null;
+                visual.Clip = null;
+            }
+        }
+
+        // Flush XAML layout while the Composition transform + clip are already applied synchronously
+        // so zero unscaled/unoffsetted (0, 0) frame is ever committed between old and new container bounds.
+        try { FloatingVideoContainer.UpdateLayout(); } catch { }
+        _transitionFreezeCanvas?.Invalidate();
+
+        CubicBezierEasingFunction easing = CreateFluentDecelerateEasingFunction(compositor!);
+        TimeSpan duration = TimeSpan.FromMilliseconds(durationMs);
+
+        Vector3KeyFrameAnimation offsetAnim = compositor!.CreateVector3KeyFrameAnimation();
+        offsetAnim.InsertKeyFrame(0f, startOffset);
+        offsetAnim.InsertKeyFrame(1f, endOffset, easing);
+        offsetAnim.Duration = duration;
+
+        Vector3KeyFrameAnimation scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.InsertKeyFrame(0f, startScale);
+        scaleAnim.InsertKeyFrame(1f, endScale, easing);
+        scaleAnim.Duration = duration;
+
+        CompositionScopedBatch batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        batch.Completed += (_, _) => tcs.TrySetResult(true);
+
+        visual.StartAnimation("Offset", offsetAnim);
+        visual.StartAnimation("Scale", scaleAnim);
+
+        if (clipGeom != null)
+        {
+            Vector2 fullVec = new Vector2((float)fullSize.Width, (float)fullSize.Height);
+            Vector2 startClipOff = enteringFullscreen ? dockClipOffset : Vector2.Zero;
+            Vector2 endClipOff = enteringFullscreen ? Vector2.Zero : dockClipOffset;
+            Vector2 startClipSz = enteringFullscreen ? dockClipSize : fullVec;
+            Vector2 endClipSz = enteringFullscreen ? fullVec : dockClipSize;
+            Vector2 startCorner = enteringFullscreen ? dockClipCorner : Vector2.Zero;
+            Vector2 endCorner = enteringFullscreen ? Vector2.Zero : dockClipCorner;
+
+            var clipOffAnim = compositor.CreateVector2KeyFrameAnimation();
+            clipOffAnim.InsertKeyFrame(0f, startClipOff);
+            clipOffAnim.InsertKeyFrame(1f, endClipOff, easing);
+            clipOffAnim.Duration = duration;
+
+            var clipSizeAnim = compositor.CreateVector2KeyFrameAnimation();
+            clipSizeAnim.InsertKeyFrame(0f, startClipSz);
+            clipSizeAnim.InsertKeyFrame(1f, endClipSz, easing);
+            clipSizeAnim.Duration = duration;
+
+            var clipCornerAnim = compositor.CreateVector2KeyFrameAnimation();
+            clipCornerAnim.InsertKeyFrame(0f, startCorner);
+            clipCornerAnim.InsertKeyFrame(1f, endCorner, easing);
+            clipCornerAnim.Duration = duration;
+
+            clipGeom.StartAnimation("Offset", clipOffAnim);
+            clipGeom.StartAnimation("Size", clipSizeAnim);
+            clipGeom.StartAnimation("CornerRadius", clipCornerAnim);
+        }
+
+        batch.End();
+        try
+        {
+            await Task.WhenAny(tcs.Task, Task.Delay(durationMs + 70));
+        }
+        finally
+        {
+            try { batch.Dispose(); } catch { }
+            visual.StopAnimation("Offset");
+            visual.StopAnimation("Scale");
+            VisualDiagnosticsHelper.ResetAndValidateVisualTransform(visual);
+            try
+            {
+                if (clipGeom != null)
+                {
+                    clipGeom.StopAnimation("Offset");
+                    clipGeom.StopAnimation("Size");
+                    clipGeom.StopAnimation("CornerRadius");
+                }
+            }
+            catch { }
+            visual.Clip = null;
+            try { geomClip?.Dispose(); } catch { }
+            try { clipGeom?.Dispose(); } catch { }
+        }
+    }
+
+    private void SetTheaterScrimState(bool visible, double opacity = 1.0)
+    {
+        if (FullscreenTheaterScrim == null)
+        {
+            return;
+        }
+
+        double clamped = visible ? Math.Clamp(opacity, 0.0, 1.0) : 0.0;
+        _targetOpacities[FullscreenTheaterScrim] = clamped;
+        var scrimVisual = ElementCompositionPreview.GetElementVisual(FullscreenTheaterScrim);
+        if (scrimVisual != null)
+        {
+            scrimVisual.StopAnimation("Opacity");
+            scrimVisual.Opacity = (float)clamped;
+        }
+        FullscreenTheaterScrim.Opacity = clamped;
+        FullscreenTheaterScrim.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async Task EnterFullscreenAnimatedAsync()
     {
         if (_isFullscreenTransitioning || CurrentPresentationMode == PresentationMode.TransitioningToFullscreen || CurrentPresentationMode == PresentationMode.Fullscreen)
@@ -8031,17 +5162,64 @@ public sealed partial class MainWindow : Window
         BeginPresentationTransition(PresentationMode.TransitioningToFullscreen);
         SetTransitionHitTestShield(shieldActive: true);
         _expectedPresenterKind = AppWindowPresenterKind.FullScreen;
+        Interlocked.Increment(ref _transitionFreezeGeneration);
+        DisposeTransitionFreezeResources(detachCanvas: true);
         AppServices.HdrPipeline.BeginFullscreenTransition();
         try
         {
             MediaItem currentTrack = _playback.CurrentTrack;
             bool isVideoActive = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
+            bool isStreamingPage = _isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
+
+            if (!isVideoActive && isStreamingPage)
+            {
+                SetStreamingFullScreenFlag(value: true);
+                ApplyStreamingFullscreenChrome(isFullScreen: true);
+                ApplyPresentationUiVisuals(isFullscreen: true);
+                SetDwmTransitionsDisabled(true);
+                AppWindow appWindowStream = AppWindow;
+                if ((object)appWindowStream == null || appWindowStream.Presenter?.Kind != AppWindowPresenterKind.FullScreen)
+                {
+                    SafeSetPresenter(AppWindowPresenterKind.FullScreen);
+                }
+                RefreshFullscreenStateCaches();
+                await WaitForPresenterGeometrySettleAsync(expectFullscreen: true, expectedSize: ResolveFullscreenTargetViewportSize(), maxWaitMs: 180);
+                return;
+            }
+
+            bool targetFrameServer = false;
+            bool willReloadVideoSource = false;
+            Task<(IMediaPlaybackSource? Source, int RequestVersion)>? prestartedPrepTask = null;
+            Task<FreezeSnapshotData>? prestartedFreezeTask = null;
+            long deferredHandoffGen = ModeSwitchCoordinator.AdvanceGeneration();
+
             AppWindow appWindow = AppWindow;
             bool isFromPip = ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode;
-            double startX = 0.0;
-            double startY = 0.0;
-            double startW = 0.0;
-            double startH = 0.0;
+
+            // Measure exact docked video coordinates BEFORE modifying VideoPage layout or presenter state.
+            var (startDockRect, dockCornerRadius, _) = ResolveWindowedDockBounds();
+
+            if (isVideoActive && _playback?.Session is PlaybackSession enterSession)
+            {
+                targetFrameServer = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForPresentation(isFullscreenPresentation: true);
+                willReloadVideoSource = enterSession.MediaPlayer != null &&
+                    enterSession.MediaPlayer.IsVideoFrameServerEnabled != targetFrameServer;
+                bool isActivelyPlaying = enterSession.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing;
+                if (willReloadVideoSource && currentTrack != null && !isActivelyPlaying)
+                {
+                    // When paused, pre-open replacement MediaSource + warm MF reader in parallel while zoom runs;
+                    // actively playing streams switch IsVideoFrameServerEnabled inline with zero pause or keyframe seek.
+                    prestartedPrepTask = enterSession.PrepareModeSwitchSourceAsync(currentTrack);
+                    if (LiquidGlassVideoFrameService.Instance.HasReadyUiFrame == false &&
+                        !string.IsNullOrEmpty(currentTrack.SourcePath) &&
+                        File.Exists(currentTrack.SourcePath))
+                    {
+                        double prePos = _playback?.Session?.PositionSeconds ?? 0.0;
+                        prestartedFreezeTask = PrewarmAndExtractFreezeSnapshotAsync(currentTrack.SourcePath, prePos);
+                    }
+                }
+            }
+
             if (isFromPip)
             {
                 _wasInPipMode = true;
@@ -8060,108 +5238,17 @@ public sealed partial class MainWindow : Window
                 }
                 if (isVideoActive && FloatingVideoContainer != null && GlobalVideoPlayer != null && GlobalVideoPlayer.Parent != FloatingVideoContainer)
                 {
-                    if (GlobalVideoPlayer.Parent is Panel panel)
-                    {
-                        panel.Children.Remove(GlobalVideoPlayer);
-                    }
-                    if (!FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
-                    {
-                        FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-                    }
-                }
-                startX = 0.0;
-                startY = 0.0;
-                Grid rootGrid = RootGrid;
-                startW = (((object)rootGrid != null && rootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 384.0);
-                Grid rootGrid2 = RootGrid;
-                startH = (((object)rootGrid2 != null && rootGrid2.ActualHeight > 0.0) ? RootGrid.ActualHeight : 216.0);
-            }
-            else if (FloatingVideoContainer != null && FloatingVideoContainer.Margin.Left >= 12.0 && FloatingVideoContainer.Margin.Top >= 30.0 && FloatingVideoContainer.ActualWidth >= 100.0 && FloatingVideoContainer.ActualHeight >= 100.0)
-            {
-                startX = FloatingVideoContainer.Margin.Left;
-                startY = FloatingVideoContainer.Margin.Top;
-                startW = FloatingVideoContainer.ActualWidth;
-                startH = FloatingVideoContainer.ActualHeight;
-            }
-            else if (ContentFrame?.Content is VideoPage videoPage && videoPage.FindName("VideoPlayerHost") is FrameworkElement host)
-            {
-                GetVideoPageDockBounds(videoPage, host, out startX, out startY, out startW, out startH);
-            }
-            else
-            {
-                double num = ((RootNavigationView?.IsPaneOpen ?? false) ? RootNavigationView.OpenPaneLength : 48.0);
-                startX = Math.Max(16.0, num + 32.0);
-                startY = 49.0;
-                startW = Math.Max(300.0, (RootGrid?.ActualWidth ?? 1280.0) - startX - 340.0 - 32.0);
-                startH = Math.Max(200.0, (RootGrid?.ActualHeight ?? 720.0) - startY - 24.0);
-            }
-            try
-            {
-                SystemBackdrop = null;
-            }
-            catch
-            {
-            }
-            if (RootGrid != null)
-            {
-                RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
-            }
-            if (ContentFrame?.Content is VideoPage videoPage2)
-            {
-                videoPage2.FadeQueue(0.0, 100);
-                videoPage2.SetFullscreenPresentation(isFullscreen: true);
-            }
-            if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
-            {
-                FadeElement(RootNavigationView, 0.0, 100.0, collapseOnHide: false);
-                if (RootNavigationView != null)
-                {
-                    RootNavigationView.IsHitTestVisible = false;
+                    ReparentGlobalVideoPlayer(FloatingVideoContainer);
                 }
             }
-            else if (RootNavigationView != null)
-            {
-                RootNavigationView.Visibility = Visibility.Visible;
-                RootNavigationView.Opacity = 1.0;
-                RootNavigationView.IsHitTestVisible = true;
-                Visual elementVisual = ElementCompositionPreview.GetElementVisual(RootNavigationView);
-                if (elementVisual != null)
-                {
-                    elementVisual.StopAnimation("Opacity");
-                    elementVisual.Opacity = 1f;
-                }
-            }
-            FadeElement(AppTitleBar, 0.0, 100.0);
-            FadeElement(VideoBackButton, 0.0, 100.0);
-            if (AppTitleBar != null)
-            {
-                AppTitleBar.IsHitTestVisible = false;
-            }
-            if (VideoBackButton != null)
-            {
-                VideoBackButton.IsHitTestVisible = false;
-            }
-            SaveAndClearRowDefinitions();
+
+            // Reparent LIVE GlobalVideoPlayer cleanly into FloatingVideoContainer at startDockRect with 0ms click delay.
             if (isVideoActive && FloatingVideoContainer != null && GlobalVideoPlayer != null)
             {
+                VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
                 if (GlobalVideoPlayer.Parent != FloatingVideoContainer)
                 {
-                    if (GlobalVideoPlayer.Parent is Panel panel2)
-                    {
-                        panel2.Children.Remove(GlobalVideoPlayer);
-                    }
-                    else if (GlobalVideoPlayer.Parent is Border border)
-                    {
-                        border.Child = null;
-                    }
-                    else if (GlobalVideoPlayer.Parent is ContentControl contentControl)
-                    {
-                        contentControl.Content = null;
-                    }
-                    if (GlobalVideoPlayer.Parent == null && !FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
-                    {
-                        FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-                    }
+                    ReparentGlobalVideoPlayer(FloatingVideoContainer);
                 }
                 GlobalVideoPlayer.Width = double.NaN;
                 GlobalVideoPlayer.Height = double.NaN;
@@ -8170,133 +5257,185 @@ public sealed partial class MainWindow : Window
                 GlobalVideoPlayer.Stretch = AppServices.PlaybackViewModel.VideoStretch;
                 GlobalVideoPlayer.CornerRadius = new CornerRadius(0.0);
                 GlobalVideoPlayer.Margin = new Thickness(0.0);
-                Canvas.SetZIndex(FloatingVideoContainer, 30);
+                Canvas.SetZIndex(FloatingVideoContainer, 595);
                 Grid.SetRow(FloatingVideoContainer, 0);
                 Grid.SetRowSpan(FloatingVideoContainer, 2);
-                FloatingVideoContainer.Margin = new Thickness(startX, startY, 0.0, 0.0);
-                FloatingVideoContainer.Width = startW;
-                FloatingVideoContainer.Height = startH;
-                FloatingVideoContainer.MaxWidth = startW;
-                FloatingVideoContainer.MaxHeight = startH;
-                FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Left;
-                FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Top;
-                FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
-                FloatingVideoContainer.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
-                FloatingVideoContainer.Opacity = 1.0;
-                FloatingVideoContainer.Visibility = Visibility.Visible;
-                FloatingVideoContainer.Clip = null;
-            }
-            AppWindow appWindow2 = AppWindow;
-            if ((object)appWindow2 == null || appWindow2.Presenter?.Kind != AppWindowPresenterKind.FullScreen)
-            {
-                SafeSetPresenter(AppWindowPresenterKind.FullScreen);
-            }
-            await Task.Delay(30);
-            DisplayArea displayArea = ((AppWindow != null) ? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) : null);
-            double num2 = RootGrid?.XamlRoot?.RasterizationScale ?? 1.0;
-            if (num2 <= 0.0)
-            {
-                num2 = 1.0;
-            }
-            double num3;
-            if (displayArea == null || displayArea.OuterBounds.Width <= 0)
-            {
-                num3 = (RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1920.0;
-            }
-            else
-            {
-                num3 = (double)displayArea.OuterBounds.Width / num2;
-            }
-            double num4 = num3;
-            double num5;
-            if (displayArea == null || displayArea.OuterBounds.Height <= 0)
-            {
-                num5 = (RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 1080.0;
-            }
-            else
-            {
-                num5 = (double)displayArea.OuterBounds.Height / num2;
-            }
-            double num6 = num5;
-            if (isVideoActive)
-            {
-                if (FloatingVideoContainer != null && GlobalVideoPlayer != null)
+                if (!isFromPip && startDockRect.Width > 10.0 && startDockRect.Height > 10.0)
                 {
-                    Canvas.SetZIndex(FloatingVideoContainer, 30);
-                    Grid.SetRow(FloatingVideoContainer, 0);
-                    Grid.SetRowSpan(FloatingVideoContainer, 2);
+                    FloatingVideoContainer.Margin = new Thickness(startDockRect.X, startDockRect.Y, 0.0, 0.0);
+                    FloatingVideoContainer.Width = startDockRect.Width;
+                    FloatingVideoContainer.Height = startDockRect.Height;
+                    FloatingVideoContainer.MaxWidth = startDockRect.Width;
+                    FloatingVideoContainer.MaxHeight = startDockRect.Height;
+                    FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Left;
+                    FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Top;
+                    FloatingVideoContainer.CornerRadius = new CornerRadius(dockCornerRadius);
+                }
+                else
+                {
                     FloatingVideoContainer.Margin = new Thickness(0.0);
-                    FloatingVideoContainer.Width = num4;
-                    FloatingVideoContainer.Height = num6;
+                    FloatingVideoContainer.Width = double.NaN;
+                    FloatingVideoContainer.Height = double.NaN;
                     FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
                     FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
                     FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
                     FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
                     FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
-                    FloatingVideoContainer.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
-                    FloatingVideoContainer.Opacity = 1.0;
-                    FloatingVideoContainer.Visibility = Visibility.Visible;
-                    FloatingVideoContainer.Clip = null;
-                    Visual fvVisual = ElementCompositionPreview.GetElementVisual(FloatingVideoContainer);
-                    Compositor compositor = fvVisual?.Compositor;
-                    bool flag = ThemeHelper.IsAnimationEnabled && compositor != null && startW > 10.0 && startH > 10.0 && !isFromPip;
-                    Task task = null;
-                    if (flag && fvVisual != null && compositor != null)
+                }
+                FloatingVideoContainer.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+                FloatingVideoContainer.Opacity = 1.0;
+                FloatingVideoContainer.Visibility = Visibility.Visible;
+                FloatingVideoContainer.Clip = null;
+                SyncFrameServerVideoSurface();
+            }
+
+            void StartEnterTheaterAndChromeFade(int scrimMs, int chromeMs)
+            {
+                if (FullscreenTheaterScrim != null)
+                {
+                    if (ThemeHelper.IsAnimationEnabled && scrimMs > 0)
                     {
-                        fvVisual.StopAnimation("Offset");
-                        fvVisual.StopAnimation("Scale");
-                        float x = ((num4 > 0.0 && !double.IsNaN(num4)) ? ((float)Math.Clamp(startW / num4, 0.01, 1.0)) : 1f);
-                        float y = ((num6 > 0.0 && !double.IsNaN(num6)) ? ((float)Math.Clamp(startH / num6, 0.01, 1.0)) : 1f);
-                        fvVisual.Offset = new Vector3((float)startX, (float)startY, 0f);
-                        fvVisual.Scale = new Vector3(x, y, 1f);
-                        CubicBezierEasingFunction easingFunction = CreateFluentDecelerateEasingFunction(compositor);
-                        Vector3KeyFrameAnimation vector3KeyFrameAnimation = compositor.CreateVector3KeyFrameAnimation();
-                        vector3KeyFrameAnimation.InsertKeyFrame(1f, Vector3.Zero, easingFunction);
-                        vector3KeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(240L);
-                        Vector3KeyFrameAnimation vector3KeyFrameAnimation2 = compositor.CreateVector3KeyFrameAnimation();
-                        vector3KeyFrameAnimation2.InsertKeyFrame(1f, Vector3.One, easingFunction);
-                        vector3KeyFrameAnimation2.Duration = TimeSpan.FromMilliseconds(240L);
-                        CompositionScopedBatch compositionScopedBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-                        TaskCompletionSource<bool> tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        compositionScopedBatch.Completed += (object _, CompositionBatchCompletedEventArgs _) =>
-                        {
-                            tcs.TrySetResult(result: true);
-                        };
-                        fvVisual.StartAnimation("Offset", vector3KeyFrameAnimation);
-                        fvVisual.StartAnimation("Scale", vector3KeyFrameAnimation2);
-                        compositionScopedBatch.End();
-                        task = tcs.Task;
+                        SetTheaterScrimState(visible: true, opacity: 0.0);
+                        FullscreenTheaterScrim.Opacity = 1.0;
+                        FadeElement(FullscreenTheaterScrim, 1.0, scrimMs, collapseOnHide: false);
                     }
-                    else if (fvVisual != null)
+                    else
                     {
-                        fvVisual.StopAnimation("Offset");
-                        fvVisual.StopAnimation("Scale");
-                        fvVisual.Offset = Vector3.Zero;
-                        fvVisual.Scale = Vector3.One;
+                        SetTheaterScrimState(visible: true, opacity: 1.0);
                     }
-                    if (task != null)
+                }
+
+                int effectiveChromeMs = ThemeHelper.IsAnimationEnabled ? Math.Max(0, chromeMs) : 0;
+                if (TransportControls != null)
+                {
+                    FadeElement(TransportControls, 0.0, effectiveChromeMs, collapseOnHide: false);
+                }
+                if (ContentFrame?.Content is VideoPage videoPageFade)
+                {
+                    videoPageFade.FadeQueue(0.0, effectiveChromeMs);
+                }
+                FadeElement(RootNavigationView, 0.0, effectiveChromeMs, collapseOnHide: false);
+                if (RootNavigationView != null)
+                {
+                    RootNavigationView.IsHitTestVisible = false;
+                }
+                FadeElement(AppTitleBar, 0.0, effectiveChromeMs);
+                FadeElement(VideoBackButton, 0.0, effectiveChromeMs);
+                if (AppTitleBar != null) AppTitleBar.IsHitTestVisible = false;
+                if (VideoBackButton != null) VideoBackButton.IsHitTestVisible = false;
+            }
+
+            if (isVideoActive && _wasMaximizedBeforeFullscreen && !isFromPip && FloatingVideoContainer != null && GlobalVideoPlayer != null)
+            {
+                // Window already fills work area: simultaneously dim surrounding chrome behind FullscreenTheaterScrim AND expand live video in one smooth 145ms motion.
+                Size workViewport = new Size(
+                    Math.Max(1.0, (RootGrid != null && RootGrid.ActualWidth > 10.0) ? RootGrid.ActualWidth : startDockRect.Width),
+                    Math.Max(1.0, (RootGrid != null && RootGrid.ActualHeight > 10.0) ? RootGrid.ActualHeight : startDockRect.Height));
+
+                StartEnterTheaterAndChromeFade(scrimMs: 110, chromeMs: 90);
+
+                await RunUnifiedContainerMorphAsync(
+                    enteringFullscreen: true,
+                    startDockRect,
+                    workViewport,
+                    dockCornerRadius,
+                    durationMs: 145);
+
+                // Keep FloatingVideoContainer covering the viewport behind opaque black while expanding to full display outer bounds.
+                FloatingVideoContainer.Margin = new Thickness(0.0);
+                FloatingVideoContainer.Width = double.NaN;
+                FloatingVideoContainer.Height = double.NaN;
+                FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
+                FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
+                FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+                FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
+                FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
+                try { FloatingVideoContainer.UpdateLayout(); } catch { }
+
+                SetTheaterScrimState(visible: true, opacity: 1.0);
+                if (RootGrid != null)
+                {
+                    RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+                }
+                SetDwmTransitionsDisabled(true);
+                SaveAndClearRowDefinitions();
+                AppWindow appWindowMax = AppWindow;
+                if ((object)appWindowMax == null || appWindowMax.Presenter?.Kind != AppWindowPresenterKind.FullScreen)
+                {
+                    SafeSetPresenter(AppWindowPresenterKind.FullScreen);
+                }
+                try { SystemBackdrop = null; } catch { }
+                RefreshFullscreenStateCaches();
+
+                Size fullViewport = ResolveFullscreenTargetViewportSize();
+                await WaitForPresenterGeometrySettleAsync(expectFullscreen: true, expectedSize: fullViewport, maxWaitMs: 110);
+                Canvas.SetZIndex(FloatingVideoContainer, 30);
+            }
+            else
+            {
+                // Non-maximized floating window or PiP: switch presenter behind opaque scrim, settle display bounds, then expand live video.
+                int scrimFadeDelayMs = ThemeHelper.IsAnimationEnabled ? 60 : 0;
+                StartEnterTheaterAndChromeFade(scrimMs: 60, chromeMs: scrimFadeDelayMs);
+
+                if (scrimFadeDelayMs > 0)
+                {
+                    await Task.Delay(scrimFadeDelayMs + 2);
+                }
+
+                SetTheaterScrimState(visible: true, opacity: 1.0);
+                if (RootGrid != null)
+                {
+                    RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+                }
+
+                SetDwmTransitionsDisabled(true);
+                SaveAndClearRowDefinitions();
+                AppWindow appWindow2 = AppWindow;
+                if ((object)appWindow2 == null || appWindow2.Presenter?.Kind != AppWindowPresenterKind.FullScreen)
+                {
+                    SafeSetPresenter(AppWindowPresenterKind.FullScreen);
+                }
+                try { SystemBackdrop = null; } catch { }
+                RefreshFullscreenStateCaches();
+
+                Size fullViewport = ResolveFullscreenTargetViewportSize();
+                await WaitForPresenterGeometrySettleAsync(expectFullscreen: true, expectedSize: fullViewport, maxWaitMs: 120);
+                fullViewport = ResolveFullscreenTargetViewportSize();
+
+                if (isVideoActive && FloatingVideoContainer != null && GlobalVideoPlayer != null)
+                {
+                    if (!isFromPip)
                     {
-                        await Task.WhenAny(task, Task.Delay(350));
+                        await RunUnifiedContainerMorphAsync(
+                            enteringFullscreen: true,
+                            startDockRect,
+                            fullViewport,
+                            dockCornerRadius,
+                            durationMs: 145);
                     }
-                    else if (flag)
+                    else
                     {
-                        await Task.Delay(140);
+                        FloatingVideoContainer.Margin = new Thickness(0.0);
+                        FloatingVideoContainer.Width = double.NaN;
+                        FloatingVideoContainer.Height = double.NaN;
+                        FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+                        FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
                     }
-                    if (fvVisual != null)
-                    {
-                        fvVisual.StopAnimation("Offset");
-                        fvVisual.StopAnimation("Scale");
-                        fvVisual.Offset = Vector3.Zero;
-                        fvVisual.Scale = Vector3.One;
-                    }
-                    FloatingVideoContainer.Width = double.NaN;
-                    FloatingVideoContainer.Height = double.NaN;
-                    FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-                    FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
+                    Canvas.SetZIndex(FloatingVideoContainer, 30);
                 }
                 else if (FloatingVideoContainer != null)
                 {
                     FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            if (isVideoActive)
+            {
+                SetTheaterScrimState(visible: false);
+
+                if (ContentFrame?.Content is VideoPage videoPageDone)
+                {
+                    videoPageDone.SetFullscreenPresentation(isFullscreen: true);
                 }
                 if (FullscreenVideoContainer != null)
                 {
@@ -8309,77 +5448,91 @@ public sealed partial class MainWindow : Window
                 {
                     Canvas.SetZIndex(FullscreenMetadataOverlay, 650);
                 }
+
                 UpdateFullscreenPlayerLayout();
+                SyncFrameServerVideoSurface();
                 MoveTransportControlsToFullscreenOverlay();
                 ApplyTitleBarDragRegion();
-                if (FullscreenControlsOverlay != null)
-                {
-                    AnimateFullscreenControlsOverlay(FullscreenControlsOverlay, show: true);
-                }
-                if (TransportControls != null)
-                {
-                    FadeElement(TransportControls, 1.0, 160.0);
-                }
-                ShowVideoControls();
-                _videoControlsTimer.Stop();
-                _videoControlsTimer.Start();
-                TransportControls?.SetFullscreenPresentation(isFullscreen: true);
-                ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreenVideo: true);
-                ApplyFullscreenSpecularOverlays(isFullscreenVideo: true);
-                TransportControls?.RefreshTheme();
+                ApplyPresentationUiVisuals(isFullscreen: true);
+
+                // Single clean entrance for HUD without duplicate overwriting FadeElement calls.
+                AnimateFullscreenControlsOverlay(FullscreenControlsOverlay, show: true, durationMs: 115);
+                FadeElement(TransportControls, 1.0, 115.0);
+                RevealFullscreenControlsAfterMorph();
             }
             else
             {
+                SetTheaterScrimState(visible: false);
                 SetStreamingFullScreenFlag(value: true);
-                TransportControls?.SetFullscreenPresentation(isFullscreen: true);
                 ApplyStreamingFullscreenChrome(isFullScreen: true);
-                ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreenVideo: true);
-                ApplyFullscreenSpecularOverlays(isFullscreenVideo: true);
-                AppWindow appWindow3 = AppWindow;
-                if ((object)appWindow3 == null || appWindow3.Presenter?.Kind != AppWindowPresenterKind.FullScreen)
-                {
-                    SafeSetPresenter(AppWindowPresenterKind.FullScreen);
-                }
+                ApplyPresentationUiVisuals(isFullscreen: true);
+            }
+
+            // Transition motion is now done; clear transitioning flag and commit deferred FrameServer swap while video stays live.
+            _isFullscreenTransitioning = false;
+            CompletePresentationTransition(PresentationMode.Fullscreen);
+            _lastFullscreenTransitionTicks = Environment.TickCount64;
+
+            if (isVideoActive && willReloadVideoSource && _playback?.Session is PlaybackSession fsSession && currentTrack != null)
+            {
+                _ = ExecuteBridgedModeSwitchAsync(
+                    fsSession,
+                    currentTrack,
+                    targetFrameServer,
+                    prestartedPrepTask,
+                    prestartedFreezeTask,
+                    showPrepSlowBadge: false,
+                    requireFullscreen: true,
+                    preallocatedGen: deferredHandoffGen);
+            }
+            else
+            {
+                prestartedPrepTask = null;
             }
         }
         catch (Exception)
         {
+            DisposeTransitionFreezeResources(detachCanvas: true);
         }
         finally
         {
+            SetDwmTransitionsDisabled(false);
+            SetTheaterScrimState(visible: false);
+            bool completedNormally = !_isFullscreenTransitioning;
             _isFullscreenTransitioning = false;
-            CompletePresentationTransition(PresentationMode.Fullscreen);
-            _lastFullscreenTransitionTicks = Environment.TickCount64;
-            if (FullscreenDimScrim != null)
+            if (!completedNormally)
             {
-                _targetOpacities[FullscreenDimScrim] = 0.0;
-                Visual elementVisual2 = ElementCompositionPreview.GetElementVisual(FullscreenDimScrim);
-                if (elementVisual2 != null)
-                {
-                    elementVisual2.StopAnimation("Opacity");
-                    elementVisual2.Opacity = 0f;
-                }
-                FullscreenDimScrim.Opacity = 0.0;
-                FullscreenDimScrim.Visibility = Visibility.Collapsed;
+                CompletePresentationTransition(PresentationMode.Fullscreen);
+                _lastFullscreenTransitionTicks = Environment.TickCount64;
             }
             if (FloatingVideoContainer != null)
             {
+                Canvas.SetZIndex(FloatingVideoContainer, 30);
                 FloatingVideoContainer.Opacity = 1.0;
                 Visual elementVisual3 = ElementCompositionPreview.GetElementVisual(FloatingVideoContainer);
                 if (elementVisual3 != null)
                 {
-                    elementVisual3.StopAnimation("Opacity");
-                    elementVisual3.StopAnimation("Offset");
-                    elementVisual3.StopAnimation("Scale");
-                    elementVisual3.Offset = Vector3.Zero;
-                    elementVisual3.Scale = Vector3.One;
+                    VisualDiagnosticsHelper.ResetAndValidateVisualTransform(elementVisual3);
                     elementVisual3.Opacity = 1f;
                 }
             }
             AppServices.HdrPipeline.CompleteFullscreenTransition(isFullscreen: true);
             TryRunHdrPipelineOnFullscreenPlayer();
+            if (!completedNormally)
+            {
+                bool expectedFsFrameServer = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+                if (_playback?.Session?.MediaPlayer?.IsVideoFrameServerEnabled != expectedFsFrameServer)
+                {
+                    _ = ApplyLiquidGlassRefractionPreferenceAsync(expectedFsFrameServer, refreshUiTheming: false);
+                }
+                else
+                {
+                    SyncFrameServerVideoSurface();
+                }
+            }
             SetTransitionHitTestShield(shieldActive: false);
-            ThemeHelper.StartFullscreenPopupWatcher();
+            ThemeHelper.StartFullscreenPopupWatcherIfPopupsOpen();
+            RefreshFullscreenOverlayGlassActivity();
         }
     }
 
@@ -8406,39 +5559,98 @@ public sealed partial class MainWindow : Window
             HideMetadataOverlayGlobal();
             MediaItem currentTrack = _playback.CurrentTrack;
             bool isVideoActive = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
+            bool isStreamingExit = !isVideoActive &&
+                (_isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage);
+            bool wasPlayingBeforeTransition = isVideoActive &&
+                (_playback.IsPlaying || _playback.Session?.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing);
+            long initialFrameVersion = LiquidGlassVideoFrameService.Instance.FrameVersion;
+            double exitResumePos = _playback?.Session?.PositionSeconds ?? 0.0;
+            long freezeGen = 0;
+            Task? refractionSwitchTask = null;
+            Task<FreezeSnapshotData>? prestartedExitFreezeTask = null;
+            bool targetFrameServer = false;
+            bool willReloadVideoSource = false;
+
+            if (isVideoActive)
+            {
+                targetFrameServer = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForPresentation(isFullscreenPresentation: false);
+                willReloadVideoSource = _playback?.Session?.MediaPlayer != null &&
+                    _playback.Session.MediaPlayer.IsVideoFrameServerEnabled != targetFrameServer;
+                // Only overlap cold MediaSource reload early when switching MPO -> FrameServer while paused;
+                // active FrameServer <-> MPO transitions switch IsVideoFrameServerEnabled inline at dock with zero pause or skip.
+                if (willReloadVideoSource && targetFrameServer && !wasPlayingBeforeTransition)
+                {
+                    refractionSwitchTask = ApplyLiquidGlassRefractionPreferenceAsync(targetFrameServer, refreshUiTheming: false);
+                }
+            }
+
+            bool controlsWereVisible = ThemeHelper.IsAnimationEnabled &&
+                                       (FullscreenControlsOverlay?.Visibility == Visibility.Visible ||
+                                        (TransportControls?.Visibility == Visibility.Visible && TransportControls.Opacity > 0.01));
             if (FullscreenControlsOverlay != null)
             {
-                AnimateFullscreenControlsOverlay(FullscreenControlsOverlay, show: false, 80, collapseOnHide: true);
+                AnimateFullscreenControlsOverlay(FullscreenControlsOverlay, show: false, durationMs: 50, collapseOnHide: true);
             }
             if (TransportControls != null)
             {
-                FadeElement(TransportControls, 0.0, 80.0, collapseOnHide: false);
+                FadeElement(TransportControls, 0.0, 50.0, collapseOnHide: false);
             }
             if (FullscreenMetadataOverlay != null)
             {
                 FullscreenMetadataOverlay.Visibility = Visibility.Collapsed;
             }
-            if (_isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage)
+            if (isStreamingExit || _isStreamingFullScreen)
             {
                 SetStreamingFullScreenFlag(value: false);
                 ApplyStreamingFullscreenChrome(isFullScreen: false);
             }
-            if (RootGrid != null)
+
+            if (isVideoActive && FloatingVideoContainer != null && !willReloadVideoSource && !LiquidGlassVideoFrameService.Instance.HasReadyUiFrame)
             {
-                RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+                if (currentTrack != null && !string.IsNullOrEmpty(currentTrack.SourcePath) && File.Exists(currentTrack.SourcePath))
+                {
+                    // Decode fallback freeze snapshot in parallel with shrink morph when FrameServer is off.
+                    prestartedExitFreezeTask = PrewarmAndExtractFreezeSnapshotAsync(currentTrack.SourcePath, exitResumePos);
+                }
             }
-            if (FloatingVideoContainer != null)
+            else if (isVideoActive && FloatingVideoContainer != null && refractionSwitchTask != null)
             {
-                FloatingVideoContainer.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
+                freezeGen = await CaptureAndAttachTransitionFreezeAsync(currentTrack, FloatingVideoContainer, mfExtractTimeoutMs: 280);
+                try { FloatingVideoContainer.UpdateLayout(); } catch { }
+                _transitionFreezeCanvas?.Invalidate();
             }
-            if (ContentFrame?.Content is VideoPage videoPage)
+
+            int prePresenterDelayMs = controlsWereVisible
+                ? 48
+                : (_transitionFreezeBitmap != null ? 16 : 0);
+            if (prePresenterDelayMs > 0)
             {
-                videoPage.FadeQueue(0.0, 0);
+                await Task.Delay(prePresenterDelayMs);
             }
+
+            if (FloatingVideoContainer != null && isVideoActive)
+            {
+                Canvas.SetZIndex(FloatingVideoContainer, 595);
+            }
+            SetTheaterScrimState(visible: true, opacity: 1.0);
+
+            SetDwmTransitionsDisabled(true);
+            bool shouldMaximize = _wasMaximizedBeforeFullscreen || _wasMaximizedBeforePip;
             AppWindow appWindow = AppWindow;
             if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.Overlapped)
             {
-                SafeSetPresenter(AppWindowPresenterKind.Overlapped);
+                if (shouldMaximize)
+                {
+                    BeginMaximizedExitOverlappedLock();
+                }
+                try
+                {
+                    SafeSetPresenter(AppWindowPresenterKind.Overlapped);
+                }
+                finally
+                {
+                    EndMaximizedExitOverlappedLock();
+                }
             }
             if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
             {
@@ -8447,7 +5659,7 @@ public sealed partial class MainWindow : Window
                 overlappedPresenter.IsMinimizable = true;
                 if ((_subclassHwnd == IntPtr.Zero || !IsIconic(_subclassHwnd)) && overlappedPresenter.State != OverlappedPresenterState.Minimized)
                 {
-                    if (_wasMaximizedBeforeFullscreen || _wasMaximizedBeforePip)
+                    if (shouldMaximize)
                     {
                         overlappedPresenter.Maximize();
                         _wasMaximizedBeforePip = false;
@@ -8463,114 +5675,10 @@ public sealed partial class MainWindow : Window
                     _wasFullscreenBeforePip = false;
                 }
             }
-            await Task.Delay(60);
-            RestoreRowDefinitions();
-            MoveTransportControlsToNormalLayout();
-            if (FloatingVideoContainer != null)
-            {
-                Canvas.SetZIndex(FloatingVideoContainer, 10);
-            }
-            UpdateRootGridBackground();
-            ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreenVideo: false);
-            ThemeHelper.StopFullscreenPopupWatcher();
-            ThemeHelper.InvalidateSubMenuGeometryCache();
-            ApplyFullscreenSpecularOverlays(isFullscreenVideo: false);
-            TransportControls?.RefreshTheme();
-            TvEpisodeQueueOverlay?.UpdateTheming();
-            try
-            {
-                RootGrid?.UpdateLayout();
-            }
-            catch
-            {
-            }
-            double num = (RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1280.0;
-            double num2 = (RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 720.0;
-            double targetX = 0.0;
-            double targetY = 0.0;
-            double targetW = 0.0;
-            double targetH = 0.0;
-            if (ContentFrame?.Content is VideoPage videoPage2 && videoPage2.FindName("VideoPlayerHost") is FrameworkElement host)
-            {
-                GetVideoPageDockBounds(videoPage2, host, out targetX, out targetY, out targetW, out targetH);
-            }
-            else if (TransportControls?.MiniPlayerHost is FrameworkElement miniHost && miniHost.IsLoaded && RootGrid != null && miniHost.XamlRoot == RootGrid.XamlRoot)
-            {
-                double barHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
-                double minExpectedY = Math.Max(100.0, num2 - 200.0);
-                try
-                {
-                    Point pt = miniHost.TransformToVisual(RootGrid).TransformPoint(new Point(0f, 0f));
-                    if (!double.IsNaN(pt.X) && !double.IsNaN(pt.Y) && pt.Y >= minExpectedY)
-                    {
-                        targetX = pt.X;
-                        targetY = pt.Y;
-                        targetW = miniHost.ActualWidth > 0.0 ? miniHost.ActualWidth : 80.0;
-                        targetH = miniHost.ActualHeight > 0.0 ? miniHost.ActualHeight : 48.0;
-                    }
-                    else
-                    {
-                        targetX = 16.0;
-                        targetW = miniHost.ActualWidth > 0.0 ? miniHost.ActualWidth : 80.0;
-                        targetH = miniHost.ActualHeight > 0.0 ? miniHost.ActualHeight : 48.0;
-                        targetY = Math.Max(0.0, num2 - barHeight + Math.Max(0.0, (barHeight - targetH) / 2.0));
-                    }
-                }
-                catch
-                {
-                    targetX = 16.0;
-                    targetW = 80.0;
-                    targetH = 48.0;
-                    targetY = Math.Max(0.0, num2 - barHeight + 8.0);
-                }
-            }
-            else
-            {
-                double barHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
-                targetX = 16.0;
-                targetW = 80.0;
-                targetH = 48.0;
-                targetY = Math.Max(0.0, num2 - barHeight + 8.0);
-            }
-            Visual visual = ((FloatingVideoContainer != null) ? ElementCompositionPreview.GetElementVisual(FloatingVideoContainer) : null);
-            Compositor compositor = visual?.Compositor;
-            bool flag = ((ThemeHelper.IsAnimationEnabled && compositor != null) & isVideoActive) && targetW > 10.0 && targetH > 10.0;
-            Task task = null;
-            if (flag && visual != null && compositor != null && FloatingVideoContainer != null)
-            {
-                visual.StopAnimation("Offset");
-                visual.StopAnimation("Scale");
-                FloatingVideoContainer.Margin = new Thickness(0.0);
-                FloatingVideoContainer.Width = num;
-                FloatingVideoContainer.Height = num2;
-                FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-                FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Stretch;
-                visual.Offset = Vector3.Zero;
-                visual.Scale = Vector3.One;
-                float x = ((num > 0.0 && !double.IsNaN(num)) ? ((float)Math.Clamp(targetW / num, 0.01, 1.0)) : 1f);
-                float y = ((num2 > 0.0 && !double.IsNaN(num2)) ? ((float)Math.Clamp(targetH / num2, 0.01, 1.0)) : 1f);
-                CubicBezierEasingFunction easingFunction = CreateFluentDecelerateEasingFunction(compositor);
-                Vector3KeyFrameAnimation vector3KeyFrameAnimation = compositor.CreateVector3KeyFrameAnimation();
-                vector3KeyFrameAnimation.InsertKeyFrame(1f, new Vector3((float)targetX, (float)targetY, 0f), easingFunction);
-                vector3KeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(200L);
-                Vector3KeyFrameAnimation vector3KeyFrameAnimation2 = compositor.CreateVector3KeyFrameAnimation();
-                vector3KeyFrameAnimation2.InsertKeyFrame(1f, new Vector3(x, y, 1f), easingFunction);
-                vector3KeyFrameAnimation2.Duration = TimeSpan.FromMilliseconds(200L);
-                CompositionScopedBatch compositionScopedBatch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-                TaskCompletionSource<bool> tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                compositionScopedBatch.Completed += (object _, CompositionBatchCompletedEventArgs _) =>
-                {
-                    tcs.TrySetResult(result: true);
-                };
-                visual.StartAnimation("Offset", vector3KeyFrameAnimation);
-                visual.StartAnimation("Scale", vector3KeyFrameAnimation2);
-                compositionScopedBatch.End();
-                task = tcs.Task;
-            }
-            if (ContentFrame?.Content is VideoPage videoPage3)
-            {
-                videoPage3.FadeQueue(1.0, 180);
-            }
+
+            RefreshFullscreenStateCaches();
+
+            // Restore windowed chrome, backdrop, and VideoPage layout underneath the black curtain BEFORE measuring shrink destination.
             if (FullscreenVideoContainer != null)
             {
                 FullscreenVideoContainer.Visibility = Visibility.Collapsed;
@@ -8579,148 +5687,310 @@ public sealed partial class MainWindow : Window
             {
                 FullscreenControlsOverlay.Visibility = Visibility.Collapsed;
             }
+
+            RestoreRowDefinitions();
+            MoveTransportControlsToNormalLayout();
+            AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
+            ApplyBackdrop(backdropType);
+            UpdateRootGridBackground();
+            ApplyPresentationUiVisuals(isFullscreen: false);
+            ThemeHelper.StopFullscreenPopupWatcher();
+            ThemeHelper.InvalidateSubMenuGeometryCache();
+
+            if (ContentFrame?.Content is VideoPage videoPagePrep && !videoPagePrep.IsNavigatedFrom)
+            {
+                videoPagePrep.SetFullscreenPresentation(isFullscreen: false, deferQueueReveal: true);
+            }
+
+            Size? expectedExitSize = shouldMaximize ? ResolveOverlappedWorkAreaViewportSize() : null;
+            await WaitForPresenterGeometrySettleAsync(
+                expectFullscreen: false,
+                expectedSize: expectedExitSize,
+                expectMaximizedOverlapped: shouldMaximize,
+                maxWaitMs: 120);
+
+            if (shouldMaximize)
+            {
+                RestoreSavedNormalPlacementIfClobbered();
+            }
+
+            // Synchronize responsive NavigationView pane width BEFORE resolving settled dock bounds
+            // so VideoPlayerHost never shifts after the shrink morph docks.
+            ScheduleNavPaneResponsiveness(RootGrid?.ActualWidth ?? 0.0, immediate: true);
+            try { RootGrid?.UpdateLayout(); } catch { }
+
+            // Explicitly reference TransportControls.MiniPlayerHost in exit path and resolve exact settled dock bounds.
+            var (targetDockRect, dockCornerRadius, targetIsVideoPage) = ResolveWindowedDockBounds();
+            if (!targetIsVideoPage && TransportControls?.MiniPlayerHost is FrameworkElement miniHost && miniHost.IsLoaded)
+            {
+                // Dock coordinates already resolved accurately via settled MiniPlayerHost layout.
+                _ = miniHost;
+            }
+
+            if (FloatingVideoContainer != null)
+            {
+                Canvas.SetZIndex(FloatingVideoContainer, 595);
+            }
+
+            void PrepareElementForSyncedReveal(UIElement? el)
+            {
+                if (el == null) return;
+                el.Visibility = Visibility.Visible;
+                el.IsHitTestVisible = true;
+                if (ThemeHelper.IsAnimationEnabled)
+                {
+                    var vis = ElementCompositionPreview.GetElementVisual(el);
+                    if (vis != null)
+                    {
+                        vis.StopAnimation("Opacity");
+                        vis.Opacity = 0f;
+                    }
+                }
+            }
+
             if (RootNavigationView != null)
             {
-                RootNavigationView.PaneDisplayMode = ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
-                RootNavigationView.IsPaneVisible = true;
-                bool isPaneOpen = !IsStreamingSection && _isNavPaneExpanded && (!isVideoActive || !((RootGrid?.ActualWidth ?? 0.0) < 1100.0));
-                RootNavigationView.IsPaneOpen = isPaneOpen;
-                UpdateNavigationPaneTheming();
-                RootNavigationView.IsPaneToggleButtonVisible = true;
-                RootNavigationView.Visibility = Visibility.Visible;
-                RootNavigationView.IsHitTestVisible = true;
-                bool num4 = ContentFrame?.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
-                bool flag2 = ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage || ContentFrame?.Content is StreamingDetailsPage;
-                bool flag3 = (num4 | flag2) || (ContentFrame?.CanGoBack ?? false);
-                RootNavigationView.IsBackEnabled = flag3;
-                RootNavigationView.IsBackButtonVisible = (flag3 ? NavigationViewBackButtonVisible.Visible : NavigationViewBackButtonVisible.Collapsed);
-                FadeElement(RootNavigationView, 1.0, 180.0);
+                PrepareElementForSyncedReveal(RootNavigationView);
+                UpdateNavigationViewLayoutDeferred();
             }
             if (AppTitleBar != null)
             {
-                _targetOpacities[AppTitleBar] = 1.0;
-                AppTitleBar.Visibility = Visibility.Visible;
-                AppTitleBar.IsHitTestVisible = true;
                 AppTitleBar.Height = 48.0;
-                FadeElement(AppTitleBar, 1.0, 180.0);
-            }
-            if (TransportControls != null)
-            {
-                FadeElement(TransportControls, 1.0, 180.0);
+                PrepareElementForSyncedReveal(AppTitleBar);
             }
             UpdateTitleBarLayout();
             UpdateTransportBarVisibility();
-            AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
-            ApplyBackdrop(backdropType);
-            if (task != null)
+            if (TransportControls != null && TransportControls.Visibility == Visibility.Visible)
             {
-                await Task.WhenAny(task, Task.Delay(350));
+                PrepareElementForSyncedReveal(TransportControls);
             }
-            else if (flag)
+
+            if (FullscreenTheaterScrim != null)
             {
-                await Task.Delay(210);
+                FadeElement(FullscreenTheaterScrim, 0.0, 115.0, collapseOnHide: true);
             }
-            if (visual != null)
+            if (ContentFrame?.Content is VideoPage videoPageReveal && !videoPageReveal.IsNavigatedFrom)
             {
-                visual.StopAnimation("Offset");
-                visual.StopAnimation("Scale");
-                visual.Offset = Vector3.Zero;
-                visual.Scale = Vector3.One;
+                videoPageReveal.FadeQueue(1.0, 115);
             }
-            if (isVideoActive && ContentFrame?.Content is VideoPage videoPage4 && videoPage4.FindName("VideoPlayerHost") is Panel hostPanel)
+            if (RootNavigationView != null)
             {
-                if (GlobalVideoPlayer.Parent != hostPanel)
+                FadeElement(RootNavigationView, 1.0, 115.0);
+            }
+            if (AppTitleBar != null)
+            {
+                FadeElement(AppTitleBar, 1.0, 115.0);
+            }
+            if (TransportControls != null && TransportControls.Visibility == Visibility.Visible)
+            {
+                FadeElement(TransportControls, 1.0, 115.0);
+            }
+
+            if (isVideoActive)
+            {
+                double fullW = (RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1280.0;
+                double fullH = (RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 720.0;
+                await RunUnifiedContainerMorphAsync(
+                    enteringFullscreen: false,
+                    targetDockRect,
+                    new Size(fullW, fullH),
+                    dockCornerRadius,
+                    durationMs: 145);
+            }
+
+            if (FloatingVideoContainer != null)
+            {
+                Canvas.SetZIndex(FloatingVideoContainer, targetIsVideoPage ? 30 : 595);
+            }
+
+            if (isVideoActive &&
+                ContentFrame?.Content is VideoPage videoPageDock &&
+                !videoPageDock.IsNavigatedFrom &&
+                videoPageDock.FindName("VideoPlayerHost") is Panel hostPanel)
+            {
+                if (freezeGen == 0)
                 {
-                    if (GlobalVideoPlayer.Parent is Panel panel2)
+                    if (prestartedExitFreezeTask != null)
                     {
-                        panel2.Children.Remove(GlobalVideoPlayer);
+                        freezeGen = await CaptureAndAttachTransitionFreezeAsync(
+                            currentTrack,
+                            FloatingVideoContainer,
+                            mfExtractTimeoutMs: prestartedExitFreezeTask.IsCompleted ? 50 : 120,
+                            prestartedSnapshotTask: prestartedExitFreezeTask);
                     }
-                    hostPanel.Children.Insert(0, GlobalVideoPlayer);
+                    else if ((willReloadVideoSource && !targetFrameServer) || LiquidGlassVideoFrameService.Instance.HasReadyUiFrame)
+                    {
+                        freezeGen = await CaptureAndAttachTransitionFreezeAsync(
+                            currentTrack,
+                            hostPanel,
+                            mfExtractTimeoutMs: 280);
+                    }
                 }
-                if (FloatingVideoContainer != null)
+
+                try
                 {
-                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                    if (GlobalVideoPlayer.Parent != hostPanel)
+                    {
+                        if (GlobalVideoPlayer.Parent is Panel p) p.Children.Remove(GlobalVideoPlayer);
+                        else if (GlobalVideoPlayer.Parent is Border b) b.Child = null;
+                        else if (GlobalVideoPlayer.Parent is ContentControl cc) cc.Content = null;
+                        if (GlobalVideoPlayer.Parent == null && !hostPanel.Children.Contains(GlobalVideoPlayer))
+                        {
+                            hostPanel.Children.Insert(0, GlobalVideoPlayer);
+                        }
+                    }
+                    if (freezeGen != 0)
+                    {
+                        AttachTransitionFreezeToHost(hostPanel);
+                    }
+                    if (FloatingVideoContainer != null)
+                    {
+                        VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
+                        FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                        FloatingVideoContainer.Width = double.NaN;
+                        FloatingVideoContainer.Height = double.NaN;
+                        FloatingVideoContainer.MaxWidth = double.PositiveInfinity;
+                        FloatingVideoContainer.MaxHeight = double.PositiveInfinity;
+                        FloatingVideoContainer.Margin = new Thickness(0.0);
+                        FloatingVideoContainer.Clip = null;
+                        Canvas.SetZIndex(FloatingVideoContainer, 10);
+                    }
+                    GlobalVideoPlayer.Width = double.NaN;
+                    GlobalVideoPlayer.Height = double.NaN;
+                    GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    GlobalVideoPlayer.VerticalAlignment = VerticalAlignment.Stretch;
+                    GlobalVideoPlayer.Stretch = AppServices.PlaybackViewModel.VideoStretch;
+                    GlobalVideoPlayer.CornerRadius = new CornerRadius(0.0);
+                    GlobalVideoPlayer.Margin = new Thickness(0.0);
+                    GlobalVideoPlayer.Visibility = Visibility.Visible;
+                    GlobalVideoPlayer.IsHitTestVisible = true;
                 }
-                GlobalVideoPlayer.Width = double.NaN;
-                GlobalVideoPlayer.Height = double.NaN;
-                GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Stretch;
-                GlobalVideoPlayer.VerticalAlignment = VerticalAlignment.Stretch;
-                GlobalVideoPlayer.Stretch = AppServices.PlaybackViewModel.VideoStretch;
-                GlobalVideoPlayer.CornerRadius = new CornerRadius(0.0);
-                GlobalVideoPlayer.Margin = new Thickness(0.0);
-                GlobalVideoPlayer.Visibility = Visibility.Visible;
-                GlobalVideoPlayer.IsHitTestVisible = true;
-                videoPage4.SetFullscreenPresentation(isFullscreen: false);
+                catch (Exception reparentEx)
+                {
+                    AntiGravityLogger.Log($"[ExitFullscreenAnimatedAsync] Reparent error: {reparentEx.Message}");
+                }
             }
             else if (FloatingVideoContainer != null)
             {
-                Grid.SetRow(FloatingVideoContainer, 0);
-                Grid.SetRowSpan(FloatingVideoContainer, 2);
-                FloatingVideoContainer.Margin = new Thickness(targetX, targetY, 0.0, 0.0);
-                FloatingVideoContainer.Width = targetW;
-                FloatingVideoContainer.Height = targetH;
-                FloatingVideoContainer.MaxWidth = targetW;
-                FloatingVideoContainer.MaxHeight = targetH;
-                FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Left;
-                FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Top;
-                FloatingVideoContainer.CornerRadius = new CornerRadius(4.0);
-                FloatingVideoContainer.Clip = null;
-                Canvas.SetZIndex(FloatingVideoContainer, 595);
+                if (isVideoActive)
+                {
+                    if (freezeGen == 0 && ((willReloadVideoSource && !targetFrameServer) || LiquidGlassVideoFrameService.Instance.HasReadyUiFrame))
+                    {
+                        freezeGen = await CaptureAndAttachTransitionFreezeAsync(
+                            currentTrack,
+                            FloatingVideoContainer,
+                            mfExtractTimeoutMs: 280);
+                    }
+                    Grid.SetRow(FloatingVideoContainer, 0);
+                    Grid.SetRowSpan(FloatingVideoContainer, 2);
+                    FloatingVideoContainer.Margin = new Thickness(targetDockRect.X, targetDockRect.Y, 0.0, 0.0);
+                    FloatingVideoContainer.Width = targetDockRect.Width > 10.0 ? targetDockRect.Width : 80.0;
+                    FloatingVideoContainer.Height = targetDockRect.Height > 10.0 ? targetDockRect.Height : 48.0;
+                    FloatingVideoContainer.MaxWidth = FloatingVideoContainer.Width;
+                    FloatingVideoContainer.MaxHeight = FloatingVideoContainer.Height;
+                    FloatingVideoContainer.HorizontalAlignment = HorizontalAlignment.Left;
+                    FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Top;
+                    FloatingVideoContainer.CornerRadius = new CornerRadius(dockCornerRadius);
+                    FloatingVideoContainer.Clip = null;
+                    VisualDiagnosticsHelper.ApplyRoundedCornerClip(
+                        FloatingVideoContainer,
+                        dockCornerRadius,
+                        ref _floatingMiniPlayerClip,
+                        (float)FloatingVideoContainer.Width,
+                        (float)FloatingVideoContainer.Height);
+                    Canvas.SetZIndex(FloatingVideoContainer, 595);
+                    FloatingVideoContainer.Visibility = Visibility.Visible;
+                    SyncFloatingVideoPlayer(force: true);
+                }
+                else
+                {
+                    VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
+                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                }
             }
-            if (isVideoActive && !(ContentFrame?.Content is VideoPage))
+
+            if (isVideoActive && willReloadVideoSource && refractionSwitchTask == null && _playback?.Session is PlaybackSession exitInlineSession)
             {
-                SyncFloatingVideoPlayer(force: true);
+                if (exitInlineSession.TryToggleFrameServerInline(targetFrameServer))
+                {
+                    if (!targetFrameServer)
+                    {
+                        RebindMpoVideoSurface(exitInlineSession.MediaPlayer);
+                    }
+                    willReloadVideoSource = false;
+                }
+                else
+                {
+                    refractionSwitchTask = ApplyLiquidGlassRefractionPreferenceAsync(targetFrameServer, refreshUiTheming: false);
+                }
             }
-            else if (!isVideoActive && FloatingVideoContainer != null)
+
+            if (isVideoActive)
             {
-                FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                SyncFrameServerVideoSurface();
             }
+
             UpdateRootGridBackground();
-            ScheduleNavPaneResponsiveness(RootGrid?.ActualWidth ?? 0.0, immediate: true);
-            if (!(ContentFrame?.Content is VideoPage))
+
+            // Shrink morph and dock are finished; release interaction lock immediately while background handoff finishes behind the video freeze overlay.
+            EndMaximizedExitOverlappedLock();
+            SetDwmTransitionsDisabled(false);
+            SetTheaterScrimState(visible: false);
+            _isFullscreenTransitioning = false;
+            CompletePresentationTransition(PresentationMode.Windowed, false);
+            _lastFullscreenTransitionTicks = Environment.TickCount64;
+            SetCursorVisibility(visible: true);
+            AppServices.HdrPipeline.CompleteFullscreenTransition(isFullscreen: false);
+            AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
+            TryRunHdrPipelineOnFullscreenPlayer();
+            RefreshFullscreenOverlayGlassActivity();
+            SetTransitionHitTestShield(shieldActive: false);
+
+            if (isVideoActive && (freezeGen != 0 || refractionSwitchTask != null))
             {
-                SyncFloatingVideoPlayer(force: true);
-                StartPaneTransitionTracking();
+                _ = WaitForPlaybackSurfaceReadyAndDismissFreezeAsync(
+                    freezeGen,
+                    refractionSwitchTask,
+                    targetFrameServer,
+                    wasPlayingBeforeTransition,
+                    willReloadVideoSource,
+                    initialFrameVersion,
+                    seekPositionSeconds: exitResumePos);
             }
         }
         catch (Exception)
         {
+            DisposeTransitionFreezeResources(detachCanvas: true);
         }
         finally
         {
+            bool completedNormally = !_isFullscreenTransitioning;
+            EndMaximizedExitOverlappedLock();
+            SetDwmTransitionsDisabled(false);
+            SetTheaterScrimState(visible: false);
             _isFullscreenTransitioning = false;
-            CompletePresentationTransition(PresentationMode.Windowed, false);
-            _lastFullscreenTransitionTicks = Environment.TickCount64;
+            ModeSwitchCoordinator.AdvanceGeneration();
+            SetSwitchingControlsIndicatorVisible(false);
             _wasMaximizedBeforeFullscreen = false;
             _wasInPipMode = false;
             _expectedPresenterKind = AppWindowPresenterKind.Overlapped;
-            SetCursorVisibility(visible: true);
-            AppServices.HdrPipeline.CompleteFullscreenTransition(isFullscreen: false);
-            AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
-            if (RootNavigationView != null)
+            if (!completedNormally)
             {
-                RootNavigationView.IsHitTestVisible = true;
-            }
-            if (AppTitleBar != null)
-            {
-                AppTitleBar.IsHitTestVisible = true;
-            }
-            if (FullscreenDimScrim != null)
-            {
-                _targetOpacities[FullscreenDimScrim] = 0.0;
-                Visual elementVisual = ElementCompositionPreview.GetElementVisual(FullscreenDimScrim);
-                if (elementVisual != null)
+                CompletePresentationTransition(PresentationMode.Windowed, false);
+                _lastFullscreenTransitionTicks = Environment.TickCount64;
+                SetCursorVisibility(visible: true);
+                AppServices.HdrPipeline.CompleteFullscreenTransition(isFullscreen: false);
+                AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
+                RefreshFullscreenOverlayGlassActivity();
+                bool expectedWinFrameServer = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+                if (_playback?.Session?.MediaPlayer?.IsVideoFrameServerEnabled != expectedWinFrameServer)
                 {
-                    elementVisual.StopAnimation("Opacity");
-                    elementVisual.Opacity = 0f;
+                    _ = ApplyLiquidGlassRefractionPreferenceAsync(expectedWinFrameServer);
                 }
-                FullscreenDimScrim.Opacity = 0.0;
-                FullscreenDimScrim.Visibility = Visibility.Collapsed;
-            }
-            MediaItem currentTrack = _playback.CurrentTrack;
-            if ((object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive && !(ContentFrame?.Content is VideoPage))
-            {
-                SyncFloatingVideoPlayer(force: true);
+                else
+                {
+                    SyncFrameServerVideoSurface();
+                }
             }
             SetTransitionHitTestShield(shieldActive: false);
         }
@@ -8778,8 +6048,6 @@ public sealed partial class MainWindow : Window
             if (_contentGrid != null)
             {
                 _contentGrid.CornerRadius = new CornerRadius(0.0);
-                _contentGrid.BorderThickness = new Thickness(0.0);
-                _contentGrid.BorderBrush = new SolidColorBrush(Colors.Transparent);
             }
             if (_rootSplitView != null)
             {
@@ -8789,6 +6057,31 @@ public sealed partial class MainWindow : Window
         catch (Exception)
         {
         }
+    }
+
+    private PathGeometry? _streamTwitchOutlineGeom;
+    private PathGeometry? _streamTwitchFilledGeom;
+    private PathGeometry? _flyoutTwitchOutlineGeom;
+    private PathGeometry? _flyoutTwitchFilledGeom;
+
+    private void ApplyTwitchNavIcons(bool isStreamTwitch, Brush twitchBrandBrush, bool includeStreamNavIcon)
+    {
+        if (includeStreamNavIcon)
+        {
+            StreamingWebViewHelper.UpdateTwitchControllerIcon(
+                StreamTwitchNavIcon,
+                isStreamTwitch,
+                twitchBrandBrush,
+                ref _streamTwitchOutlineGeom,
+                ref _streamTwitchFilledGeom);
+        }
+
+        StreamingWebViewHelper.UpdateTwitchControllerIcon(
+            FlyoutTwitchNavIcon,
+            isStreamTwitch,
+            twitchBrandBrush,
+            ref _flyoutTwitchOutlineGeom,
+            ref _flyoutTwitchFilledGeom);
     }
 
     public void UpdateNavIconsState(string? activeTag = null)
@@ -8871,11 +6164,7 @@ public sealed partial class MainWindow : Window
                 StreamYouTubeNavIcon.Glyph = isStreamYouTube ? "\uEA0C" : "\uE714";
                 StreamYouTubeNavIcon.Foreground = youTubeBrandBrush;
             }
-            if (StreamTwitchNavIcon != null)
-            {
-                StreamTwitchNavIcon.Glyph = "\uE7FC";
-                StreamTwitchNavIcon.Foreground = twitchBrandBrush;
-            }
+            ApplyTwitchNavIcons(isStreamTwitch, twitchBrandBrush, includeStreamNavIcon: true);
             if (StreamSportsNavIcon != null)
             {
                 StreamSportsNavIcon.Glyph = "\uF131";
@@ -8921,11 +6210,6 @@ public sealed partial class MainWindow : Window
             {
                 FlyoutYouTubeText.Foreground = isStreamYouTube ? accentBrush : neutralBrush;
             }
-            if (FlyoutTwitchNavIcon != null)
-            {
-                FlyoutTwitchNavIcon.Glyph = "\uE7FC";
-                FlyoutTwitchNavIcon.Foreground = twitchBrandBrush;
-            }
             if (FlyoutTwitchText != null)
             {
                 FlyoutTwitchText.Foreground = isStreamTwitch ? accentBrush : neutralBrush;
@@ -8940,6 +6224,7 @@ public sealed partial class MainWindow : Window
                 FlyoutSportsText.Foreground = isStreamSports ? accentBrush : neutralBrush;
             }
             UpdateStreamingFlyoutSelection();
+            UpdateNavigationRailItemPills();
         }
         catch (Exception)
         {
@@ -9018,13 +6303,22 @@ public sealed partial class MainWindow : Window
         {
             _paneRoot = FindVisualChild<Grid>(_rootSplitView, "PaneRoot");
             _contentGrid = FindVisualChild<Grid>(_rootSplitView, "ContentGrid");
+            _lightDismissLayer = FindVisualChild<Rectangle>(_rootSplitView, "LightDismissLayer");
+            if (_paneRoot != null && !_capturedOrigPaneClip)
+            {
+                _origPaneRootClip = _paneRoot.Clip;
+                _capturedOrigPaneClip = true;
+            }
         }
         else
         {
             _contentGrid = FindVisualChild<Grid>(RootNavigationView, "ContentGrid");
         }
+        EnsureMenuItemsHostResolved();
         ApplyContentGridEdgeStyling();
+        HookNavigationRailPillTracking();
         UpdateNavigationPaneTheming();
+        ApplyNavPaneResponsiveness(RootGrid?.ActualWidth > 0 ? RootGrid.ActualWidth : (AppWindow?.Size.Width ?? 1280.0));
         if (TitleBarBrandIcon != null)
         {
             AppIconHelper.RegisterBrandIcon(TitleBarBrandIcon);
@@ -9035,41 +6329,352 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static readonly SolidColorBrush s_transparentNavBrush = new(Colors.Transparent);
+    private static readonly SolidColorBrush s_scrimDarkBrush = new(Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0));
+    private static readonly SolidColorBrush s_scrimLightBrush = new(Microsoft.UI.ColorHelper.FromArgb(22, 0, 0, 0));
+    private static readonly SolidColorBrush s_scrimGlassDarkBrush = new(Microsoft.UI.ColorHelper.FromArgb(96, 0, 0, 0));
+    private static readonly SolidColorBrush s_scrimGlassLightBrush = new(Microsoft.UI.ColorHelper.FromArgb(44, 0, 0, 0));
+
+    private Brush? _cachedOverlayBrush;
+    private AppThemeBackdrop _cachedOverlayBackdrop;
+    private ElementTheme _cachedOverlayTheme;
+    private bool _cachedOverlayIsLight;
+    private AccentColorOption _cachedOverlayAccent;
+    private bool _cachedOverlayIsVideo;
+    private StudioNavRailStyle _cachedOverlayStudioNav;
+    private AppThemeBackdrop _cachedOverlayStudioBase;
+    private long _cachedOverlayLgKey;
+
+    private Brush? _cachedOverlayBorderBrush;
+    private AppThemeBackdrop _cachedBorderBackdrop;
+    private ElementTheme _cachedBorderTheme;
+    private StudioNavRailStyle _cachedBorderStudioNav;
+
+    private WeakReference<FrameworkElement>? _lastClearedPageRef;
+    private double _lastClearedBottom = double.NaN;
+    private double _lastClearedLeft = double.NaN;
+
+    private sealed record BoxedThickness(Thickness Value);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, BoxedThickness> _originalPageScrollBottomMargins = new();
+
+    private bool IsWindowedOptionARailActive()
+    {
+        if (RootNavigationView == null ||
+            AppServices.Settings.Current.BackdropType != AppThemeBackdrop.LiquidGlass ||
+            IsFullscreenVideoActive ||
+            _isStreamingFullScreen ||
+            ContentFrame?.Content is VideoPage)
+        {
+            return false;
+        }
+        AppWindow? appWindow = AppWindow;
+        bool isAppFullScreen = (object)appWindow != null &&
+            (appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen ||
+             appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay);
+        if (isAppFullScreen)
+        {
+            return false;
+        }
+        // Option A applies to the windowed desktop Navigation Rail; Maximized/Fullscreen uses Option B.
+        return !IsAppMaximized &&
+               !RootNavigationView.IsPaneOpen &&
+               RootNavigationView.IsPaneVisible &&
+               RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact;
+    }
+
+    private double GetEffectiveTransportBarBottomClearance()
+    {
+        if (_isStreamingFullScreen || IsFullscreenVideoActive)
+        {
+            return 0.0;
+        }
+        if (TransportControls == null || TransportControls.Visibility != Visibility.Visible)
+        {
+            return 0.0;
+        }
+        return TransportControls.ActualHeight > 10 ? TransportControls.ActualHeight : 120.0;
+    }
+
+    public void UpdateTransportBarHeightSpacing()
+    {
+        try
+        {
+            double barHeight = GetEffectiveTransportBarBottomClearance();
+
+            var activeBackdrop = AppServices.Settings.Current.BackdropType;
+            bool isStudioFrostedBar = activeBackdrop == AppThemeBackdrop.BackdropStudio
+                && AppServices.Settings.Current.StudioTransportBar == StudioTransportBarStyle.FrostedAcrylic;
+            bool overlapContentBehindBar =
+                activeBackdrop == AppThemeBackdrop.LiquidGlass &&
+                !(ContentFrame?.Content is VideoPage) &&
+                barHeight > 0.0;
+            // BackdropStudio FrostedAcrylic intentionally keeps RowSpan=1 (no card/poster bleed onto the scrubber).
+            _ = isStudioFrostedBar;
+
+            // Keep RootNavigationView docked inside Row 0 whenever content does not overlap behind the bar.
+            // Flipping Grid.RowSpan(RootNavigationView) 1 <-> 2 mid-PaneOpening when TransportControls is visible
+            // resizes NavigationView/SplitView vertically and triggers WinUI to auto-collapse the overlay pane.
+            int navRowSpan = overlapContentBehindBar ? 2 : 1;
+            if (RootNavigationView != null && Grid.GetRowSpan(RootNavigationView) != navRowSpan)
+            {
+                Grid.SetRowSpan(RootNavigationView, navRowSpan);
+            }
+
+            Thickness contentMargin = (navRowSpan == 1 || overlapContentBehindBar)
+                ? new Thickness(0)
+                : new Thickness(0, 0, 0, barHeight);
+            if (ContentFrameHost != null && ContentFrameHost.Margin != contentMargin)
+            {
+                ContentFrameHost.Margin = contentMargin;
+            }
+
+            double leftRailClearance = IsWindowedOptionARailActive()
+                ? (RootNavigationView?.CompactPaneLength ?? 48.0)
+                : 0.0;
+
+            UpdateActivePageBottomScrollClearance(
+                ContentFrame?.Content as FrameworkElement,
+                overlapContentBehindBar ? barHeight : 0.0,
+                leftRailClearance);
+
+            Thickness settingsMargin = (navRowSpan == 2 && overlapContentBehindBar) ? new Thickness(0, 0, 0, barHeight) : new Thickness(0);
+            if (SettingsNavItem != null && SettingsNavItem.Margin != settingsMargin)
+            {
+                SettingsNavItem.Margin = settingsMargin;
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateActivePageBottomScrollClearance(FrameworkElement? pageRoot, double extraBottomClearance, double extraLeftClearance = 0.0)
+    {
+        if (pageRoot == null) return;
+        if (_lastClearedPageRef != null &&
+            _lastClearedPageRef.TryGetTarget(out var lastPage) &&
+            ReferenceEquals(lastPage, pageRoot) &&
+            _lastClearedBottom == extraBottomClearance &&
+            _lastClearedLeft == extraLeftClearance)
+        {
+            return;
+        }
+        try
+        {
+            WalkAndApply(pageRoot);
+            _lastClearedPageRef = new WeakReference<FrameworkElement>(pageRoot);
+            _lastClearedBottom = extraBottomClearance;
+            _lastClearedLeft = extraLeftClearance;
+        }
+        catch { }
+
+        void WalkAndApply(DependencyObject node)
+        {
+            if (node is ListViewBase listBase)
+            {
+                var orig = _originalPageScrollBottomMargins.GetValue(listBase, _ => new BoxedThickness(listBase.Padding)).Value;
+                double targetBottom = extraBottomClearance > 0.0
+                    ? Math.Max(orig.Bottom, extraBottomClearance + 12.0)
+                    : orig.Bottom;
+                var nextPadding = new Thickness(orig.Left + extraLeftClearance, orig.Top, orig.Right, targetBottom);
+                if (listBase.Padding != nextPadding)
+                {
+                    listBase.Padding = nextPadding;
+                }
+                return;
+            }
+
+            if (node is ScrollViewer sv &&
+                sv.VerticalScrollMode != ScrollMode.Disabled &&
+                sv.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled &&
+                sv.Content is FrameworkElement innerContent)
+            {
+                var orig = _originalPageScrollBottomMargins.GetValue(innerContent, fe => new BoxedThickness(fe.Margin)).Value;
+                double targetBottom = extraBottomClearance > 0.0
+                    ? orig.Bottom + extraBottomClearance
+                    : orig.Bottom;
+                var nextMargin = new Thickness(orig.Left + extraLeftClearance, orig.Top, orig.Right, targetBottom);
+                if (innerContent.Margin != nextMargin)
+                {
+                    innerContent.Margin = nextMargin;
+                }
+                return;
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child != null)
+                {
+                    WalkAndApply(child);
+                }
+            }
+        }
+    }
+
     private Brush GetNavigationPaneOverlayBrush(AppThemeBackdrop backdrop, ElementTheme theme, bool isLight)
+    {
+        bool isVideo = IsVideoPlaybackActive;
+        var settings = AppServices.Settings?.Current;
+        AccentColorOption accent = (settings?.AccentColor).GetValueOrDefault();
+        StudioNavRailStyle studioNav = (settings?.StudioNavRail).GetValueOrDefault();
+        AppThemeBackdrop studioBase = backdrop == AppThemeBackdrop.BackdropStudio
+            ? WindowBackdropManager.ResolveStudioWindowBase()
+            : backdrop;
+        long lgKey = backdrop == AppThemeBackdrop.LiquidGlass
+            ? (((long)Math.Round(LiquidGlassVideoFrameService.Instance.PassThroughFactor * 100.0)) << 16)
+              ^ (long)Math.Round(LiquidGlassVideoFrameService.Instance.ActiveBlurAmount * 10.0)
+            : 0L;
+
+        if (_cachedOverlayBrush != null &&
+            _cachedOverlayBackdrop == backdrop &&
+            _cachedOverlayTheme == theme &&
+            _cachedOverlayIsLight == isLight &&
+            _cachedOverlayAccent == accent &&
+            _cachedOverlayIsVideo == isVideo &&
+            _cachedOverlayStudioNav == studioNav &&
+            _cachedOverlayStudioBase == studioBase &&
+            _cachedOverlayLgKey == lgKey)
+        {
+            return _cachedOverlayBrush;
+        }
+
+        _cachedOverlayBackdrop = backdrop;
+        _cachedOverlayTheme = theme;
+        _cachedOverlayIsLight = isLight;
+        _cachedOverlayAccent = accent;
+        _cachedOverlayIsVideo = isVideo;
+        _cachedOverlayStudioNav = studioNav;
+        _cachedOverlayStudioBase = studioBase;
+        _cachedOverlayLgKey = lgKey;
+
+        Brush brush = CreateNavigationPaneOverlayBrush(backdrop, theme, isLight, isVideo, accent);
+        _cachedOverlayBrush = brush;
+        return brush;
+    }
+
+    private Brush GetNavigationPaneBorderBrush(AppThemeBackdrop backdrop, ElementTheme theme)
+    {
+        StudioNavRailStyle studioNav = (AppServices.Settings?.Current?.StudioNavRail).GetValueOrDefault();
+        if (_cachedOverlayBorderBrush != null &&
+            _cachedBorderBackdrop == backdrop &&
+            _cachedBorderTheme == theme &&
+            _cachedBorderStudioNav == studioNav)
+        {
+            return _cachedOverlayBorderBrush;
+        }
+
+        _cachedBorderBackdrop = backdrop;
+        _cachedBorderTheme = theme;
+        _cachedBorderStudioNav = studioNav;
+        _cachedOverlayBorderBrush = (backdrop == AppThemeBackdrop.BackdropStudio && studioNav == StudioNavRailStyle.Solid)
+            ? ThemeHelper.GetFlyoutBorderBrush(AppThemeBackdrop.Solid, theme)
+            : ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
+        return _cachedOverlayBorderBrush;
+    }
+
+    private static Brush CreateOverlayAcrylicBrush(Color tintColor, Color fallbackColor, double tintOpacity, double luminosityOpacity)
+    {
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(244, fallbackColor.R, fallbackColor.G, fallbackColor.B));
+        }
+
+        return new AcrylicBrush
+        {
+            AlwaysUseFallback = false,
+            TintColor = tintColor,
+            TintOpacity = tintOpacity,
+            TintLuminosityOpacity = luminosityOpacity,
+            FallbackColor = fallbackColor
+        };
+    }
+
+    private Brush CreateNavigationPaneOverlayBrush(AppThemeBackdrop backdrop, ElementTheme theme, bool isLight, bool isVideo, AccentColorOption accentOption)
     {
         switch (backdrop)
         {
-            case AppThemeBackdrop.MicaAlt:
-            case AppThemeBackdrop.FluentSymphony:
+            case AppThemeBackdrop.Acrylic:
+                return CreateOverlayAcrylicBrush(
+                    tintColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 247, 247, 252) : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
+                    fallbackColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(245, 244, 244, 250) : Microsoft.UI.ColorHelper.FromArgb(242, 22, 22, 28),
+                    tintOpacity: isLight ? 0.50 : 0.34,
+                    luminosityOpacity: isLight ? 0.70 : 0.72);
+
+            case AppThemeBackdrop.LiquidGlass:
+                return ThemeHelper.CreateLiquidGlassAcrylicBrush(isLight);
+
+            case AppThemeBackdrop.Fluent:
+                // Neutral Fluent 2 In-App Acrylic surface matching transient menus without accent bleed
+                return CreateOverlayAcrylicBrush(
+                    tintColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254) : Microsoft.UI.ColorHelper.FromArgb(255, 34, 34, 40),
+                    fallbackColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(246, 246, 246, 249) : Microsoft.UI.ColorHelper.FromArgb(242, 32, 32, 38),
+                    tintOpacity: isLight ? 0.72 : 0.64,
+                    luminosityOpacity: isLight ? 0.85 : 0.74);
+
             case AppThemeBackdrop.CinematicAdaptive:
+                if (isVideo)
                 {
-                    Color accent = ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor).Default;
-                    return new SolidColorBrush(isLight ? ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 248), accent, 0.06) : ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 24), accent, 0.13));
+                    return CreateOverlayAcrylicBrush(
+                        tintColor: Microsoft.UI.ColorHelper.FromArgb(255, 11, 12, 16),
+                        fallbackColor: Microsoft.UI.ColorHelper.FromArgb(255, 9, 9, 11),
+                        tintOpacity: 0.88,
+                        luminosityOpacity: 0.92);
                 }
+                return CreateOverlayAcrylicBrush(
+                    tintColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252) : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
+                    fallbackColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(244, 246, 246, 250) : Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 26),
+                    tintOpacity: isLight ? 0.56 : 0.40,
+                    luminosityOpacity: isLight ? 0.76 : 0.74);
+
             case AppThemeBackdrop.BackdropStudio:
                 {
-                    if (AppServices.Settings.Current.StudioNavRail == StudioNavRailStyle.Solid)
+                    StudioNavRailStyle navStyle = AppServices.Settings.Current.StudioNavRail;
+                    AppThemeBackdrop studioBase = WindowBackdropManager.ResolveStudioWindowBase();
+                    if (navStyle == StudioNavRailStyle.Solid)
                     {
-                        return new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 246, 246, 249) : Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 36));
+                        return new SolidColorBrush(isLight
+                            ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 250, 252)
+                            : Microsoft.UI.ColorHelper.FromArgb(255, 42, 42, 48));
                     }
-                    Color accent3 = ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor).Default;
-                    return new SolidColorBrush(isLight ? ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 248), accent3, 0.06) : ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 24), accent3, 0.13));
+                    if (navStyle == StudioNavRailStyle.Transparent)
+                    {
+                        return CreateNavigationPaneOverlayBrush(studioBase, theme, isLight, isVideo, accentOption);
+                    }
+                    // MicaAltTint: delegate directly to smoked neutral MicaAlt overlay recipe
+                    return CreateNavigationPaneOverlayBrush(AppThemeBackdrop.MicaAlt, theme, isLight, isVideo, accentOption);
                 }
+
+            case AppThemeBackdrop.MicaAlt:
+                {
+                    // Pure neutral smoked-obsidian Acrylic matching Windows Search / transient flyouts (zero accent wash)
+                    Color micaAltDark = Microsoft.UI.ColorHelper.FromArgb(255, 20, 20, 24);
+                    Color micaAltLight = Microsoft.UI.ColorHelper.FromArgb(255, 244, 244, 249);
+                    return CreateOverlayAcrylicBrush(
+                        tintColor: isLight ? micaAltLight : micaAltDark,
+                        fallbackColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(244, 244, 244, 248) : Microsoft.UI.ColorHelper.FromArgb(242, 20, 20, 24),
+                        tintOpacity: isLight ? 0.56 : 0.36,
+                        luminosityOpacity: isLight ? 0.74 : 0.74);
+                }
+
             case AppThemeBackdrop.Mica:
                 {
-                    Color accent2 = ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor).Default;
-                    return new SolidColorBrush(isLight ? ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 248, 248, 250), accent2, 0.04) : ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 30, 30, 34), accent2, 0.09));
+                    // Neutral smoked-charcoal Acrylic aligned with transient shell/app flyouts (zero accent wash)
+                    Color micaDark = Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 30);
+                    Color micaLight = Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252);
+                    return CreateOverlayAcrylicBrush(
+                        tintColor: isLight ? micaLight : micaDark,
+                        fallbackColor: isLight ? Microsoft.UI.ColorHelper.FromArgb(244, 248, 248, 252) : Microsoft.UI.ColorHelper.FromArgb(242, 24, 24, 30),
+                        tintOpacity: isLight ? 0.54 : 0.38,
+                        luminosityOpacity: isLight ? 0.76 : 0.76);
                 }
-            case AppThemeBackdrop.Acrylic:
-                return new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 242, 242, 246) : Microsoft.UI.ColorHelper.FromArgb(255, 26, 26, 32));
+
             default:
-                return new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 246, 246, 249) : Microsoft.UI.ColorHelper.FromArgb(255, 32, 32, 36));
+                return new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 250, 252) : Microsoft.UI.ColorHelper.FromArgb(255, 42, 42, 48));
         }
     }
 
     public void UpdateNavigationPaneTheming(bool? isPaneOpen = null)
     {
-        UpdateNavIconsState(_currentActiveNavTag);
         if (RootNavigationView == null)
         {
             return;
@@ -9084,78 +6689,1040 @@ public sealed partial class MainWindow : Window
                 ElementTheme.Light => true,
                 _ => false,
             };
-            bool flag2 = isPaneOpen ?? ((!IsStreamingSection) ? RootNavigationView.IsPaneOpen : (_isStreamingUserExpandedPane && RootNavigationView.IsPaneOpen));
-            bool flag3 = RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact || RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftMinimal || RootNavigationView.DisplayMode != NavigationViewDisplayMode.Expanded;
+            bool paneIsOpen = isPaneOpen ?? RootNavigationView.IsPaneOpen;
+            bool isCompactOrMinimal = !paneIsOpen || RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact || RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftMinimal || RootNavigationView.DisplayMode != NavigationViewDisplayMode.Expanded;
             Brush overlayPaneBrush = GetNavigationPaneOverlayBrush(backdrop, theme, isLight);
+            bool canWriteNavResources = !WindowBackdropManager.IsImmutableDictionary(RootNavigationView.Resources);
+
             Brush defaultPaneBrush = (backdrop == AppThemeBackdrop.Mica || backdrop == AppThemeBackdrop.MicaAlt)
                 ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
-                : ((backdrop == AppThemeBackdrop.FluentSymphony || (backdrop == AppThemeBackdrop.CinematicAdaptive && !IsVideoPlaybackActive) || (backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioNavRail == StudioNavRailStyle.MicaAltTint))
-                    ? GetNavigationPaneOverlayBrush(AppThemeBackdrop.MicaAlt, theme, isLight)
-                    : ((backdrop == AppThemeBackdrop.Solid || (backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioNavRail == StudioNavRailStyle.Solid))
-                        ? new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 248) : Microsoft.UI.ColorHelper.FromArgb(255, 34, 34, 38))
-                        : new SolidColorBrush(Microsoft.UI.Colors.Transparent)));
-            RootNavigationView.Resources["NavigationViewDefaultPaneBackground"] = defaultPaneBrush;
-            Brush value = (flag3 ? overlayPaneBrush : defaultPaneBrush);
-            RootNavigationView.Resources["NavigationViewExpandedPaneBackground"] = value;
-            RootNavigationView.Resources["NavigationViewContentGridCornerRadius"] = new CornerRadius(0.0);
-            RootNavigationView.Resources["NavigationViewMinimalContentGridCornerRadius"] = new CornerRadius(0.0);
-            RootNavigationView.Resources["TopNavigationViewContentGridCornerRadius"] = new CornerRadius(0.0);
-            RootNavigationView.Resources["NavigationViewContentGridBorderThickness"] = new Thickness(0.0);
-            RootNavigationView.Resources["NavigationViewMinimalContentGridBorderThickness"] = new Thickness(0.0);
-            RootNavigationView.Resources["TopNavigationViewContentGridBorderThickness"] = new Thickness(0.0);
-            RootNavigationView.Resources["NavigationViewContentGridBorderBrush"] = new SolidColorBrush(Colors.Transparent);
-            RootNavigationView.Resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(Colors.Transparent);
-            RootNavigationView.Resources["NavigationViewContentBackground"] = new SolidColorBrush(Colors.Transparent);
-            bool flag4 = backdrop == AppThemeBackdrop.FluentSymphony || backdrop == AppThemeBackdrop.Solid || (backdrop == AppThemeBackdrop.CinematicAdaptive && !IsVideoPlaybackActive) || (backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioNavRail != StudioNavRailStyle.Transparent);
-            Brush flyoutBorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, theme);
-            Thickness borderThickness = (((flag2 & flag3) | flag4) ? new Thickness(0.0, 0.0, 1.0, 0.0) : new Thickness(0.0));
+                : (backdrop == AppThemeBackdrop.LiquidGlass
+                    ? overlayPaneBrush
+                    : (backdrop == AppThemeBackdrop.Fluent || backdrop == AppThemeBackdrop.Acrylic
+                        ? s_transparentNavBrush
+                        : (backdrop == AppThemeBackdrop.CinematicAdaptive
+                            ? (IsVideoPlaybackActive
+                                ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(245, 12, 12, 16))
+                                : s_transparentNavBrush)
+                            : ((backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioNavRail == StudioNavRailStyle.MicaAltTint)
+                                ? (WindowBackdropManager.ResolveStudioWindowBase() == AppThemeBackdrop.MicaAlt
+                                    ? s_transparentNavBrush
+                                    : overlayPaneBrush)
+                                : ((backdrop == AppThemeBackdrop.Solid || (backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings.Current.StudioNavRail == StudioNavRailStyle.Solid))
+                                    ? overlayPaneBrush
+                                    : s_transparentNavBrush)))));
+
+            Brush effectiveDefaultPaneBrush = (isCompactOrMinimal && (backdrop == AppThemeBackdrop.Solid || (backdrop == AppThemeBackdrop.CinematicAdaptive && !IsVideoPlaybackActive)))
+                ? s_transparentNavBrush
+                : defaultPaneBrush;
+            if (RootNavigationView.Resources.TryGetValue("NavigationViewDefaultPaneBackground", out var defObj) && defObj is SolidColorBrush defBrush && effectiveDefaultPaneBrush is SolidColorBrush newDefBrush)
+            {
+                if (defBrush.Color != newDefBrush.Color)
+                {
+                    defBrush.Color = newDefBrush.Color;
+                }
+            }
+            else if (canWriteNavResources)
+            {
+                RootNavigationView.Resources["NavigationViewDefaultPaneBackground"] = effectiveDefaultPaneBrush;
+            }
+
+            Brush value = isCompactOrMinimal ? overlayPaneBrush : defaultPaneBrush;
+            if (RootNavigationView.Resources.TryGetValue("NavigationViewExpandedPaneBackground", out var expObj) && expObj is SolidColorBrush expBrush && value is SolidColorBrush newExpBrush)
+            {
+                if (expBrush.Color != newExpBrush.Color)
+                {
+                    expBrush.Color = newExpBrush.Color;
+                }
+            }
+            else if (canWriteNavResources)
+            {
+                RootNavigationView.Resources["NavigationViewExpandedPaneBackground"] = value;
+            }
+
+            bool isLiquidGlassNav = backdrop == AppThemeBackdrop.LiquidGlass;
+            bool isOverlayOpen = paneIsOpen && isCompactOrMinimal;
+            bool isPaneVisible = RootNavigationView.IsPaneVisible;
+            bool hasStudioDivider = backdrop == AppThemeBackdrop.BackdropStudio
+                && (AppServices.Settings?.Current?.StudioNavRail != StudioNavRailStyle.Transparent
+                    || AppServices.Settings?.Current?.StudioCanvas == StudioCanvasStyle.SolidLayer);
+            bool hasContentDivider = backdrop == AppThemeBackdrop.Solid || backdrop == AppThemeBackdrop.LiquidGlass || backdrop == AppThemeBackdrop.CinematicAdaptive || hasStudioDivider;
+            Brush flyoutBorderBrush = GetNavigationPaneBorderBrush(backdrop, theme);
+
+            bool optionARail = IsWindowedOptionARailActive();
+
+            // In WinUI 3, the vertical divider between the side pane/rail and the content page belongs on ContentGrid's left edge.
+            // ContentGrid physically translates when the SplitView animates open or closed, so the border fluidly follows the pane.
+            Thickness contentGridBorderThickness = (!optionARail && isPaneVisible && RootNavigationView.PaneDisplayMode != NavigationViewPaneDisplayMode.LeftMinimal && hasContentDivider)
+                ? new Thickness(1.0, 0.0, 0.0, 0.0)
+                : new Thickness(0.0);
+            Brush contentGridBorderBrush = hasContentDivider ? flyoutBorderBrush : s_transparentNavBrush;
+
+            if (canWriteNavResources)
+            {
+                Color nativeIndicatorColor = ThemeHelper.GetAccentPalette(
+                    (AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
+                RootNavigationView.Resources["NavigationViewContentGridCornerRadius"] = new CornerRadius(0.0);
+                RootNavigationView.Resources["NavigationViewMinimalContentGridCornerRadius"] = new CornerRadius(0.0);
+                RootNavigationView.Resources["TopNavigationViewContentGridCornerRadius"] = new CornerRadius(0.0);
+                RootNavigationView.Resources["NavigationViewContentGridBorderThickness"] = contentGridBorderThickness;
+                RootNavigationView.Resources["NavigationViewMinimalContentGridBorderThickness"] = new Thickness(0.0);
+                RootNavigationView.Resources["TopNavigationViewContentGridBorderThickness"] = new Thickness(0.0);
+                RootNavigationView.Resources["NavigationViewContentGridBorderBrush"] = contentGridBorderBrush;
+                RootNavigationView.Resources["NavigationViewContentBackground"] = s_transparentNavBrush;
+                ApplyNavigationIndicatorResources(isLiquidGlassNav, nativeIndicatorColor);
+            }
+
+            if (_lastNavPillWasLiquidGlass.HasValue && _lastNavPillWasLiquidGlass.Value != isLiquidGlassNav && RootNavigationView.IsLoaded)
+            {
+                ElementTheme prevReqTheme = RootNavigationView.RequestedTheme;
+                RootNavigationView.RequestedTheme = prevReqTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+                RootNavigationView.RequestedTheme = prevReqTheme;
+            }
+            _lastNavPillWasLiquidGlass = isLiquidGlassNav;
+
             if ((object)_rootSplitView == null)
             {
                 _rootSplitView = FindVisualChild<SplitView>(RootNavigationView);
             }
+            if ((object)_contentGrid == null)
+            {
+                _contentGrid = FindVisualChild<Grid>((DependencyObject?)(((object)_rootSplitView) ?? ((object)RootNavigationView)), "ContentGrid");
+            }
             if (_rootSplitView != null)
             {
-                _rootSplitView.CornerRadius = new CornerRadius(0.0);
-                _rootSplitView.BorderThickness = new Thickness(0.0);
-                _rootSplitView.BorderBrush = new SolidColorBrush(Colors.Transparent);
-                _rootSplitView.Clip = null;
-                if (_rootSplitView.Pane is Panel panel)
+                if (_rootSplitView.CornerRadius != default)
                 {
-                    panel.Background = new SolidColorBrush(Colors.Transparent);
+                    _rootSplitView.CornerRadius = new CornerRadius(0.0);
                 }
+                if (_rootSplitView.BorderThickness != default)
+                {
+                    _rootSplitView.BorderThickness = new Thickness(0.0);
+                }
+                if (!ReferenceEquals(_rootSplitView.BorderBrush, s_transparentNavBrush))
+                {
+                    _rootSplitView.BorderBrush = s_transparentNavBrush;
+                }
+                _rootSplitView.Clip = null;
                 if ((object)_paneRoot == null)
                 {
                     _paneRoot = FindVisualChild<Grid>(_rootSplitView, "PaneRoot");
                 }
-                if (_paneRoot != null)
+                if (_paneRoot != null && !_capturedOrigPaneClip)
                 {
-                    if (flag2)
+                    _origPaneRootClip = _paneRoot.Clip;
+                    _capturedOrigPaneClip = true;
+                }
+                if (_lightDismissLayer == null)
+                {
+                    _lightDismissLayer = FindVisualChild<Rectangle>(_rootSplitView, "LightDismissLayer");
+                }
+                UpdateSplitViewOptionAPlacement(optionARail);
+                Panel? panePanel = _rootSplitView.Pane as Panel;
+                int splitColCount = (_paneRoot != null && VisualTreeHelper.GetParent(_paneRoot) is Grid splitGrid)
+                    ? Math.Max(2, splitGrid.ColumnDefinitions.Count)
+                    : 2;
+                bool enablePaneGlassLens = backdrop == AppThemeBackdrop.LiquidGlass && (isOverlayOpen || optionARail);
+                UpdateNavigationPaneLiquidGlassLens(enablePaneGlassLens, optionARail && !isOverlayOpen ? 12.0 : 0.0, isOverlayOpen);
+                ApplyOverlayChrome(isOverlayOpen, isLight, isLiquidGlassNav);
+                if (isOverlayOpen)
+                {
+                    Canvas.SetZIndex(RootNavigationView, 600);
+                    if (_paneRoot != null)
                     {
-                        _paneRoot.Clip = null;
+                        // Reset ColumnSpan from OpenInlineLeft's 1 back to 2 so SplitView overlay mode
+                        // can expand freely across the content column instead of being clipped at CompactPaneLength.
+                        if (Grid.GetColumn(_paneRoot) != 0)
+                        {
+                            Grid.SetColumn(_paneRoot, 0);
+                        }
+                        if (Grid.GetColumnSpan(_paneRoot) != splitColCount)
+                        {
+                            Grid.SetColumnSpan(_paneRoot, splitColCount);
+                        }
+                        _paneRoot.MaxWidth = double.PositiveInfinity;
+                        if (!ReferenceEquals(_paneRoot.Clip, _origPaneRootClip))
+                        {
+                            _paneRoot.Clip = _origPaneRootClip;
+                        }
+                        if (_paneRoot.CornerRadius != default)
+                        {
+                            _paneRoot.CornerRadius = new CornerRadius(0.0);
+                        }
+                        Brush effectiveOverlayPaneBg = (enablePaneGlassLens && LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
+                            ? s_transparentNavBrush
+                            : overlayPaneBrush;
+                        if (!ReferenceEquals(_paneRoot.Background, effectiveOverlayPaneBg))
+                        {
+                            _paneRoot.Background = effectiveOverlayPaneBg;
+                        }
+                        var overlayBorder = new Thickness(0.0, 0.0, 1.0, 0.0);
+                        if (_paneRoot.BorderThickness != overlayBorder)
+                        {
+                            _paneRoot.BorderThickness = overlayBorder;
+                        }
+                        if (!ReferenceEquals(_paneRoot.BorderBrush, flyoutBorderBrush))
+                        {
+                            _paneRoot.BorderBrush = flyoutBorderBrush;
+                        }
                     }
-                    _paneRoot.Background = ((flag2 & flag3) ? overlayPaneBrush : defaultPaneBrush);
-                    _paneRoot.BorderThickness = borderThickness;
-                    _paneRoot.BorderBrush = (((flag2 & flag3) | flag4) ? flyoutBorderBrush : new SolidColorBrush(Colors.Transparent));
-                    _rootSplitView.PaneBackground = new SolidColorBrush(Colors.Transparent);
+                    if (panePanel != null)
+                    {
+                        panePanel.MaxWidth = double.PositiveInfinity;
+                        panePanel.Clip = null;
+                        panePanel.Background = null;
+                    }
+                    if (!ReferenceEquals(_rootSplitView.PaneBackground, s_transparentNavBrush))
+                    {
+                        _rootSplitView.PaneBackground = s_transparentNavBrush;
+                    }
+                }
+                else if (isCompactOrMinimal)
+                {
+                    Canvas.SetZIndex(RootNavigationView, 25);
+                    if (_paneRoot != null)
+                    {
+                        _paneRoot.VerticalAlignment = VerticalAlignment.Stretch;
+                        if (Grid.GetColumn(_paneRoot) != 0)
+                        {
+                            Grid.SetColumn(_paneRoot, 0);
+                        }
+                        if (Grid.GetColumnSpan(_paneRoot) != splitColCount)
+                        {
+                            Grid.SetColumnSpan(_paneRoot, splitColCount);
+                        }
+                    }
+                    if (panePanel != null)
+                    {
+                        panePanel.VerticalAlignment = VerticalAlignment.Stretch;
+                    }
+                    // In LeftCompact or LeftMinimal, when the drawer is closed, restrict PaneRoot and panePanel
+                    // strictly to the compact rail width so it never steals mouse or trackpad events on the page.
+                    double compactWidth = RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftMinimal
+                        ? 0.0
+                        : RootNavigationView.CompactPaneLength;
+                    if (_paneRoot != null)
+                    {
+                        _paneRoot.MaxWidth = compactWidth;
+                        // Clear PaneClipRectangle while closed: SplitView sets TranslateX = -208 on a MaxWidth=48 PaneRoot,
+                        // which shifts the clip rect offscreen (-208..-160) and hides all rail icons on windowed startup.
+                        if (_paneRoot.Clip != null)
+                        {
+                            _paneRoot.Clip = null;
+                        }
+                        CornerRadius closedCorner = optionARail ? new CornerRadius(0.0, 12.0, 12.0, 0.0) : new CornerRadius(0.0);
+                        if (_paneRoot.CornerRadius != closedCorner)
+                        {
+                            _paneRoot.CornerRadius = closedCorner;
+                        }
+                        Brush? closedBg = (backdrop == AppThemeBackdrop.LiquidGlass && compactWidth > 0.0)
+                            ? overlayPaneBrush
+                            : null;
+                        if (!ReferenceEquals(_paneRoot.Background, closedBg))
+                        {
+                            _paneRoot.Background = closedBg;
+                        }
+                        Thickness closedBorder = optionARail
+                            ? new Thickness(0.0, 0.0, 1.0, 0.0)
+                            : new Thickness(0.0);
+                        if (_paneRoot.BorderThickness != closedBorder)
+                        {
+                            _paneRoot.BorderThickness = closedBorder;
+                        }
+                        Brush closedBorderBrush = optionARail ? flyoutBorderBrush : s_transparentNavBrush;
+                        if (!ReferenceEquals(_paneRoot.BorderBrush, closedBorderBrush))
+                        {
+                            _paneRoot.BorderBrush = closedBorderBrush;
+                        }
+                    }
+                    if (panePanel != null)
+                    {
+                        panePanel.MaxWidth = compactWidth;
+                        panePanel.Clip = null;
+                        panePanel.Background = null;
+                    }
+                    _rootSplitView.PaneBackground = null;
                 }
                 else
                 {
-                    _rootSplitView.PaneBackground = ((flag2 & flag3) ? overlayPaneBrush : defaultPaneBrush);
+                    Canvas.SetZIndex(RootNavigationView, 25);
+                    if (_paneRoot != null)
+                    {
+                        _paneRoot.VerticalAlignment = VerticalAlignment.Stretch;
+                        if (Grid.GetColumn(_paneRoot) != 0)
+                        {
+                            Grid.SetColumn(_paneRoot, 0);
+                        }
+                        if (Grid.GetColumnSpan(_paneRoot) != 1)
+                        {
+                            Grid.SetColumnSpan(_paneRoot, 1);
+                        }
+                        _paneRoot.MaxWidth = double.PositiveInfinity;
+                        if (!ReferenceEquals(_paneRoot.Clip, _origPaneRootClip))
+                        {
+                            _paneRoot.Clip = _origPaneRootClip;
+                        }
+                        if (_paneRoot.CornerRadius != default)
+                        {
+                            _paneRoot.CornerRadius = new CornerRadius(0.0);
+                        }
+                        if (!ReferenceEquals(_paneRoot.Background, defaultPaneBrush))
+                        {
+                            _paneRoot.Background = defaultPaneBrush;
+                        }
+                        if (_paneRoot.BorderThickness != default)
+                        {
+                            _paneRoot.BorderThickness = new Thickness(0.0);
+                        }
+                        if (!ReferenceEquals(_paneRoot.BorderBrush, s_transparentNavBrush))
+                        {
+                            _paneRoot.BorderBrush = s_transparentNavBrush;
+                        }
+                    }
+                    if (panePanel != null)
+                    {
+                        panePanel.VerticalAlignment = VerticalAlignment.Stretch;
+                        panePanel.MaxWidth = double.PositiveInfinity;
+                        panePanel.Clip = null;
+                        panePanel.Background = null;
+                    }
+                    if (!ReferenceEquals(_rootSplitView.PaneBackground, s_transparentNavBrush))
+                    {
+                        _rootSplitView.PaneBackground = s_transparentNavBrush;
+                    }
                 }
             }
-            if (flag2 & flag3)
+
+            if ((object)_contentGrid == null)
             {
-                Canvas.SetZIndex(RootNavigationView, 600);
+                _contentGrid = FindVisualChild<Grid>((DependencyObject?)(((object)_rootSplitView) ?? ((object)RootNavigationView)), "ContentGrid");
             }
-            else
+            if (_contentGrid != null)
             {
-                Canvas.SetZIndex(RootNavigationView, 25);
+                if (_contentGrid.CornerRadius != default)
+                {
+                    _contentGrid.CornerRadius = new CornerRadius(0.0);
+                }
+                if (_contentGrid.BorderThickness != contentGridBorderThickness)
+                {
+                    _contentGrid.BorderThickness = contentGridBorderThickness;
+                }
+                if (!ReferenceEquals(_contentGrid.BorderBrush, contentGridBorderBrush))
+                {
+                    _contentGrid.BorderBrush = contentGridBorderBrush;
+                }
             }
+
+            Canvas.SetZIndex(RootNavigationView, isOverlayOpen ? 600 : 25);
+
             ApplyContentGridEdgeStyling();
+            UpdateFluentLayerHost();
+            UpdateTransportBarHeightSpacing();
+            SyncStreamingMenuItemsForPaneState(paneIsOpen);
+            EnsureStreamingNavItemHitSurface();
+            UpdateCollapsedRailSearchVisibility(paneIsOpen);
+            UpdateNavigationRailItemPills();
+            SyncNavigationSelectionIndicators();
+            EnsureMenuItemsHostResolved();
+            UpdateCollapsedRailIconAlignment(paneIsOpen);
         }
         catch (Exception)
         {
         }
+    }
+
+    private static readonly IList<object> s_emptyNavChildItems = Array.Empty<object>();
+    private FlyoutBase? _cachedStreamingChildrenFlyout;
+    private bool _hookedStreamingChildrenFlyout;
+
+    private IList<object> GetEffectiveNavChildItems(NavigationViewItem item) =>
+        item.MenuItems.Count > 0 ? item.MenuItems : s_emptyNavChildItems;
+
+    private void OnBuiltInStreamingChildrenFlyoutOpening(object? sender, object? e)
+    {
+        if (RootNavigationView == null || !RootNavigationView.IsPaneOpen)
+        {
+            if (sender is FlyoutBase flyout)
+            {
+                flyout.Hide();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Suppresses WinUI's built-in ChildrenFlyout on NVIRootGrid in collapsed mode while keeping
+    /// StreamingNavItem.MenuItems permanently intact so WinUI never tears down NavigationViewItemMenuItemsHost.
+    /// </summary>
+    private void SyncStreamingMenuItemsForPaneState(bool paneIsOpen)
+    {
+        if (StreamingNavItem == null)
+        {
+            return;
+        }
+
+        Grid? nviRoot = FindVisualChild<Grid>(StreamingNavItem, "NVIRootGrid");
+        if (nviRoot != null)
+        {
+            FlyoutBase? currentAttached = FlyoutBase.GetAttachedFlyout(nviRoot);
+            if (_cachedStreamingChildrenFlyout == null && currentAttached != null)
+            {
+                _cachedStreamingChildrenFlyout = currentAttached;
+            }
+            if (_cachedStreamingChildrenFlyout != null && !_hookedStreamingChildrenFlyout)
+            {
+                _cachedStreamingChildrenFlyout.Opening += OnBuiltInStreamingChildrenFlyoutOpening;
+                _hookedStreamingChildrenFlyout = true;
+            }
+
+            if (paneIsOpen)
+            {
+                if (_cachedStreamingChildrenFlyout != null &&
+                    !ReferenceEquals(currentAttached, _cachedStreamingChildrenFlyout))
+                {
+                    FlyoutBase.SetAttachedFlyout(nviRoot, _cachedStreamingChildrenFlyout);
+                }
+            }
+            else if (currentAttached != null)
+            {
+                FlyoutBase.SetAttachedFlyout(nviRoot, null);
+            }
+        }
+
+        if (paneIsOpen)
+        {
+            EnsureSelectedNavItemMatchesCurrentPage();
+            if (!string.IsNullOrEmpty(_currentActiveNavTag))
+            {
+                UpdateNavIconsState(_currentActiveNavTag);
+            }
+        }
+        else
+        {
+            if (StreamingNavItem.IsExpanded)
+            {
+                StreamingNavItem.IsExpanded = false;
+            }
+            EnsureSelectedNavItemMatchesCurrentPage();
+        }
+    }
+
+    public FrameworkElement? LiquidGlassCaptureHost =>
+        (MiniPlayerGrid?.Visibility == Visibility.Visible && MiniAudioHost?.Visibility == Visibility.Visible)
+            ? MiniAudioHost
+            : (ContentFrame?.Content is FrameworkElement page &&
+               page.FindName("PageGlassUnderlayHost") is FrameworkElement underlay &&
+               underlay.IsLoaded && underlay.ActualWidth > 4 && underlay.ActualHeight > 4)
+                ? underlay
+                : ((FrameworkElement?)ContentFrameHost ?? RootNavigationView);
+
+    private Border? _navPaneGlassHost;
+
+    private void ApplyOverlayChrome(bool isOverlayOpen, bool isLight, bool isLiquidGlassNav)
+    {
+        if (_paneRoot != null)
+        {
+            if (isOverlayOpen)
+            {
+                _navPaneShadow ??= new ThemeShadow();
+                if (!ReferenceEquals(_paneRoot.Shadow, _navPaneShadow))
+                {
+                    _paneRoot.Shadow = _navPaneShadow;
+                }
+                var targetTranslation = new Vector3(0f, 0f, 32f);
+                if (_paneRoot.Translation != targetTranslation)
+                {
+                    _paneRoot.Translation = targetTranslation;
+                }
+            }
+            else if (_paneRoot.Translation != Vector3.Zero)
+            {
+                _paneRoot.Translation = Vector3.Zero;
+            }
+        }
+
+        if (_lightDismissLayer != null)
+        {
+            Brush targetScrim = isOverlayOpen
+                ? (isLiquidGlassNav
+                    ? (isLight ? s_scrimGlassLightBrush : s_scrimGlassDarkBrush)
+                    : (isLight ? s_scrimLightBrush : s_scrimDarkBrush))
+                : s_transparentNavBrush;
+            if (!ReferenceEquals(_lightDismissLayer.Fill, targetScrim))
+            {
+                _lightDismissLayer.Fill = targetScrim;
+            }
+        }
+    }
+
+    private void EnsureMenuItemsHostResolved()
+    {
+        if (_menuItemsHost != null && _menuItemsScrollViewer != null)
+        {
+            return;
+        }
+        if (RootNavigationView == null)
+        {
+            return;
+        }
+        DependencyObject searchRoot = (DependencyObject?)_paneRoot ?? RootNavigationView;
+        _menuItemsScrollViewer ??= FindVisualChild<ScrollViewer>(searchRoot, "MenuItemsScrollViewer");
+        if (_menuItemsScrollViewer != null && _menuItemsHost == null)
+        {
+            _menuItemsHost = FindVisualChild<FrameworkElement>(_menuItemsScrollViewer, "MenuItemsHost");
+        }
+        if (_menuItemsScrollViewer != null && _menuItemsHost != null && !_menuItemsLayoutHooked)
+        {
+            _menuItemsScrollViewer.SizeChanged += OnMenuItemsLayoutChanged;
+            _menuItemsHost.SizeChanged += OnMenuItemsLayoutChanged;
+            _menuItemsLayoutHooked = true;
+        }
+    }
+
+    private void OnMenuItemsLayoutChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (RootNavigationView == null)
+        {
+            return;
+        }
+        UpdateCollapsedRailIconAlignment(RootNavigationView.IsPaneOpen);
+    }
+
+    private void UpdateCollapsedRailIconAlignment(bool isPaneOpen)
+    {
+        if (_menuItemsHost == null || RootNavigationView == null)
+        {
+            return;
+        }
+        double contentHeight = _menuItemsHost.ActualHeight > 0.0
+            ? _menuItemsHost.ActualHeight
+            : _menuItemsHost.DesiredSize.Height;
+        bool shouldCenter = !isPaneOpen &&
+            RootNavigationView.IsPaneVisible &&
+            RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact &&
+            (_menuItemsScrollViewer == null ||
+             _menuItemsScrollViewer.ViewportHeight <= 0.0 ||
+             contentHeight <= 0.0 ||
+             _menuItemsScrollViewer.ViewportHeight >= contentHeight + 4.0);
+
+        VerticalAlignment target = shouldCenter ? VerticalAlignment.Center : VerticalAlignment.Top;
+        if (_menuItemsHost.VerticalAlignment != target)
+        {
+            _menuItemsHost.VerticalAlignment = target;
+        }
+
+        // Streaming hides AutoSuggestArea when collapsed; keep a subtle top buffer so a shifted TogglePaneButton never crowds MenuItemsHost.
+        bool needsBackClearance = !isPaneOpen &&
+            !shouldCenter &&
+            RootNavigationView.IsBackButtonVisible == NavigationViewBackButtonVisible.Visible &&
+            NavigationService.IsStreamingSection(ContentFrame?.CurrentSourcePageType, ContentFrame?.Content);
+        Thickness targetMargin = needsBackClearance ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+        if (_menuItemsHost.Margin != targetMargin)
+        {
+            _menuItemsHost.Margin = targetMargin;
+        }
+    }
+
+    private FrameworkElement? _splitViewContentRoot;
+    private int _origContentRootColumn = 1;
+    private int _origContentRootColumnSpan = 1;
+    private bool _savedContentRootPlacement;
+
+    private void EnsureSplitViewContentRoot()
+    {
+        if (_splitViewContentRoot != null || _paneRoot == null || _contentGrid == null)
+        {
+            return;
+        }
+        try
+        {
+            DependencyObject? splitRoot = VisualTreeHelper.GetParent(_paneRoot);
+            if (splitRoot == null) return;
+
+            DependencyObject? cur = _contentGrid;
+            while (cur != null)
+            {
+                var parent = VisualTreeHelper.GetParent(cur);
+                if (ReferenceEquals(parent, splitRoot))
+                {
+                    if (cur is FrameworkElement slot)
+                    {
+                        _splitViewContentRoot = slot;
+                        _origContentRootColumn = Grid.GetColumn(slot);
+                        _origContentRootColumnSpan = Math.Max(1, Grid.GetColumnSpan(slot));
+                        _savedContentRootPlacement = true;
+                    }
+                    break;
+                }
+                cur = parent;
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateSplitViewOptionAPlacement(bool optionARail)
+    {
+        try
+        {
+            EnsureSplitViewContentRoot();
+            if (!_savedContentRootPlacement || _splitViewContentRoot == null)
+            {
+                return;
+            }
+
+            if (optionARail)
+            {
+                int colCount = (_paneRoot != null && VisualTreeHelper.GetParent(_paneRoot) is Grid g && g.ColumnDefinitions.Count > 1)
+                    ? g.ColumnDefinitions.Count
+                    : 2;
+                if (Grid.GetColumn(_splitViewContentRoot) != 0)
+                {
+                    Grid.SetColumn(_splitViewContentRoot, 0);
+                }
+                if (Grid.GetColumnSpan(_splitViewContentRoot) != colCount)
+                {
+                    Grid.SetColumnSpan(_splitViewContentRoot, colCount);
+                }
+                _splitViewContentRoot.Clip = null;
+            }
+            else
+            {
+                if (Grid.GetColumn(_splitViewContentRoot) != _origContentRootColumn)
+                {
+                    Grid.SetColumn(_splitViewContentRoot, _origContentRootColumn);
+                }
+                if (Grid.GetColumnSpan(_splitViewContentRoot) != _origContentRootColumnSpan)
+                {
+                    Grid.SetColumnSpan(_splitViewContentRoot, _origContentRootColumnSpan);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static void ApplyNavPaneLensAppearance(
+        Controls.LiquidGlassRefractionLens lens,
+        double cornerRadius,
+        CornerRadius? customRadius,
+        Helpers.LensBevelEdges bevelEdges,
+        bool isOverlayOpen,
+        bool isLight)
+    {
+        lens.LensCornerRadius = cornerRadius;
+        lens.CustomCornerRadius = customRadius;
+        lens.BevelEdges = bevelEdges;
+        if (isOverlayOpen)
+        {
+            lens.BlurScale = 1.65;
+            lens.RefractionScale = 0.90;
+            lens.ForceDarkSmokedGlass = !isLight;
+            lens.ReadabilityLift = isLight ? 0.35 : 0.68;
+            lens.MinimumBlurRadiusDip = 18.0;
+            lens.SemanticTintColor = isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(180, 246, 249, 255)
+                : Colors.Transparent;
+        }
+        else
+        {
+            lens.BlurScale = 1.0;
+            lens.RefractionScale = 1.0;
+            lens.ForceDarkSmokedGlass = false;
+            lens.ReadabilityLift = 0.0;
+            lens.MinimumBlurRadiusDip = 0.0;
+            lens.SemanticTintColor = Colors.Transparent;
+        }
+    }
+
+    private void UpdateNavigationPaneLiquidGlassLens(bool enable, double cornerRadius = 0.0, bool isOverlayOpen = false)
+    {
+        try
+        {
+            if (enable && _paneRoot != null)
+            {
+                bool isOptionARail = cornerRadius > 0.0;
+                bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+                CornerRadius? customRadius = isOptionARail
+                    ? new CornerRadius(0.0, cornerRadius, cornerRadius, 0.0)
+                    : null;
+                Helpers.LensBevelEdges bevelEdges = isOptionARail
+                    ? Helpers.LensBevelEdges.OptionARail
+                    : Helpers.LensBevelEdges.All;
+
+                if (_navPaneGlassHost == null)
+                {
+                    var lens = new Controls.LiquidGlassRefractionLens();
+                    ApplyNavPaneLensAppearance(lens, cornerRadius, customRadius, bevelEdges, isOverlayOpen, isLight);
+                    _navPaneGlassHost = new Border
+                    {
+                        IsHitTestVisible = false,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                        CornerRadius = customRadius ?? new CornerRadius(0.0),
+                        Child = lens
+                    };
+                    Grid.SetRowSpan(_navPaneGlassHost, 16);
+                    Grid.SetColumnSpan(_navPaneGlassHost, 16);
+                    Canvas.SetZIndex(_navPaneGlassHost, -1);
+                }
+                else
+                {
+                    _navPaneGlassHost.CornerRadius = customRadius ?? new CornerRadius(0.0);
+                    if (_navPaneGlassHost.Child is Controls.LiquidGlassRefractionLens existing)
+                    {
+                        ApplyNavPaneLensAppearance(existing, cornerRadius, customRadius, bevelEdges, isOverlayOpen, isLight);
+                    }
+                }
+
+                if (!_paneRoot.Children.Contains(_navPaneGlassHost))
+                {
+                    _paneRoot.Children.Insert(0, _navPaneGlassHost);
+                }
+
+                _navPaneGlassHost.Visibility = Visibility.Visible;
+                if (!IsVideoPlaybackActive)
+                {
+                    LiquidGlassUiBackdropService.Instance.SetDefaultHost(ContentFrameHost);
+                    LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(ContentFrameHost);
+                }
+                if (_navPaneGlassHost.Child is Controls.LiquidGlassRefractionLens activeLens)
+                {
+                    activeLens.SetActive(true);
+                }
+            }
+            else if (_navPaneGlassHost != null)
+            {
+                if (_navPaneGlassHost.Child is Controls.LiquidGlassRefractionLens existingLens)
+                {
+                    existingLens.SetActive(false);
+                }
+                _navPaneGlassHost.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch { }
+    }
+
+    private void HookNavigationRailPillTracking()
+    {
+        if (_navRailPillsHooked || RootNavigationView == null) return;
+        _navRailPillsHooked = true;
+        try
+        {
+            foreach (var item in EnumerateAllNavigationViewItems())
+            {
+                item.PointerExited -= OnNavItemPointerExited;
+                item.PointerExited += OnNavItemPointerExited;
+                item.Loaded -= OnNavItemLoadedForPills;
+                item.Loaded += OnNavItemLoadedForPills;
+            }
+        }
+        catch { }
+    }
+
+    private void OnNavItemLoadedForPills(object sender, RoutedEventArgs e)
+    {
+        UpdateNavigationRailItemPills();
+    }
+
+    private IEnumerable<NavigationViewItem> EnumerateAllNavigationViewItems()
+    {
+        if (RootNavigationView == null) yield break;
+
+        var queue = new Queue<object>();
+        foreach (var item in RootNavigationView.MenuItems) queue.Enqueue(item);
+        foreach (var item in RootNavigationView.FooterMenuItems) queue.Enqueue(item);
+
+        while (queue.Count > 0)
+        {
+            if (queue.Dequeue() is NavigationViewItem nvi)
+            {
+                yield return nvi;
+                foreach (var child in GetEffectiveNavChildItems(nvi))
+                {
+                    queue.Enqueue(child);
+                }
+            }
+        }
+    }
+
+    private bool? _lastNavPillWasLiquidGlass;
+
+    private static readonly string[] s_liquidGlassNavItemBgKeys =
+    [
+        "NavigationViewItemBackgroundPointerOver",
+        "NavigationViewItemBackgroundPressed",
+        "NavigationViewItemBackgroundSelected",
+        "NavigationViewItemBackgroundSelectedPointerOver",
+        "NavigationViewItemBackgroundSelectedPressed"
+    ];
+
+    private void ApplyNavigationIndicatorResources(bool isLiquidGlassNav, Color nativeIndicatorColor)
+    {
+        var resources = RootNavigationView?.Resources;
+        if (resources == null || WindowBackdropManager.IsImmutableDictionary(resources))
+        {
+            return;
+        }
+
+        if (isLiquidGlassNav)
+        {
+            resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(Colors.Transparent);
+            resources["NavigationViewItemSelectionIndicatorWidth"] = 0.0;
+            resources["NavigationViewItemSelectionIndicatorHeight"] = 0.0;
+            foreach (string key in s_liquidGlassNavItemBgKeys)
+            {
+                resources[key] = new SolidColorBrush(Colors.Transparent);
+            }
+        }
+        else
+        {
+            if (resources.TryGetValue("NavigationViewSelectionIndicatorForeground", out var existing) && existing is SolidColorBrush scb)
+            {
+                scb.Color = nativeIndicatorColor;
+            }
+            else
+            {
+                resources["NavigationViewSelectionIndicatorForeground"] = new SolidColorBrush(nativeIndicatorColor);
+            }
+            resources.Remove("NavigationViewItemSelectionIndicatorWidth");
+            resources.Remove("NavigationViewItemSelectionIndicatorHeight");
+            foreach (string key in s_liquidGlassNavItemBgKeys)
+            {
+                resources.Remove(key);
+            }
+        }
+    }
+
+    private void UpdateNavigationRailItemPills()
+    {
+        if (RootNavigationView == null) return;
+        try
+        {
+            var backdrop = AppServices.Settings.Current.BackdropType;
+            bool isUiActive = !IsFullscreenVideoActive && !_isStreamingFullScreen;
+            bool isLiquidGlass = backdrop == AppThemeBackdrop.LiquidGlass && isUiActive;
+            if (!isLiquidGlass && !_hasActiveNavPills)
+            {
+                return;
+            }
+
+            bool isOverlayOpen = RootNavigationView.IsPaneOpen && RootNavigationView.DisplayMode != NavigationViewDisplayMode.Expanded;
+            bool optionBMode = isLiquidGlass && !IsWindowedOptionARailActive() && !isOverlayOpen;
+            ElementTheme theme = ThemeHelper.GetEffectiveElementTheme();
+            Brush rimBrush = GetNavigationPaneBorderBrush(AppThemeBackdrop.LiquidGlass, theme);
+            bool anyActive = false;
+
+            object? selectedContainer = RootNavigationView.SelectedItem;
+            foreach (var item in EnumerateAllNavigationViewItems())
+            {
+                bool isSelected = selectedContainer != null
+                    ? ReferenceEquals(item, selectedContainer)
+                    : item.IsSelected;
+                bool isHovered = ReferenceEquals(item, _hoveredNavItem);
+                bool enablePill = isLiquidGlass && (isSelected || isHovered);
+                if (enablePill)
+                {
+                    anyActive = true;
+                }
+
+                // Strictly localize NavItemGlassPill to LiquidGlass; Mica and all other Fluent themes
+                // render a single native WinUI NavigationViewItem pill and native animated indicator.
+                UpdateSingleNavItemPill(item, enablePill, isSelected, isLiquidGlass, optionBMode, rimBrush);
+            }
+
+            _hasActiveNavPills = anyActive;
+            SyncNavigationSelectionIndicators();
+        }
+        catch { }
+    }
+
+    private LinearGradientBrush? _cachedNavPillWashSelected;
+    private LinearGradientBrush? _cachedNavPillWashHover;
+    private Color _cachedNavPillTopSel;
+    private Color _cachedNavPillBotSel;
+    private Color _cachedNavPillTopHov;
+    private Color _cachedNavPillBotHov;
+
+    private LinearGradientBrush GetCachedNavPillWashBrush(bool isSelected, Color topColor, Color botColor)
+    {
+        ref LinearGradientBrush? cached = ref (isSelected ? ref _cachedNavPillWashSelected : ref _cachedNavPillWashHover);
+        ref Color cTop = ref (isSelected ? ref _cachedNavPillTopSel : ref _cachedNavPillTopHov);
+        ref Color cBot = ref (isSelected ? ref _cachedNavPillBotSel : ref _cachedNavPillBotHov);
+        if (cached != null && cTop == topColor && cBot == botColor)
+        {
+            return cached;
+        }
+
+        cTop = topColor;
+        cBot = botColor;
+        cached = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = topColor, Offset = 0.0 },
+                new GradientStop { Color = botColor, Offset = 1.0 }
+            }
+        };
+        return cached;
+    }
+
+    private void UpdateSingleNavItemPill(NavigationViewItem item, bool enable, bool isSelected, bool isLiquidGlassTheme, bool optionBMode, Brush rimBrush)
+    {
+        try
+        {
+            item.ApplyTemplate();
+            Grid? nviRoot = FindVisualChild<Grid>(item, "NVIRootGrid");
+            var presenter = FindVisualChild<Microsoft.UI.Xaml.Controls.Primitives.NavigationViewItemPresenter>(item, "NavigationViewItemPresenter");
+            presenter?.ApplyTemplate();
+            Grid? layoutRoot = (presenter != null ? FindVisualChild<Grid>(presenter, "LayoutRoot") : null)
+                ?? FindVisualChild<Grid>(item, "LayoutRoot");
+
+            if (nviRoot != null && !ReferenceEquals(nviRoot, layoutRoot))
+            {
+                for (int i = nviRoot.Children.Count - 1; i >= 0; i--)
+                {
+                    if (nviRoot.Children[i] is Border orphan && orphan.Tag as string == "NavItemGlassPill")
+                    {
+                        if (orphan.Child is Controls.LiquidGlassRefractionLens orphanLens)
+                        {
+                            orphanLens.SetActive(false);
+                        }
+                        orphan.Child = null;
+                        nviRoot.Children.RemoveAt(i);
+                    }
+                }
+            }
+
+            if (isLiquidGlassTheme)
+            {
+                var unifiedRadius = new CornerRadius(8.0);
+                if (item.CornerRadius != unifiedRadius)
+                {
+                    item.CornerRadius = unifiedRadius;
+                }
+                if (presenter != null && presenter.CornerRadius != unifiedRadius)
+                {
+                    presenter.CornerRadius = unifiedRadius;
+                }
+                if (layoutRoot != null && layoutRoot.CornerRadius != unifiedRadius)
+                {
+                    layoutRoot.CornerRadius = unifiedRadius;
+                }
+            }
+            else
+            {
+                item.ClearValue(Control.CornerRadiusProperty);
+                presenter?.ClearValue(Control.CornerRadiusProperty);
+                layoutRoot?.ClearValue(Grid.CornerRadiusProperty);
+            }
+
+            if (layoutRoot == null) return;
+
+            Border? pillHost = null;
+            foreach (var child in layoutRoot.Children)
+            {
+                if (child is Border b && b.Tag as string == "NavItemGlassPill")
+                {
+                    pillHost = b;
+                    break;
+                }
+            }
+
+            if (enable)
+            {
+                if (pillHost == null)
+                {
+                    pillHost = new Border
+                    {
+                        Tag = "NavItemGlassPill",
+                        CornerRadius = new CornerRadius(8.0),
+                        BorderThickness = new Thickness(optionBMode ? 1.0 : 0.8),
+                        Margin = new Thickness(0.0),
+                        IsHitTestVisible = false
+                    };
+                    Grid.SetRowSpan(pillHost, 8);
+                    Grid.SetColumnSpan(pillHost, 8);
+                    Canvas.SetZIndex(pillHost, -1);
+                    layoutRoot.Children.Insert(0, pillHost);
+                }
+
+                pillHost.CornerRadius = new CornerRadius(8.0);
+                if (pillHost.Margin != default)
+                {
+                    pillHost.Margin = new Thickness(0.0);
+                }
+                if (!ReferenceEquals(pillHost.BorderBrush, rimBrush))
+                {
+                    pillHost.BorderBrush = rimBrush;
+                }
+                Thickness nextThickness = new Thickness(optionBMode ? 1.0 : 0.8);
+                if (pillHost.BorderThickness != nextThickness)
+                {
+                    pillHost.BorderThickness = nextThickness;
+                }
+                pillHost.Visibility = Visibility.Visible;
+
+                if (optionBMode)
+                {
+                    pillHost.Background = null;
+                    if (pillHost.Child is not Controls.LiquidGlassRefractionLens activeLens)
+                    {
+                        activeLens = new Controls.LiquidGlassRefractionLens
+                        {
+                            AutoActivateFullscreen = true,
+                            LensCornerRadius = 7.0,
+                            BlurScale = 1.0,
+                            RefractionScale = 1.0
+                        };
+                        pillHost.Child = activeLens;
+                    }
+                    else
+                    {
+                        activeLens.LensCornerRadius = 7.0;
+                        activeLens.BlurScale = 1.0;
+                        activeLens.RefractionScale = 1.0;
+                    }
+                    activeLens.SetActive(true);
+                }
+                else
+                {
+                    // Option A / windowed overlay sits directly inside the shared _navPaneGlassHost lens; avoid stacking
+                    // a second Glassy displacement canvas over icons and instead use a crisp frosted pill wash.
+                    if (pillHost.Child is Controls.LiquidGlassRefractionLens nestedLens)
+                    {
+                        nestedLens.SetActive(false);
+                        pillHost.Child = null;
+                    }
+                    bool isLightUi = !ThemeHelper.IsFullscreenPresentationActive &&
+                        ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+                    double passFactor = Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
+                    double sheenFactor = Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
+                    double density = Math.Pow(Math.Clamp(1.0 - passFactor, 0.0, 1.0), 1.35);
+                    byte baseSelected = isSelected ? (byte)18 : (byte)10;
+                    byte washAlpha = (byte)Math.Clamp(
+                        Math.Round((isSelected ? 78.0 : 48.0) * density + 24.0 * sheenFactor + (density < 0.05 && sheenFactor < 0.05 ? baseSelected : 0.0)),
+                        0,
+                        112);
+                    Color topColor = isLightUi
+                        ? Microsoft.UI.ColorHelper.FromArgb((byte)Math.Min(120, washAlpha + 22), 255, 255, 255)
+                        : Microsoft.UI.ColorHelper.FromArgb((byte)Math.Min(110, washAlpha + 14), 255, 255, 255);
+                    Color botColor = isLightUi
+                        ? Microsoft.UI.ColorHelper.FromArgb((byte)(washAlpha / 2), 236, 242, 252)
+                        : Microsoft.UI.ColorHelper.FromArgb((byte)(washAlpha / 2), 180, 195, 225);
+                    pillHost.Background = GetCachedNavPillWashBrush(isSelected, topColor, botColor);
+                }
+            }
+            else if (pillHost != null)
+            {
+                if (pillHost.Child is Controls.LiquidGlassRefractionLens existingLens)
+                {
+                    existingLens.SetActive(false);
+                }
+                pillHost.Child = null;
+                pillHost.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch { }
     }
 
     private void OnNavigationPaneOpened(NavigationView sender, object args)
@@ -9169,8 +7736,14 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        Canvas.SetZIndex(RootNavigationView, 600);
         if (!_isUpdatingNavPaneResponsiveness)
         {
+            if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact ||
+                RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftMinimal)
+            {
+                _isUserExpandedDrawer = true;
+            }
             if (IsStreamingSection)
             {
                 if (!_isNavigating)
@@ -9187,24 +7760,23 @@ public sealed partial class MainWindow : Window
         {
             AppSearchBox.Visibility = Visibility.Visible;
         }
-        if (_paneRoot != null)
-        {
-            _paneRoot.Clip = null;
-        }
-        if (_rootSplitView != null)
-        {
-            _rootSplitView.Clip = null;
-        }
         UpdateTitleBarLayout(true);
+        UpdateBackButtonState();
         UpdateNavigationPaneTheming(true);
-        SyncFloatingVideoPlayer(force: true);
-        StartPaneTransitionTracking(250);
+        if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left &&
+            IsVideoPlaybackActive && FloatingVideoContainer != null && FloatingVideoContainer.Visibility == Visibility.Visible)
+        {
+            SyncFloatingVideoPlayer(force: true);
+            StartPaneTransitionTracking(250);
+        }
     }
 
     private void OnNavigationPaneClosed(NavigationView sender, object args)
     {
+        Canvas.SetZIndex(RootNavigationView, 25);
         if (!_isUpdatingNavPaneResponsiveness)
         {
+            _isUserExpandedDrawer = false;
             if (IsStreamingSection)
             {
                 _isStreamingUserExpandedPane = false;
@@ -9215,6 +7787,7 @@ public sealed partial class MainWindow : Window
             }
         }
         StreamingCompactFlyout?.Hide();
+        SyncStreamingMenuItemsForPaneState(false);
         if (StreamingNavItem != null)
         {
             StreamingNavItem.IsExpanded = false;
@@ -9224,9 +7797,14 @@ public sealed partial class MainWindow : Window
             AppSearchBox.Visibility = Visibility.Collapsed;
         }
         UpdateTitleBarLayout(false);
+        UpdateBackButtonState();
         UpdateNavigationPaneTheming(false);
-        SyncFloatingVideoPlayer(force: true);
-        StartPaneTransitionTracking(250);
+        if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left &&
+            IsVideoPlaybackActive && FloatingVideoContainer != null && FloatingVideoContainer.Visibility == Visibility.Visible)
+        {
+            SyncFloatingVideoPlayer(force: true);
+            StartPaneTransitionTracking(250);
+        }
     }
 
     private void OnNavigationPaneOpening(NavigationView sender, object args)
@@ -9240,8 +7818,14 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        Canvas.SetZIndex(RootNavigationView, 600);
         if (!_isUpdatingNavPaneResponsiveness)
         {
+            if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact ||
+                RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftMinimal)
+            {
+                _isUserExpandedDrawer = true;
+            }
             if (IsStreamingSection)
             {
                 if (!_isNavigating)
@@ -9259,14 +7843,21 @@ public sealed partial class MainWindow : Window
             AppSearchBox.Visibility = Visibility.Visible;
         }
         UpdateTitleBarLayout(true);
+        UpdateBackButtonState();
         UpdateNavigationPaneTheming(true);
-        SyncFloatingVideoPlayer(force: true);
+        if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left &&
+            IsVideoPlaybackActive && FloatingVideoContainer != null && FloatingVideoContainer.Visibility == Visibility.Visible)
+        {
+            SyncFloatingVideoPlayer(force: true);
+        }
     }
 
     private void OnNavigationPaneClosing(NavigationView sender, NavigationViewPaneClosingEventArgs args)
     {
+        Canvas.SetZIndex(RootNavigationView, 600);
         if (!_isUpdatingNavPaneResponsiveness)
         {
+            _isUserExpandedDrawer = false;
             if (IsStreamingSection)
             {
                 _isStreamingUserExpandedPane = false;
@@ -9277,6 +7868,7 @@ public sealed partial class MainWindow : Window
             }
         }
         StreamingCompactFlyout?.Hide();
+        SyncStreamingMenuItemsForPaneState(false);
         if (StreamingNavItem != null)
         {
             StreamingNavItem.IsExpanded = false;
@@ -9286,8 +7878,13 @@ public sealed partial class MainWindow : Window
             AppSearchBox.Visibility = Visibility.Collapsed;
         }
         UpdateTitleBarLayout(false);
-        UpdateNavigationPaneTheming(false);
-        SyncFloatingVideoPlayer(force: true);
+
+        // Defer UpdateNavigationPaneTheming(false) until OnNavigationPaneClosed so the drawer maintains its elevated backdrop while animating closed.
+        if (RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left &&
+            IsVideoPlaybackActive && FloatingVideoContainer != null && FloatingVideoContainer.Visibility == Visibility.Visible)
+        {
+            SyncFloatingVideoPlayer(force: true);
+        }
     }
 
     private void OnNavigationDisplayModeChanged(NavigationView sender, NavigationViewDisplayModeChangedEventArgs args)
@@ -9308,8 +7905,17 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            if (_isUpdatingNavPaneResponsiveness)
+            {
+                return;
+            }
             UpdateTitleBarLayout();
             UpdateNavigationPaneTheming();
+            EnsureSelectedNavItemMatchesCurrentPage();
+            if (LiquidGlassUiBackdropService.Instance.IsThemeActive)
+            {
+                LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: !IsVideoPlaybackActive);
+            }
             SyncFloatingVideoPlayer();
         }
     }
@@ -9340,17 +7946,31 @@ public sealed partial class MainWindow : Window
                     }
                     else
                     {
-                        if (IsStreamingSection)
+                        bool isStreaming = NavigationService.IsStreamingSection(ContentFrame?.CurrentSourcePageType, ContentFrame?.Content);
+                        double paneWidth = RootGrid?.ActualWidth > 0 ? RootGrid.ActualWidth : (AppWindow?.Size.Width ?? 1280.0);
+                        NavigationViewPaneDisplayMode desiredMode = isStreaming
+                            ? (paneWidth < 540.0 ? NavigationViewPaneDisplayMode.LeftMinimal : NavigationViewPaneDisplayMode.LeftCompact)
+                            : (IsAppMaximized ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact);
+                        RootNavigationView.PaneDisplayMode = desiredMode;
+                        if (isStreaming)
                         {
-                            RootNavigationView.PaneDisplayMode = NavigationViewPaneDisplayMode.LeftCompact;
-                            if (!_isStreamingUserExpandedPane)
+                            RootNavigationView.IsPaneOpen = paneWidth >= 540.0 && _isStreamingUserExpandedPane;
+                            if (!RootNavigationView.IsPaneOpen && AppSearchBox != null)
                             {
-                                RootNavigationView.IsPaneOpen = false;
-                                if (AppSearchBox != null)
-                                {
-                                    AppSearchBox.Visibility = Visibility.Collapsed;
-                                }
+                                AppSearchBox.Visibility = Visibility.Collapsed;
                             }
+                        }
+                        else if (!IsAppMaximized && !_isUserExpandedDrawer)
+                        {
+                            RootNavigationView.IsPaneOpen = false;
+                            if (AppSearchBox != null)
+                            {
+                                AppSearchBox.Visibility = Visibility.Collapsed;
+                            }
+                        }
+                        else if (IsAppMaximized)
+                        {
+                            RootNavigationView.IsPaneOpen = true;
                         }
                         if (ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage)
                         {
@@ -9361,6 +7981,11 @@ public sealed partial class MainWindow : Window
                             }
                         }
                         UpdateNavigationPaneTheming();
+                        UpdateBackButtonState();
+                        if (LiquidGlassUiBackdropService.Instance.IsThemeActive)
+                        {
+                            LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: !IsVideoPlaybackActive);
+                        }
                     }
                 }
             }
@@ -9432,6 +8057,8 @@ public sealed partial class MainWindow : Window
     IL_01df:
         if (num)
         {
+            // Hide CenteredTitleBrandPanel whenever PaneBrandPanel is visible (both inline and windowed overlay)
+            // so the title logo and app name never appear twice side-by-side in the title bar.
             if (CenteredTitleBrandPanel != null)
             {
                 _targetOpacities[CenteredTitleBrandPanel] = 0.0;
@@ -9448,6 +8075,7 @@ public sealed partial class MainWindow : Window
             {
                 AppSearchBox.Visibility = Visibility.Visible;
             }
+            UpdateCollapsedRailSearchVisibility(true);
             return;
         }
         goto IL_01e4;
@@ -9483,6 +8111,7 @@ public sealed partial class MainWindow : Window
         {
             AppSearchBox.Visibility = Visibility.Collapsed;
         }
+        UpdateCollapsedRailSearchVisibility(false);
     }
 
     private void ApplyTitleBarDragRegion()
@@ -9574,7 +8203,7 @@ public sealed partial class MainWindow : Window
             AppTitleBarLeftPaddingColumn.Width = new GridLength(Math.Max(val2, RootNavigationView?.CompactPaneLength ?? 48.0));
             return;
         IL_0229:
-            if (num3 && RootNavigationView != null)
+            if (num3 && RootNavigationView != null && RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left)
             {
                 AppTitleBarLeftPaddingColumn.Width = new GridLength(RootNavigationView.OpenPaneLength);
                 return;
@@ -9659,12 +8288,6 @@ public sealed partial class MainWindow : Window
                 if (FullscreenMetadataOverlay.Visibility == Visibility.Collapsed)
                 {
                     ApplyFullscreenSpecularOverlays(IsFullscreenVideoActive);
-                    Canvas.SetZIndex(FullscreenMetadataOverlay, 650);
-                    if (RootGrid != null && RootGrid.Children.Contains(FullscreenMetadataOverlay))
-                    {
-                        RootGrid.Children.Remove(FullscreenMetadataOverlay);
-                        RootGrid.Children.Add(FullscreenMetadataOverlay);
-                    }
                     FullscreenMetadataOverlay.MaxHeight = Math.Max(100.0, (RootGrid?.ActualHeight ?? 600.0) - 160.0);
                     FadeElement(FullscreenMetadataOverlay, 1.0, 110.0, collapseOnHide: false);
                     MediaItem currentTrack2 = AppServices.PlaybackViewModel.CurrentTrack;
@@ -9900,7 +8523,7 @@ public sealed partial class MainWindow : Window
                             }
                             if (VideoHoverPreview != null && VideoHoverPreview.Visibility == Visibility.Visible)
                             {
-                                VideoHoverPreview.ClosePreview();
+                                VideoHoverPreview.DismissPreview();
                                 e.Handled = true;
                                 break;
                             }
@@ -9924,7 +8547,8 @@ public sealed partial class MainWindow : Window
                                 e.Handled = true;
                                 break;
                             }
-                            if (ContentFrame is Frame contentFrame && contentFrame.CanGoBack)
+                            if (ContentFrame is Frame contentFrame && contentFrame.CanGoBack &&
+                                (!NavigationService.IsStreamingSection(contentFrame.CurrentSourcePageType, contentFrame.Content) || CanGoBackHierarchically))
                             {
                                 try
                                 {
@@ -9951,6 +8575,10 @@ public sealed partial class MainWindow : Window
     private void OnRootGridPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         MediaCard.NotifyScrollActivity();
+        if (LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
+        {
+            LiquidGlassUiBackdropService.Instance.NotifyInteractionMoving(ContentFrameHost);
+        }
         if (e.Handled)
         {
             return;
@@ -9985,7 +8613,9 @@ public sealed partial class MainWindow : Window
                     item = mediaPlaybackList.CurrentItem;
                 }
                 AppServices.HdrPipeline.ConfigurePipeline(sender, item);
-                Bindings.Update();
+                SyncFrameServerVideoSurface();
+                ApplyFullscreenSpecularOverlays();
+                Bindings?.Update();
             }
             catch (Exception)
             {
@@ -10124,6 +8754,15 @@ public sealed partial class MainWindow : Window
             {
                 return;
             }
+            bool reveal = targetOpacity > 0.01;
+            if (ReferenceEquals(element, FullscreenSeekBackOverlay))
+            {
+                _isSeekBackOverlayVisible = reveal;
+            }
+            else if (ReferenceEquals(element, FullscreenSeekForwardOverlay))
+            {
+                _isSeekForwardOverlayVisible = reveal;
+            }
             Visual elementVisual = ElementCompositionPreview.GetElementVisual(element);
             Compositor compositor = elementVisual.Compositor;
             if (targetOpacity > 0.0)
@@ -10131,6 +8770,7 @@ public sealed partial class MainWindow : Window
                 element.Visibility = Visibility.Visible;
             }
             element.IsHitTestVisible = false;
+            RefreshFullscreenSeekAndBadgeGlassyChrome();
             ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
             scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(durationMs);
             CubicBezierEasingFunction easingFunction = ((targetOpacity > 0.01) ? compositor.CreateCubicBezierEasingFunction(new Vector2(0f, 0f), new Vector2(0f, 1f)) : compositor.CreateCubicBezierEasingFunction(new Vector2(1f, 0f), new Vector2(1f, 1f)));
@@ -10178,7 +8818,7 @@ public sealed partial class MainWindow : Window
             }
             catch { }
 
-            if (FullscreenStreamingDetailsButton != null && FullscreenStreamingDetailsButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
+            if (FullscreenStreamingDetailsButton != null && FullscreenStreamingDetailsButton.IsLoaded && RootGrid != null && FullscreenStreamingDetailsButton.XamlRoot == RootGrid.XamlRoot && FullscreenStreamingDetailsButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
             {
                 try
                 {
@@ -10199,7 +8839,7 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            if (CloseFullscreenMetadataButton != null && CloseFullscreenMetadataButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
+            if (CloseFullscreenMetadataButton != null && CloseFullscreenMetadataButton.IsLoaded && RootGrid != null && CloseFullscreenMetadataButton.XamlRoot == RootGrid.XamlRoot && CloseFullscreenMetadataButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
             {
                 try
                 {
@@ -10294,175 +8934,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRootGridPointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (VideoHoverPreview != null && VideoHoverPreview.Visibility == Visibility.Visible)
-        {
-            if (VideoHoverPreview.IsExpanded || VideoHoverPreview.IsFlyoutOpen || VideoHoverPreview.IsElementInsideHost(e.OriginalSource as DependencyObject))
-            {
-                return;
-            }
-            try
-            {
-                Point position = e.GetCurrentPoint(RootGrid).Position;
-                if (!VideoHoverPreview.IsPointOverCard(position))
-                {
-                    VideoHoverPreview.ClosePreview();
-                }
-                return;
-            }
-            catch
-            {
-            }
-        }
-        if (e.Handled)
-        {
-            return;
-        }
-        PointerPoint currentPoint = e.GetCurrentPoint(RootGrid);
-        if (currentPoint.Properties.IsXButton1Pressed)
-        {
-            NavigateBack();
-            e.Handled = true;
-        }
-        else if (currentPoint.Properties.IsXButton2Pressed)
-        {
-            NavigateForward();
-            e.Handled = true;
-        }
-        else
-        {
-            if (IsFullscreenVideoActive || _isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage || !AppServices.Settings.Current.EnableSwipeNavigation || currentPoint.Position.Y < 48.0)
-            {
-                return;
-            }
-            if (e.OriginalSource is DependencyObject dependencyObject)
-            {
-                DependencyObject dependencyObject2 = dependencyObject;
-                while (dependencyObject2 != null && dependencyObject2 != RootGrid)
-                {
-                    if (dependencyObject2 is ButtonBase || dependencyObject2 is Slider || dependencyObject2 is MenuFlyoutItemBase || dependencyObject2 is TransportBar || dependencyObject2 is FlyoutPresenter || dependencyObject2 is MenuFlyoutPresenter || dependencyObject2 is ScrollViewer)
-                    {
-                        return;
-                    }
-                    dependencyObject2 = VisualTreeHelper.GetParent(dependencyObject2);
-                }
-            }
-            if (currentPoint.Properties.IsLeftButtonPressed)
-            {
-                _swipeStartX = currentPoint.Position.X;
-                _isSwiping = true;
-                RootGrid.CapturePointer(e.Pointer);
-            }
-        }
-    }
 
-    private void OnRootGridPointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        bool isSwiping = _isSwiping;
-        _isSwiping = false;
-        try
-        {
-            RootGrid.ReleasePointerCapture(e.Pointer);
-        }
-        catch
-        {
-        }
-        if (e.Handled || !isSwiping || !AppServices.Settings.Current.EnableSwipeNavigation)
-        {
-            return;
-        }
-        double num = e.GetCurrentPoint(RootGrid).Position.X - _swipeStartX;
-        if (!(Math.Abs(num) > 100.0))
-        {
-            return;
-        }
-        if (num > 0.0)
-        {
-            if (ContentFrame.CanGoBack)
-            {
-                try
-                {
-                    ContentFrame.GoBack();
-                }
-                catch (Exception)
-                {
-                }
-            }
-        }
-        else if (num < 0.0 && ContentFrame.CanGoForward)
-        {
-            try
-            {
-                ContentFrame.GoForward();
-            }
-            catch (Exception)
-            {
-            }
-        }
-    }
 
-    private void OnRootGridPointerCanceled(object sender, PointerRoutedEventArgs e)
-    {
-        _isSwiping = false;
-        try
-        {
-            RootGrid.ReleasePointerCapture(e.Pointer);
-        }
-        catch
-        {
-        }
-    }
 
     private void SaveWindowBounds()
     {
-        try
-        {
-            if (_isRestoringBounds || _isClosingAnimated || AppWindow == null || AppWindow.Presenter == null)
-            {
-                return;
-            }
-            AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
-            {
-                return;
-            }
-            AppWindow appWindow2 = AppWindow;
-            if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
-            {
-                if (_prePipWindowSize.HasValue && _prePipWindowSize.Value.Width >= 400 && _prePipWindowSize.Value.Height >= 300)
-                {
-                    AppServices.Settings.Current.WindowWidth = _prePipWindowSize.Value.Width;
-                    AppServices.Settings.Current.WindowHeight = _prePipWindowSize.Value.Height;
-                    if (_prePipWindowPosition.HasValue)
-                    {
-                        AppServices.Settings.Current.WindowPositionX = _prePipWindowPosition.Value.X;
-                        AppServices.Settings.Current.WindowPositionY = _prePipWindowPosition.Value.Y;
-                    }
-                    AppServices.Settings.Current.WindowIsMaximized = _wasMaximizedBeforePip;
-                    AppServices.Settings.SaveImmediate();
-                }
-                return;
-            }
-            OverlappedPresenter overlappedPresenter = AppWindow?.Presenter as OverlappedPresenter;
-            if (overlappedPresenter != null && overlappedPresenter.State != OverlappedPresenterState.Minimized && (_subclassHwnd == IntPtr.Zero || !IsIconic(_subclassHwnd)))
-            {
-                bool flag = overlappedPresenter.State == OverlappedPresenterState.Maximized || (_subclassHwnd != IntPtr.Zero && IsZoomed(_subclassHwnd));
-                AppServices.Settings.Current.WindowIsMaximized = flag;
-                AppWindow appWindow3 = AppWindow;
-                if (!flag && overlappedPresenter.State == OverlappedPresenterState.Restored && appWindow3 != null && appWindow3.Size.Width >= 320 && appWindow3.Size.Height >= 200)
-                {
-                    AppServices.Settings.Current.WindowWidth = appWindow3.Size.Width;
-                    AppServices.Settings.Current.WindowHeight = appWindow3.Size.Height;
-                    AppServices.Settings.Current.WindowPositionX = appWindow3.Position.X;
-                    AppServices.Settings.Current.WindowPositionY = appWindow3.Position.Y;
-                }
-                AppServices.Settings.SaveImmediate();
-            }
-        }
-        catch (Exception)
-        {
-        }
+        WindowBoundsPersistenceService.SaveWindowBounds(
+            AppWindow,
+            AppServices.Settings.Current,
+            _isRestoringBounds,
+            _isClosingAnimated,
+            _prePipWindowSize,
+            _prePipWindowPosition,
+            _wasMaximizedBeforePip,
+            _subclassHwnd != IntPtr.Zero && IsIconic(_subclassHwnd),
+            _subclassHwnd != IntPtr.Zero && IsZoomed(_subclassHwnd),
+            static () => AppServices.Settings.SaveImmediate());
     }
 
     private async void OnGlobalVideoTapped(object sender, TappedRoutedEventArgs e)
@@ -10476,7 +8963,7 @@ public sealed partial class MainWindow : Window
             }
             catch { }
 
-            if (FullscreenStreamingDetailsButton != null && FullscreenStreamingDetailsButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
+            if (FullscreenStreamingDetailsButton != null && FullscreenStreamingDetailsButton.IsLoaded && RootGrid != null && FullscreenStreamingDetailsButton.XamlRoot == RootGrid.XamlRoot && FullscreenStreamingDetailsButton.Visibility == Visibility.Visible && FullscreenMetadataOverlay?.Visibility == Visibility.Visible)
             {
                 try
                 {
@@ -10673,6 +9160,10 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarBrandResponsiveness(e.NewSize.Width);
         double num2 = Math.Abs(e.NewSize.Width - e.PreviousSize.Width);
         ScheduleNavPaneResponsiveness(e.NewSize.Width, num2 > 150.0);
+        if (LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive && num == 0)
+        {
+            LiquidGlassUiBackdropService.Instance.NotifyInteractionMoving(ContentFrameHost);
+        }
     }
 
     private void UpdateTitleBarBrandResponsiveness(double width)
@@ -10744,12 +9235,25 @@ public sealed partial class MainWindow : Window
         _isUpdatingNavPaneResponsiveness = true;
         try
         {
-            NavigationViewPaneDisplayMode navigationViewPaneDisplayMode = RootNavigationView.PaneDisplayMode switch
+            bool isMaximized = IsAppMaximized;
+            NavigationViewPaneDisplayMode navigationViewPaneDisplayMode;
+            if (IsStreamingSection)
             {
-                NavigationViewPaneDisplayMode.LeftMinimal => (!(width >= 1008.0)) ? ((!(width >= 560.0)) ? NavigationViewPaneDisplayMode.LeftMinimal : NavigationViewPaneDisplayMode.LeftCompact) : ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact),
-                NavigationViewPaneDisplayMode.LeftCompact => (!(width < 540.0)) ? ((!(width >= 1008.0)) ? NavigationViewPaneDisplayMode.LeftCompact : ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact)) : NavigationViewPaneDisplayMode.LeftMinimal,
-                _ => (!(width < 540.0)) ? ((!(width < 992.0)) ? ((!IsStreamingSection) ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact) : NavigationViewPaneDisplayMode.LeftCompact) : NavigationViewPaneDisplayMode.LeftMinimal,
-            };
+                navigationViewPaneDisplayMode = (width < 540.0)
+                    ? NavigationViewPaneDisplayMode.LeftMinimal
+                    : NavigationViewPaneDisplayMode.LeftCompact;
+            }
+            else if (isMaximized)
+            {
+                navigationViewPaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+            }
+            else
+            {
+                navigationViewPaneDisplayMode = (width < 540.0)
+                    ? NavigationViewPaneDisplayMode.LeftMinimal
+                    : NavigationViewPaneDisplayMode.LeftCompact;
+            }
+
             if (RootNavigationView.PaneDisplayMode != navigationViewPaneDisplayMode)
             {
                 RootNavigationView.PaneDisplayMode = navigationViewPaneDisplayMode;
@@ -10761,20 +9265,37 @@ public sealed partial class MainWindow : Window
                     {
                         RootNavigationView.IsPaneOpen = false;
                     }
+                    _isUserExpandedDrawer = false;
+                    _isStreamingUserExpandedPane = false;
                     break;
                 case NavigationViewPaneDisplayMode.LeftCompact:
-                    if (!IsStreamingSection && !_isStreamingUserExpandedPane && RootNavigationView.IsPaneOpen)
+                    bool shouldBeOpen = IsStreamingSection ? _isStreamingUserExpandedPane : _isUserExpandedDrawer;
+                    if (!shouldBeOpen && RootNavigationView.IsPaneOpen)
                     {
                         RootNavigationView.IsPaneOpen = false;
                     }
-                    break;
-                default:
-                    if (!IsStreamingSection && _isNavPaneExpanded && !RootNavigationView.IsPaneOpen)
+                    else if (shouldBeOpen && !RootNavigationView.IsPaneOpen)
                     {
                         RootNavigationView.IsPaneOpen = true;
                     }
                     break;
+                default: // Left (Maximized / Completely in Full on non-streaming)
+                    if (!RootNavigationView.IsPaneOpen)
+                    {
+                        RootNavigationView.IsPaneOpen = true;
+                    }
+                    _isNavPaneExpanded = true;
+                    _isUserExpandedDrawer = false;
+                    break;
             }
+            UpdateTitleBarLayout();
+            UpdateNavigationPaneTheming();
+            EnsureSelectedNavItemMatchesCurrentPage();
+            if (LiquidGlassUiBackdropService.Instance.IsThemeActive)
+            {
+                LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: !IsVideoPlaybackActive);
+            }
+            SyncFloatingVideoPlayer();
         }
         catch (Exception)
         {
@@ -10811,6 +9332,7 @@ public sealed partial class MainWindow : Window
             MediaItem currentTrack;
             if (((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen)
             {
+                VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
                 FloatingVideoContainer.Clip = null;
                 Grid.SetRow(FloatingVideoContainer, 0);
                 Grid.SetRowSpan(FloatingVideoContainer, 2);
@@ -10826,22 +9348,7 @@ public sealed partial class MainWindow : Window
                 }
                 if (GlobalVideoPlayer.Parent != FloatingVideoContainer)
                 {
-                    if (GlobalVideoPlayer.Parent is Panel panel)
-                    {
-                        panel.Children.Remove(GlobalVideoPlayer);
-                    }
-                    else if (GlobalVideoPlayer.Parent is Border border)
-                    {
-                        border.Child = null;
-                    }
-                    else if (GlobalVideoPlayer.Parent is ContentControl contentControl)
-                    {
-                        contentControl.Content = null;
-                    }
-                    if (!FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
-                    {
-                        FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-                    }
+                    ReparentGlobalVideoPlayer(FloatingVideoContainer);
                 }
                 GlobalVideoPlayer.Width = double.NaN;
                 GlobalVideoPlayer.Height = double.NaN;
@@ -10876,6 +9383,7 @@ public sealed partial class MainWindow : Window
             }
             if (flag)
             {
+                VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
                 FloatingVideoContainer.Clip = null;
                 FloatingVideoContainer.IsHitTestVisible = false;
                 TransportControls?.SetMiniVideoPlayer(null);
@@ -10888,6 +9396,7 @@ public sealed partial class MainWindow : Window
             currentTrack = _playback.CurrentTrack;
             if ((object)currentTrack == null || !currentTrack.IsVideo || !_playback.IsVideoPlayerActive)
             {
+                VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
                 FloatingVideoContainer.Clip = null;
                 Grid.SetRow(FloatingVideoContainer, 0);
                 Grid.SetRowSpan(FloatingVideoContainer, 1);
@@ -10905,7 +9414,7 @@ public sealed partial class MainWindow : Window
                 }
                 return;
             }
-            if (ContentFrame?.Content is VideoPage videoPage)
+            if (ContentFrame?.Content is VideoPage videoPage && !videoPage.IsNavigatedFrom)
             {
                 TransportControls?.SetMiniVideoPlayer(null);
                 if (GlobalVideoPlayer.MediaPlayer != _playback?.Session?.MediaPlayer && _playback?.Session?.MediaPlayer != null)
@@ -10925,12 +9434,9 @@ public sealed partial class MainWindow : Window
                         VisualDiagnosticsHelper.ValidateVideoHostIntegrity(videoPage, panel2, FloatingVideoContainer, RootNavigationView);
                         if (GlobalVideoPlayer.Parent != panel2 && panel2 != null)
                         {
-                            if (GlobalVideoPlayer.Parent is Panel panel3)
-                            {
-                                panel3.Children.Remove(GlobalVideoPlayer);
-                            }
-                            panel2.Children.Insert(0, GlobalVideoPlayer);
+                            ReparentGlobalVideoPlayer(panel2, 0);
                         }
+                        VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
                         Visual elementVisual = ElementCompositionPreview.GetElementVisual(FloatingVideoContainer);
                         if (elementVisual != null)
                         {
@@ -10968,22 +9474,7 @@ public sealed partial class MainWindow : Window
             GlobalVideoPlayer.IsHitTestVisible = false;
             if (GlobalVideoPlayer.Parent != FloatingVideoContainer)
             {
-                if (GlobalVideoPlayer.Parent is Panel panel4)
-                {
-                    panel4.Children.Remove(GlobalVideoPlayer);
-                }
-                else if (GlobalVideoPlayer.Parent is Border border2)
-                {
-                    border2.Child = null;
-                }
-                else if (GlobalVideoPlayer.Parent is ContentControl contentControl2)
-                {
-                    contentControl2.Content = null;
-                }
-                if (GlobalVideoPlayer.Parent == null && !FloatingVideoContainer.Children.Contains(GlobalVideoPlayer))
-                {
-                    FloatingVideoContainer.Children.Add(GlobalVideoPlayer);
-                }
+                ReparentGlobalVideoPlayer(FloatingVideoContainer);
             }
             GlobalVideoPlayer.Visibility = Visibility.Visible;
             GlobalVideoPlayer.IsHitTestVisible = true;
@@ -11012,8 +9503,16 @@ public sealed partial class MainWindow : Window
                             Grid.SetRowSpan(FloatingVideoContainer, 2);
                             Canvas.SetZIndex(FloatingVideoContainer, 595);
                             Point point = frameworkElement.TransformToVisual(RootGrid).TransformPoint(new Point(0f, 0f));
-                            double actualWidth = frameworkElement.ActualWidth;
-                            double actualHeight = frameworkElement.ActualHeight;
+                            double targetWidth = (!double.IsNaN(frameworkElement.Width) && frameworkElement.Width > 0.0)
+                                ? frameworkElement.Width
+                                : frameworkElement.ActualWidth;
+                            double targetHeight = (!double.IsNaN(frameworkElement.Height) && frameworkElement.Height > 0.0)
+                                ? frameworkElement.Height
+                                : frameworkElement.ActualHeight;
+                            double actualWidth = targetWidth > 0.0 ? targetWidth : frameworkElement.ActualWidth;
+                            double actualHeight = targetHeight > 0.0 ? targetHeight : frameworkElement.ActualHeight;
+                            bool awaitingHostResize = Math.Abs(frameworkElement.ActualWidth - actualWidth) > 0.5 ||
+                                                      Math.Abs(frameworkElement.ActualHeight - actualHeight) > 0.5;
 
                             // MiniPlayerHost is situated in the bottom TransportBar.
                             // If TransformToVisual returns (0, 0), top-of-window, or invalid values due to layout transitions,
@@ -11024,12 +9523,15 @@ public sealed partial class MainWindow : Window
                                                double.IsInfinity(point.X) || double.IsInfinity(point.Y) ||
                                                point.Y < minExpectedY || (Math.Abs(point.X) < 1.0 && Math.Abs(point.Y) < 1.0);
 
-                            if (isAnomalous)
+                            if (isAnomalous || awaitingHostResize)
                             {
-                                double barHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
-                                double fallbackX = 16.0;
-                                double fallbackY = Math.Max(0.0, rootHeight - barHeight + Math.Max(0.0, (barHeight - actualHeight) / 2.0));
-                                point = new Point(fallbackX, fallbackY);
+                                if (isAnomalous)
+                                {
+                                    double barHeight = (TransportControls != null && TransportControls.ActualHeight > 0.0) ? TransportControls.ActualHeight : 64.0;
+                                    double fallbackX = 16.0;
+                                    double fallbackY = Math.Max(0.0, rootHeight - barHeight + Math.Max(0.0, (barHeight - actualHeight) / 2.0));
+                                    point = new Point(fallbackX, fallbackY);
+                                }
 
                                 _ = DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                                 {
@@ -11046,6 +9548,12 @@ public sealed partial class MainWindow : Window
                             FloatingVideoContainer.VerticalAlignment = VerticalAlignment.Top;
                             FloatingVideoContainer.CornerRadius = new CornerRadius(4.0);
                             FloatingVideoContainer.IsHitTestVisible = true;
+                            VisualDiagnosticsHelper.ApplyRoundedCornerClip(
+                                FloatingVideoContainer,
+                                4f,
+                                ref _floatingMiniPlayerClip,
+                                (float)actualWidth,
+                                (float)actualHeight);
                             GlobalVideoPlayer.Width = double.NaN;
                             GlobalVideoPlayer.Height = double.NaN;
                             GlobalVideoPlayer.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -11063,6 +9571,7 @@ public sealed partial class MainWindow : Window
                     }
                 }
             }
+            VisualDiagnosticsHelper.ClearVisualClip(FloatingVideoContainer, ref _floatingMiniPlayerClip);
             Grid.SetRow(FloatingVideoContainer, 0);
             Grid.SetRowSpan(FloatingVideoContainer, 1);
             FloatingVideoContainer.Width = double.NaN;
@@ -11085,119 +9594,4 @@ public sealed partial class MainWindow : Window
             _isSyncingFloatingPlayer = false;
         }
     }
-
-    public void ShowBottomToast(string title, string? subtitle = null, string glyph = "\ue73e")
-    {
-        try
-        {
-            if (BottomToastHost == null || BottomToastTitle == null)
-            {
-                return;
-            }
-            if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    ShowBottomToast(title, subtitle, glyph);
-                });
-                return;
-            }
-            BottomToastTitle.Text = title;
-            if (BottomToastSubtitle != null)
-            {
-                BottomToastSubtitle.Text = (string.IsNullOrEmpty(subtitle) ? "" : ("— " + subtitle));
-                BottomToastSubtitle.Visibility = (string.IsNullOrEmpty(subtitle) ? Visibility.Collapsed : Visibility.Visible);
-            }
-            if (BottomToastIcon != null)
-            {
-                BottomToastIcon.Glyph = glyph;
-            }
-            Visual elementVisual = ElementCompositionPreview.GetElementVisual(BottomToastHost);
-            Compositor compositor = elementVisual.Compositor;
-            BottomToastHost.Visibility = Visibility.Visible;
-            BottomToastHost.IsHitTestVisible = true;
-            elementVisual.Opacity = 0f;
-            elementVisual.Offset = new Vector3(0f, 20f, 0f);
-            ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
-            scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(250L);
-            scalarKeyFrameAnimation.InsertKeyFrame(1f, 1f, compositor.CreateCubicBezierEasingFunction(new Vector2(0f, 0f), new Vector2(0f, 1f)));
-            elementVisual.StartAnimation("Opacity", scalarKeyFrameAnimation);
-            Vector3KeyFrameAnimation vector3KeyFrameAnimation = compositor.CreateVector3KeyFrameAnimation();
-            vector3KeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(250L);
-            vector3KeyFrameAnimation.InsertKeyFrame(1f, new Vector3(0f, 0f, 0f), compositor.CreateCubicBezierEasingFunction(new Vector2(0f, 0f), new Vector2(0f, 1f)));
-            elementVisual.StartAnimation("Offset", vector3KeyFrameAnimation);
-            if (_bottomToastTimer == null)
-            {
-                _bottomToastTimer = new DispatcherTimer
-                {
-                    Interval = TimeSpan.FromSeconds(4L)
-                };
-                _bottomToastTimer.Tick += (object? s, object e) =>
-                {
-                    _bottomToastTimer.Stop();
-                    HideBottomToast();
-                };
-            }
-            _bottomToastTimer.Stop();
-            _bottomToastTimer.Start();
-        }
-        catch (Exception)
-        {
-            if (BottomToastHost != null)
-            {
-                BottomToastHost.Visibility = Visibility.Visible;
-                BottomToastHost.Opacity = 1.0;
-                BottomToastHost.IsHitTestVisible = true;
-            }
-        }
-    }
-
-    private void HideBottomToast()
-    {
-        try
-        {
-            if (BottomToastHost == null || BottomToastHost.Visibility != Visibility.Visible)
-            {
-                return;
-            }
-            Visual elementVisual = ElementCompositionPreview.GetElementVisual(BottomToastHost);
-            Compositor compositor = elementVisual.Compositor;
-            BottomToastHost.IsHitTestVisible = false;
-            ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
-            scalarKeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(200L);
-            scalarKeyFrameAnimation.InsertKeyFrame(1f, 0f);
-            elementVisual.StartAnimation("Opacity", scalarKeyFrameAnimation);
-            Vector3KeyFrameAnimation vector3KeyFrameAnimation = compositor.CreateVector3KeyFrameAnimation();
-            vector3KeyFrameAnimation.Duration = TimeSpan.FromMilliseconds(200L);
-            vector3KeyFrameAnimation.InsertKeyFrame(1f, new Vector3(0f, 20f, 0f));
-            elementVisual.StartAnimation("Offset", vector3KeyFrameAnimation);
-            DispatcherTimer hideTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(200L)
-            };
-            hideTimer.Tick += (object? s, object e) =>
-            {
-                hideTimer.Stop();
-                if (BottomToastHost != null && !BottomToastHost.IsHitTestVisible)
-                {
-                    BottomToastHost.Visibility = Visibility.Collapsed;
-                }
-            };
-            hideTimer.Start();
-        }
-        catch
-        {
-            if (BottomToastHost != null)
-            {
-                BottomToastHost.Visibility = Visibility.Collapsed;
-            }
-        }
-    }
-
-    private void OnDismissBottomToastClicked(object sender, RoutedEventArgs e)
-    {
-        _bottomToastTimer?.Stop();
-        HideBottomToast();
-    }
-
 }

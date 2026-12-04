@@ -32,7 +32,7 @@ public class ThemePresetTests
         var presets = ThemePreset.GetBuiltInPresets();
 
         Assert.IsNotNull(presets);
-        Assert.AreEqual(5, presets.Count);
+        Assert.AreEqual(6, presets.Count);
 
         // All built-in presets must have valid GUIDs, non-empty names, and IsBuiltIn set to true
         foreach (var preset in presets)
@@ -76,6 +76,13 @@ public class ThemePresetTests
         Assert.AreEqual(AppThemeOption.Dark, emeraldTwilight.Theme);
         Assert.AreEqual(AppThemeBackdrop.Mica, emeraldTwilight.BackdropType);
         Assert.IsNotNull(emeraldTwilight.CustomAccentColorHex);
+
+        // 6. Glassy
+        var liquidGlassPreset = presets.FirstOrDefault(p => p.Name == "Glassy");
+        Assert.IsNotNull(liquidGlassPreset);
+        Assert.AreEqual(AppThemeOption.Default, liquidGlassPreset.Theme);
+        Assert.AreEqual(AppThemeBackdrop.LiquidGlass, liquidGlassPreset.BackdropType);
+        Assert.AreEqual(AccentColorOption.SystemDefault, liquidGlassPreset.AccentColor);
     }
 
     [TestMethod]

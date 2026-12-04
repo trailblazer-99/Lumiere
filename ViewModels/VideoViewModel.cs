@@ -21,7 +21,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     private readonly PlaybackViewModel _playback;
     private readonly IHdrPipelineService _hdrPipeline;
     private readonly ISettingsService _settings;
-    private readonly TmdbService _tmdbService = new();
+    private readonly ITmdbService _tmdbService;
+    private readonly IFilePickerService _filePickers;
     private static readonly System.Threading.SemaphoreSlim _tmdbSemaphore = new(3, 3);
     private List<MediaItem> _rawVideos = new();
     public IReadOnlyList<MediaItem> RawVideos => _rawVideos;
@@ -57,6 +58,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool ShowFavoritesOnly { get; set; }
     partial void OnShowFavoritesOnlyChanged(bool value) => ApplySortAndFilter();
 
+    [ObservableProperty] public partial bool IsRefreshing { get; set; }
+
     [ObservableProperty] public partial MediaItem? CurrentVideo { get; set; }
 
     [ObservableProperty] public partial bool IsPlaying { get; set; }
@@ -83,11 +86,18 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     public Visibility OverlayVisibility => VisibilityHelper.FromBoolean(ShowNoSourceOverlay);
     public Visibility PlayerVisibility => VisibilityHelper.FromBoolean(!ShowNoSourceOverlay);
 
-    public VideoViewModel(PlaybackViewModel playback, IHdrPipelineService hdrPipeline, ISettingsService settings)
+    public VideoViewModel(
+        PlaybackViewModel playback,
+        IHdrPipelineService hdrPipeline,
+        ISettingsService settings,
+        ITmdbService? tmdbService = null,
+        IFilePickerService? filePickers = null)
     {
         _playback = playback;
         _hdrPipeline = hdrPipeline;
         _settings = settings;
+        _tmdbService = tmdbService ?? (App.Services?.GetService(typeof(ITmdbService)) as ITmdbService) ?? new TmdbService();
+        _filePickers = filePickers ?? (App.Services?.GetService(typeof(IFilePickerService)) as IFilePickerService) ?? new FilePickerService();
 
         _sessionStateChangedHandler = (_, _) => SyncFromPlayback();
         _playback.Session.StateChanged += _sessionStateChangedHandler;
@@ -168,8 +178,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task<bool> PopulateTmdbDataAsync(MediaItem item)
+    internal async Task<bool> PopulateTmdbDataAsync(MediaItem item)
     {
+        if (item == null || item.IsFolder) return false;
         if (item.IsSeries)
         {
             try
@@ -184,24 +195,75 @@ public partial class VideoViewModel : ObservableObject, IDisposable
                         item.PosterUrl = $"https://image.tmdb.org/t/p/w500{show.PosterPath}";
                         modified = true;
                     }
+                    var (cleanBackdrop, showLogo) = await _tmdbService.GetTvShowBackdropAndLogoAsync(show.Id);
+                    if (!string.IsNullOrEmpty(cleanBackdrop))
+                    {
+                        item.BackdropUrl = cleanBackdrop;
+                        modified = true;
+                    }
+                    else if (!string.IsNullOrEmpty(show.BackdropPath))
+                    {
+                        item.BackdropUrl = $"https://image.tmdb.org/t/p/w1280{show.BackdropPath}";
+                        modified = true;
+                    }
+
+                    if (!string.IsNullOrEmpty(showLogo))
+                    {
+                        item.LogoUrl = showLogo;
+                        modified = true;
+                    }
                     if (!string.IsNullOrEmpty(show.Overview))
                     {
                         item.Description = show.Overview;
                         modified = true;
                     }
 
-                    if (item.Episodes != null)
+                    if (item.Episodes != null && item.Episodes.Count > 0)
                     {
-                        foreach (var ep in item.Episodes)
+                        var episodePairs = item.Episodes
+                            .Select(ep =>
+                            {
+                                var epLookup = VideoMetadataHelper.TryCreateEpisodeLookup(ep);
+                                int seasonNum = epLookup?.SeasonNumber ?? ep.SeasonNumber;
+                                int episodeNum = epLookup?.EpisodeNumber ?? ep.EpisodeNumber;
+                                return (Episode: ep, SeasonNumber: seasonNum, EpisodeNumber: episodeNum);
+                            })
+                            .ToList();
+
+                        var distinctSeasons = episodePairs
+                            .Where(p => p.SeasonNumber >= 0 && p.EpisodeNumber > 0)
+                            .Select(p => p.SeasonNumber)
+                            .Distinct()
+                            .ToList();
+
+                        var seasonMap = new Dictionary<int, TmdbSeasonDetailsResponse>();
+                        if (distinctSeasons.Count > 0)
                         {
-                            var epLookup = VideoMetadataHelper.TryCreateEpisodeLookup(ep);
-                            int seasonNum = epLookup?.SeasonNumber ?? ep.SeasonNumber;
-                            int episodeNum = epLookup?.EpisodeNumber ?? ep.EpisodeNumber;
-                            var tmdbEp = await _tmdbService.GetTvEpisodeAsync(show.Id, seasonNum, episodeNum);
+                            var seasonTasks = distinctSeasons.Select(async sNum =>
+                                (SeasonNumber: sNum, Data: await _tmdbService.GetTvSeasonAsync(show.Id, sNum)));
+                            var fetchedSeasons = await Task.WhenAll(seasonTasks);
+                            foreach (var entry in fetchedSeasons)
+                            {
+                                if (entry.Data != null)
+                                {
+                                    seasonMap[entry.SeasonNumber] = entry.Data;
+                                }
+                            }
+                        }
+
+                        foreach (var pair in episodePairs)
+                        {
+                            TmdbEpisodeSummary? tmdbEp = null;
+                            if (seasonMap.TryGetValue(pair.SeasonNumber, out var seasonData) && seasonData.Episodes != null)
+                            {
+                                tmdbEp = seasonData.Episodes.FirstOrDefault(e => e.EpisodeNumber == pair.EpisodeNumber);
+                            }
+
                             if (tmdbEp != null)
                             {
-                                if (!string.IsNullOrEmpty(tmdbEp.Name)) ep.EpisodeTitle = tmdbEp.Name;
-                                if (!string.IsNullOrEmpty(tmdbEp.StillPath)) ep.EpisodeStillUrl = $"https://image.tmdb.org/t/p/w300{tmdbEp.StillPath}";
+                                if (!string.IsNullOrEmpty(tmdbEp.Name)) pair.Episode.EpisodeTitle = tmdbEp.Name;
+                                if (!string.IsNullOrEmpty(tmdbEp.StillPath)) pair.Episode.EpisodeStillUrl = $"https://image.tmdb.org/t/p/w300{tmdbEp.StillPath}";
+                                if (!string.IsNullOrEmpty(showLogo)) pair.Episode.LogoUrl = showLogo;
                                 modified = true;
                             }
                         }
@@ -266,13 +328,10 @@ public partial class VideoViewModel : ObservableObject, IDisposable
 
         void ApplyOnUi()
         {
-            if (FilteredVideos.SequenceEqual(newItems))
+            if (FilteredVideos.UpdateInPlace(newItems))
             {
-                return;
+                OnPropertyChanged(nameof(FilteredVideos));
             }
-
-            FilteredVideos.UpdateInPlace(newItems);
-            OnPropertyChanged(nameof(FilteredVideos));
         }
 
         if (App.MainDispatcher != null && !App.MainDispatcher.HasThreadAccess)
@@ -288,34 +347,27 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task AddFilesAsync()
     {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        FilePickerHelper.Initialize(picker);
-        picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail;
-        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.VideosLibrary;
-        picker.FileTypeFilter.Add(".mp4");
-        picker.FileTypeFilter.Add(".mkv");
-        picker.FileTypeFilter.Add(".avi");
-        picker.FileTypeFilter.Add(".mov");
-        picker.FileTypeFilter.Add(".wmv");
-
         try
         {
-            var files = await picker.PickMultipleFilesAsync();
-            if (files != null && files.Count > 0)
+            var files = await _filePickers.PickMultipleMediaFilesAsync(
+                Windows.Storage.Pickers.PickerLocationId.VideosLibrary,
+                Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+                ".mp4", ".mkv", ".avi", ".mov", ".wmv");
+
+            if (files.Count > 0)
             {
                 foreach (var file in files)
                 {
                     try
                     {
-                        var props = await file.GetBasicPropertiesAsync();
                         var item = new MediaItem
                         {
                             Id = Guid.NewGuid().ToString(),
                             Title = file.DisplayName,
                             SourcePath = file.Path,
                             Kind = MediaKind.Video,
-                            FileSize = (long)props.Size,
-                            DateCreated = props.ItemDate.DateTime,
+                            FileSize = file.SizeBytes,
+                            DateCreated = file.DateCreated.DateTime,
                             DateAdded = DateTime.Now,
                             IsFolder = false,
                             FileExtension = file.FileType
@@ -340,9 +392,23 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task RefreshAsync()
     {
-        await MediaLibraryService.SynchronizeLibraryMediaAsync();
-        _rawVideos = MediaLibraryService.VideoTracks.ToList();
-        ApplySortAndFilter();
+        if (IsRefreshing) return;
+        IsRefreshing = true;
+        try
+        {
+            await MediaLibraryService.SynchronizeLibraryMediaAsync(forceRescan: true);
+            _rawVideos = MediaLibraryService.VideoTracks.ToList();
+            await PopulateAllTmdbDataAsync(_rawVideos.ToList());
+            ApplySortAndFilter();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[VideoViewModel] RefreshAsync error: {ex.Message}");
+        }
+        finally
+        {
+            IsRefreshing = false;
+        }
     }
 
     [RelayCommand]
@@ -571,6 +637,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     }
 
     public string? CurrentPosterUrl => CurrentVideo?.PosterUrl;
+    public string? CurrentBackdropUrl => CurrentVideo?.BackdropUrl;
 
     public void SyncFromPlayback()
     {
@@ -588,6 +655,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(OverlayVisibility));
             OnPropertyChanged(nameof(PlayerVisibility));
             OnPropertyChanged(nameof(CurrentPosterUrl));
+            OnPropertyChanged(nameof(CurrentBackdropUrl));
             RefreshUpNextQueue();
             return;
         }
@@ -604,6 +672,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(PlayerVisibility));
         OnPropertyChanged(nameof(HdrBadgeVisibility));
         OnPropertyChanged(nameof(CurrentPosterUrl));
+        OnPropertyChanged(nameof(CurrentBackdropUrl));
         RefreshUpNextQueue();
     }
 

@@ -26,6 +26,8 @@
     <TieredPGO>true</TieredPGO>
     <!-- Startup optimization -->
     <TieredCompilation>true</TieredCompilation>
+    <!-- Prevent XAML compiler from injecting intrusive Debugger.Break() on first-chance UI exceptions into App.g.i.cs -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Platform)' == 'AnyCPU'">
@@ -97,6 +99,11 @@
     <Content Include="Assets\Icons\Lumiere_Light_Orange_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Red_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Pink_small.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders\LiquidGlass.cso" />
+    <EmbeddedResource Include="Shaders\LiquidGlassCluster.cso" />
   </ItemGroup>
 
   <ItemDefinitionGroup>

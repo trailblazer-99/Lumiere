@@ -77,21 +77,37 @@ namespace Lumiere.Proxy
                         response = await _httpClient.GetAsync(targetUrl);
                         break;
 
-                    case "motn":
-                        targetUrl = $"https://api.movieofthenight.com/v4/{remainder}{query}";
-                        using (var motnReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                    case "musicapi":
+                        string musicClientId = Environment.GetEnvironmentVariable("MUSIC_CLIENT_ID") ?? "";
+                        targetUrl = $"https://api.musicapi.com/public/{remainder}{query}";
+                        var method = req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase)
+                            ? HttpMethod.Post
+                            : HttpMethod.Get;
+                        using (var musicReq = new HttpRequestMessage(method, targetUrl))
                         {
-                            motnReq.Headers.Add("X-API-Key", Environment.GetEnvironmentVariable("MOTN_API_KEY"));
-                            response = await _httpClient.SendAsync(motnReq);
+                            musicReq.Headers.Add("Authorization", $"Token {musicClientId}");
+                            if (method == HttpMethod.Post)
+                            {
+                                using var reader = new StreamReader(req.Body);
+                                musicReq.Content = new StringContent(await reader.ReadToEndAsync(), System.Text.Encoding.UTF8, "application/json");
+                            }
+                            response = await _httpClient.SendAsync(musicReq);
                         }
                         break;
 
-                    case "musicapi":
-                        targetUrl = $"https://api.musicapi.com/public/{remainder}{query}";
-                        using (var musicReq = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                    case "gemini":
+                        string geminiKey = Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? "";
+                        string gConnector = query.Contains("?") || remainder.Contains("?") ? "&" : "?";
+                        targetUrl = $"https://generativelanguage.googleapis.com/{remainder}{query}{gConnector}key={geminiKey}";
+                        if (req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
                         {
-                            musicReq.Headers.Add("Authorization", $"Bearer {Environment.GetEnvironmentVariable("MUSIC_API_KEY")}");
-                            response = await _httpClient.SendAsync(musicReq);
+                            using var reader = new StreamReader(req.Body);
+                            using var gContent = new StringContent(await reader.ReadToEndAsync(), System.Text.Encoding.UTF8, "application/json");
+                            response = await _httpClient.PostAsync(targetUrl, gContent);
+                        }
+                        else
+                        {
+                            response = await _httpClient.GetAsync(targetUrl);
                         }
                         break;
 
@@ -149,11 +165,17 @@ Open the [Azure Portal](https://portal.azure.com/), find your Function App, and 
 * `APP_TOKEN`: `Lumiere-Desktop-App-Token-2026`
 * `TMDB_API_KEY`: *Your Key*
 * `WATCHMODE_API_KEY`: *Your Key*
-* `MOTN_API_KEY`: *Your Key*
-* `MUSIC_API_KEY`: *Your Key*
+* `GEMINI_API_KEY`: *Your Key*
+* `MUSIC_CLIENT_ID`: *Your MusicAPI Client ID (for `/public/*` Token auth)*
+* `MUSIC_KEY_ID` / `MUSIC_PRIVATE_KEY_PEM`: *(Optional — only needed for ES256 user-scoped `/api/*` routes)*
+* `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET`: *Spotify Developer app credentials (powers `spotify/*` ISRC & catalog deep-link resolution; note Spotify requires an active **Spotify Premium** subscription on the developer app owner's account for Web API requests, otherwise `api.spotify.com` returns `403` and Lumiere falls back cleanly to MusicBrainz ISRC + Wikidata + web search)*
+* `YOUTUBE_API_KEY`: *Free Google Cloud YouTube Data API v3 key (powers `youtube/*` official Music video/channel/playlist deep links)*
+* `TIDAL_CLIENT_ID` / `TIDAL_CLIENT_SECRET`: *Free TIDAL Developer app credentials (powers `tidal/*` ISRC & catalog deep links)*
+* `DISCOGS_TOKEN`: *Free Discogs personal access token (powers `discogs/*` production & studio credits)*
+* `GENIUS_ACCESS_TOKEN`: *Free Genius **Client Access Token** generated via **Generate Access Token** at `genius.com/api-clients` (do **not** paste Client ID or Client Secret, which yields `401 invalid_token`)*
 
 > [!NOTE]
-> YouTube is not proxied — its API key is used directly from the client app via `appsettings.json`.
+> Use [LumiereProxy.cs](file:///V:/Projects/Lumiere/LumiereProxy/LumiereProxy.cs) as the canonical proxy implementation (which includes SSRF guards, header forwarding, semantic `502`/`504` status handling, `412` missing-key fast-skip responses, MusicAPI `Token` + ES256 `Bearer` support, and Music deep-link/credits OAuth2/API routes for `spotify`, `youtube`, `tidal`, `discogs`, and `genius`). Keep all provider keys strictly inside `LumiereProxy` Application Settings—never embed them in the desktop client or Settings UI.
 
 ---
 

@@ -422,10 +422,10 @@ public static class MediaLibraryService
 
     public static async Task ScanAllLibraryFoldersAsync(CancellationToken cancellationToken = default)
     {
-        await SynchronizeLibraryMediaAsync(cancellationToken);
+        await SynchronizeLibraryMediaAsync(cancellationToken, forceRescan: true);
     }
 
-    public static async Task SynchronizeLibraryMediaAsync(CancellationToken cancellationToken = default)
+    public static async Task SynchronizeLibraryMediaAsync(CancellationToken cancellationToken = default, bool forceRescan = false)
     {
         CancellationTokenSource? linkedCts = null;
         CancellationToken token;
@@ -494,6 +494,45 @@ public static class MediaLibraryService
                             _ = Helpers.MediaMetadataScanner.ScanMetadataAsync(track);
                             wasModified = true;
                         }
+                        else if (forceRescan)
+                        {
+                            if (track.Kind == MediaKind.Audio)
+                            {
+                                if (track.Artist == "Unknown Artist" || string.IsNullOrEmpty(track.Artist) ||
+                                    track.Album == "Unknown Album" || string.IsNullOrEmpty(track.Album) ||
+                                    track.Duration == TimeSpan.Zero || string.IsNullOrEmpty(track.PosterUrl))
+                                {
+                                    _ = Helpers.MediaMetadataScanner.ScanMetadataAsync(track);
+                                    wasModified = true;
+                                }
+                            }
+                            else if (track.Kind == MediaKind.Video)
+                            {
+                                if (string.IsNullOrEmpty(track.PosterUrl) || !File.Exists(track.PosterUrl) ||
+                                    string.IsNullOrEmpty(track.Resolution) || track.Resolution == "Unknown")
+                                {
+                                    _ = Helpers.MediaMetadataScanner.ScanMetadataAsync(track);
+                                    wasModified = true;
+                                }
+
+                                if (Helpers.VideoMetadataHelper.IsLikelyPersonalOrScreenRecording(track.Title, track.SourcePath))
+                                {
+                                    bool hasStaleMovieData = (!string.IsNullOrEmpty(track.ReleaseYear) && track.ReleaseYear.Length == 4) ||
+                                                             !string.IsNullOrEmpty(track.LogoUrl) ||
+                                                             !string.IsNullOrEmpty(track.Director);
+                                    if (hasStaleMovieData)
+                                    {
+                                        track.LogoUrl = null;
+                                        track.Director = null;
+                                        track.Description = null;
+                                        track.Genre = null;
+                                        track.ReleaseYear = !string.IsNullOrEmpty(track.FileExtension) ? track.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
+                                        _ = Helpers.VideoMetadataHelper.PopulateTmdbDataAsync(track);
+                                        wasModified = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     catch { }
                 }
@@ -505,6 +544,18 @@ public static class MediaLibraryService
 
             if (toRemove.Count > 0)
             {
+                var removedIds = new HashSet<string>(toRemove.Count, StringComparer.Ordinal);
+                var removedPaths = new HashSet<string>(toRemove.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var r in toRemove)
+                {
+                    if (!string.IsNullOrEmpty(r.Id)) removedIds.Add(r.Id);
+                    if (!string.IsNullOrEmpty(r.SourcePath)) removedPaths.Add(r.SourcePath);
+                }
+
+                bool IsTrackRemoved(MediaItem t) =>
+                    (!string.IsNullOrEmpty(t.Id) && removedIds.Contains(t.Id)) ||
+                    (!string.IsNullOrEmpty(t.SourcePath) && removedPaths.Contains(t.SourcePath));
+
                 lock (_lock)
                 {
                     foreach (var item in toRemove)
@@ -518,11 +569,18 @@ public static class MediaLibraryService
 
                     foreach (var playlist in _playlists)
                     {
-                        if (playlist.Tracks.Any(t => toRemove.Any(r => r.Id == t.Id || (!string.IsNullOrEmpty(r.SourcePath) && r.SourcePath == t.SourcePath))))
+                        bool hasRemoved = false;
+                        foreach (var t in playlist.Tracks)
                         {
-                            playlist.Tracks = playlist.Tracks
-                                .Where(t => !toRemove.Any(r => r.Id == t.Id || (!string.IsNullOrEmpty(r.SourcePath) && r.SourcePath == t.SourcePath)))
-                                .ToList();
+                            if (IsTrackRemoved(t))
+                            {
+                                hasRemoved = true;
+                                break;
+                            }
+                        }
+                        if (hasRemoved)
+                        {
+                            playlist.Tracks = playlist.Tracks.Where(t => !IsTrackRemoved(t)).ToList();
                         }
                     }
                 }
@@ -671,6 +729,46 @@ public static class MediaLibraryService
                             FileExtension = ext
                         };
 
+                        if (!isVideo)
+                        {
+                            try
+                            {
+                                using var tagFile = TagLib.File.Create(filePath);
+                                if (tagFile != null)
+                                {
+                                    if (tagFile.Tag != null)
+                                    {
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.Title)) item.Title = tagFile.Tag.Title;
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.FirstPerformer)) item.Artist = tagFile.Tag.FirstPerformer;
+                                        else item.Artist = "Unknown Artist";
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Tag.Album)) item.Album = tagFile.Tag.Album;
+                                        else item.Album = "Unknown Album";
+                                        if (tagFile.Tag.Pictures?.Length > 0)
+                                        {
+                                            var pic = tagFile.Tag.Pictures[0];
+                                            if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                                            {
+                                                var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                                                var thumbDir = Path.Combine(localFolder, "Thumbnails");
+                                                Directory.CreateDirectory(thumbDir);
+                                                var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
+                                                File.WriteAllBytes(thumbPath, pic.Data.Data);
+                                                item.PosterUrl = thumbPath;
+                                                item.BackdropUrl = thumbPath;
+                                            }
+                                        }
+                                    }
+                                    if (tagFile.Properties != null)
+                                    {
+                                        if (tagFile.Properties.Duration > TimeSpan.Zero) item.Duration = tagFile.Properties.Duration;
+                                        if (tagFile.Properties.AudioBitrate > 0) item.Bitrate = (uint)tagFile.Properties.AudioBitrate;
+                                        if (!string.IsNullOrWhiteSpace(tagFile.Properties.Description)) item.Codec = tagFile.Properties.Description;
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+
                         lock (_lock)
                         {
                             if (!_seenPaths.Add(normPath))
@@ -681,6 +779,10 @@ public static class MediaLibraryService
                             _allTracks.Add(item);
                         }
                         _ = Helpers.MediaMetadataScanner.ScanMetadataAsync(item);
+                        if (isVideo)
+                        {
+                            _ = Helpers.VideoMetadataHelper.PopulateTmdbDataAsync(item);
+                        }
                         wasModified = true;
                     }
                     catch { }
@@ -763,48 +865,48 @@ public static class MediaLibraryService
                 if (loadedTracks != null)
                 {
                     bool wasModified = false;
-                    lock (_lock)
+                    var validTracks = loadedTracks.Where(t => !t.IsFolder).ToList();
+                    var uniqueTracks = new List<MediaItem>(validTracks.Count);
+                    var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    // Prune missing files and deduplicate BEFORE taking _libraryLock to avoid holding lock across disk I/O
+                    foreach (var track in validTracks)
                     {
-                        var validTracks = loadedTracks.Where(t => !t.IsFolder).ToList();
-                        var uniqueTracks = new List<MediaItem>(validTracks.Count);
-                        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        track.IsSelected = false;
 
-                        foreach (var track in validTracks)
+                        if (!string.IsNullOrEmpty(track.SourcePath) && Path.IsPathRooted(track.SourcePath))
                         {
-                            track.IsSelected = false;
-
-                            // Prune items that are no longer available in the local directory
-                            if (!string.IsNullOrEmpty(track.SourcePath) && Path.IsPathRooted(track.SourcePath))
-                            {
-                                if (!File.Exists(track.SourcePath))
-                                {
-                                    wasModified = true;
-                                    continue;
-                                }
-                            }
-
-                            bool isDuplicate = false;
-                            var norm = NormalizePath(track.SourcePath);
-                            if (!string.IsNullOrEmpty(norm))
-                            {
-                                isDuplicate = !seenPaths.Add(norm);
-                            }
-                            else if (!string.IsNullOrEmpty(track.Id))
-                            {
-                                isDuplicate = !seenIds.Add(track.Id);
-                            }
-
-                            if (!isDuplicate)
-                            {
-                                uniqueTracks.Add(track);
-                            }
-                            else
+                            if (!File.Exists(track.SourcePath))
                             {
                                 wasModified = true;
+                                continue;
                             }
                         }
 
+                        bool isDuplicate = false;
+                        var norm = NormalizePath(track.SourcePath);
+                        if (!string.IsNullOrEmpty(norm))
+                        {
+                            isDuplicate = !seenPaths.Add(norm);
+                        }
+                        else if (!string.IsNullOrEmpty(track.Id))
+                        {
+                            isDuplicate = !seenIds.Add(track.Id);
+                        }
+
+                        if (!isDuplicate)
+                        {
+                            uniqueTracks.Add(track);
+                        }
+                        else
+                        {
+                            wasModified = true;
+                        }
+                    }
+
+                    lock (_lock)
+                    {
                         if (_allTracks.Count == uniqueTracks.Count)
                         {
                             for (int i = 0; i < uniqueTracks.Count; i++)

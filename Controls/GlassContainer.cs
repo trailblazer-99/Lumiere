@@ -132,7 +132,7 @@ public class GlassContainer : ContentControl, IDisposable
             // 1. Create live backdrop brush sampling pixels directly behind this control
             _backdropBrush = _compositor.CreateBackdropBrush();
 
-            // 2. Build Win2D / Direct2D Composition Effect Chain:
+            // 2. Build Glassy / Direct2D Composition Effect Chain:
             //    Backdrop -> Saturation Boost (1.35x) -> Gaussian Blur (Variable Radius)
             var saturationEffect = new SaturationEffect
             {
@@ -149,7 +149,7 @@ public class GlassContainer : ContentControl, IDisposable
                 Source = saturationEffect
             };
 
-            var factory = _compositor.CreateEffectFactory(
+            using var factory = _compositor.CreateEffectFactory(
                 blurEffect,
                 new[] { "BlurEffect.BlurAmount" });
 
@@ -263,6 +263,16 @@ public class GlassContainer : ContentControl, IDisposable
         }
     }
 
+    private static void DisposeVisualClip(Visual? target)
+    {
+        if (target?.Clip is CompositionGeometricClip clip)
+        {
+            try { clip.Geometry?.Dispose(); } catch { }
+            try { clip.Dispose(); } catch { }
+            target.Clip = null;
+        }
+    }
+
     private void ApplyUniformRoundedClip(Visual target, Vector2 size, float radius)
     {
         if (_compositor == null) return;
@@ -274,6 +284,7 @@ public class GlassContainer : ContentControl, IDisposable
             return;
         }
 
+        DisposeVisualClip(target);
         var geom = _compositor.CreateRoundedRectangleGeometry();
         geom.Size = size;
         geom.CornerRadius = new Vector2(radius, radius);
@@ -308,9 +319,10 @@ public class GlassContainer : ContentControl, IDisposable
         if (tl > 0) builder.AddArc(new Vector2(tl, 0), tl, tl, 0, Microsoft.Graphics.Canvas.Geometry.CanvasSweepDirection.Clockwise, Microsoft.Graphics.Canvas.Geometry.CanvasArcSize.Small);
         builder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Closed);
 
+        DisposeVisualClip(target);
         using var canvasGeom = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(builder);
         var compPath = new CompositionPath(canvasGeom);
-        var pathGeom = _compositor.CreatePathGeometry(compPath);
+        using var pathGeom = _compositor.CreatePathGeometry(compPath);
         target.Clip = _compositor.CreateGeometricClip(pathGeom);
     }
 
@@ -554,30 +566,24 @@ public class GlassContainer : ContentControl, IDisposable
 
             if (_backdropVisual != null)
             {
-                if (_backdropVisual.Clip is CompositionGeometricClip bgClip)
-                {
-                    try { bgClip.Geometry?.Dispose(); } catch { }
-                    try { bgClip.Dispose(); } catch { }
-                    _backdropVisual.Clip = null;
-                }
+                DisposeVisualClip(_backdropVisual);
                 _backdropVisual.Dispose();
                 _backdropVisual = null;
             }
 
             if (_tintVisual != null)
             {
-                if (_tintVisual.Clip is CompositionGeometricClip tintClip)
-                {
-                    try { tintClip.Geometry?.Dispose(); } catch { }
-                    try { tintClip.Dispose(); } catch { }
-                    _tintVisual.Clip = null;
-                }
+                DisposeVisualClip(_tintVisual);
                 _tintVisual.Dispose();
                 _tintVisual = null;
             }
 
-            _rootContainerVisual?.Dispose();
-            _rootContainerVisual = null;
+            if (_rootContainerVisual != null)
+            {
+                DisposeVisualClip(_rootContainerVisual);
+                _rootContainerVisual.Dispose();
+                _rootContainerVisual = null;
+            }
 
             _compositor = null;
         }

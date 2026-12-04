@@ -233,6 +233,8 @@
         </DataTemplate>
     </Page.Resources>
 
+    <Grid>
+    <Grid x:Name="PageGlassUnderlayHost">
     <Grid x:Name="PageContent" Margin="{StaticResource PageContentMargin}" RowSpacing="20" Opacity="1">
         <Grid.ChildrenTransitions>
             <TransitionCollection>
@@ -346,7 +348,7 @@
                                 <TextBlock Text="Add Files" />
                             </StackPanel>
                         </Button>
-                        <Button Command="{x:Bind ViewModel.RefreshCommand}" AutomationProperties.Name="Refresh" ToolTipService.ToolTip="Refresh library and update unavailable titles">
+                        <Button x:Name="RefreshMusicButton" Command="{x:Bind ViewModel.RefreshCommand}" AutomationProperties.Name="Refresh" ToolTipService.ToolTip="Refresh library and update music properties">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE72C;" FontSize="16" />
                                 <TextBlock Text="Refresh" />
@@ -437,7 +439,7 @@
 
         <!-- Genre Filter Strip -->
         <ScrollViewer Grid.Row="1"
-                      HorizontalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Hidden"
                       VerticalScrollBarVisibility="Disabled"
                       HorizontalScrollMode="Enabled"
                       VerticalScrollMode="Disabled">
@@ -474,6 +476,7 @@
                 IsItemClickEnabled="True"
                 ItemsSource="{x:Bind ViewModel.Tracks, Mode=OneWay}"
                 ItemTemplate="{StaticResource WideTrackTemplate}"
+                Padding="0,0,0,76"
                 SelectionMode="Single">
 
                 <ListView.Header>
@@ -525,14 +528,15 @@
                 <Button Content="Add Files" Command="{x:Bind ViewModel.AddFilesCommand}" AutomationProperties.Name="Add Files" ToolTipService.ToolTip="Add files to library" Style="{StaticResource DefaultButtonStyle}" />
             </StackPanel>
         </StackPanel>
+    </Grid>
+    </Grid>
 
         <!-- Floating Selection Action Ribbon -->
         <controls:SelectionRibbon
             x:Name="MusicSelectionRibbon"
-            Grid.Row="2"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Bottom"
-            Margin="0,0,0,16"
+            Margin="24,0,24,16"
             Canvas.ZIndex="100"
             PlayRequested="OnMusicPlayRequested"
             PlayNextRequested="OnMusicPlayNextRequested"

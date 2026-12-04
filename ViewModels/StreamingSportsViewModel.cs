@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
@@ -15,7 +16,7 @@ namespace LumiereMediaPlayer.ViewModels
 {
     public partial class StreamingSportsViewModel : ObservableObject, IDisposable
     {
-        private readonly WatchmodeService _watchmodeService;
+        private readonly IWatchmodeService _watchmodeService;
         private readonly ISettingsService _settingsService;
         private readonly object _ctsLock = new();
         private CancellationTokenSource? _loadCts;
@@ -53,9 +54,15 @@ namespace LumiereMediaPlayer.ViewModels
         [NotifyPropertyChangedFor(nameof(DetailsOverlayVisibility))]
         public partial bool IsDetailsOpen { get; set; }
 
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(SourcesLoadingVisibility))]
+        [NotifyPropertyChangedFor(nameof(NoSourcesVisibility))]
+        public partial bool IsSourcesLoading { get; set; }
+
         public bool HasLiveMatches => LiveMatches.Count > 0;
         public bool HasUpcomingMatches => UpcomingMatches.Count > 0;
         public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+        public bool HasSources => SelectedEventSources.Count > 0;
 
         public string SelectedEventTitle => SelectedEvent?.DisplayTitle ?? string.Empty;
         public string SelectedEventLeague => SelectedEvent?.LeagueBadge ?? string.Empty;
@@ -66,8 +73,10 @@ namespace LumiereMediaPlayer.ViewModels
         public Microsoft.UI.Xaml.Visibility LoadingOverlayVisibility => IsLoading ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
         public Microsoft.UI.Xaml.Visibility ErrorVisibility => HasError ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
         public Microsoft.UI.Xaml.Visibility DetailsOverlayVisibility => IsDetailsOpen ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        public Microsoft.UI.Xaml.Visibility SourcesLoadingVisibility => IsSourcesLoading ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        public Microsoft.UI.Xaml.Visibility NoSourcesVisibility => (!IsSourcesLoading && SelectedEventSources.Count == 0) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
-        public StreamingSportsViewModel(WatchmodeService watchmodeService, ISettingsService settingsService)
+        public StreamingSportsViewModel(IWatchmodeService watchmodeService, ISettingsService settingsService)
         {
             _watchmodeService = watchmodeService;
             _settingsService = settingsService;
@@ -79,11 +88,11 @@ namespace LumiereMediaPlayer.ViewModels
         {
         }
 
-        private static WatchmodeService ResolveDefaultWatchmodeService()
+        private static IWatchmodeService ResolveDefaultWatchmodeService()
         {
             try
             {
-                if (App.Services?.GetService(typeof(WatchmodeService)) is WatchmodeService svc)
+                if (App.Services?.GetService(typeof(IWatchmodeService)) is IWatchmodeService svc)
                 {
                     return svc;
                 }
@@ -174,27 +183,56 @@ namespace LumiereMediaPlayer.ViewModels
 
         private void ApplyFiltersAndPopulate(IEnumerable<WatchmodeLiveEvent> live, IEnumerable<WatchmodeLiveEvent> upcoming, List<string> favTeams)
         {
-            LiveMatches.Clear();
-            UpcomingMatches.Clear();
-
             var query = SearchText?.Trim() ?? string.Empty;
 
+            var filteredLive = new List<WatchmodeLiveEvent>();
             foreach (var ev in live)
             {
                 if (ev != null && MatchesFilter(ev, query))
                 {
                     UpdateFavoriteFlag(ev, favTeams);
-                    LiveMatches.Add(ev);
+                    filteredLive.Add(ev);
                 }
             }
 
+            var filteredUpcoming = new List<WatchmodeLiveEvent>();
             foreach (var ev in upcoming)
             {
                 if (ev != null && MatchesFilter(ev, query))
                 {
                     UpdateFavoriteFlag(ev, favTeams);
+                    filteredUpcoming.Add(ev);
+                }
+            }
+
+            Action updateAction = () =>
+            {
+                LiveMatches.Clear();
+                foreach (var ev in filteredLive)
+                {
+                    LiveMatches.Add(ev);
+                }
+
+                UpcomingMatches.Clear();
+                foreach (var ev in filteredUpcoming)
+                {
                     UpcomingMatches.Add(ev);
                 }
+
+                OnPropertyChanged(nameof(HasLiveMatches));
+                OnPropertyChanged(nameof(HasUpcomingMatches));
+                OnPropertyChanged(nameof(LiveMatchesVisibility));
+                OnPropertyChanged(nameof(EmptyStateVisibility));
+            };
+
+            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            {
+                dispatcher.TryEnqueue(() => updateAction());
+            }
+            else
+            {
+                updateAction();
             }
         }
 
@@ -209,7 +247,9 @@ namespace LumiereMediaPlayer.ViewModels
 
             if (ev.Title?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
             if (ev.HomeTeam?.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
+            if (ev.HomeTeam?.ShortName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
             if (ev.AwayTeam?.Name?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
+            if (ev.AwayTeam?.ShortName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
             if (ev.League?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
             if (ev.Sport?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) return true;
 
@@ -249,15 +289,11 @@ namespace LumiereMediaPlayer.ViewModels
         {
             try
             {
-                await Task.Delay(250, token);
+                await Task.Delay(250);
                 if (!token.IsCancellationRequested)
                 {
                     await LoadEventsAsync();
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected debounce cancellation
             }
             catch (Exception ex)
             {
@@ -284,10 +320,12 @@ namespace LumiereMediaPlayer.ViewModels
             if (ev == null)
             {
                 IsDetailsOpen = false;
+                IsSourcesLoading = false;
                 return;
             }
 
             IsDetailsOpen = true;
+            IsSourcesLoading = true;
             OnPropertyChanged(nameof(DetailsOverlayVisibility));
 
             try
@@ -313,6 +351,15 @@ namespace LumiereMediaPlayer.ViewModels
             {
                 System.Diagnostics.Debug.WriteLine($"[StreamingSportsViewModel] SelectEventAsync error: {ex.Message}");
             }
+            finally
+            {
+                if (selVer == Volatile.Read(ref _selectRequestVersion))
+                {
+                    IsSourcesLoading = false;
+                    OnPropertyChanged(nameof(HasSources));
+                    OnPropertyChanged(nameof(NoSourcesVisibility));
+                }
+            }
         }
 
         [RelayCommand]
@@ -320,6 +367,7 @@ namespace LumiereMediaPlayer.ViewModels
         {
             Interlocked.Increment(ref _selectRequestVersion);
             IsDetailsOpen = false;
+            IsSourcesLoading = false;
             OnPropertyChanged(nameof(DetailsOverlayVisibility));
             SelectedEvent = null;
             SelectedEventSources.Clear();
@@ -335,25 +383,58 @@ namespace LumiereMediaPlayer.ViewModels
 
             try
             {
-                if (Uri.TryCreate(targetUrl.Trim(), UriKind.Absolute, out var uri) &&
-                    (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+                Uri? nativeUri = null;
+                if (!string.IsNullOrWhiteSpace(source.AppUrl) && Uri.TryCreate(source.AppUrl.Trim(), UriKind.Absolute, out var appUri))
                 {
-                    await Launcher.LaunchUriAsync(uri);
+                    nativeUri = appUri;
+                }
+
+                string cleanWebUrl = !string.IsNullOrWhiteSpace(source.WebUrl) ? source.WebUrl.Trim() : (nativeUri == null ? targetUrl.Trim() : string.Empty);
+                if (nativeUri != null || !string.IsNullOrEmpty(cleanWebUrl))
+                {
+                    await StreamingRouter.LaunchStreamUriAsync(nativeUri, cleanWebUrl);
+                    return;
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[StreamingSportsViewModel] OpenSourceAsync error: {ex.Message}");
             }
+
+            try
+            {
+                if (Uri.TryCreate(targetUrl.Trim(), UriKind.Absolute, out var uri))
+                {
+                    await Launcher.LaunchUriAsync(uri);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[StreamingSportsViewModel] OpenSourceAsync fallback error: {ex.Message}");
+            }
+        }
+
+        public void CancelLoading()
+        {
+            Interlocked.Increment(ref _loadRequestVersion);
+            lock (_ctsLock)
+            {
+                try
+                {
+                    _loadCts?.Cancel();
+                    _loadCts?.Dispose();
+                }
+                catch { }
+                _loadCts = null;
+            }
+            IsLoading = false;
         }
 
         public void Dispose()
         {
+            CancelLoading();
             lock (_ctsLock)
             {
-                try { _loadCts?.Cancel(); _loadCts?.Dispose(); } catch { }
-                _loadCts = null;
                 try { _searchDebounceCts?.Cancel(); _searchDebounceCts?.Dispose(); } catch { }
                 _searchDebounceCts = null;
             }

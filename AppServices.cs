@@ -1,6 +1,8 @@
 using System;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
+using LumiereMediaPlayer.Services.Hardware;
+using LumiereMediaPlayer.Services.Search;
 using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +29,24 @@ public static class AppServices
 
     public static WatchmodeSyncService WatchmodeSync
         => App.Services.GetRequiredService<WatchmodeSyncService>();
+
+    public static IWatchmodeService WatchmodeService
+        => App.Services.GetRequiredService<IWatchmodeService>();
+
+    public static IMusicStreamingService MusicStreamingService
+        => App.Services.GetRequiredService<IMusicStreamingService>();
+
+    public static IMusicEnrichmentService MusicEnrichmentService
+        => App.Services.GetRequiredService<IMusicEnrichmentService>();
+
+    public static IMusicKeyedProvidersService MusicKeyedProvidersService
+        => App.Services.GetRequiredService<IMusicKeyedProvidersService>();
+
+    public static IMusicApiService MusicApiService
+        => App.Services.GetRequiredService<IMusicApiService>();
+
+    public static ITmdbService TmdbService
+        => App.Services.GetRequiredService<ITmdbService>();
 
     public static SettingsService Settings
         => App.Services.GetRequiredService<SettingsService>();
@@ -61,6 +81,24 @@ public static class AppServices
 
     public static IAppleTvLifecycleService AppleTvLifecycle
         => App.Services.GetRequiredService<IAppleTvLifecycleService>();
+
+    public static IDialogService Dialogs
+        => App.Services.GetRequiredService<IDialogService>();
+
+    public static IFilePickerService FilePickers
+        => App.Services.GetRequiredService<IFilePickerService>();
+
+    public static IUiDispatcherQueue Dispatcher
+        => App.Services.GetRequiredService<IUiDispatcherQueue>();
+
+    public static INativeDisplayHAL DisplayHAL
+        => App.Services.GetRequiredService<INativeDisplayHAL>();
+
+    public static ISearchSuggestionController SearchSuggestionController
+        => App.Services.GetRequiredService<ISearchSuggestionController>();
+
+    public static IVideoSurfaceController VideoSurfaceController
+        => App.Services.GetRequiredService<IVideoSurfaceController>();
 
     public static PlaybackViewModel PlaybackViewModel
         => App.Services.GetRequiredService<PlaybackViewModel>();
@@ -113,7 +151,15 @@ public static class AppServices
         => App.Services.GetRequiredService<StreamingSportsViewModel>());
     public static StreamingSportsViewModel StreamingSportsViewModel => _streamingSportsViewModel.Value;
 
-    private static readonly Lazy<StreamingDetailsViewModel> _streamingDetailsViewModel = new(()
-        => App.Services.GetRequiredService<StreamingDetailsViewModel>());
-    public static StreamingDetailsViewModel StreamingDetailsViewModel => _streamingDetailsViewModel.Value;
+    // Transient per page so StreamingDetailsPage -> StreamingDetailsPage navigations keep isolated load state.
+    public static StreamingDetailsViewModel StreamingDetailsViewModel
+        => App.Services is { } services
+            ? services.GetRequiredService<StreamingDetailsViewModel>()
+            : new StreamingDetailsViewModel();
+
+    // Transient per page so chained Artist -> Album -> Track navigations isolate load state.
+    public static StreamingMusicDetailsViewModel StreamingMusicDetailsViewModel
+        => App.Services is { } services
+            ? services.GetRequiredService<StreamingMusicDetailsViewModel>()
+            : new StreamingMusicDetailsViewModel();
 }

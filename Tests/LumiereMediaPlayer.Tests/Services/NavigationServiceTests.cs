@@ -1,4 +1,6 @@
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Pages;
 using LumiereMediaPlayer.Services;
@@ -111,7 +113,7 @@ public class NavigationServiceTests
         var navServiceCsPath = System.IO.Path.Combine(projectRoot, "Services", "NavigationService.cs");
 
         var xaml = System.IO.File.ReadAllText(mainWindowXamlPath);
-        var cs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var cs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         var navCs = System.IO.File.ReadAllText(navServiceCsPath);
 
         // Verify child items have SelectsOnInvoked="False" so WinUI 3 doesn't internally crash on selection
@@ -168,11 +170,32 @@ public class NavigationServiceTests
         Assert.IsTrue(cs.Contains("Brush overlayPaneBrush = GetNavigationPaneOverlayBrush(backdrop, theme, isLight);"),
                       "Sidebar overlayPaneBrush must use GetNavigationPaneOverlayBrush");
 
-        // GetNavigationPaneOverlayBrush must handle MicaAlt with proper subtle tinting matching intended Mica Alt theme
+        // GetNavigationPaneOverlayBrush must handle MicaAlt with neutral smoked-obsidian dark tint (zero accent contamination)
         Assert.IsTrue(cs.Contains("case AppThemeBackdrop.MicaAlt:"),
                       "GetNavigationPaneOverlayBrush must handle MicaAlt");
-        Assert.IsTrue(cs.Contains("ThemeHelper.Mix(Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 24), accent, 0.13)"),
-                      "MicaAlt dark tint must mix 13% accent with base charcoal to match intended Mica Alt theme");
+        Assert.IsTrue(cs.Contains("Color micaAltDark = Microsoft.UI.ColorHelper.FromArgb(255, 20, 20, 24);"),
+                      "MicaAlt dark overlay tint must use pure neutral obsidian matching transient shell/app flyouts");
+
+        // Overlay rail in windowed LeftCompact/LeftMinimal must reset SplitView PaneRoot ColumnSpan from OpenInlineLeft's 1 back to splitColCount (2)
+        Assert.IsTrue(cs.Contains("Grid.SetColumnSpan(_paneRoot, splitColCount)"),
+                      "UpdateNavigationPaneTheming must restore PaneRoot Grid.ColumnSpan so windowed overlay rail is never clipped to CompactPaneLength");
+
+        // Guard against the windowed flash-and-dismiss bug: UpdateTransportBarHeightSpacing must keep navRowSpan independent of isOverlayOpen
+        Assert.IsTrue(cs.Contains("int navRowSpan = overlapContentBehindBar ? 2 : 1;"),
+                      "UpdateTransportBarHeightSpacing must keep RootNavigationView docked cleanly without RowSpan 1<->2 transitions mid-PaneOpening");
+
+        // Guard overlay elevation chrome (ThemeShadow + LightDismissLayer scrim) and title bar deduplication
+        Assert.IsTrue(cs.Contains("ApplyOverlayChrome(") && cs.Contains("_lightDismissLayer"),
+                      "UpdateNavigationPaneTheming must apply cached ThemeShadow elevation and LightDismissLayer scrim for windowed overlays");
+
+        // Guard against windowed startup missing-icon regression: clear PaneClipRectangle on closed compact/minimal rails
+        Assert.IsTrue(cs.Contains("if (_paneRoot.Clip != null)"),
+                      "UpdateNavigationPaneTheming must clear PaneClipRectangle when closed compact/minimal so TranslateX=-208 does not clip rail icons");
+
+        // Verify collapsed rail menu items vertically center between top controls and footer Settings, and revert to Top when open
+        Assert.IsTrue(cs.Contains("UpdateCollapsedRailIconAlignment(") &&
+                      cs.Contains("shouldCenter ? VerticalAlignment.Center : VerticalAlignment.Top"),
+                      "UpdateNavigationPaneTheming must center collapsed compact rail items while keeping expanded/inline rails top-aligned");
     }
 
     [TestMethod]
@@ -263,12 +286,13 @@ public class NavigationServiceTests
         var mfhCs = System.IO.File.ReadAllText(mediaFlyoutHelperCsPath);
         var sdCs = System.IO.File.ReadAllText(streamingDetailsCsPath);
 
-        // 1. ThemeHelper must define ApplyThemeToContentDialog
+        // 1. ThemeHelper must define ApplyThemeToContentDialog and configure theme + Glassy/standard background
         Assert.IsTrue(thCs.Contains("public static void ApplyThemeToContentDialog(ContentDialog? dialog)"),
             "ThemeHelper must define ApplyThemeToContentDialog");
-        Assert.IsTrue(thCs.Contains("dialog.RequestedTheme = theme;"),
+        Assert.IsTrue(thCs.Contains("dialog.RequestedTheme = effectiveTheme;"),
             "ApplyThemeToContentDialog must set RequestedTheme");
-        Assert.IsTrue(thCs.Contains("dialog.Background = GetFlyoutPresenterBackground(backdrop, theme);"),
+        Assert.IsTrue(thCs.Contains("bgBrush = GetFlyoutPresenterBackground(backdrop, effectiveTheme);") &&
+                      thCs.Contains("dialog.Background = bgBrush;"),
             "ApplyThemeToContentDialog must assign dynamic backdrop background");
 
         // 2. MediaFlyoutHelper.ShowDialogSafeAsync must automatically theme ContentDialogs
@@ -295,7 +319,7 @@ public class NavigationServiceTests
         var mainWindowCsPath = System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs");
         var navServiceCsPath = System.IO.Path.Combine(projectRoot, "Services", "NavigationService.cs");
 
-        var mainCs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var mainCs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         var navCs = System.IO.File.ReadAllText(navServiceCsPath);
 
         // 1. MainWindow must implement StopActiveVideoPlayback method
@@ -338,7 +362,7 @@ public class NavigationServiceTests
         var twitchCsPath = System.IO.Path.Combine(projectRoot, "Pages", "StreamingTwitchPage.xaml.cs");
         var youTubeCsPath = System.IO.Path.Combine(projectRoot, "Pages", "StreamingYouTubePage.xaml.cs");
 
-        var mainCs = System.IO.File.ReadAllText(mainWindowCsPath);
+        var mainCs = string.Concat(System.IO.Directory.GetFiles(projectRoot, "MainWindow*.cs").Select(System.IO.File.ReadAllText));
         var twitchCs = System.IO.File.ReadAllText(twitchCsPath);
         var ytCs = System.IO.File.ReadAllText(youTubeCsPath);
 
@@ -365,5 +389,333 @@ public class NavigationServiceTests
         // 4. UpdateTitleBarInsets must dynamically expand left padding to OpenPaneLength when pane is open
         Assert.IsTrue(mainCs.Contains("AppTitleBarLeftPaddingColumn.Width = new GridLength(RootNavigationView.OpenPaneLength);"),
             "UpdateTitleBarInsets must expand AppTitleBarLeftPaddingColumn to RootNavigationView.OpenPaneLength when open to prevent clipping");
+    }
+
+    [TestMethod]
+    public void Verify_StreamingCompactFlyout_AlignsBesideIconGrid()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        var navCsPath = System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs");
+        var navCs = System.IO.File.ReadAllText(navCsPath);
+
+        Assert.IsTrue(navCs.Contains("private void ShowStreamingCompactFlyout(bool toggleIfOpen)"),
+            "MainWindow.Navigation.cs must centralize Streaming compact flyout display in ShowStreamingCompactFlyout");
+        Assert.IsTrue(
+            navCs.Contains("ShowStreamingCompactFlyout(toggleIfOpen: false)") &&
+            navCs.Contains("ShowStreamingCompactFlyout(toggleIfOpen: true)"),
+            "Both NavigateForNavItem and OnStreamingNavItemTapped must route through ShowStreamingCompactFlyout");
+        Assert.IsTrue(
+            navCs.Contains("EnsureMenuItemsHostResolved();") &&
+            navCs.Contains("FlyoutPlacementMode.RightEdgeAlignedTop") &&
+            navCs.Contains("StreamingCompactFlyout.ShowAt(placementTarget, showOptions)"),
+            "ShowStreamingCompactFlyout must align its top edge beside MenuItemsHost (starting from Home) using FlyoutPlacementMode.RightEdgeAlignedTop");
+        Assert.IsTrue(
+            navCs.Contains("_menuItemsScrollViewer.VerticalOffset") &&
+            navCs.Contains("placementTarget = StreamingNavItem") &&
+            navCs.Contains("MarkStreamingFlyoutInteractionHandled"),
+            "ShowStreamingCompactFlyout must guard against scrolled compact rails, retain StreamingNavItem fallback, and deduplicate Tapped/ItemInvoked calls");
+
+        var mainWindowCsPath = System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs");
+        var mainWindowCs = System.IO.File.ReadAllText(mainWindowCsPath);
+        Assert.IsTrue(
+            mainWindowCs.Contains("SyncStreamingMenuItemsForPaneState(paneIsOpen);") &&
+            mainWindowCs.Contains("FlyoutBase.SetAttachedFlyout(nviRoot, null);") &&
+            !mainWindowCs.Contains("StreamingNavItem.MenuItems.Clear();"),
+            "UpdateNavigationPaneTheming must suppress built-in ChildrenFlyout via AttachedFlyout without clearing StreamingNavItem.MenuItems so NavigationViewItemMenuItemsHost never breaks");
+    }
+
+    [TestMethod]
+    public void Verify_StreamingNavItem_DeterministicHits_And_NoFlyoutHoverAnimations()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        var xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml"));
+        var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
+        var mainWindowCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+
+        // 1. StreamingCompactFlyout must not wire hover animations (no icon hover spin or accordion hover zoom).
+        Assert.IsFalse(xaml.Contains("OnFlyoutItemPointerEntered"),
+            "StreamingCompactFlyout buttons must not attach PointerEntered=\"OnFlyoutItemPointerEntered\"");
+        Assert.IsFalse(mainWindowCs.Contains("OnFlyoutItemPointerEntered"),
+            "MainWindow.xaml.cs must remove unused OnFlyoutItemPointerEntered hover handler");
+        Assert.IsFalse(navCs.Contains("SpringAnimationHelper.SetupStackedAccordionButtons"),
+            "OnStreamingCompactFlyoutOpened must not invoke SpringAnimationHelper.SetupStackedAccordionButtons hover spring animation");
+
+        // 2. StreamingNavItem clicks in collapsed mode must bypass NavigationViewItem handled/tap-slop drops and light-dismiss races.
+        Assert.IsTrue(
+            xaml.Contains("Closed=\"OnStreamingCompactFlyoutClosed\"") &&
+            xaml.Contains("helpers:FlyoutHelper.EnableSmoothAnimation=\"False\""),
+            "StreamingCompactFlyout must track Closed events and disable deferred smooth-close IsOpen lag");
+        Assert.IsTrue(
+            xaml.Contains("x:Name=\"StreamingNavIcon\"") &&
+            xaml.Contains("IsHitTestVisible=\"False\""),
+            "StreamingNavIcon must be IsHitTestVisible=\"False\" so press spin transforms do not disturb pointer hit tracking");
+        Assert.IsTrue(
+            mainWindowCs.Contains("HookStreamingNavItemHitHandlers();"),
+            "OnWindowLoaded must hook StreamingNavItem hit handlers");
+        Assert.IsTrue(
+            navCs.Contains("private void HookStreamingNavItemHitHandlers()") &&
+            navCs.Contains("UIElement.PointerPressedEvent") &&
+            navCs.Contains("UIElement.PointerReleasedEvent") &&
+            navCs.Contains("handledEventsToo: true") &&
+            navCs.Contains("_streamingFlyoutClosedTick") &&
+            navCs.Contains("ShowStreamingCompactFlyout(toggleIfOpen: false);"),
+            "StreamingNavItem must handle PointerPressed/PointerReleased with handledEventsToo: true and guard light-dismiss reopen races");
+
+        // 3. Collapsed rail search button is removed exclusively when on streaming pages in collapsed state
+        Assert.IsTrue(
+            navCs.Contains("private void UpdateCollapsedRailSearchVisibility(") &&
+            navCs.Contains("bool hideCollapsedSearch = isStreaming && !paneIsOpen;") &&
+            navCs.Contains("RootNavigationView.AutoSuggestBox = targetBox;") &&
+            navCs.Contains("FindVisualChild<Button>(searchRoot, \"PaneAutoSuggestButton\")") &&
+            mainWindowCs.Contains("UpdateCollapsedRailSearchVisibility(paneIsOpen);") &&
+            mainWindowCs.Contains("UpdateCollapsedRailSearchVisibility(false);") &&
+            mainWindowCs.Contains("UpdateCollapsedRailSearchVisibility(true);"),
+            "Collapsed rail search button must be hidden exclusively on collapsed streaming pages and restored elsewhere");
+    }
+
+    [TestMethod]
+    public void StreamingHierarchy_NavBarOptionSwitches_NeverShowBackButton()
+    {
+        var hierarchy = new StreamingNavigationHierarchy();
+        int stackDepth = 0;
+
+        // Simulate clicking through the array of top-level and Streaming Navigation Bar / Flyout options:
+        // Home -> MusicLibrary -> Streaming Movies -> TV Shows -> YouTube -> Twitch -> Music -> Sports
+        for (int navStep = 0; navStep < 8; navStep++)
+        {
+            hierarchy.MarkPendingRootNavigation();
+            if (navStep > 0) stackDepth++;
+            hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, stackDepth);
+
+            Assert.AreEqual(0, hierarchy.HierarchyDepth, $"Nav-bar switch step {navStep} must reset hierarchical depth to 0.");
+            Assert.IsFalse(
+                hierarchy.ShouldShowBackButton(
+                    isFullscreen: false,
+                    isVideoPlaybackActiveOnVideoPage: false,
+                    isStreamingSection: true,
+                    webViewCanGoBack: false,
+                    isExpandedLeftPaneWithoutCompactOverlay: false),
+                $"Nav-bar switch step {navStep} must not surface the back button.");
+            Assert.IsFalse(
+                hierarchy.CanGoBackHierarchically(isStreamingSection: true, webViewCanGoBack: false, frameCanGoBack: stackDepth > 0),
+                "Hardware/UI hierarchical back must remain disabled across top-level nav-bar peer transitions.");
+        }
+    }
+
+    [TestMethod]
+    public void StreamingHierarchy_DeepDrillDownAndUnwind_MaintainsHierarchicalBackUntilRoot()
+    {
+        var hierarchy = new StreamingNavigationHierarchy();
+        int stackDepth = 2; // Landed on Movies or Music via nav bar after earlier tabs
+
+        hierarchy.MarkPendingRootNavigation();
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, stackDepth);
+        Assert.AreEqual(0, hierarchy.HierarchyDepth);
+        Assert.IsFalse(hierarchy.ShouldShowBackButton(false, false, true, false, false));
+
+        // Traverse (n+1) deep: Details 1 -> Details 2 -> Details 3 -> YouTube Trailer (4)
+        for (int depth = 1; depth <= 4; depth++)
+        {
+            stackDepth++;
+            hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, stackDepth);
+            Assert.AreEqual(depth, hierarchy.HierarchyDepth);
+            Assert.IsTrue(hierarchy.ShouldShowBackButton(false, false, true, false, false), $"Back button must appear at depth {depth}.");
+            Assert.IsTrue(hierarchy.CanGoBackHierarchically(true, false, true));
+        }
+
+        // Internal WebView navigation inside trailer YouTube page adds WebView history
+        Assert.IsTrue(hierarchy.ShouldShowBackButton(false, false, true, webViewCanGoBack: true, false));
+        Assert.IsTrue(hierarchy.CanGoBackHierarchically(true, webViewCanGoBack: true, frameCanGoBack: true));
+
+        // Unwind Frame steps (4 -> 3 -> 2 -> 1) cleanly keeping Back visible until depth == 0
+        for (int depth = 3; depth >= 1; depth--)
+        {
+            stackDepth--;
+            hierarchy.OnNavigated(isBackOrForwardHistoryStep: true, stackDepth);
+            Assert.AreEqual(depth, hierarchy.HierarchyDepth);
+            Assert.IsTrue(hierarchy.ShouldShowBackButton(false, false, true, false, false), $"Back button must remain visible while unwinding depth {depth}.");
+        }
+
+        // Final step (1 -> 0) returns to root hub page and hides Back button again
+        stackDepth--;
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: true, stackDepth);
+        Assert.AreEqual(0, hierarchy.HierarchyDepth);
+        Assert.IsFalse(hierarchy.ShouldShowBackButton(false, false, true, false, false));
+        Assert.IsFalse(hierarchy.CanGoBackHierarchically(true, false, frameCanGoBack: stackDepth > 0));
+
+        // Forward navigation restores depth 1 cleanly
+        stackDepth++;
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: true, stackDepth);
+        Assert.AreEqual(1, hierarchy.HierarchyDepth);
+        Assert.IsTrue(hierarchy.ShouldShowBackButton(false, false, true, false, false));
+    }
+
+    [TestMethod]
+    public void StreamingHierarchy_MidChainNavBarSwitch_ResetsDepth_AndWebViewBackTogglesOnHub()
+    {
+        var hierarchy = new StreamingNavigationHierarchy();
+        hierarchy.MarkPendingRootNavigation();
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, 1);
+
+        // Drill 2 levels deep
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, 2);
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, 3);
+        Assert.AreEqual(2, hierarchy.HierarchyDepth);
+
+        // User picks YouTube or Sports from Nav Bar mid-chain -> resets depth to 0 immediately
+        hierarchy.MarkPendingRootNavigation();
+        hierarchy.OnNavigated(isBackOrForwardHistoryStep: false, 4);
+        Assert.AreEqual(0, hierarchy.HierarchyDepth);
+        Assert.IsFalse(hierarchy.ShouldShowBackButton(false, false, true, webViewCanGoBack: false, false));
+
+        // Clicking a video inside YouTube/Twitch WebView turns Back on; returning to WebView home turns it off
+        Assert.IsTrue(hierarchy.ShouldShowBackButton(false, false, true, webViewCanGoBack: true, false));
+        Assert.IsTrue(hierarchy.CanGoBackHierarchically(true, webViewCanGoBack: true, frameCanGoBack: true));
+        Assert.IsFalse(hierarchy.ShouldShowBackButton(false, false, true, webViewCanGoBack: false, false));
+    }
+
+    [TestMethod]
+    public void Verify_HierarchicalStreamingBack_MainWindowAndSubPagesWiring()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
+        var mainCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+        var navSvcCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Services", "NavigationService.cs"));
+        var musicDetailsCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingMusicDetailsPage.xaml.cs"));
+
+        Assert.IsTrue(
+            navCs.Contains("internal bool ShouldShowNavigationBackButton()") &&
+            navCs.Contains("StreamingNavigationHierarchy") &&
+            navCs.Contains("bool isRootNavSwitch = false") &&
+            navCs.Contains("ContentFrame.Content is StreamingMusicDetailsPage"),
+            "MainWindow.Navigation.cs must wire StreamingNavigationHierarchy, differentiate nav-bar switches, and recognize StreamingMusicDetailsPage.");
+
+        Assert.IsTrue(
+            navSvcCs.Contains("MarkPendingRootNavigation()") &&
+            navSvcCs.Contains("ClearPendingRootNavigation()"),
+            "NavigationService must mark top-level nav switches as hierarchical roots.");
+
+        Assert.IsTrue(
+            mainCs.Contains("bool isStreaming = NavigationService.IsStreamingSection(ContentFrame?.CurrentSourcePageType, ContentFrame?.Content);") &&
+            mainCs.Contains("UpdateBackButtonState();"),
+            "ForceRefreshNavigationViewLayout must preserve Streaming LeftCompact mode and refresh Back button visibility.");
+
+        Assert.IsTrue(
+            musicDetailsCs.Contains("Frame.BackStack.Any(entry => entry.SourcePageType == typeof(StreamingMusicPage))"),
+            "StreamingMusicDetailsPage credit clicks must unwind multi-level detail stacks cleanly back to StreamingMusicPage.");
+    }
+
+    [TestMethod]
+    public void Verify_TwitchAndYouTube_FullFillParity_And_NoPaneLeakOnSwitch()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+
+        var twitchXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingTwitchPage.xaml"));
+        var ytXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingYouTubePage.xaml"));
+        var twitchCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingTwitchPage.xaml.cs"));
+        var ytCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingYouTubePage.xaml.cs"));
+        var helperCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Helpers", "StreamingWebViewHelper.cs"));
+        var mainCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+        var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
+        var navSvcCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Services", "NavigationService.cs"));
+
+        // 1. Twitch XAML matches YouTube's full-bleed viewport and lifecycle hooks (no Loaded-delayed init or GlassHost)
+        Assert.IsFalse(twitchXaml.Contains("Loaded=\"OnPageLoaded\""),
+            "StreamingTwitchPage.xaml must initialize WebView2 in constructor like StreamingYouTubePage rather than waiting for Loaded.");
+        Assert.IsTrue(
+            twitchXaml.Contains("Margin=\"0,48,0,0\"") &&
+            ytXaml.Contains("Margin=\"0,48,0,0\"") &&
+            twitchXaml.Contains("SizeChanged=\"OnWebViewContainerSizeChanged\"") &&
+            ytXaml.Contains("SizeChanged=\"OnWebViewContainerSizeChanged\""),
+            "Twitch and YouTube must share identical full-fill PageContent bounds and SizeChanged WebView relayout.");
+
+        // 2. Both pages disable NavigationCacheMode, use shared WebView2 helper, handle SPA cancellations, and guard fullscreen exit
+        Assert.IsTrue(
+            twitchCs.Contains("NavigationCacheMode = NavigationCacheMode.Disabled;") &&
+            ytCs.Contains("NavigationCacheMode = NavigationCacheMode.Disabled;") &&
+            twitchCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") &&
+            ytCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") &&
+            twitchCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") &&
+            ytCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") &&
+            twitchCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()") &&
+            ytCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()"),
+            "Twitch and YouTube must share cached WebView2 environment creation, SPA cancellation handling, and conditional fullscreen exit.");
+
+        Assert.IsTrue(
+            helperCs.Contains("IsStatusBarEnabled = false") &&
+            helperCs.Contains("ShouldExitFullscreenOnDispose"),
+            "StreamingWebViewHelper must disable status-bar chrome and expose conditional fullscreen check.");
+
+        // 3. Switching Twitch <-> YouTube must never force NavigationView into Left / IsPaneOpen = true when in Streaming
+        Assert.IsTrue(
+            mainCs.Contains("bool wasStreamingFullScreen = _isStreamingFullScreen;") &&
+            mainCs.Contains("else if (flag3 && wasStreamingFullScreen)") &&
+            mainCs.Contains("RootNavigationView.PaneDisplayMode = isStreaming") &&
+            navSvcCs.Contains("bool isStreaming = IsStreamingSection(pageType);") &&
+            navCs.Contains("RootNavigationView.PaneDisplayMode != NavigationViewPaneDisplayMode.Left"),
+            "Fullscreen restoration, NavigationService, and OnContentFrameNavigated must preserve LeftCompact and avoid leaking an open 256px drawer on Twitch <-> YouTube switches.");
+    }
+
+    [TestMethod]
+    public void Verify_TwitchNavIcons_FillBrandColorWhenActive_MatchingYouTube()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+
+        var mainXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml"));
+        var mainCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml.cs"));
+        var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
+        var helperCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Helpers", "StreamingWebViewHelper.cs"));
+
+        // Both Twitch navigation icons use PathIcon sized 16x11 (2.5px vertical margin => 16x16 IconBox parity) with TwitchBrandBrush
+        Assert.IsTrue(
+            mainXaml.Contains("x:Name=\"FlyoutTwitchNavIcon\"") &&
+            mainXaml.Contains("x:Name=\"StreamTwitchNavIcon\"") &&
+            !mainXaml.Contains("x:Name=\"StreamTwitchNavIcon\"\r\n                                    Glyph=") &&
+            mainXaml.Contains("Foreground=\"{StaticResource TwitchBrandBrush}\""),
+            "MainWindow.xaml must declare StreamTwitchNavIcon and FlyoutTwitchNavIcon as PathIcons styled with TwitchBrandBrush.");
+
+        // Helper provides EvenOdd outline (inactive) vs solid brand-filled (active) controller geometry
+        Assert.IsTrue(
+            helperCs.Contains("UpdateTwitchControllerIcon(") &&
+            helperCs.Contains("CreateTwitchControllerGeometry(bool isFilled)") &&
+            helperCs.Contains("FillRule.EvenOdd") &&
+            helperCs.Contains("if (!isFilled)"),
+            "StreamingWebViewHelper must provide both outline and solid brand-filled EvenOdd controller geometries.");
+
+        // Both UpdateNavIconsState and UpdateStreamingFlyoutSelection invoke ApplyTwitchNavIcons instead of static outline glyph,
+        // and pointer press animation supports IconElement (covering both FontIcon and PathIcon).
+        Assert.IsTrue(
+            mainCs.Contains("ApplyTwitchNavIcons(isStreamTwitch, twitchBrandBrush, includeStreamNavIcon: true);") &&
+            navCs.Contains("ApplyTwitchNavIcons(flag5, twitchBrandBrush, includeStreamNavIcon: false);") &&
+            mainCs.Contains("is IconElement { RenderTransform: CompositeTransform renderTransform }") &&
+            !mainCs.Contains("StreamTwitchNavIcon.Glyph =") &&
+            !mainCs.Contains("FlyoutTwitchNavIcon.Glyph =") &&
+            !navCs.Contains("FlyoutTwitchNavIcon.Glyph ="),
+            "MainWindow must toggle Twitch nav/flyout icons between outline and solid brand-filled geometry without locking them to an outline glyph.");
     }
 }

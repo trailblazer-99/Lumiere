@@ -20,6 +20,13 @@ namespace LumiereMediaPlayer.Helpers
         };
 
         private static readonly ConcurrentDictionary<string, string> _dynamicCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, DateTime> _negativeCache = new(StringComparer.OrdinalIgnoreCase);
+
+        internal static void ClearCaches()
+        {
+            _dynamicCache.Clear();
+            _negativeCache.Clear();
+        }
 
         private static void CacheDynamic(string key, string url)
         {
@@ -95,6 +102,12 @@ namespace LumiereMediaPlayer.Helpers
         {
             try
             {
+                string detected = LumiereMediaPlayer.Services.Streaming.RegionHelper.GetDefaultDetectedRegion();
+                if (!string.IsNullOrWhiteSpace(detected))
+                {
+                    return detected.Trim().ToLowerInvariant();
+                }
+
                 string osRegion = RegionInfo.CurrentRegion.TwoLetterISORegionName.ToLowerInvariant();
                 if (!string.IsNullOrEmpty(osRegion)) return osRegion;
             }
@@ -116,12 +129,22 @@ namespace LumiereMediaPlayer.Helpers
                 return strippedPath;
             }
 
-            // Match if input title begins with full canonical show/movie title followed by a delimiter (e.g. colon, dash, space)
+            // Match only when followed by explicit subtitle/season separators (never arbitrary trailing words)
             foreach (var kvp in _canonicalDatabase)
             {
                 if (clean.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (clean.Length == kvp.Key.Length || !char.IsLetterOrDigit(clean[kvp.Key.Length]))
+                    if (clean.Length == kvp.Key.Length)
+                    {
+                        return kvp.Value;
+                    }
+
+                    string tail = clean.Substring(kvp.Key.Length).TrimStart();
+                    if (tail.StartsWith(':') || tail.StartsWith('-') || tail.StartsWith('–') || tail.StartsWith('—') ||
+                        tail.StartsWith('(') || tail.StartsWith('[') ||
+                        tail.StartsWith("Season ", StringComparison.OrdinalIgnoreCase) ||
+                        tail.StartsWith("Part ", StringComparison.OrdinalIgnoreCase) ||
+                        tail.StartsWith("Series ", StringComparison.OrdinalIgnoreCase))
                     {
                         return kvp.Value;
                     }
@@ -129,6 +152,81 @@ namespace LumiereMediaPlayer.Helpers
             }
 
             return null;
+        }
+
+        private static string NormalizeTitle(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            string withoutParens = Regex.Replace(text, @"\s*[\(\[][^\)\]]*[\)\]]", " ");
+            string collapsed = Regex.Replace(withoutParens.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
+            return collapsed;
+        }
+
+        private static string ToUrlSlug(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            string withoutParens = Regex.Replace(text, @"\s*[\(\[][^\)\]]*[\)\]]", " ");
+            return Regex.Replace(withoutParens.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        }
+
+        internal static bool TitlesMatchStrictly(string? candidateTitle, string? queryTitle)
+        {
+            if (string.IsNullOrWhiteSpace(candidateTitle) || string.IsNullOrWhiteSpace(queryTitle)) return false;
+
+            string normCandidate = NormalizeTitle(candidateTitle);
+            string normQuery = NormalizeTitle(queryTitle);
+            if (string.IsNullOrEmpty(normCandidate) || string.IsNullOrEmpty(normQuery)) return false;
+
+            if (string.Equals(normCandidate, normQuery, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            string trimmedCandidate = candidateTitle.Trim();
+            string trimmedQuery = queryTitle.Trim();
+            if (trimmedCandidate.StartsWith(trimmedQuery + ":", StringComparison.OrdinalIgnoreCase) ||
+                trimmedCandidate.StartsWith(trimmedQuery + " -", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        internal static string? SelectBestPathFromSearchHtml(string html, string cleanTitle, string mediaType)
+        {
+            if (string.IsNullOrWhiteSpace(html) || string.IsNullOrWhiteSpace(cleanTitle)) return null;
+
+            string titleSlug = ToUrlSlug(cleanTitle);
+            if (string.IsNullOrEmpty(titleSlug)) return null;
+
+            string expectedSegment = mediaType.Equals("movie", StringComparison.OrdinalIgnoreCase) ? "movie/" : "show/";
+            var matches = Regex.Matches(html, @"(?:https://tv\.apple\.com)?/[a-z]{2}/((show|movie)/([a-zA-Z0-9_-]+)/umc\.cmc\.[a-zA-Z0-9]+)");
+
+            string? matchedFallbackType = null;
+            foreach (Match m in matches)
+            {
+                string fullPath = m.Groups[1].Value;
+                string urlSlug = m.Groups[3].Value.ToLowerInvariant();
+
+                bool isExactSlug = string.Equals(urlSlug, titleSlug, StringComparison.Ordinal);
+                bool isYearOrSeasonVariant = urlSlug.StartsWith(titleSlug + "-", StringComparison.Ordinal) &&
+                    Regex.IsMatch(urlSlug.Substring(titleSlug.Length + 1), @"^(?:\d{4}|season-\d+|part-\d+)$");
+
+                if (!isExactSlug && !isYearOrSeasonVariant)
+                {
+                    continue;
+                }
+
+                if (fullPath.StartsWith(expectedSegment, StringComparison.OrdinalIgnoreCase))
+                {
+                    return fullPath;
+                }
+
+                matchedFallbackType ??= fullPath;
+            }
+
+            return matchedFallbackType;
         }
 
         public static async Task<string> ResolveAppleTvUrlAsync(string title, string mediaType = "movie", string? currentUrl = null, string? region = null)
@@ -152,66 +250,21 @@ namespace LumiereMediaPlayer.Helpers
                 return $"https://tv.apple.com/{targetRegion}/{knownPath}";
             }
 
-            // 3. Check dynamic in-memory cache
-            string cacheKey = $"{cleanTitle}_{targetRegion}";
+            // 3. Check dynamic in-memory cache & short negative search cache
+            string cacheKey = $"{cleanTitle}_{targetRegion}_{mediaType}";
             if (_dynamicCache.TryGetValue(cacheKey, out var cachedUrl))
             {
                 return cachedUrl;
             }
 
-            // 4. Dynamically scrape tv.apple.com search page
-            try
+            string searchFallbackUrl = $"https://tv.apple.com/{targetRegion}/search?term={Uri.EscapeDataString(cleanTitle)}";
+            if (_negativeCache.TryGetValue(cacheKey, out DateTime expiresUtc))
             {
-                string encoded = Uri.EscapeDataString(cleanTitle);
-                string searchUrl = $"https://tv.apple.com/us/search?term={encoded}";
-
-                var response = await _httpClient.GetStringAsync(searchUrl);
-                if (!string.IsNullOrWhiteSpace(response))
-                {
-                    var matches = Regex.Matches(response, @"https://tv\.apple\.com/[a-z]{2}/((?:show|movie)/[a-zA-Z0-9_-]+/umc\.cmc\.[a-zA-Z0-9]+)");
-
-                    string slug = Regex.Replace(cleanTitle.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
-                    string? bestPath = null;
-
-                    foreach (Match m in matches)
-                    {
-                        string path = m.Groups[1].Value;
-                        if (path.Contains($"/{slug}/", StringComparison.OrdinalIgnoreCase))
-                        {
-                            bestPath = path;
-                            break;
-                        }
-                    }
-
-                    if (bestPath == null && matches.Count > 0)
-                    {
-                        string firstWord = slug.Split('-')[0];
-                        foreach (Match m in matches)
-                        {
-                            string path = m.Groups[1].Value;
-                            if (path.Contains(firstWord, StringComparison.OrdinalIgnoreCase))
-                            {
-                                bestPath = path;
-                                break;
-                            }
-                        }
-                        bestPath ??= matches[0].Groups[1].Value;
-                    }
-
-                    if (!string.IsNullOrEmpty(bestPath))
-                    {
-                        string resolvedUrl = $"https://tv.apple.com/{targetRegion}/{bestPath}";
-                        CacheDynamic(cacheKey, resolvedUrl);
-                        return resolvedUrl;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[AppleTvDeepLinkHelper] Web search failed: {ex.Message}");
+                if (DateTime.UtcNow < expiresUtc) return searchFallbackUrl;
+                _negativeCache.TryRemove(cacheKey, out _);
             }
 
-            // 5. Fallback to iTunes Search API
+            // 4. Prefer structured iTunes Search API first using targetRegion with strict title match
             try
             {
                 string itunesMediaType = mediaType.Equals("movie", StringComparison.OrdinalIgnoreCase) ? "movie" : "tvShow";
@@ -227,7 +280,7 @@ namespace LumiereMediaPlayer.Helpers
                         if (item.TryGetProperty("trackName", out var tn)) name = tn.GetString() ?? "";
                         else if (item.TryGetProperty("collectionName", out var cn)) name = cn.GetString() ?? "";
 
-                        if (name.Contains(cleanTitle, StringComparison.OrdinalIgnoreCase) || cleanTitle.Contains(name, StringComparison.OrdinalIgnoreCase))
+                        if (TitlesMatchStrictly(name, cleanTitle))
                         {
                             string directUrl = "";
                             if (item.TryGetProperty("trackViewUrl", out var tvu)) directUrl = tvu.GetString() ?? "";
@@ -235,8 +288,30 @@ namespace LumiereMediaPlayer.Helpers
 
                             if (!string.IsNullOrEmpty(directUrl))
                             {
-                                CacheDynamic(cacheKey, directUrl);
-                                return directUrl;
+                                if (directUrl.Contains("tv.apple.com/", StringComparison.OrdinalIgnoreCase) &&
+                                    directUrl.Contains("umc.cmc.", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    CacheDynamic(cacheKey, directUrl);
+                                    return directUrl;
+                                }
+
+                                // Legacy itunes.apple.com/movie/.../id... links fail inside the Windows Apple TV app;
+                                // inspect page HTML once to see if it links/redirects to a canonical tv.apple.com/umc.cmc. URL.
+                                try
+                                {
+                                    var itunesHtml = await _httpClient.GetStringAsync(directUrl);
+                                    string? upgradedPath = SelectBestPathFromSearchHtml(itunesHtml, cleanTitle, mediaType);
+                                    if (!string.IsNullOrEmpty(upgradedPath))
+                                    {
+                                        string canonicalUrl = $"https://tv.apple.com/{targetRegion}/{upgradedPath}";
+                                        CacheDynamic(cacheKey, canonicalUrl);
+                                        return canonicalUrl;
+                                    }
+                                }
+                                catch (Exception upgradeEx)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"[AppleTvDeepLinkHelper] Legacy iTunes upgrade skipped: {upgradeEx.Message}");
+                                }
                             }
                         }
                     }
@@ -247,8 +322,27 @@ namespace LumiereMediaPlayer.Helpers
                 System.Diagnostics.Debug.WriteLine($"[AppleTvDeepLinkHelper] iTunes API failed: {ex.Message}");
             }
 
-            // 6. Safe fallback with explicit region search term
-            return $"https://tv.apple.com/{targetRegion}/search?term={Uri.EscapeDataString(cleanTitle)}";
+            // 5. Fallback: inspect regional tv.apple.com search HTML only for strict title slug matches
+            try
+            {
+                var response = await _httpClient.GetStringAsync(searchFallbackUrl);
+                string? bestPath = SelectBestPathFromSearchHtml(response, cleanTitle, mediaType);
+
+                if (!string.IsNullOrEmpty(bestPath))
+                {
+                    string resolvedUrl = $"https://tv.apple.com/{targetRegion}/{bestPath}";
+                    CacheDynamic(cacheKey, resolvedUrl);
+                    return resolvedUrl;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[AppleTvDeepLinkHelper] Web search failed: {ex.Message}");
+            }
+
+            // 6. Safe fallback with explicit region search term (never redirect to an unrelated featured title)
+            _negativeCache[cacheKey] = DateTime.UtcNow.AddMinutes(5);
+            return searchFallbackUrl;
         }
 
         public static string RewriteUrlRegion(string url, string targetRegion)
