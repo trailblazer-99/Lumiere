@@ -1,8 +1,10 @@
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Models;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,13 +17,480 @@ using Windows.UI;
 namespace LumiereMediaPlayer.Helpers
 {
     /// <summary>
+    /// Common contract implemented by full-bleed embedded WebView2 streaming tabs
+    /// (YouTube, Twitch, Netflix, Prime Video).
+    /// </summary>
+    internal interface IStreamingWebViewPage
+    {
+        bool CanGoBack { get; }
+        void GoBack();
+        void SetFullscreenPresentation(bool isFullScreen);
+    }
+
+    /// <summary>
+    /// Shared WebView2 lifecycle, theme configuration, history/fullscreen wiring, and cleanup
+    /// host for full-bleed streaming provider tabs.
+    /// </summary>
+    internal sealed class StreamingWebViewHost
+    {
+        private readonly Grid _webViewContainer;
+        private readonly UIElement _loadingOverlay;
+        private readonly UIElement _errorOverlay;
+        private readonly DispatcherQueue _dispatcherQueue;
+        private readonly Func<string> _getTargetUrl;
+        private readonly Action<bool> _setFullscreenPresentation;
+        private readonly string _logTag;
+        private readonly Func<Task<CoreWebView2Environment>> _getEnvironmentAsync;
+        private readonly Func<CoreWebView2, Task>? _configureCoreWebView2Async;
+
+        private WebView2? _webView;
+        private bool _isInitialized;
+        private bool _isInitializing;
+        private bool _isDisposed;
+
+        public StreamingWebViewHost(
+            Grid webViewContainer,
+            UIElement loadingOverlay,
+            UIElement errorOverlay,
+            DispatcherQueue dispatcherQueue,
+            Func<string> getTargetUrl,
+            Action<bool> setFullscreenPresentation,
+            string logTag,
+            Func<Task<CoreWebView2Environment>>? getEnvironmentAsync = null,
+            Func<CoreWebView2, Task>? configureCoreWebView2Async = null)
+        {
+            _webViewContainer = webViewContainer;
+            _loadingOverlay = loadingOverlay;
+            _errorOverlay = errorOverlay;
+            _dispatcherQueue = dispatcherQueue;
+            _getTargetUrl = getTargetUrl;
+            _setFullscreenPresentation = setFullscreenPresentation;
+            _logTag = logTag;
+            _getEnvironmentAsync = getEnvironmentAsync ?? StreamingWebViewHelper.GetOrCreateEnvironmentAsync;
+            _configureCoreWebView2Async = configureCoreWebView2Async;
+        }
+
+        public bool CanGoBack => _webView?.CanGoBack ?? false;
+
+        public void GoBack()
+        {
+            if (_webView?.CanGoBack == true)
+            {
+                _webView.GoBack();
+            }
+        }
+
+        public void MarkActiveAndNavigateIfReady()
+        {
+            _isDisposed = false;
+            if (_isInitialized && _webView?.CoreWebView2 != null)
+            {
+                try
+                {
+                    _loadingOverlay.Visibility = Visibility.Visible;
+                    _errorOverlay.Visibility = Visibility.Collapsed;
+                    _webView.CoreWebView2.Navigate(_getTargetUrl());
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[{_logTag}] Navigate error: {ex.Message}");
+                }
+            }
+            else if (!_isInitializing && _webView == null)
+            {
+                _ = InitializeAsync();
+            }
+        }
+
+        public void InvalidateWebViewLayout()
+        {
+            if (_webView != null && !_isDisposed)
+            {
+                _webView.InvalidateMeasure();
+                _webView.InvalidateArrange();
+            }
+        }
+
+        public void Retry()
+        {
+            _errorOverlay.Visibility = Visibility.Collapsed;
+            _loadingOverlay.Visibility = Visibility.Visible;
+            if (_webView?.CoreWebView2 != null)
+            {
+                _webView.CoreWebView2.Navigate(_getTargetUrl());
+            }
+            else
+            {
+                _ = InitializeAsync();
+            }
+        }
+
+        public async Task InitializeAsync()
+        {
+            if (_isDisposed || _isInitializing) return;
+            _isInitializing = true;
+            try
+            {
+                if (_webView == null)
+                {
+                    bool isDark = StreamingWebViewHelper.IsDarkTheme();
+                    var webView = StreamingWebViewHelper.CreateHostControl(isDark);
+
+                    _webView = webView;
+                    _webViewContainer.Children.Add(webView);
+
+                    var env = await _getEnvironmentAsync();
+                    if (_isDisposed || !ReferenceEquals(_webView, webView))
+                    {
+                        _webViewContainer.Children.Remove(webView);
+                        try { webView.Close(); } catch { }
+                        return;
+                    }
+
+                    await webView.EnsureCoreWebView2Async(env);
+                    if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
+                    {
+                        _webViewContainer.Children.Remove(webView);
+                        try { webView.Close(); } catch { }
+                        return;
+                    }
+
+                    StreamingWebViewHelper.ConfigureCoreWebView2(webView.CoreWebView2, isDark);
+                    if (_configureCoreWebView2Async != null)
+                    {
+                        await _configureCoreWebView2Async(webView.CoreWebView2);
+                        if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
+                        {
+                            _webViewContainer.Children.Remove(webView);
+                            try { webView.Close(); } catch { }
+                            return;
+                        }
+                    }
+
+                    webView.CoreWebView2.NavigationStarting += OnNavigationStarting;
+                    webView.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+                    webView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewContainsFullScreenElementChanged;
+                    webView.CoreWebView2.HistoryChanged += OnWebViewHistoryChanged;
+                    webView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
+                    webView.CoreWebView2.NewWindowRequested += OnWebViewNewWindowRequested;
+                    _isInitialized = true;
+                }
+
+                if (_isInitialized && !_isDisposed && _webView?.CoreWebView2 != null)
+                {
+                    _webViewContainer.InvalidateMeasure();
+                    _webView.InvalidateMeasure();
+                    _webView.InvalidateArrange();
+                    _webView.CoreWebView2.Navigate(_getTargetUrl());
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[{_logTag}] Failed to initialize WebView2: {ex.Message}");
+                if (!_isDisposed)
+                {
+                    _loadingOverlay.Visibility = Visibility.Collapsed;
+                    _errorOverlay.Visibility = Visibility.Visible;
+                }
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            _isDisposed = true;
+            _setFullscreenPresentation(false);
+            if (_webView != null)
+            {
+                try
+                {
+                    if (StreamingWebViewHelper.ShouldExitFullscreenOnDispose())
+                    {
+                        App.MainWindowInstance?.SetFullScreenMode(false);
+                    }
+                    if (_isInitialized && _webView.CoreWebView2 != null)
+                    {
+                        _webView.CoreWebView2.NavigationStarting -= OnNavigationStarting;
+                        _webView.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
+                        _webView.CoreWebView2.ContainsFullScreenElementChanged -= OnWebViewContainsFullScreenElementChanged;
+                        _webView.CoreWebView2.HistoryChanged -= OnWebViewHistoryChanged;
+                        _webView.CoreWebView2.ProcessFailed -= OnWebViewProcessFailed;
+                        _webView.CoreWebView2.NewWindowRequested -= OnWebViewNewWindowRequested;
+                    }
+                    _webView.Close();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[{_logTag}] Exception during WebView2 disposal: {ex.Message}");
+                }
+
+                _webViewContainer.Children.Remove(_webView);
+                _webView = null;
+                _isInitialized = false;
+            }
+        }
+
+        private void OnWebViewProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+        {
+            _dispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isDisposed) return;
+                _loadingOverlay.Visibility = Visibility.Collapsed;
+                _errorOverlay.Visibility = Visibility.Visible;
+            });
+        }
+
+        private static void OnWebViewNewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
+        {
+            args.Handled = true;
+            if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                try { sender.Navigate(uri.ToString()); } catch { }
+            }
+        }
+
+        private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+        {
+            _errorOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            if (_isDisposed) return;
+
+            if (args.IsSuccess)
+            {
+                _loadingOverlay.Visibility = Visibility.Collapsed;
+                _errorOverlay.Visibility = Visibility.Collapsed;
+                _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (!_isDisposed && _webView != null)
+                    {
+                        _webView.InvalidateMeasure();
+                        _webView.InvalidateArrange();
+                    }
+                });
+            }
+            else if (!StreamingWebViewHelper.IsBenignNavigationCancellation(args.WebErrorStatus))
+            {
+                _loadingOverlay.Visibility = Visibility.Collapsed;
+                _errorOverlay.Visibility = Visibility.Visible;
+            }
+        }
+
+        private void OnWebViewHistoryChanged(CoreWebView2 sender, object args)
+        {
+            _dispatcherQueue.TryEnqueue(() => App.MainWindowInstance?.UpdateBackButtonState());
+        }
+
+        private void OnWebViewContainsFullScreenElementChanged(CoreWebView2 sender, object args)
+        {
+            bool isFullScreen = sender.ContainsFullScreenElement;
+            _dispatcherQueue.TryEnqueue(() =>
+            {
+                _setFullscreenPresentation(isFullScreen);
+                App.MainWindowInstance?.SetFullScreenMode(isFullScreen);
+            });
+        }
+    }
+
+    /// <summary>
     /// Shared WebView2 environment cache, viewport configuration, and navigation guards
-    /// for full-bleed embedded streaming pages (YouTube and Twitch).
+    /// for full-bleed embedded streaming pages (YouTube, Twitch, Netflix, and Prime Video).
     /// </summary>
     internal static class StreamingWebViewHelper
     {
+        private const string NetflixDisabledFeatures =
+            "msPlayReadyWin10,HardwareSecureDecryption,HardwareSecureDecryptionExperiment";
+
+        private const string NetflixProbeCacheFileName = "playready-probe.json";
+        private const string NetflixProbeFolderPrefix = "LumierePlayReadyProbe_";
+        private const string NetflixProbeVirtualHost = "probe.lumiere.local";
+        private const string NetflixProbePageFileName = "probe.html";
+        private const int NetflixPlayReadyProbeTimeoutMs = 5000;
+        private const uint WsPopup = 0x80000000;
+        private const uint WsExToolWindow = 0x00000080;
+        private const uint WsExNoActivate = 0x08000000;
+
+        private const string NetflixPlayReadyProbeScript = """
+            (async () => {
+                const checkKeySystem = async (keySystem, configuration) => {
+                    try {
+                        const access = await navigator.requestMediaKeySystemAccess(keySystem, [configuration]);
+                        await access.createMediaKeys();
+                        return true;
+                    } catch {
+                        return false;
+                    }
+                };
+
+                const sl3000 = await checkKeySystem('com.microsoft.playready.recommendation.3000', {
+                    initDataTypes: ['cenc'],
+                    audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
+                    videoCapabilities: [{ contentType: 'video/mp4; codecs="hvc1.2.4.L150.B0"', robustness: '3000' }],
+                    persistentState: 'optional',
+                    distinctiveIdentifier: 'optional',
+                    sessionTypes: ['temporary']
+                });
+
+                const sl2000 = sl3000 || await checkKeySystem('com.microsoft.playready.recommendation', {
+                    initDataTypes: ['cenc'],
+                    audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
+                    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.640028"', robustness: '2000' }],
+                    persistentState: 'optional',
+                    distinctiveIdentifier: 'optional',
+                    sessionTypes: ['temporary']
+                });
+
+                window.chrome.webview.postMessage(JSON.stringify({ sl3000, sl2000 }));
+            })();
+            """;
+
         private static readonly Lock s_envLock = new();
         private static Task<CoreWebView2Environment>? s_sharedEnvTask;
+        private static Task<CoreWebView2Environment>? s_netflixEnvTask;
+        private static bool s_netflixPlayReadyAvailable;
+
+        internal sealed class NetflixPlayReadyProbeCache
+        {
+            public string? BrowserVersion { get; init; }
+            public string? OsVersion { get; init; }
+            public bool PlayReadyAvailable { get; init; }
+            public bool PlayReadySl3000Supported { get; init; }
+        }
+
+        internal static string BuildNetflixCompatibilityScript(bool useWidevineFallback)
+        {
+            string fallbackModeLiteral = useWidevineFallback ? "true" : "false";
+            return $$"""
+                (() => {
+                    try {
+                        const host = window.location.hostname || '';
+                        if (host !== 'netflix.com' && !host.endsWith('.netflix.com')) {
+                            return;
+                        }
+
+                        const useWidevineFallback = {{fallbackModeLiteral}};
+                        const uad = navigator.userAgentData;
+                        if (uad) {
+                            const normalizeBrands = (list) => {
+                                if (!Array.isArray(list)) return list;
+                                return list
+                                    .filter((b) => b && typeof b.brand === 'string' && b.brand.indexOf('WebView2') === -1)
+                                    .map((b) => (useWidevineFallback && b.brand === 'Microsoft Edge'
+                                        ? { brand: 'Google Chrome', version: b.version }
+                                        : { brand: b.brand, version: b.version }));
+                            };
+
+                            const patchedBrands = normalizeBrands(uad.brands);
+                            const patchedUad = {
+                                get brands() { return patchedBrands; },
+                                get mobile() { return uad.mobile; },
+                                get platform() { return uad.platform; },
+                                getHighEntropyValues(hints) {
+                                    return uad.getHighEntropyValues(hints).then((vals) => {
+                                        const out = Object.assign({}, vals);
+                                        if (Array.isArray(out.brands)) out.brands = normalizeBrands(out.brands);
+                                        if (Array.isArray(out.fullVersionList)) out.fullVersionList = normalizeBrands(out.fullVersionList);
+                                        return out;
+                                    });
+                                },
+                                toJSON() {
+                                    const json = typeof uad.toJSON === 'function' ? uad.toJSON() : {};
+                                    return Object.assign({}, json, { brands: patchedBrands });
+                                }
+                            };
+
+                            try {
+                                Object.defineProperty(Navigator.prototype, 'userAgentData', {
+                                    get: () => patchedUad,
+                                    configurable: true
+                                });
+                            } catch {
+                                Object.defineProperty(navigator, 'userAgentData', {
+                                    get: () => patchedUad,
+                                    configurable: true
+                                });
+                            }
+                        }
+
+                        if (!useWidevineFallback) {
+                            return;
+                        }
+
+                        if (navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
+                            const origDecodingInfo = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
+                            const decodingInfoShim = function (configuration) {
+                                const ks = configuration && configuration.keySystemConfiguration && configuration.keySystemConfiguration.keySystem;
+                                if (typeof ks === 'string' && ks.indexOf('com.microsoft.playready') === 0) {
+                                    return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
+                                }
+                                return origDecodingInfo(configuration);
+                            };
+                            try {
+                                navigator.mediaCapabilities.decodingInfo = decodingInfoShim;
+                            } catch {
+                            }
+                        }
+
+                        if (typeof navigator.requestMediaKeySystemAccess === 'function') {
+                            const origRequest = navigator.requestMediaKeySystemAccess.bind(navigator);
+                            const requestShim = function (keySystem, supportedConfigurations) {
+                                if (typeof keySystem === 'string' && keySystem.indexOf('com.microsoft.playready') === 0) {
+                                    return Promise.reject(new DOMException('Unsupported keySystem.', 'NotSupportedError'));
+                                }
+                                return origRequest(keySystem, supportedConfigurations).catch((err) => {
+                                    if (keySystem !== 'com.widevine.alpha' || !Array.isArray(supportedConfigurations)) {
+                                        throw err;
+                                    }
+                                    const fallback = [];
+                                    for (let i = 0; i < supportedConfigurations.length; i++) {
+                                        const cfg = supportedConfigurations[i];
+                                        if (!cfg || typeof cfg !== 'object') continue;
+                                        const copy = Object.assign({}, cfg);
+                                        let changed = false;
+                                        if (copy.persistentState === 'required') {
+                                            copy.persistentState = 'optional';
+                                            changed = true;
+                                        }
+                                        if (copy.distinctiveIdentifier === 'required') {
+                                            copy.distinctiveIdentifier = 'optional';
+                                            changed = true;
+                                        }
+                                        if (Array.isArray(copy.videoCapabilities)) {
+                                            copy.videoCapabilities = copy.videoCapabilities.map((vc) => {
+                                                if (!vc || typeof vc !== 'object') return vc;
+                                                const vCopy = Object.assign({}, vc);
+                                                if (typeof vCopy.robustness === 'string' && vCopy.robustness.indexOf('HW_SECURE') === 0) {
+                                                    vCopy.robustness = 'SW_SECURE_DECODE';
+                                                    changed = true;
+                                                }
+                                                return vCopy;
+                                            });
+                                        }
+                                        if (changed) fallback.push(copy);
+                                    }
+                                    if (fallback.length === 0) {
+                                        throw err;
+                                    }
+                                    return origRequest(keySystem, fallback);
+                                });
+                            };
+                            Object.defineProperty(Navigator.prototype, 'requestMediaKeySystemAccess', {
+                                value: requestShim,
+                                configurable: true,
+                                writable: true
+                            });
+                        }
+                    } catch {
+                    }
+                })();
+                """;
+        }
 
         public static bool IsDarkTheme() =>
             (AppServices.Settings?.Current?.Theme ?? AppThemeOption.Default) switch
@@ -44,6 +513,363 @@ namespace LumiereMediaPlayer.Helpers
                 s_sharedEnvTask = CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, null).AsTask();
                 return s_sharedEnvTask;
             }
+        }
+
+        /// <summary>
+        /// Dedicated WebView2 environment for Netflix that uses a separate user-data folder so
+        /// tracking prevention and runtime PlayReady health probing can operate without affecting
+        /// Prime Video, YouTube, or Twitch. Uses native Edge PlayReady when supported by the
+        /// installed WebView2 runtime (preserving SL3000/HDR where available), and automatically
+        /// falls back to Widevine L3 + Chrome compatibility when MediaFoundation/PlayReady fails.
+        /// </summary>
+        public static Task<CoreWebView2Environment> GetOrCreateNetflixEnvironmentAsync()
+        {
+            lock (s_envLock)
+            {
+                if (s_netflixEnvTask != null && !s_netflixEnvTask.IsFaulted && !s_netflixEnvTask.IsCanceled)
+                {
+                    return s_netflixEnvTask;
+                }
+
+                s_netflixEnvTask = CreateNetflixEnvironmentCoreAsync();
+                return s_netflixEnvTask;
+            }
+        }
+
+        internal static string? BuildNetflixEnvironmentArguments(bool playReadyAvailable) =>
+            playReadyAvailable ? null : $"--disable-features={NetflixDisabledFeatures}";
+
+        internal static bool TryReadPlayReadyProbeCache(
+            string cachePath,
+            string? runtimeVersion,
+            string? osVersion,
+            out bool playReadyAvailable)
+        {
+            playReadyAvailable = false;
+            if (string.IsNullOrWhiteSpace(runtimeVersion) ||
+                string.IsNullOrWhiteSpace(osVersion) ||
+                !File.Exists(cachePath))
+            {
+                return false;
+            }
+
+            try
+            {
+                string json = File.ReadAllText(cachePath);
+                NetflixPlayReadyProbeCache? cache =
+                    System.Text.Json.JsonSerializer.Deserialize<NetflixPlayReadyProbeCache>(json);
+                if (cache != null &&
+                    string.Equals(cache.BrowserVersion, runtimeVersion, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(cache.OsVersion, osVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    playReadyAvailable = cache.PlayReadyAvailable;
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+
+        internal static void WritePlayReadyProbeCache(
+            string cachePath,
+            string? runtimeVersion,
+            string? osVersion,
+            bool playReadyAvailable,
+            bool playReadySl3000Supported)
+        {
+            if (string.IsNullOrWhiteSpace(runtimeVersion) || string.IsNullOrWhiteSpace(osVersion))
+            {
+                return;
+            }
+
+            try
+            {
+                string? directory = Path.GetDirectoryName(cachePath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                var payload = new NetflixPlayReadyProbeCache
+                {
+                    BrowserVersion = runtimeVersion,
+                    OsVersion = osVersion,
+                    PlayReadyAvailable = playReadyAvailable,
+                    PlayReadySl3000Supported = playReadySl3000Supported
+                };
+                File.WriteAllText(cachePath, System.Text.Json.JsonSerializer.Serialize(payload));
+            }
+            catch
+            {
+            }
+        }
+
+        internal static (bool PlayReadyAvailable, bool PlayReadySl3000Supported) ParsePlayReadyProbeResult(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return (false, false);
+            }
+
+            try
+            {
+                using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(json);
+                System.Text.Json.JsonElement root = doc.RootElement;
+                bool sl3000 = root.TryGetProperty("sl3000", out System.Text.Json.JsonElement sl3Elem) &&
+                    sl3Elem.ValueKind == System.Text.Json.JsonValueKind.True;
+                bool sl2000 = root.TryGetProperty("sl2000", out System.Text.Json.JsonElement sl2Elem) &&
+                    sl2Elem.ValueKind == System.Text.Json.JsonValueKind.True;
+                return (sl3000 || sl2000, sl3000);
+            }
+            catch
+            {
+                return (false, false);
+            }
+        }
+
+        private static string? TryGetAvailableBrowserVersionString()
+        {
+            try
+            {
+                return CoreWebView2Environment.GetAvailableBrowserVersionString();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static async Task<CoreWebView2Environment> CreateNetflixEnvironmentCoreAsync()
+        {
+            string userDataFolder = Path.Combine(ApplicationData.Current.LocalFolder.Path, "WebView2NetflixData");
+            Directory.CreateDirectory(userDataFolder);
+
+            string? runtimeVersion = TryGetAvailableBrowserVersionString();
+            string osVersion = Environment.OSVersion.Version.ToString();
+            string cachePath = Path.Combine(userDataFolder, NetflixProbeCacheFileName);
+
+            if (!TryReadPlayReadyProbeCache(cachePath, runtimeVersion, osVersion, out bool playReadyAvailable))
+            {
+                (playReadyAvailable, bool sl3000Supported) =
+                    await ProbePlayReadySupportAsync(ApplicationData.Current.TemporaryFolder.Path);
+                WritePlayReadyProbeCache(cachePath, runtimeVersion, osVersion, playReadyAvailable, sl3000Supported);
+            }
+
+            System.Threading.Volatile.Write(ref s_netflixPlayReadyAvailable, playReadyAvailable);
+
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                AdditionalBrowserArguments = BuildNetflixEnvironmentArguments(playReadyAvailable),
+                EnableTrackingPrevention = false
+            };
+            return await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options).AsTask();
+        }
+
+        private static async Task<(bool PlayReadyAvailable, bool PlayReadySl3000Supported)> ProbePlayReadySupportAsync(
+            string tempRoot)
+        {
+            CleanupStaleProbeFolders(tempRoot);
+
+            string probeRoot = Path.Combine(tempRoot, NetflixProbeFolderPrefix + Guid.NewGuid().ToString("N"));
+            string wwwFolder = Path.Combine(probeRoot, "www");
+            string probeUserDataFolder = Path.Combine(probeRoot, "udf");
+            nint hwnd = IntPtr.Zero;
+            CoreWebView2Environment? probeEnv = null;
+            CoreWebView2Controller? controller = null;
+            CoreWebView2? coreWebView = null;
+
+            TaskCompletionSource<bool> navTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<string?> msgTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            void OnNavCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args) =>
+                navTcs.TrySetResult(args.IsSuccess);
+
+            void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
+            {
+                try
+                {
+                    msgTcs.TrySetResult(args.TryGetWebMessageAsString());
+                }
+                catch
+                {
+                    msgTcs.TrySetResult(null);
+                }
+            }
+
+            void OnBrowserProcessExited(CoreWebView2Environment sender, CoreWebView2BrowserProcessExitedEventArgs args)
+            {
+                sender.BrowserProcessExited -= OnBrowserProcessExited;
+                TryDeleteDirectory(probeRoot);
+            }
+
+            try
+            {
+                Directory.CreateDirectory(wwwFolder);
+                Directory.CreateDirectory(probeUserDataFolder);
+                File.WriteAllText(
+                    Path.Combine(wwwFolder, NetflixProbePageFileName),
+                    "<!doctype html><html><body></body></html>");
+
+                hwnd = CreateWindowExW(
+                    WsExToolWindow | WsExNoActivate,
+                    "STATIC",
+                    string.Empty,
+                    WsPopup,
+                    -32000,
+                    -32000,
+                    1,
+                    1,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    IntPtr.Zero);
+                if (hwnd == IntPtr.Zero)
+                {
+                    return (false, false);
+                }
+
+                probeEnv = await CoreWebView2Environment.CreateWithOptionsAsync(null, probeUserDataFolder, null).AsTask();
+                probeEnv.BrowserProcessExited += OnBrowserProcessExited;
+
+                controller = await probeEnv.CreateCoreWebView2ControllerAsync(
+                    CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)(nuint)hwnd)).AsTask();
+                controller.IsVisible = false;
+
+                coreWebView = controller.CoreWebView2;
+                coreWebView.SetVirtualHostNameToFolderMapping(
+                    NetflixProbeVirtualHost,
+                    wwwFolder,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                coreWebView.NavigationCompleted += OnNavCompleted;
+                coreWebView.WebMessageReceived += OnWebMessageReceived;
+
+                coreWebView.Navigate($"https://{NetflixProbeVirtualHost}/{NetflixProbePageFileName}");
+
+                Task navTimeout = Task.Delay(NetflixPlayReadyProbeTimeoutMs);
+                if (await Task.WhenAny(navTcs.Task, navTimeout) != navTcs.Task || !await navTcs.Task)
+                {
+                    return (false, false);
+                }
+
+                await coreWebView.ExecuteScriptAsync(NetflixPlayReadyProbeScript).AsTask();
+
+                Task msgTimeout = Task.Delay(NetflixPlayReadyProbeTimeoutMs);
+                if (await Task.WhenAny(msgTcs.Task, msgTimeout) != msgTcs.Task)
+                {
+                    return (false, false);
+                }
+
+                return ParsePlayReadyProbeResult(await msgTcs.Task);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[NetflixPage] PlayReady probe failed: {ex.Message}");
+                return (false, false);
+            }
+            finally
+            {
+                if (coreWebView != null)
+                {
+                    coreWebView.NavigationCompleted -= OnNavCompleted;
+                    coreWebView.WebMessageReceived -= OnWebMessageReceived;
+                    try
+                    {
+                        coreWebView.ClearVirtualHostNameToFolderMapping(NetflixProbeVirtualHost);
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                try
+                {
+                    controller?.Close();
+                }
+                catch
+                {
+                }
+
+                if (hwnd != IntPtr.Zero)
+                {
+                    DestroyWindow(hwnd);
+                }
+
+                if (probeEnv == null)
+                {
+                    TryDeleteDirectory(probeRoot);
+                }
+            }
+        }
+
+        private static void CleanupStaleProbeFolders(string tempRoot)
+        {
+            try
+            {
+                DateTime cutoffUtc = DateTime.UtcNow.AddMinutes(-5);
+                foreach (string dir in Directory.GetDirectories(tempRoot, NetflixProbeFolderPrefix + "*"))
+                {
+                    try
+                    {
+                        if (Directory.GetCreationTimeUtc(dir) < cutoffUtc)
+                        {
+                            Directory.Delete(dir, recursive: true);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void TryDeleteDirectory(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern nint CreateWindowExW(
+            uint dwExStyle,
+            string lpClassName,
+            string lpWindowName,
+            uint dwStyle,
+            int x,
+            int y,
+            int nWidth,
+            int nHeight,
+            nint hWndParent,
+            nint hMenu,
+            nint hInstance,
+            nint lpParam);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool DestroyWindow(nint hWnd);
+
+        internal static string BuildChromeDesktopUserAgent(string? userAgent)
+        {
+            if (string.IsNullOrWhiteSpace(userAgent))
+            {
+                return string.Empty;
+            }
+
+            string cleaned = Regex.Replace(userAgent, @"\s+Edg(?:A|iOS|W)?/\S+", string.Empty, RegexOptions.CultureInvariant);
+            return Regex.Replace(cleaned, @"\s{2,}", " ", RegexOptions.CultureInvariant).Trim();
         }
 
         public static WebView2 CreateHostControl(bool isDark) => new()
@@ -70,6 +896,63 @@ namespace LumiereMediaPlayer.Helpers
             }
             catch
             {
+            }
+        }
+
+        public static async Task ConfigureNetflixCoreWebView2Async(CoreWebView2 coreWebView)
+        {
+            try
+            {
+                coreWebView.Profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.None;
+            }
+            catch
+            {
+            }
+
+            bool useWidevineFallback = !System.Threading.Volatile.Read(ref s_netflixPlayReadyAvailable);
+            if (useWidevineFallback)
+            {
+                try
+                {
+                    string chromeUserAgent = BuildChromeDesktopUserAgent(coreWebView.Settings.UserAgent);
+                    if (!string.IsNullOrEmpty(chromeUserAgent))
+                    {
+                        coreWebView.Settings.UserAgent = chromeUserAgent;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            coreWebView.PermissionRequested += OnNetflixPermissionRequested;
+
+            try
+            {
+                await coreWebView.AddScriptToExecuteOnDocumentCreatedAsync(
+                    BuildNetflixCompatibilityScript(useWidevineFallback));
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[NetflixPage] Failed to register compatibility script: {ex.Message}");
+            }
+        }
+
+        internal static bool IsNetflixHost(string? host) =>
+            !string.IsNullOrEmpty(host) &&
+            (host.Equals("netflix.com", StringComparison.OrdinalIgnoreCase) ||
+             host.EndsWith(".netflix.com", StringComparison.OrdinalIgnoreCase));
+
+        private static void OnNetflixPermissionRequested(
+            CoreWebView2 sender,
+            CoreWebView2PermissionRequestedEventArgs args)
+        {
+            if (args.PermissionKind == CoreWebView2PermissionKind.Autoplay &&
+                Uri.TryCreate(args.Uri, UriKind.Absolute, out Uri? uri) &&
+                IsNetflixHost(uri.Host))
+            {
+                args.State = CoreWebView2PermissionState.Allow;
+                args.Handled = true;
             }
         }
 
@@ -106,6 +989,31 @@ namespace LumiereMediaPlayer.Helpers
             bool isActive,
             Brush brandBrush,
             ref PathGeometry? outlineCache,
+            ref PathGeometry? filledCache) =>
+            UpdateGeometryBrandIcon(icon, isActive, brandBrush, CreateTwitchControllerGeometry, ref outlineCache, ref filledCache);
+
+        public static void UpdateNetflixIcon(
+            PathIcon? icon,
+            bool isActive,
+            Brush brandBrush,
+            ref PathGeometry? outlineCache,
+            ref PathGeometry? filledCache) =>
+            UpdateGeometryBrandIcon(icon, isActive, brandBrush, CreateNetflixIconGeometry, ref outlineCache, ref filledCache);
+
+        public static void UpdatePrimeVideoIcon(
+            PathIcon? icon,
+            bool isActive,
+            Brush brandBrush,
+            ref PathGeometry? outlineCache,
+            ref PathGeometry? filledCache) =>
+            UpdateGeometryBrandIcon(icon, isActive, brandBrush, CreatePrimeVideoIconGeometry, ref outlineCache, ref filledCache);
+
+        private static void UpdateGeometryBrandIcon(
+            PathIcon? icon,
+            bool isActive,
+            Brush brandBrush,
+            Func<bool, PathGeometry> geometryFactory,
+            ref PathGeometry? outlineCache,
             ref PathGeometry? filledCache)
         {
             if (icon == null)
@@ -114,8 +1022,8 @@ namespace LumiereMediaPlayer.Helpers
             }
 
             PathGeometry targetGeometry = isActive
-                ? (filledCache ??= CreateTwitchControllerGeometry(isFilled: true))
-                : (outlineCache ??= CreateTwitchControllerGeometry(isFilled: false));
+                ? (filledCache ??= geometryFactory(true))
+                : (outlineCache ??= geometryFactory(false));
 
             if (!ReferenceEquals(icon.Data, targetGeometry))
             {
@@ -126,6 +1034,99 @@ namespace LumiereMediaPlayer.Helpers
             {
                 icon.Foreground = brandBrush;
             }
+        }
+
+        internal static PathGeometry CreateNetflixIconGeometry(bool isFilled)
+        {
+            PathGeometry geometry = new() { FillRule = FillRule.EvenOdd };
+            AddRoundedRectFigure(geometry.Figures, 1.0, 1.0, 15.0, 15.0, 3.0);
+            if (!isFilled)
+            {
+                AddRoundedRectFigure(geometry.Figures, 2.0, 2.0, 14.0, 14.0, 2.0);
+                geometry.Figures.Add(CreateNetflixNFigure(5.0, 4.0, 11.0, 12.0, 1.8));
+            }
+            else
+            {
+                geometry.Figures.Add(CreateNetflixNFigure(4.5, 3.5, 11.5, 12.5, 2.0));
+            }
+            return geometry;
+        }
+
+        private static void AddRoundedRectFigure(
+            PathFigureCollection figures,
+            double left,
+            double top,
+            double right,
+            double bottom,
+            double radius)
+        {
+            PathFigure figure = new()
+            {
+                StartPoint = new Point(left + radius, top),
+                IsClosed = true,
+                IsFilled = true
+            };
+
+            figure.Segments.Add(CreateLineSegment(right - radius, top));
+            figure.Segments.Add(CreateArcSegment(right, top + radius, radius));
+            figure.Segments.Add(CreateLineSegment(right, bottom - radius));
+            figure.Segments.Add(CreateArcSegment(right - radius, bottom, radius));
+            figure.Segments.Add(CreateLineSegment(left + radius, bottom));
+            figure.Segments.Add(CreateArcSegment(left, bottom - radius, radius));
+            figure.Segments.Add(CreateLineSegment(left, top + radius));
+            figure.Segments.Add(CreateArcSegment(left + radius, top, radius));
+            figures.Add(figure);
+        }
+
+        internal static PathGeometry CreatePrimeVideoIconGeometry(bool isFilled)
+        {
+            PathGeometry geometry = new() { FillRule = FillRule.EvenOdd };
+            geometry.Figures.Add(CreateCircleFigure(8.0, 8.0, 7.0));
+            if (!isFilled)
+            {
+                geometry.Figures.Add(CreateCircleFigure(8.0, 8.0, 6.0));
+                geometry.Figures.Add(CreatePlayTriangleFigure(6.5, 5.2, 11.5, 8.0, 6.5, 10.8));
+            }
+            else
+            {
+                geometry.Figures.Add(CreatePlayTriangleFigure(6.2, 4.8, 11.8, 8.0, 6.2, 11.2));
+            }
+            return geometry;
+        }
+
+        private static PathFigure CreateNetflixNFigure(double left, double top, double right, double bottom, double stem)
+        {
+            double midTopY = top + (bottom - top) * 0.35;
+            double midBotY = bottom - (bottom - top) * 0.35;
+            PathFigure figure = new()
+            {
+                StartPoint = new Point(left, bottom),
+                IsClosed = true,
+                IsFilled = true
+            };
+            figure.Segments.Add(CreateLineSegment(left, top));
+            figure.Segments.Add(CreateLineSegment(left + stem, top));
+            figure.Segments.Add(CreateLineSegment(right - stem, midBotY));
+            figure.Segments.Add(CreateLineSegment(right - stem, top));
+            figure.Segments.Add(CreateLineSegment(right, top));
+            figure.Segments.Add(CreateLineSegment(right, bottom));
+            figure.Segments.Add(CreateLineSegment(right - stem, bottom));
+            figure.Segments.Add(CreateLineSegment(left + stem, midTopY));
+            figure.Segments.Add(CreateLineSegment(left + stem, bottom));
+            return figure;
+        }
+
+        private static PathFigure CreatePlayTriangleFigure(double x1, double y1, double x2, double y2, double x3, double y3)
+        {
+            PathFigure figure = new()
+            {
+                StartPoint = new Point(x1, y1),
+                IsClosed = true,
+                IsFilled = true
+            };
+            figure.Segments.Add(CreateLineSegment(x2, y2));
+            figure.Segments.Add(CreateLineSegment(x3, y3));
+            return figure;
         }
 
         /// <summary>

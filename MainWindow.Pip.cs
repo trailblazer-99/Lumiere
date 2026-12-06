@@ -185,7 +185,7 @@ public sealed partial class MainWindow
             bool flag = ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode;
             AppWindow appWindow3 = AppWindow;
             bool flag2 = (object)appWindow3 != null && appWindow3.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            bool flag3 = _isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
+            bool flag3 = _isStreamingFullScreen || ContentFrame?.Content is IStreamingWebViewPage;
             if (RootNavigationView != null)
             {
                 RootNavigationView.IsHitTestVisible = !flag && (!flag2 | flag3);

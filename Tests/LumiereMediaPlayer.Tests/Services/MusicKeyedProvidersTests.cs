@@ -723,4 +723,386 @@ public class MusicKeyedProvidersTests
             ConfigService.Config.ProxyAppToken = prevToken;
         }
     }
+
+    [TestMethod]
+    public async Task SongDetailsBundle_NeverCopiesArtistSpotifyOrDeezerUrlsOntoSongItem()
+    {
+        var streamingMock = new Mock<IMusicStreamingService>();
+        streamingMock.Setup(s => s.SearchMusicVideosAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ITunesTrack>());
+        streamingMock.Setup(s => s.GetStreamingLinksAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<OdesliProvider>());
+
+        var enrichMock = new Mock<IMusicEnrichmentService>();
+        enrichMock.Setup(e => e.SearchDeezerTracksAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack>());
+        enrichMock.Setup(e => e.GetArtistMetadataAsync("Sonu Nigam", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicArtistMetadataResult
+            {
+                MusicBrainzId = "mb-sonu-artist",
+                ExternalUrls = new MusicApiExternalUrls
+                {
+                    Spotify = "https://open.spotify.com/artist/4YRxDV8wJFPHPTeXepOstw",
+                    Wikipedia = "https://en.wikipedia.org/wiki/Sonu_Nigam",
+                    Deezer = "https://www.deezer.com/artist/12345"
+                }
+            });
+        enrichMock.Setup(e => e.GetDeezerArtistAndRelatedAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                new MusicApiTrack
+                {
+                    Name = "Sonu Nigam",
+                    ResultType = "Artist",
+                    ExternalUrls = new MusicApiExternalUrls { Deezer = "https://www.deezer.com/artist/12345" }
+                },
+                new List<MusicApiTrack>()));
+        enrichMock.Setup(e => e.SearchDeezerArtistsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack> { new() { DeezerId = "12345", Name = "Sonu Nigam", ResultType = "Artist" } });
+        enrichMock.Setup(e => e.GetTrackCreditsAndUrlsAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicTrackCreditsResult());
+        enrichMock.Setup(e => e.GetWikipediaSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WikipediaSummaryDto?)null);
+        enrichMock.Setup(e => e.GetWikidataExternalUrlsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicApiExternalUrls { Spotify = "https://open.spotify.com/artist/4YRxDV8wJFPHPTeXepOstw" });
+        enrichMock.Setup(e => e.GetListenBrainzSimilarArtistsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack>());
+        enrichMock.Setup(e => e.GetLyricsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((MusicLyricsResult?)null);
+
+        var svc = new MusicApiService(streamingMock.Object, enrichMock.Object);
+        var songSeed = new MusicApiTrack
+        {
+            Id = "1121759783",
+            Name = "Rab Rakha",
+            Artist = "Sonu Nigam, Shreya Ghoshal, Salim Merchant & Shraddha Pandit",
+            ResultType = "Song",
+            ExternalUrls = new MusicApiExternalUrls
+            {
+                AppleMusic = "https://music.apple.com/in/album/rab-rakha/1121759780?i=1121759783"
+            }
+        };
+
+        var bundle = await svc.GetDetailsBundleAsync(songSeed, "IN");
+
+        Assert.IsNull(bundle.Item.ExternalUrls?.Spotify, "Song item must NEVER inherit artist Spotify URL from artist metadata.");
+        Assert.IsNull(bundle.Item.ExternalUrls?.Deezer, "Song item must NEVER inherit artist Deezer URL from artist metadata.");
+        Assert.AreEqual("https://en.wikipedia.org/wiki/Sonu_Nigam", bundle.Item.ExternalUrls?.Wikipedia);
+        Assert.IsNull(bundle.Item.MusicBrainzId, "Song item must not adopt artist MBID when recording MBID is absent.");
+    }
+
+    [TestMethod]
+    public async Task GetStreamingLinksAsync_OrdersPlatformsAccordingToUserPreference()
+    {
+        var streamingMock = new Mock<IMusicStreamingService>();
+        streamingMock.Setup(s => s.GetStreamingLinksAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<OdesliProvider>());
+
+        var enrichMock = new Mock<IMusicEnrichmentService>();
+        enrichMock.Setup(e => e.SearchDeezerTracksAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack>());
+        enrichMock.Setup(e => e.LookupDeezerTrackByIsrcAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((MusicApiTrack?)null, new List<MusicCreditPerson>()));
+
+        var keyedMock = new Mock<IMusicKeyedProvidersService>();
+        keyedMock.Setup(k => k.ResolveTidalUrlAsync("Test Song", "Song", "Test Artist", null, "IN", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://tidal.com/browse/track/111");
+        keyedMock.Setup(k => k.ResolveYouTubeMusicUrlAsync("Test Song", "Test Artist", false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://music.youtube.com/watch?v=abc123def45");
+
+        var svc = new MusicApiService(streamingMock.Object, enrichMock.Object, keyedMock.Object);
+        var track = new MusicApiTrack
+        {
+            Id = "100",
+            Name = "Test Song",
+            Artist = "Test Artist",
+            ResultType = "Song",
+            ExternalUrls = new MusicApiExternalUrls
+            {
+                Deezer = "https://www.deezer.com/track/222",
+                Tidal = "https://tidal.com/browse/track/111",
+                Spotify = "https://open.spotify.com/track/333",
+                YouTubeMusic = "https://music.youtube.com/watch?v=abc123def45",
+                AppleMusic = "https://music.apple.com/in/album/test/444?i=100"
+            }
+        };
+
+        var links = await svc.GetStreamingLinksAsync(track, "IN");
+        var names = links.Select(l => l.ServiceName).ToList();
+
+        CollectionAssert.AreEqual(
+            new List<string>
+            {
+                "Apple Music",
+                "Spotify",
+                "YouTube Music",
+                "Amazon Music (IN)",
+                "Tidal",
+                "Deezer"
+            },
+            names);
+    }
+
+    [TestMethod]
+    public async Task GetWikipediaSummaryAsync_RejectsDisambiguationAndNameListPages()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            string u = req.RequestUri!.AbsoluteUri;
+            string json = u switch
+            {
+                _ when u.EndsWith("/summary/Pritam", StringComparison.OrdinalIgnoreCase) => """
+                {
+                  "type": "standard",
+                  "title": "Pritam",
+                  "description": "Name list",
+                  "extract": "Pritam is a given name of Indian origin. Notable people with the name include:Pritam Chakraborty, Indian composer"
+                }
+                """,
+                _ when u.EndsWith("/summary/Rockstar", StringComparison.OrdinalIgnoreCase) => """
+                {
+                  "type": "disambiguation",
+                  "title": "Rockstar",
+                  "description": "Topics referred to by the same term",
+                  "extract": "Rockstar may refer to:"
+                }
+                """,
+                _ when u.Contains("Pritam_Chakraborty", StringComparison.OrdinalIgnoreCase) => """
+                {
+                  "type": "standard",
+                  "title": "Pritam Chakraborty",
+                  "description": "Indian musician and composer",
+                  "extract": "Pritam Chakraborty, also popularly known mononymously as Pritam, is an Indian composer."
+                }
+                """,
+                _ => "{}"
+            };
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var client = new HttpClient(handler);
+        var enrichment = new MusicEnrichmentService(client, (_, _) => Task.FromResult("{}"));
+
+        Assert.IsNull(await enrichment.GetWikipediaSummaryAsync("Pritam"));
+        Assert.IsNull(await enrichment.GetWikipediaSummaryAsync("Rockstar"));
+
+        var valid = await enrichment.GetWikipediaSummaryAsync("Pritam Chakraborty");
+        Assert.IsNotNull(valid);
+        Assert.AreEqual("Pritam Chakraborty", valid!.Title);
+        StringAssert.Contains(valid.Extract, "Indian composer");
+    }
+
+    [TestMethod]
+    public async Task GetWikidataExternalUrlsAsync_ExtractsEnwikiSitelink_And_ReleaseGroupResolvesSoundtrack()
+    {
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            string u = req.RequestUri!.AbsoluteUri;
+            string json = u.Contains("Q3633978", StringComparison.OrdinalIgnoreCase)
+                ? """
+                {
+                  "entities": {
+                    "Q3633978": {
+                      "sitelinks": {
+                        "enwiki": { "site": "enwiki", "title": "Pritam Chakraborty" }
+                      },
+                      "claims": {}
+                    }
+                  }
+                }
+                """
+                : "{}";
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        string mbSearch = """
+        {
+          "release-groups": [
+            {
+              "id": "dd354593-dc2c-46ca-8baa-9831dd69701e",
+              "score": 100,
+              "title": "Jab Harry Met Sejal",
+              "artist-credit": [{ "name": "Pritam" }]
+            }
+          ]
+        }
+        """;
+        string mbDetail = """
+        {
+          "id": "dd354593-dc2c-46ca-8baa-9831dd69701e",
+          "relations": [
+            {
+              "type": "wikidata",
+              "url": { "resource": "https://www.wikidata.org/wiki/Q123983050" }
+            }
+          ]
+        }
+        """;
+
+        using var client = new HttpClient(handler);
+        var enrichment = new MusicEnrichmentService(client, (url, _) =>
+        {
+            if (url.Contains("/ws/2/release-group?query=", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.IsTrue(url.Contains("Jab%20Harry%20Met%20Sejal", StringComparison.OrdinalIgnoreCase));
+                return Task.FromResult(mbSearch);
+            }
+            if (url.Contains("/ws/2/release-group/dd354593-dc2c-46ca-8baa-9831dd69701e", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(mbDetail);
+            }
+            return Task.FromResult("{}");
+        });
+
+        var wdUrls = await enrichment.GetWikidataExternalUrlsAsync("Q3633978");
+        Assert.AreEqual("https://en.wikipedia.org/wiki/Pritam_Chakraborty", wdUrls.Wikipedia);
+
+        var rgMeta = await enrichment.GetReleaseGroupMetadataAsync(
+            "Jab Harry Met Sejal (Original Motion Picture Soundtrack)",
+            "Pritam");
+        Assert.AreEqual("dd354593-dc2c-46ca-8baa-9831dd69701e", rgMeta.MusicBrainzId);
+        Assert.AreEqual("Q123983050", rgMeta.WikidataId);
+    }
+
+    [TestMethod]
+    public async Task DetailsBundle_PrefersAlbumSummary_FallsBackViaWikidata_AndHidesActiveYearsOnAlbums()
+    {
+        var streamingMock = new Mock<IMusicStreamingService>();
+        streamingMock.Setup(s => s.LookupCollectionTracksAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ITunesTrack>());
+        streamingMock.Setup(s => s.SearchMusicRegionalAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ITunesTrack>());
+        streamingMock.Setup(s => s.SearchMusicVideosAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ITunesTrack>());
+
+        var enrichMock = new Mock<IMusicEnrichmentService>();
+        enrichMock.Setup(e => e.SearchDeezerArtistsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack>());
+        enrichMock.Setup(e => e.GetListenBrainzSimilarArtistsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<MusicApiTrack>());
+        enrichMock.Setup(e => e.GetArtistMetadataAsync("Pritam", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicArtistMetadataResult
+            {
+                MusicBrainzId = "52db98c1-0cc9-4aab-9f2d-ea8d359234f3",
+                WikidataId = "Q3633978",
+                CountryArea = "India",
+                ActiveYears = "1971 - Present"
+            });
+        enrichMock.Setup(e => e.GetReleaseGroupMetadataAsync(
+                "Jab Harry Met Sejal (Original Motion Picture Soundtrack)",
+                "Pritam",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicArtistMetadataResult
+            {
+                MusicBrainzId = "dd354593-dc2c-46ca-8baa-9831dd69701e",
+                WikidataId = "Q123983050"
+            });
+        enrichMock.Setup(e => e.GetWikidataExternalUrlsAsync("Q3633978", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicApiExternalUrls
+            {
+                Wikipedia = "https://en.wikipedia.org/wiki/Pritam_Chakraborty"
+            });
+        enrichMock.Setup(e => e.GetWikidataExternalUrlsAsync("Q123983050", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicApiExternalUrls
+            {
+                Wikipedia = "https://en.wikipedia.org/wiki/Jab_Harry_Met_Sejal_(soundtrack)"
+            });
+        enrichMock.Setup(e => e.GetWikipediaSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string q, CancellationToken _) => q switch
+            {
+                _ when q.Contains("Jab_Harry_Met_Sejal", StringComparison.OrdinalIgnoreCase) => new WikipediaSummaryDto
+                {
+                    Type = "standard",
+                    Title = "Jab Harry Met Sejal (soundtrack)",
+                    Description = "2017 soundtrack album by Pritam",
+                    Extract = "Jab Harry Met Sejal is the soundtrack to the 2017 film of the same name."
+                },
+                _ when q.Contains("Pritam_Chakraborty", StringComparison.OrdinalIgnoreCase) => new WikipediaSummaryDto
+                {
+                    Type = "standard",
+                    Title = "Pritam Chakraborty",
+                    Description = "Indian musician and composer",
+                    Extract = "Pritam Chakraborty is an Indian music composer."
+                },
+                _ => new WikipediaSummaryDto
+                {
+                    Type = "standard",
+                    Title = "Pritam",
+                    Description = "Name list",
+                    Extract = "Pritam is a given name of Indian origin. Notable people with the name include:Pritam Chakraborty"
+                }
+            });
+
+        var svc = new MusicApiService(streamingMock.Object, enrichMock.Object);
+
+        // 1. Album prefers its own soundtrack summary and suppresses artist birth/active lifespan
+        var albumSeed = new MusicApiTrack
+        {
+            Id = "album-jhms",
+            Name = "Jab Harry Met Sejal (Original Motion Picture Soundtrack)",
+            Artist = "Pritam",
+            ResultType = "Album",
+            TrackCount = 13,
+            RecordLabel = "Sony Music India"
+        };
+        var albumBundle = await svc.GetDetailsBundleAsync(albumSeed, "IN");
+        Assert.AreEqual("Jab Harry Met Sejal is the soundtrack to the 2017 film of the same name.", albumBundle.BioSummary);
+        Assert.AreEqual("https://en.wikipedia.org/wiki/Jab_Harry_Met_Sejal_(soundtrack)", albumBundle.Item.ExternalUrls?.Wikipedia);
+        Assert.AreEqual("India", albumBundle.CountryArea);
+        Assert.IsNull(albumBundle.ActiveYears);
+
+        // 2. When no album article exists, falls back via artist QID enwiki sitelink instead of bare name list
+        enrichMock.Setup(e => e.GetReleaseGroupMetadataAsync(
+                "No Wiki Album",
+                "Pritam",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicArtistMetadataResult());
+        var fallbackAlbumSeed = new MusicApiTrack
+        {
+            Id = "album-no-wiki",
+            Name = "No Wiki Album",
+            Artist = "Pritam",
+            ResultType = "Album",
+            TrackCount = 6,
+            RecordLabel = "Sony Music"
+        };
+        var fallbackAlbumBundle = await svc.GetDetailsBundleAsync(fallbackAlbumSeed, "IN");
+        Assert.AreEqual("Pritam Chakraborty is an Indian music composer.", fallbackAlbumBundle.BioSummary);
+        Assert.IsNull(fallbackAlbumBundle.ActiveYears);
+
+        // 3. Even if no Wikidata sitelink exists and bare name returns a Name list, reject it cleanly to factual fallback
+        enrichMock.Setup(e => e.GetArtistMetadataAsync("BareName", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MusicArtistMetadataResult { CountryArea = "India" });
+        var nameListSeed = new MusicApiTrack
+        {
+            Id = "album-bare-name",
+            Name = "Some Album",
+            Artist = "BareName",
+            ResultType = "Album",
+            TrackCount = 8,
+            RecordLabel = "Test Label"
+        };
+        var bareBundle = await svc.GetDetailsBundleAsync(nameListSeed, "IN");
+        Assert.IsFalse((bareBundle.BioSummary ?? string.Empty).Contains("given name", StringComparison.OrdinalIgnoreCase));
+        StringAssert.Contains(bareBundle.BioSummary, "Contains 8 tracks.");
+
+        // 4. Artist page preserves ActiveYears and resolves composer bio
+        var artistSeed = new MusicApiTrack
+        {
+            Id = "artist-pritam",
+            Name = "Pritam",
+            Artist = "Pritam",
+            ResultType = "Artist"
+        };
+        var artistBundle = await svc.GetDetailsBundleAsync(artistSeed, "IN");
+        Assert.AreEqual("Pritam Chakraborty is an Indian music composer.", artistBundle.BioSummary);
+        Assert.AreEqual("1971 - Present", artistBundle.ActiveYears);
+    }
 }

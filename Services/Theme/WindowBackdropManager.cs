@@ -1377,14 +1377,21 @@ public static class WindowBackdropManager
         }
     }
 
+    internal static bool ShouldSkipFluentPageTopPadding(Type? pageType)
+    {
+        if (pageType == null)
+        {
+            return false;
+        }
+
+        return typeof(IStreamingWebViewPage).IsAssignableFrom(pageType) ||
+            string.Equals(pageType.Name, "VideoPage", StringComparison.Ordinal);
+    }
+
     private static void ApplyFluentPageTopPadding(DependencyObject root, bool effectiveEnable)
     {
-        if (root is not Microsoft.UI.Xaml.Controls.Page page) return;
-
-        string typeName = page.GetType().Name;
-        if (string.Equals(typeName, "VideoPage", StringComparison.Ordinal) ||
-            string.Equals(typeName, "StreamingYouTubePage", StringComparison.Ordinal) ||
-            string.Equals(typeName, "StreamingTwitchPage", StringComparison.Ordinal))
+        if (root is not Microsoft.UI.Xaml.Controls.Page page ||
+            ShouldSkipFluentPageTopPadding(page.GetType()))
         {
             return;
         }

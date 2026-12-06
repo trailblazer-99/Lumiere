@@ -738,6 +738,8 @@
     <SolidColorBrush x:Key="FavoriteIconBrush" Color="#FFFF3B5C" />
     <SolidColorBrush x:Key="YouTubeBrandBrush" Color="#FFFF0000" />
     <SolidColorBrush x:Key="TwitchBrandBrush" Color="#FF9146FF" />
+    <SolidColorBrush x:Key="NetflixBrandBrush" Color="#FFE50914" />
+    <SolidColorBrush x:Key="PrimeVideoBrandBrush" Color="#FF00A8E1" />
     <SolidColorBrush x:Key="HdrStatusGoldBrush" Color="#FFE6C800" />
 
     <!-- App-Wide Theme-Adaptive Icon Foreground & Sharp Multi-DPI Rendering Styles -->

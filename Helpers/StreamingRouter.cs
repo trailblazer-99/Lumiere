@@ -1,6 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services.Streaming;
 
 namespace LumiereMediaPlayer.Helpers
@@ -668,15 +669,26 @@ namespace LumiereMediaPlayer.Helpers
 
             allowNativeLaunch = ShouldLaunchNativeUri(nativeUri, fallbackCleanUrl);
 
-            if (!string.IsNullOrEmpty(fallbackCleanUrl) &&
-                !fallbackCleanUrl.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase) &&
-                (fallbackCleanUrl.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
-                 fallbackCleanUrl.Contains("youtu.be", StringComparison.OrdinalIgnoreCase)))
+            if (TryResolveInAppWebViewRoute(nativeUri, fallbackCleanUrl, out string inAppPageKey, out string inAppWebUrl) &&
+                App.MainWindowInstance != null)
             {
                 try
                 {
-                    App.MainWindowInstance?.NavigateToYouTube(fallbackCleanUrl);
-                    return;
+                    if (inAppPageKey == PageKeys.StreamYouTube)
+                    {
+                        App.MainWindowInstance.NavigateToYouTube(inAppWebUrl);
+                        return;
+                    }
+                    if (inAppPageKey == PageKeys.StreamNetflix)
+                    {
+                        App.MainWindowInstance.NavigateToNetflix(inAppWebUrl);
+                        return;
+                    }
+                    if (inAppPageKey == PageKeys.StreamPrimeVideo)
+                    {
+                        App.MainWindowInstance.NavigateToPrimeVideo(inAppWebUrl);
+                        return;
+                    }
                 }
                 catch { }
             }
@@ -709,6 +721,134 @@ namespace LumiereMediaPlayer.Helpers
                     System.Diagnostics.Debug.WriteLine($"[StreamingRouter] Fallback HTTPS launch failed: {ex.Message}");
                 }
             }
+        }
+
+        internal static bool IsPrimeVideoWebHost(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return false;
+            string lower = host.Trim().ToLowerInvariant();
+            if (lower.Equals("primevideo.com", StringComparison.Ordinal) ||
+                lower.EndsWith(".primevideo.com", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (lower.StartsWith("music.amazon.", StringComparison.Ordinal) ||
+                lower.Contains(".music.amazon.", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return Regex.IsMatch(lower, @"^(?:[a-z0-9-]+\.)*amazon\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2,3})$", RegexOptions.CultureInvariant);
+        }
+
+        internal static bool TryResolveInAppWebViewRoute(
+            Uri? nativeUri,
+            string fallbackCleanUrl,
+            out string targetPageKey,
+            out string targetWebUrl)
+        {
+            targetPageKey = string.Empty;
+            targetWebUrl = string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(fallbackCleanUrl) &&
+                Uri.TryCreate(fallbackCleanUrl.Trim(), UriKind.Absolute, out var webUri) &&
+                (string.Equals(webUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(webUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            {
+                string host = webUri.Host;
+                if (!host.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase) &&
+                    (host.Equals("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+                     host.EndsWith(".youtube.com", StringComparison.OrdinalIgnoreCase) ||
+                     host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase)))
+                {
+                    targetPageKey = PageKeys.StreamYouTube;
+                    targetWebUrl = webUri.ToString();
+                    return true;
+                }
+
+                if (host.Equals("netflix.com", StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith(".netflix.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetPageKey = PageKeys.StreamNetflix;
+                    targetWebUrl = EnsureHttpsUrl(webUri);
+                    return true;
+                }
+
+                if (IsPrimeVideoWebHost(host))
+                {
+                    targetPageKey = PageKeys.StreamPrimeVideo;
+                    targetWebUrl = EnsureHttpsUrl(webUri);
+                    return true;
+                }
+            }
+
+            if (nativeUri != null)
+            {
+                string scheme = nativeUri.Scheme.ToLowerInvariant();
+                if (scheme == "netflix")
+                {
+                    targetPageKey = PageKeys.StreamNetflix;
+                    targetWebUrl = ReconstructNetflixWebUrl(nativeUri);
+                    return true;
+                }
+
+                if (scheme == "primevideo" || scheme == "amazonvideo")
+                {
+                    targetPageKey = PageKeys.StreamPrimeVideo;
+                    targetWebUrl = ReconstructPrimeVideoWebUrl(nativeUri, scheme);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string EnsureHttpsUrl(Uri uri)
+        {
+            if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            {
+                var builder = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = -1 };
+                return builder.Uri.ToString();
+            }
+            return uri.ToString();
+        }
+
+        private static string ReconstructNetflixWebUrl(Uri nativeUri)
+        {
+            string raw = nativeUri.ToString();
+            var titleMatch = Regex.Match(raw, @"title/(\d+)", RegexOptions.IgnoreCase);
+            if (titleMatch.Success)
+            {
+                return $"https://www.netflix.com/title/{titleMatch.Groups[1].Value}";
+            }
+            var qMatch = Regex.Match(raw, @"[?&]q=([^&]+)", RegexOptions.IgnoreCase);
+            if (qMatch.Success)
+            {
+                return $"https://www.netflix.com/search?q={qMatch.Groups[1].Value}";
+            }
+            return "https://www.netflix.com";
+        }
+
+        private static string ReconstructPrimeVideoWebUrl(Uri nativeUri, string scheme)
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(nativeUri.Query);
+            string? gti = query["gti"];
+            if (!string.IsNullOrWhiteSpace(gti))
+            {
+                return $"https://www.primevideo.com/detail/{Uri.EscapeDataString(gti)}";
+            }
+            string? asin = query["asin"];
+            if (!string.IsNullOrWhiteSpace(asin))
+            {
+                return $"https://www.amazon.com/gp/video/detail/{Uri.EscapeDataString(asin)}";
+            }
+            string? q = query["q"];
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                return $"https://www.primevideo.com/search/ref=atv_sr_sug_?phrase={Uri.EscapeDataString(q)}";
+            }
+            return scheme == "amazonvideo" ? "https://www.amazon.com/gp/video" : "https://www.primevideo.com";
         }
     }
 }

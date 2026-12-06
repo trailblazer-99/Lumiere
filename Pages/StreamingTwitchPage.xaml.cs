@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace LumiereMediaPlayer.Pages
 {
-    public sealed partial class StreamingTwitchPage : Page
+    public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     {
         private WebView2? _webView;
         private bool _isInitialized = false;

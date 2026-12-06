@@ -56,13 +56,27 @@ public sealed partial class MainWindow
     }
 
     private bool IsActiveStreamingWebViewCanGoBack() =>
-        (ContentFrame?.Content is StreamingTwitchPage streamingTwitchPage && streamingTwitchPage.CanGoBack) ||
-        (ContentFrame?.Content is StreamingYouTubePage streamingYouTubePage && streamingYouTubePage.CanGoBack);
+        ContentFrame?.Content is IStreamingWebViewPage streamingWebViewPage && streamingWebViewPage.CanGoBack;
+
+    private static bool IsEmbeddedStreamingWebViewPageType(Type? pageType) =>
+        pageType == typeof(StreamingTwitchPage) ||
+        pageType == typeof(StreamingYouTubePage) ||
+        pageType == typeof(StreamingNetflixPage) ||
+        pageType == typeof(StreamingPrimeVideoPage);
 
     private bool _isProgrammaticSelection;
     public bool IsProgrammaticSelection => _isProgrammaticSelection;
 
-    public void NavigateToYouTube(string? initialUrl = null)
+    public void NavigateToYouTube(string? initialUrl = null) =>
+        NavigateToEmbeddedStreamingPage(PageKeys.StreamYouTube, typeof(StreamingYouTubePage), initialUrl);
+
+    public void NavigateToNetflix(string? initialUrl = null) =>
+        NavigateToEmbeddedStreamingPage(PageKeys.StreamNetflix, typeof(StreamingNetflixPage), initialUrl);
+
+    public void NavigateToPrimeVideo(string? initialUrl = null) =>
+        NavigateToEmbeddedStreamingPage(PageKeys.StreamPrimeVideo, typeof(StreamingPrimeVideoPage), initialUrl);
+
+    private void NavigateToEmbeddedStreamingPage(string navTag, Type pageType, string? initialUrl)
     {
         if (DispatcherQueue.HasThreadAccess)
         {
@@ -79,7 +93,9 @@ public sealed partial class MainWindow
                 _isNavigating = true;
                 if (RootNavigationView?.MenuItems != null)
                 {
-                    NavigationViewItem navigationViewItem = RootNavigationView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault((NavigationViewItem i) => i.Tag?.ToString() == "streamYouTube");
+                    NavigationViewItem? navigationViewItem = RootNavigationView.MenuItems
+                        .OfType<NavigationViewItem>()
+                        .FirstOrDefault(i => i.Tag?.ToString() == navTag);
                     if (navigationViewItem != null)
                     {
                         RootNavigationView.SelectedItem = navigationViewItem;
@@ -93,7 +109,7 @@ public sealed partial class MainWindow
             {
                 _isNavigating = false;
             }
-            NavigateTo(typeof(StreamingYouTubePage), initialUrl);
+            NavigateTo(pageType, initialUrl);
         }
     }
 
@@ -132,11 +148,11 @@ public sealed partial class MainWindow
                 {
                     _streamingDetailsOriginPage = typeof(VideoPage);
                 }
-                if ((pageType == typeof(StreamingTwitchPage) || pageType == typeof(StreamingYouTubePage)) && ContentFrame.CurrentSourcePageType != null && ContentFrame.CurrentSourcePageType != typeof(StreamingTwitchPage) && ContentFrame.CurrentSourcePageType != typeof(StreamingYouTubePage))
+                if (IsEmbeddedStreamingWebViewPageType(pageType) && ContentFrame.CurrentSourcePageType != null && !IsEmbeddedStreamingWebViewPageType(ContentFrame.CurrentSourcePageType))
                 {
                     _streamingOriginPage = ContentFrame.CurrentSourcePageType;
                 }
-                else if (pageType != typeof(StreamingTwitchPage) && pageType != typeof(StreamingYouTubePage) && pageType != typeof(StreamingDetailsPage) && pageType != typeof(StreamingMusicDetailsPage))
+                else if (!IsEmbeddedStreamingWebViewPageType(pageType) && pageType != typeof(StreamingDetailsPage) && pageType != typeof(StreamingMusicDetailsPage))
                 {
                     _streamingOriginPage = null;
                 }
@@ -257,6 +273,12 @@ public sealed partial class MainWindow
             case "streamTwitch":
                 NavigateToStreamingOption(typeof(StreamingTwitchPage));
                 break;
+            case "streamNetflix":
+                NavigateToStreamingOption(typeof(StreamingNetflixPage));
+                break;
+            case "streamPrimeVideo":
+                NavigateToStreamingOption(typeof(StreamingPrimeVideoPage));
+                break;
             case "streamSports":
                 NavigateToStreamingOption(typeof(StreamingSportsPage));
                 break;
@@ -292,6 +314,12 @@ public sealed partial class MainWindow
 
     private void OnStreamTwitchFlyoutClick(object sender, RoutedEventArgs e) =>
         NavigateToStreamingOption(typeof(StreamingTwitchPage));
+
+    private void OnStreamNetflixFlyoutClick(object sender, RoutedEventArgs e) =>
+        NavigateToStreamingOption(typeof(StreamingNetflixPage));
+
+    private void OnStreamPrimeVideoFlyoutClick(object sender, RoutedEventArgs e) =>
+        NavigateToStreamingOption(typeof(StreamingPrimeVideoPage));
 
     private void OnStreamSportsFlyoutClick(object sender, RoutedEventArgs e) =>
         NavigateToStreamingOption(typeof(StreamingSportsPage));
@@ -792,11 +820,15 @@ public sealed partial class MainWindow
         bool flag3 = current == typeof(StreamingTvShowsPage) || obj is StreamingTvShowsPage || string.Equals(_currentActiveNavTag, "streamTvShows", StringComparison.OrdinalIgnoreCase);
         bool flag4 = current == typeof(StreamingYouTubePage) || obj is StreamingYouTubePage || string.Equals(_currentActiveNavTag, "streamYouTube", StringComparison.OrdinalIgnoreCase);
         bool flag5 = current == typeof(StreamingTwitchPage) || obj is StreamingTwitchPage || string.Equals(_currentActiveNavTag, "streamTwitch", StringComparison.OrdinalIgnoreCase);
+        bool isNetflix = current == typeof(StreamingNetflixPage) || obj is StreamingNetflixPage || string.Equals(_currentActiveNavTag, "streamNetflix", StringComparison.OrdinalIgnoreCase);
+        bool isPrimeVideo = current == typeof(StreamingPrimeVideoPage) || obj is StreamingPrimeVideoPage || string.Equals(_currentActiveNavTag, "streamPrimeVideo", StringComparison.OrdinalIgnoreCase);
         bool flag6 = current == typeof(StreamingSportsPage) || obj is StreamingSportsPage || string.Equals(_currentActiveNavTag, "streamSports", StringComparison.OrdinalIgnoreCase);
         Brush navAccentBrush = GetNavAccentBrush();
         Brush navNeutralBrush = GetNavNeutralBrush();
         Brush youTubeBrandBrush = GetYouTubeBrandBrush();
         Brush twitchBrandBrush = GetTwitchBrandBrush();
+        Brush netflixBrandBrush = GetNetflixBrandBrush();
+        Brush primeVideoBrandBrush = GetPrimeVideoBrandBrush();
         Color color = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
         ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
         SolidColorBrush solidColorBrush = ((effectiveElementTheme == ElementTheme.Light || (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light)) ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(32, color.R, color.G, color.B)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(48, color.R, color.G, color.B)));
@@ -820,6 +852,14 @@ public sealed partial class MainWindow
         if (FlyoutStreamTwitchBtn != null)
         {
             FlyoutStreamTwitchBtn.Background = (flag5 ? solidColorBrush : solidColorBrush2);
+        }
+        if (FlyoutStreamNetflixBtn != null)
+        {
+            FlyoutStreamNetflixBtn.Background = (isNetflix ? solidColorBrush : solidColorBrush2);
+        }
+        if (FlyoutStreamPrimeVideoBtn != null)
+        {
+            FlyoutStreamPrimeVideoBtn.Background = (isPrimeVideo ? solidColorBrush : solidColorBrush2);
         }
         if (FlyoutStreamSportsBtn != null)
         {
@@ -891,6 +931,26 @@ public sealed partial class MainWindow
             FlyoutTwitchText.Foreground = (flag5 ? navAccentBrush : navNeutralBrush);
         }
         ApplyTwitchNavIcons(flag5, twitchBrandBrush, includeStreamNavIcon: false);
+        if (FlyoutNetflixIndicator != null)
+        {
+            FlyoutNetflixIndicator.Visibility = ((!isNetflix) ? Visibility.Collapsed : Visibility.Visible);
+            FlyoutNetflixIndicator.Fill = navAccentBrush;
+        }
+        if (FlyoutNetflixText != null)
+        {
+            FlyoutNetflixText.Foreground = (isNetflix ? navAccentBrush : navNeutralBrush);
+        }
+        ApplyNetflixNavIcons(isNetflix, netflixBrandBrush, includeStreamNavIcon: false);
+        if (FlyoutPrimeVideoIndicator != null)
+        {
+            FlyoutPrimeVideoIndicator.Visibility = ((!isPrimeVideo) ? Visibility.Collapsed : Visibility.Visible);
+            FlyoutPrimeVideoIndicator.Fill = navAccentBrush;
+        }
+        if (FlyoutPrimeVideoText != null)
+        {
+            FlyoutPrimeVideoText.Foreground = (isPrimeVideo ? navAccentBrush : navNeutralBrush);
+        }
+        ApplyPrimeVideoNavIcons(isPrimeVideo, primeVideoBrandBrush, includeStreamNavIcon: false);
         if (FlyoutSportsIndicator != null)
         {
             FlyoutSportsIndicator.Visibility = (current == typeof(StreamingSportsPage)) || flag6 ? Visibility.Visible : Visibility.Collapsed;
@@ -1258,14 +1318,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (ContentFrame.Content is StreamingTwitchPage { CanGoBack: not false } streamingTwitchPage)
+        if (ContentFrame.Content is IStreamingWebViewPage { CanGoBack: not false } streamingWebViewPage)
         {
-            streamingTwitchPage.GoBack();
-            return;
-        }
-        if (ContentFrame.Content is StreamingYouTubePage { CanGoBack: not false } streamingYouTubePage)
-        {
-            streamingYouTubePage.GoBack();
+            streamingWebViewPage.GoBack();
             return;
         }
 
@@ -1283,7 +1338,7 @@ public sealed partial class MainWindow
             {
                 NavigateTo(typeof(StreamingMusicPage), isRootNavSwitch: true);
             }
-            else if ((ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage) && _streamingOriginPage != null)
+            else if (ContentFrame.Content is IStreamingWebViewPage && _streamingOriginPage != null)
             {
                 Type origin = _streamingOriginPage;
                 _streamingOriginPage = null;
@@ -1330,7 +1385,7 @@ public sealed partial class MainWindow
         {
             NavigateTo(typeof(StreamingMusicPage), isRootNavSwitch: true);
         }
-        else if (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage)
+        else if (ContentFrame.Content is IStreamingWebViewPage)
         {
             if (_streamingOriginPage != null)
             {
@@ -1375,7 +1430,7 @@ public sealed partial class MainWindow
         bool isFullScreenPresenter = appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
         bool isFs = _isStreamingFullScreen ||
                     IsFullscreenVideoActive ||
-                    (isFullScreenPresenter && (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage));
+                    (isFullScreenPresenter && ContentFrame.Content is IStreamingWebViewPage);
         bool isVideo = ContentFrame.Content is VideoPage && ((_playback?.CurrentTrack)?.IsVideo ?? false);
         bool isStreaming = NavigationService.IsStreamingSection(ContentFrame.CurrentSourcePageType, ContentFrame.Content);
         bool webViewCanGoBack = IsActiveStreamingWebViewCanGoBack();
@@ -1650,6 +1705,18 @@ public sealed partial class MainWindow
                 SafeSetSelectedItem(StreamingNavItem);
                 UpdateStreamingFlyoutSelection();
             }
+            else if (ContentFrame.Content is StreamingNetflixPage)
+            {
+                activeNavTag = "streamNetflix";
+                SafeSetSelectedItem(StreamingNavItem);
+                UpdateStreamingFlyoutSelection();
+            }
+            else if (ContentFrame.Content is StreamingPrimeVideoPage)
+            {
+                activeNavTag = "streamPrimeVideo";
+                SafeSetSelectedItem(StreamingNavItem);
+                UpdateStreamingFlyoutSelection();
+            }
             else if (ContentFrame.Content is StreamingSportsPage)
             {
                 activeNavTag = "streamSports";
@@ -1726,7 +1793,7 @@ public sealed partial class MainWindow
             {
             }
             bool isVideo = ContentFrame.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
-            bool flag = ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage || ContentFrame.Content is StreamingDetailsPage;
+            bool flag = ContentFrame.Content is IStreamingWebViewPage || ContentFrame.Content is StreamingDetailsPage;
             if (isVideo | flag)
             {
                 _ = 1;
@@ -1735,7 +1802,7 @@ public sealed partial class MainWindow
                 _ = ContentFrame.CanGoBack;
             AppWindow appWindow = AppWindow;
             bool isFullScreen = (object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-            if (_isStreamingFullScreen || (isFullScreen && (ContentFrame.Content is StreamingYouTubePage || ContentFrame.Content is StreamingTwitchPage)))
+            if (_isStreamingFullScreen || (isFullScreen && ContentFrame.Content is IStreamingWebViewPage))
             {
                 UpdateNavigationViewLayoutDeferred();
                 if (AppSearchBox != null)

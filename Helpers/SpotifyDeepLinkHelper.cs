@@ -301,11 +301,12 @@ namespace LumiereMediaPlayer.Helpers
             string cleanType = NormalizeType(type);
             string cleanIsrc = isrc?.Trim() ?? "";
 
-            // 1. If currentUrl already has a valid canonical Spotify path with ID, strip tracking and return directly
+            // 1. If currentUrl already has a valid canonical Spotify path matching cleanType, strip tracking and return directly
             if (!string.IsNullOrWhiteSpace(currentUrl))
             {
                 var directMatch = Regex.Match(currentUrl, @"open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album|artist|playlist)/([a-zA-Z0-9]+)", RegexOptions.IgnoreCase);
-                if (directMatch.Success)
+                if (directMatch.Success &&
+                    string.Equals(directMatch.Groups[1].Value, cleanType, StringComparison.OrdinalIgnoreCase))
                 {
                     string entityType = directMatch.Groups[1].Value.ToLowerInvariant();
                     string entityId = directMatch.Groups[2].Value;
@@ -317,7 +318,8 @@ namespace LumiereMediaPlayer.Helpers
                 if (currentUrl.StartsWith("spotify:", StringComparison.OrdinalIgnoreCase) && !currentUrl.Contains(":search:", StringComparison.OrdinalIgnoreCase))
                 {
                     var nativeMatch = Regex.Match(currentUrl, @"spotify:(track|album|artist|playlist):([a-zA-Z0-9]+)", RegexOptions.IgnoreCase);
-                    if (nativeMatch.Success)
+                    if (nativeMatch.Success &&
+                        string.Equals(nativeMatch.Groups[1].Value, cleanType, StringComparison.OrdinalIgnoreCase))
                     {
                         string entityType = nativeMatch.Groups[1].Value.ToLowerInvariant();
                         string entityId = nativeMatch.Groups[2].Value;

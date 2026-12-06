@@ -680,7 +680,7 @@ public sealed partial class MainWindow
         if (!((DateTime.UtcNow - _lastPresenterChangeTime).TotalMilliseconds < 1000.0))
         {
             AppWindow appWindow = AppWindow;
-            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+            if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
             {
                 ShowVideoControls();
                 _videoControlsTimer.Stop();
@@ -705,7 +705,7 @@ public sealed partial class MainWindow
 
     private void OnControlsPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+        if (!_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
         {
             _videoControlsTimer.Stop();
         }
@@ -713,7 +713,7 @@ public sealed partial class MainWindow
 
     private void OnControlsPointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+        if (!_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
         {
             AppWindow appWindow = AppWindow;
             if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
@@ -784,8 +784,7 @@ public sealed partial class MainWindow
                 content is StreamingDetailsPage ||
                 content is StreamingMusicPage ||
                 content is StreamingSportsPage ||
-                content is StreamingYouTubePage ||
-                content is StreamingTwitchPage ||
+                content is IStreamingWebViewPage ||
                 !AppServices.Settings.Current.EnableSwipeNavigation ||
                 currentPoint.Position.Y < 48.0)
             {

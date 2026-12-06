@@ -84,7 +84,7 @@ public sealed partial class MainWindow
         AppWindow appWindow = AppWindow;
         if (((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen)
         {
-            if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+            if (!_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
             {
                 ShowVideoControls();
                 _videoControlsTimer.Stop();
@@ -777,7 +777,7 @@ public sealed partial class MainWindow
             }
             if (flag)
             {
-                if (!_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+                if (!_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
                 {
                     _videoControlsTimer.Stop();
                     if (FullscreenVideoContainer != null)
@@ -1090,7 +1090,7 @@ public sealed partial class MainWindow
     private void ShowVideoControls()
     {
         AppWindow appWindow = AppWindow;
-        if ((((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen) && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+        if ((((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || _expectedPresenterKind == AppWindowPresenterKind.FullScreen) && !_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
         {
             if (FullscreenControlsOverlay != null)
             {
@@ -1108,7 +1108,7 @@ public sealed partial class MainWindow
     private void HideVideoControls()
     {
         AppWindow appWindow = AppWindow;
-        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage))
+        if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen && !_isStreamingFullScreen && !(ContentFrame?.Content is IStreamingWebViewPage))
         {
             if (IsFullscreenOverlayFlyoutOpen)
             {

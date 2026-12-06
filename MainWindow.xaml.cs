@@ -4287,7 +4287,7 @@ public sealed partial class MainWindow : Window
                     {
                         MediaItem currentTrack = _playback.CurrentTrack;
                         bool num = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-                        bool flag2 = ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
+                        bool flag2 = ContentFrame?.Content is IStreamingWebViewPage;
                         if (!num && !flag2)
                         {
                             return;
@@ -4300,7 +4300,7 @@ public sealed partial class MainWindow : Window
                     }
                     else
                     {
-                        if (ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage)
+                        if (ContentFrame?.Content is IStreamingWebViewPage)
                         {
                             SetStreamingFullScreenFlag(value: true);
                         }
@@ -4346,7 +4346,7 @@ public sealed partial class MainWindow : Window
             bool flag = ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen) || CurrentPresentationMode == PresentationMode.Fullscreen;
             MediaItem currentTrack = _playback.CurrentTrack;
             bool flag2 = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-            bool flag3 = ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
+            bool flag3 = ContentFrame?.Content is IStreamingWebViewPage;
             if (isFullScreen)
             {
                 if (!flag2 && !flag3)
@@ -4421,13 +4421,9 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Opacity = 1.0;
                 ContentFrame.IsHitTestVisible = true;
             }
-            if (ContentFrame?.Content is StreamingYouTubePage streamingYouTubePage)
+            if (ContentFrame?.Content is IStreamingWebViewPage streamingWebViewPage)
             {
-                streamingYouTubePage.SetFullscreenPresentation(isFullScreen: true);
-            }
-            else if (ContentFrame?.Content is StreamingTwitchPage streamingTwitchPage)
-            {
-                streamingTwitchPage.SetFullscreenPresentation(isFullScreen: true);
+                streamingWebViewPage.SetFullscreenPresentation(isFullScreen: true);
             }
             if (AppSearchBox != null)
             {
@@ -4528,13 +4524,9 @@ public sealed partial class MainWindow : Window
                 elementVisual3.StopAnimation("Opacity");
                 UpdateBackButtonState();
             }
-            if (ContentFrame?.Content is StreamingYouTubePage streamingYouTubePage2)
+            if (ContentFrame?.Content is IStreamingWebViewPage streamingWebViewPage2)
             {
-                streamingYouTubePage2.SetFullscreenPresentation(isFullScreen: false);
-            }
-            else if (ContentFrame?.Content is StreamingTwitchPage streamingTwitchPage2)
-            {
-                streamingTwitchPage2.SetFullscreenPresentation(isFullScreen: false);
+                streamingWebViewPage2.SetFullscreenPresentation(isFullScreen: false);
             }
             if (AppTitleBar != null)
             {
@@ -5169,7 +5161,7 @@ public sealed partial class MainWindow : Window
         {
             MediaItem currentTrack = _playback.CurrentTrack;
             bool isVideoActive = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
-            bool isStreamingPage = _isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage;
+            bool isStreamingPage = _isStreamingFullScreen || ContentFrame?.Content is IStreamingWebViewPage;
 
             if (!isVideoActive && isStreamingPage)
             {
@@ -5560,7 +5552,7 @@ public sealed partial class MainWindow : Window
             MediaItem currentTrack = _playback.CurrentTrack;
             bool isVideoActive = (object)currentTrack != null && currentTrack.IsVideo && _playback.IsVideoPlayerActive;
             bool isStreamingExit = !isVideoActive &&
-                (_isStreamingFullScreen || ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage);
+                (_isStreamingFullScreen || ContentFrame?.Content is IStreamingWebViewPage);
             bool wasPlayingBeforeTransition = isVideoActive &&
                 (_playback.IsPlaying || _playback.Session?.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing);
             long initialFrameVersion = LiquidGlassVideoFrameService.Instance.FrameVersion;
@@ -6063,6 +6055,14 @@ public sealed partial class MainWindow : Window
     private PathGeometry? _streamTwitchFilledGeom;
     private PathGeometry? _flyoutTwitchOutlineGeom;
     private PathGeometry? _flyoutTwitchFilledGeom;
+    private PathGeometry? _streamNetflixOutlineGeom;
+    private PathGeometry? _streamNetflixFilledGeom;
+    private PathGeometry? _flyoutNetflixOutlineGeom;
+    private PathGeometry? _flyoutNetflixFilledGeom;
+    private PathGeometry? _streamPrimeOutlineGeom;
+    private PathGeometry? _streamPrimeFilledGeom;
+    private PathGeometry? _flyoutPrimeOutlineGeom;
+    private PathGeometry? _flyoutPrimeFilledGeom;
 
     private void ApplyTwitchNavIcons(bool isStreamTwitch, Brush twitchBrandBrush, bool includeStreamNavIcon)
     {
@@ -6084,6 +6084,46 @@ public sealed partial class MainWindow : Window
             ref _flyoutTwitchFilledGeom);
     }
 
+    private void ApplyNetflixNavIcons(bool isStreamNetflix, Brush netflixBrandBrush, bool includeStreamNavIcon)
+    {
+        if (includeStreamNavIcon)
+        {
+            StreamingWebViewHelper.UpdateNetflixIcon(
+                StreamNetflixNavIcon,
+                isStreamNetflix,
+                netflixBrandBrush,
+                ref _streamNetflixOutlineGeom,
+                ref _streamNetflixFilledGeom);
+        }
+
+        StreamingWebViewHelper.UpdateNetflixIcon(
+            FlyoutNetflixNavIcon,
+            isStreamNetflix,
+            netflixBrandBrush,
+            ref _flyoutNetflixOutlineGeom,
+            ref _flyoutNetflixFilledGeom);
+    }
+
+    private void ApplyPrimeVideoNavIcons(bool isStreamPrimeVideo, Brush primeBrandBrush, bool includeStreamNavIcon)
+    {
+        if (includeStreamNavIcon)
+        {
+            StreamingWebViewHelper.UpdatePrimeVideoIcon(
+                StreamPrimeVideoNavIcon,
+                isStreamPrimeVideo,
+                primeBrandBrush,
+                ref _streamPrimeOutlineGeom,
+                ref _streamPrimeFilledGeom);
+        }
+
+        StreamingWebViewHelper.UpdatePrimeVideoIcon(
+            FlyoutPrimeVideoNavIcon,
+            isStreamPrimeVideo,
+            primeBrandBrush,
+            ref _flyoutPrimeOutlineGeom,
+            ref _flyoutPrimeFilledGeom);
+    }
+
     public void UpdateNavIconsState(string? activeTag = null)
     {
         if (!string.IsNullOrEmpty(activeTag))
@@ -6096,6 +6136,8 @@ public sealed partial class MainWindow : Window
             Brush neutralBrush = GetNavNeutralBrush();
             Brush youTubeBrandBrush = GetYouTubeBrandBrush();
             Brush twitchBrandBrush = GetTwitchBrandBrush();
+            Brush netflixBrandBrush = GetNetflixBrandBrush();
+            Brush primeVideoBrandBrush = GetPrimeVideoBrandBrush();
             string text = _currentActiveNavTag?.ToLowerInvariant() ?? "home";
             bool isHome = text == "home";
             bool isMusic = text == "music";
@@ -6108,6 +6150,8 @@ public sealed partial class MainWindow : Window
             bool isStreamTvShows = text == "streamtvshows" || (text == "streaming" && (ContentFrame?.Content is StreamingTvShowsPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingTvShowsPage)));
             bool isStreamYouTube = text == "streamyoutube" || (text == "streaming" && (ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.CurrentSourcePageType == typeof(StreamingYouTubePage)));
             bool isStreamTwitch = text == "streamtwitch" || (text == "streaming" && (ContentFrame?.Content is StreamingTwitchPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingTwitchPage)));
+            bool isStreamNetflix = text == "streamnetflix" || (text == "streaming" && (ContentFrame?.Content is StreamingNetflixPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingNetflixPage)));
+            bool isStreamPrimeVideo = text == "streamprimevideo" || (text == "streaming" && (ContentFrame?.Content is StreamingPrimeVideoPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingPrimeVideoPage)));
             bool isStreamSports = text == "streamsports" || (text == "streaming" && (ContentFrame?.Content is StreamingSportsPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingSportsPage)));
             bool isSettings = text == "settings";
             if (SearchAnimatedIcon != null)
@@ -6165,6 +6209,8 @@ public sealed partial class MainWindow : Window
                 StreamYouTubeNavIcon.Foreground = youTubeBrandBrush;
             }
             ApplyTwitchNavIcons(isStreamTwitch, twitchBrandBrush, includeStreamNavIcon: true);
+            ApplyNetflixNavIcons(isStreamNetflix, netflixBrandBrush, includeStreamNavIcon: true);
+            ApplyPrimeVideoNavIcons(isStreamPrimeVideo, primeVideoBrandBrush, includeStreamNavIcon: true);
             if (StreamSportsNavIcon != null)
             {
                 StreamSportsNavIcon.Glyph = "\uF131";
@@ -6213,6 +6259,14 @@ public sealed partial class MainWindow : Window
             if (FlyoutTwitchText != null)
             {
                 FlyoutTwitchText.Foreground = isStreamTwitch ? accentBrush : neutralBrush;
+            }
+            if (FlyoutNetflixText != null)
+            {
+                FlyoutNetflixText.Foreground = isStreamNetflix ? accentBrush : neutralBrush;
+            }
+            if (FlyoutPrimeVideoText != null)
+            {
+                FlyoutPrimeVideoText.Foreground = isStreamPrimeVideo ? accentBrush : neutralBrush;
             }
             if (FlyoutSportsNavIcon != null)
             {
@@ -6292,6 +6346,38 @@ public sealed partial class MainWindow : Window
         catch
         {
             return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 145, 70, byte.MaxValue));
+        }
+    }
+
+    private Brush GetNetflixBrandBrush()
+    {
+        try
+        {
+            if (Application.Current.Resources.TryGetValue("NetflixBrandBrush", out var value) && value is Brush result)
+            {
+                return result;
+            }
+            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 229, 9, 20));
+        }
+        catch
+        {
+            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 229, 9, 20));
+        }
+    }
+
+    private Brush GetPrimeVideoBrandBrush()
+    {
+        try
+        {
+            if (Application.Current.Resources.TryGetValue("PrimeVideoBrandBrush", out var value) && value is Brush result)
+            {
+                return result;
+            }
+            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 0, 168, 225));
+        }
+        catch
+        {
+            return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 0, 168, 225));
         }
     }
 
@@ -7972,7 +8058,7 @@ public sealed partial class MainWindow : Window
                         {
                             RootNavigationView.IsPaneOpen = true;
                         }
-                        if (ContentFrame?.Content is StreamingYouTubePage || ContentFrame?.Content is StreamingTwitchPage)
+                        if (ContentFrame?.Content is IStreamingWebViewPage)
                         {
                             RootNavigationView.IsPaneOpen = false;
                             if (AppSearchBox != null)
@@ -8006,7 +8092,7 @@ public sealed partial class MainWindow : Window
         if (!_isStreamingFullScreen)
         {
             AppWindow appWindow = AppWindow;
-            if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen || (!(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage)))
+            if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen || !(ContentFrame?.Content is IStreamingWebViewPage))
             {
                 bool? flag = isPaneOpen;
                 if (!flag.HasValue)
@@ -8323,7 +8409,7 @@ public sealed partial class MainWindow : Window
         if (!_isStreamingFullScreen)
         {
             AppWindow appWindow = AppWindow;
-            if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen || (!(ContentFrame?.Content is StreamingYouTubePage) && !(ContentFrame?.Content is StreamingTwitchPage)))
+            if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen || !(ContentFrame?.Content is IStreamingWebViewPage))
             {
                 bool flag = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
                 bool flag2 = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;

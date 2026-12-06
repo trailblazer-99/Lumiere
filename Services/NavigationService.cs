@@ -32,6 +32,8 @@ public class NavigationService : INavigationService
         { PageKeys.StreamTvShows, typeof(StreamingTvShowsPage) },
         { PageKeys.StreamYouTube, typeof(StreamingYouTubePage) },
         { PageKeys.StreamTwitch, typeof(StreamingTwitchPage) },
+        { PageKeys.StreamNetflix, typeof(StreamingNetflixPage) },
+        { PageKeys.StreamPrimeVideo, typeof(StreamingPrimeVideoPage) },
         { PageKeys.StreamSports, typeof(StreamingSportsPage) }
     };
 
@@ -214,6 +216,8 @@ public class NavigationService : INavigationService
                 pageKey == PageKeys.StreamTvShows ||
                 pageKey == PageKeys.StreamYouTube ||
                 pageKey == PageKeys.StreamTwitch ||
+                pageKey == PageKeys.StreamNetflix ||
+                pageKey == PageKeys.StreamPrimeVideo ||
                 pageKey == PageKeys.StreamSports)
             {
                 return true;
@@ -227,6 +231,8 @@ public class NavigationService : INavigationService
                 pageType == typeof(StreamingMusicPage) ||
                 pageType == typeof(StreamingYouTubePage) ||
                 pageType == typeof(StreamingTwitchPage) ||
+                pageType == typeof(StreamingNetflixPage) ||
+                pageType == typeof(StreamingPrimeVideoPage) ||
                 pageType == typeof(StreamingSportsPage) ||
                 pageType == typeof(StreamingDetailsPage) ||
                 pageType.Name.StartsWith("Streaming", StringComparison.Ordinal))
@@ -242,6 +248,8 @@ public class NavigationService : INavigationService
                 pageContent is StreamingMusicPage ||
                 pageContent is StreamingYouTubePage ||
                 pageContent is StreamingTwitchPage ||
+                pageContent is StreamingNetflixPage ||
+                pageContent is StreamingPrimeVideoPage ||
                 pageContent is StreamingSportsPage ||
                 pageContent is StreamingDetailsPage ||
                 pageContent.GetType().Name.StartsWith("Streaming", StringComparison.Ordinal))

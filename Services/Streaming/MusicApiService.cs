@@ -627,6 +627,9 @@ namespace LumiereMediaPlayer.Services.Streaming
             var artistMetaTask = !string.IsNullOrWhiteSpace(primaryArtist) || isArtist
                 ? _enrichmentService.GetArtistMetadataAsync(isArtist ? item.Name : primaryArtist, cancellationToken)
                 : Task.FromResult(new MusicArtistMetadataResult());
+            var releaseGroupMetaTask = isAlbum && !string.IsNullOrWhiteSpace(item.Name)
+                ? _enrichmentService.GetReleaseGroupMetadataAsync(item.Name, primaryArtist, cancellationToken)
+                : Task.FromResult(new MusicArtistMetadataResult());
             var creditsTask = isTrackLike
                 ? _enrichmentService.GetTrackCreditsAndUrlsAsync(item.Name, primaryArtist, item.Isrc, cancellationToken)
                 : Task.FromResult(new MusicTrackCreditsResult());
@@ -647,14 +650,25 @@ namespace LumiereMediaPlayer.Services.Streaming
                 ? ResolveDeezerArtistRelatedAsync(item, isArtist ? item.Name : primaryArtist, cancellationToken)
                 : Task.FromResult<(MusicApiTrack? Artist, List<MusicApiTrack> Related)>((null, new()));
 
-            await Task.WhenAll(tracklistTask, artistMetaTask, creditsTask, discogsCreditsTask, geniusCreditsTask, lyricsTask, videoTask, localTask, deezerArtistTask).ConfigureAwait(false);
+            await Task.WhenAll(tracklistTask, artistMetaTask, releaseGroupMetaTask, creditsTask, discogsCreditsTask, geniusCreditsTask, lyricsTask, videoTask, localTask, deezerArtistTask).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested) return bundle;
 
-            // Merge Artist Metadata + Wikipedia Bio + Wikidata IDs
-            var artistMeta = artistMetaTask.Result;
+            // Merge Artist Metadata (ActiveYears stays Artist-only so Albums/Songs don't display birth/formation spans)
+            var artistMeta = artistMetaTask.Result ?? new MusicArtistMetadataResult();
+            var releaseGroupMeta = releaseGroupMetaTask.Result ?? new MusicArtistMetadataResult();
+            var mbCredits = creditsTask.Result ?? new MusicTrackCreditsResult();
+
             bundle.CountryArea = artistMeta.CountryArea;
-            bundle.ActiveYears = artistMeta.ActiveYears;
-            item.MusicBrainzId ??= artistMeta.MusicBrainzId;
+            bundle.ActiveYears = isArtist ? artistMeta.ActiveYears : null;
+            if (isArtist)
+            {
+                item.MusicBrainzId ??= artistMeta.MusicBrainzId;
+            }
+            else if (isAlbum && !string.IsNullOrWhiteSpace(releaseGroupMeta.MusicBrainzId))
+            {
+                item.MusicBrainzId ??= releaseGroupMeta.MusicBrainzId;
+            }
+
             if (artistMeta.Genres.Count > 0)
             {
                 foreach (var g in artistMeta.Genres)
@@ -664,23 +678,140 @@ namespace LumiereMediaPlayer.Services.Streaming
             }
 
             item.ExternalUrls ??= new MusicApiExternalUrls();
-            MergeExternalUrls(item.ExternalUrls, artistMeta.ExternalUrls);
+            if (isAlbum)
+            {
+                MergeExternalUrls(item.ExternalUrls, releaseGroupMeta.ExternalUrls);
+            }
+            else if (isTrackLike)
+            {
+                MergeExternalUrls(item.ExternalUrls, mbCredits.ExternalUrls);
+            }
 
-            // Fetch Wikipedia Summary + Wikidata links + ListenBrainz similar artists in parallel when IDs were discovered
-            var wikiTask = _enrichmentService.GetWikipediaSummaryAsync(
-                !string.IsNullOrWhiteSpace(artistMeta.WikipediaSlug) ? artistMeta.WikipediaSlug! : (isArtist ? item.Name : primaryArtist),
-                cancellationToken);
-            var wikidataTask = !string.IsNullOrWhiteSpace(artistMeta.WikidataId)
+            if (isArtist)
+            {
+                MergeExternalUrls(item.ExternalUrls, artistMeta.ExternalUrls);
+            }
+            else
+            {
+                MergeArtistReferenceUrlsOnly(item.ExternalUrls, artistMeta.ExternalUrls);
+            }
+
+            // Merge Track Credits (MusicBrainz -> Genius -> Discogs -> Deezer Contributors)
+            var creditSources = new List<string>();
+            if (!string.IsNullOrWhiteSpace(mbCredits.Isrc)) item.Isrc ??= mbCredits.Isrc;
+            if (isTrackLike && !string.IsNullOrWhiteSpace(mbCredits.MusicBrainzId))
+            {
+                item.MusicBrainzId ??= mbCredits.MusicBrainzId;
+            }
+            if (MergeCreditsDedup(bundle.Credits, mbCredits.Credits))
+            {
+                creditSources.Add("MusicBrainz");
+            }
+
+            // Fetch Wikipedia Summary + Wikidata links + ListenBrainz similar artists in parallel.
+            // For Albums/Songs, prefer the release/track's own Wikipedia summary (including Wikidata enwiki sitelinks),
+            // falling back to the artist's disambiguated bio and never accepting disambiguation/name-list pages.
+            string? entityWikiSlug = isAlbum
+                ? (releaseGroupMeta.WikipediaSlug ?? releaseGroupMeta.ExternalUrls.Wikipedia)
+                : (isTrackLike ? mbCredits.ExternalUrls.Wikipedia : null);
+            string? entityWikidataId = isAlbum
+                ? releaseGroupMeta.WikidataId
+                : (isTrackLike ? mbCredits.WikidataId : null);
+
+            var entityWikiTask = !isArtist && !string.IsNullOrWhiteSpace(entityWikiSlug)
+                ? _enrichmentService.GetWikipediaSummaryAsync(entityWikiSlug!, cancellationToken)
+                : Task.FromResult<WikipediaSummaryDto?>(null);
+            var entityWikidataTask = !isArtist && !string.IsNullOrWhiteSpace(entityWikidataId)
+                ? _enrichmentService.GetWikidataExternalUrlsAsync(entityWikidataId!, cancellationToken)
+                : Task.FromResult(new MusicApiExternalUrls());
+            var artistWikiTask = !string.IsNullOrWhiteSpace(artistMeta.WikipediaSlug)
+                ? _enrichmentService.GetWikipediaSummaryAsync(artistMeta.WikipediaSlug!, cancellationToken)
+                : Task.FromResult<WikipediaSummaryDto?>(null);
+            var artistWikidataTask = !string.IsNullOrWhiteSpace(artistMeta.WikidataId)
                 ? _enrichmentService.GetWikidataExternalUrlsAsync(artistMeta.WikidataId!, cancellationToken)
                 : Task.FromResult(new MusicApiExternalUrls());
             var lbSimilarTask = !string.IsNullOrWhiteSpace(artistMeta.MusicBrainzId) && deezerArtistTask.Result.Related.Count < 4
                 ? _enrichmentService.GetListenBrainzSimilarArtistsAsync(artistMeta.MusicBrainzId!, 12, cancellationToken)
                 : Task.FromResult(new List<MusicApiTrack>());
 
-            await Task.WhenAll(wikiTask, wikidataTask, lbSimilarTask).ConfigureAwait(false);
+            await Task.WhenAll(entityWikiTask, entityWikidataTask, artistWikiTask, artistWikidataTask, lbSimilarTask).ConfigureAwait(false);
 
-            var wiki = wikiTask.Result;
-            if (wiki != null && !string.IsNullOrWhiteSpace(wiki.Extract))
+            var entityWikidataUrls = entityWikidataTask.Result ?? new MusicApiExternalUrls();
+            var artistWikidataUrls = artistWikidataTask.Result ?? new MusicApiExternalUrls();
+
+            async Task<WikipediaSummaryDto?> ResolveValidatedSummaryAsync(
+                WikipediaSummaryDto? preFetched,
+                string? wikidataWikiUrl,
+                string? fallbackQuery)
+            {
+                if (!MusicEnrichmentService.IsDisambiguationOrNameList(preFetched))
+                {
+                    return preFetched;
+                }
+
+                if (!string.IsNullOrWhiteSpace(wikidataWikiUrl))
+                {
+                    var fromSitelink = await _enrichmentService.GetWikipediaSummaryAsync(
+                        wikidataWikiUrl!,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!MusicEnrichmentService.IsDisambiguationOrNameList(fromSitelink))
+                    {
+                        return fromSitelink;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(fallbackQuery))
+                {
+                    var fromFallback = await _enrichmentService.GetWikipediaSummaryAsync(
+                        fallbackQuery!,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!MusicEnrichmentService.IsDisambiguationOrNameList(fromFallback))
+                    {
+                        return fromFallback;
+                    }
+                }
+
+                return null;
+            }
+
+            WikipediaSummaryDto? wiki = null;
+            if (!isArtist)
+            {
+                wiki = await ResolveValidatedSummaryAsync(
+                    entityWikiTask.Result,
+                    entityWikidataUrls.Wikipedia,
+                    fallbackQuery: null).ConfigureAwait(false);
+
+                if (wiki != null && !string.IsNullOrWhiteSpace(entityWikidataUrls.Wikipedia))
+                {
+                    item.ExternalUrls.Wikipedia = entityWikidataUrls.Wikipedia;
+                }
+
+                if (isAlbum)
+                {
+                    MergeExternalUrls(item.ExternalUrls, entityWikidataUrls);
+                }
+                else
+                {
+                    MergeArtistReferenceUrlsOnly(item.ExternalUrls, entityWikidataUrls);
+                }
+            }
+
+            if (wiki == null)
+            {
+                string? artistFallbackQuery =
+                    string.IsNullOrWhiteSpace(artistMeta.WikipediaSlug) &&
+                    string.IsNullOrWhiteSpace(artistWikidataUrls.Wikipedia)
+                        ? (isArtist ? item.Name : primaryArtist)
+                        : null;
+
+                wiki = await ResolveValidatedSummaryAsync(
+                    artistWikiTask.Result,
+                    artistWikidataUrls.Wikipedia,
+                    artistFallbackQuery).ConfigureAwait(false);
+            }
+
+            if (wiki != null)
             {
                 bundle.BioSummary = wiki.Extract;
                 if (string.IsNullOrWhiteSpace(item.ArtworkUrl) && !string.IsNullOrWhiteSpace(wiki.OriginalImage?.Source ?? wiki.Thumbnail?.Source))
@@ -690,19 +821,24 @@ namespace LumiereMediaPlayer.Services.Streaming
                 if (string.IsNullOrWhiteSpace(artistMeta.WikidataId) && !string.IsNullOrWhiteSpace(wiki.WikibaseItem))
                 {
                     var wdFallback = await _enrichmentService.GetWikidataExternalUrlsAsync(wiki.WikibaseItem!, cancellationToken).ConfigureAwait(false);
-                    MergeExternalUrls(item.ExternalUrls, wdFallback);
+                    if (isArtist)
+                    {
+                        MergeExternalUrls(item.ExternalUrls, wdFallback);
+                    }
+                    else
+                    {
+                        MergeArtistReferenceUrlsOnly(item.ExternalUrls, wdFallback);
+                    }
                 }
             }
-            MergeExternalUrls(item.ExternalUrls, wikidataTask.Result);
 
-            // Merge Track Credits (MusicBrainz -> Genius -> Discogs -> Deezer Contributors)
-            var creditSources = new List<string>();
-            var mbCredits = creditsTask.Result;
-            if (!string.IsNullOrWhiteSpace(mbCredits.Isrc)) item.Isrc ??= mbCredits.Isrc;
-            MergeExternalUrls(item.ExternalUrls, mbCredits.ExternalUrls);
-            if (MergeCreditsDedup(bundle.Credits, mbCredits.Credits))
+            if (isArtist)
             {
-                creditSources.Add("MusicBrainz");
+                MergeExternalUrls(item.ExternalUrls, artistWikidataUrls);
+            }
+            else
+            {
+                MergeArtistReferenceUrlsOnly(item.ExternalUrls, artistWikidataUrls);
             }
 
             var geniusRes = geniusCreditsTask.Result;
@@ -747,7 +883,10 @@ namespace LumiereMediaPlayer.Services.Streaming
             {
                 if (isArtist && !string.IsNullOrWhiteSpace(dzArtist.ArtworkUrl)) item.ArtworkUrl = dzArtist.ArtworkUrl;
                 item.FanCount ??= dzArtist.FanCount;
-                MergeExternalUrls(item.ExternalUrls, dzArtist.ExternalUrls ?? new MusicApiExternalUrls());
+                if (isArtist)
+                {
+                    MergeExternalUrls(item.ExternalUrls, dzArtist.ExternalUrls ?? new MusicApiExternalUrls());
+                }
             }
             bundle.SimilarArtists = MergeTracksPreferPrimary(dzRelated, lbSimilarTask.Result).Take(12).ToList();
 
@@ -1021,6 +1160,13 @@ namespace LumiereMediaPlayer.Services.Streaming
 
             string normalizedRegion = RegionHelper.NormalizeIsoRegion(region);
             track.ExternalUrls ??= new MusicApiExternalUrls();
+            if (!string.Equals(track.ResultType, "Artist", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(track.ExternalUrls.Spotify) &&
+                (track.ExternalUrls.Spotify!.Contains("/artist/", StringComparison.OrdinalIgnoreCase) ||
+                 track.ExternalUrls.Spotify!.StartsWith("spotify:artist:", StringComparison.OrdinalIgnoreCase)))
+            {
+                track.ExternalUrls.Spotify = null;
+            }
             AddExternalUrlsToLinks(track.ExternalUrls, links);
 
             // 1. Keyless Deezer direct-link & ISRC recovery if still missing
@@ -1183,7 +1329,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                 AddOrUpdateLink(links, $"Amazon Music ({normalizedRegion})", SpotifyDeepLinkHelper.BuildRegionalAmazonMusicSearchUrl(queryTerm, normalizedRegion), isCanonical: false);
             }
 
-            return links;
+            return SortStreamingLinks(links);
         }
 
         // ── PRIVATE HELPERS ────────────────────────────────────────────────────────────────────
@@ -1442,13 +1588,31 @@ namespace LumiereMediaPlayer.Services.Streaming
 
         private static void AddExternalUrlsToLinks(MusicApiExternalUrls urls, List<MusicStreamingLink> links)
         {
-            AddIfPresent(links, "Spotify", urls.Spotify);
             AddIfPresent(links, "Apple Music", urls.AppleMusic);
+            AddIfPresent(links, "Spotify", urls.Spotify);
             AddIfPresent(links, "YouTube Music", urls.YouTubeMusic);
-            AddIfPresent(links, "Deezer", urls.Deezer);
             AddIfPresent(links, "Amazon Music", urls.AmazonMusic);
             AddIfPresent(links, "Tidal", urls.Tidal);
+            AddIfPresent(links, "Deezer", urls.Deezer);
             AddIfPresent(links, "SoundCloud", urls.SoundCloud);
+        }
+
+        private static List<MusicStreamingLink> SortStreamingLinks(List<MusicStreamingLink> links)
+        {
+            if (links.Count <= 1) return links;
+            return links.OrderBy(l => GetStreamingPlatformSortRank(l.ServiceName)).ToList();
+        }
+
+        private static int GetStreamingPlatformSortRank(string serviceName)
+        {
+            if (string.IsNullOrWhiteSpace(serviceName)) return 100;
+            if (string.Equals(serviceName, "Apple Music", StringComparison.OrdinalIgnoreCase)) return 0;
+            if (string.Equals(serviceName, "Spotify", StringComparison.OrdinalIgnoreCase)) return 1;
+            if (string.Equals(serviceName, "YouTube Music", StringComparison.OrdinalIgnoreCase)) return 2;
+            if (serviceName.StartsWith("Amazon Music", StringComparison.OrdinalIgnoreCase)) return 3;
+            if (string.Equals(serviceName, "Tidal", StringComparison.OrdinalIgnoreCase)) return 4;
+            if (string.Equals(serviceName, "Deezer", StringComparison.OrdinalIgnoreCase)) return 5;
+            return 6;
         }
 
         private static void AddIfPresent(List<MusicStreamingLink> links, string serviceName, string? url)
@@ -1577,6 +1741,13 @@ namespace LumiereMediaPlayer.Services.Streaming
                 }
             }
             return addedAny;
+        }
+
+        private static void MergeArtistReferenceUrlsOnly(MusicApiExternalUrls target, MusicApiExternalUrls? source)
+        {
+            if (target == null || source == null) return;
+            target.Wikipedia ??= source.Wikipedia;
+            target.OfficialWebsite ??= source.OfficialWebsite;
         }
 
         private static void MergeExternalUrls(MusicApiExternalUrls target, MusicApiExternalUrls? source)

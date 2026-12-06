@@ -345,6 +345,10 @@ public class NavigationServiceTests
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingTvShowsPage)));
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingYouTubePage)));
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingTwitchPage)));
+        Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingNetflixPage)));
+        Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingPrimeVideoPage)));
+        Assert.IsTrue(NavigationService.IsStreamingSection(null, pageKey: PageKeys.StreamNetflix));
+        Assert.IsTrue(NavigationService.IsStreamingSection(null, pageKey: PageKeys.StreamPrimeVideo));
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingSportsPage)));
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingMusicPage)));
         Assert.IsTrue(NavigationService.IsStreamingSection(typeof(StreamingDetailsPage)));
@@ -717,5 +721,205 @@ public class NavigationServiceTests
             !mainCs.Contains("FlyoutTwitchNavIcon.Glyph =") &&
             !navCs.Contains("FlyoutTwitchNavIcon.Glyph ="),
             "MainWindow must toggle Twitch nav/flyout icons between outline and solid brand-filled geometry without locking them to an outline glyph.");
+    }
+
+    [TestMethod]
+    public void Verify_NetflixAndPrimeVideo_TabsAndNavIcons_FullParity()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+
+        var netflixXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingNetflixPage.xaml"));
+        var primeXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingPrimeVideoPage.xaml"));
+        var netflixCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingNetflixPage.xaml.cs"));
+        var primeCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingPrimeVideoPage.xaml.cs"));
+        var mainXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.xaml"));
+        var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
+
+        Assert.IsTrue(
+            netflixXaml.Contains("Margin=\"0,48,0,0\"") &&
+            primeXaml.Contains("Margin=\"0,48,0,0\"") &&
+            netflixXaml.Contains("SizeChanged=\"OnWebViewContainerSizeChanged\"") &&
+            primeXaml.Contains("SizeChanged=\"OnWebViewContainerSizeChanged\"") &&
+            !netflixXaml.Contains("GlassHost") &&
+            !primeXaml.Contains("GlassHost"),
+            "Netflix and Prime Video pages must use full-bleed Margin=0,48,0,0 WebView layout without GlassHost.");
+
+        Assert.IsTrue(
+            netflixCs.Contains("IStreamingWebViewPage") &&
+            primeCs.Contains("IStreamingWebViewPage") &&
+            netflixCs.Contains("StreamingWebViewHost") &&
+            primeCs.Contains("StreamingWebViewHost"),
+            "Netflix and Prime Video pages must implement IStreamingWebViewPage via shared StreamingWebViewHost.");
+
+        Assert.IsTrue(
+            mainXaml.Contains("x:Name=\"FlyoutStreamNetflixBtn\"") &&
+            mainXaml.Contains("x:Name=\"FlyoutStreamPrimeVideoBtn\"") &&
+            mainXaml.Contains("x:Name=\"StreamNetflixNavIcon\"") &&
+            mainXaml.Contains("x:Name=\"StreamPrimeVideoNavIcon\"") &&
+            navCs.Contains("NavigateToNetflix") &&
+            navCs.Contains("NavigateToPrimeVideo"),
+            "MainWindow XAML and navigation must wire Netflix and Prime Video tabs cleanly in both sidebar and compact flyout.");
+    }
+
+    [TestMethod]
+    [DataRow(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 Edg/146.0.0.0",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")]
+    [DataRow(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 EdgW/1.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36")]
+    [DataRow("", "")]
+    [DataRow("   ", "")]
+    [DataRow(null, "")]
+    public void BuildChromeDesktopUserAgent_StripsEdgeTokensCleanly(string? input, string expected)
+    {
+        Assert.AreEqual(expected, StreamingWebViewHelper.BuildChromeDesktopUserAgent(input));
+    }
+
+    [TestMethod]
+    [DataRow("netflix.com", true)]
+    [DataRow("www.netflix.com", true)]
+    [DataRow("help.netflix.com", true)]
+    [DataRow("evilnetflix.com", false)]
+    [DataRow("primevideo.com", false)]
+    [DataRow(null, false)]
+    [DataRow("", false)]
+    public void IsNetflixHost_ValidatesDomainsStrictly(string? host, bool expected)
+    {
+        Assert.AreEqual(expected, StreamingWebViewHelper.IsNetflixHost(host));
+    }
+
+    [TestMethod]
+    public void BuildNetflixEnvironmentArguments_EnablesPlayReadyWhenHealthy_AndDisablesOnFailure()
+    {
+        Assert.IsNull(StreamingWebViewHelper.BuildNetflixEnvironmentArguments(playReadyAvailable: true));
+
+        string? fallbackArgs = StreamingWebViewHelper.BuildNetflixEnvironmentArguments(playReadyAvailable: false);
+        Assert.IsNotNull(fallbackArgs);
+        StringAssert.Contains(
+            fallbackArgs,
+            "--disable-features=msPlayReadyWin10,HardwareSecureDecryption,HardwareSecureDecryptionExperiment");
+    }
+
+    [TestMethod]
+    public void BuildNetflixCompatibilityScript_MatchesPlayReadyVsWidevineModes()
+    {
+        string playReadyScript = StreamingWebViewHelper.BuildNetflixCompatibilityScript(useWidevineFallback: false);
+        StringAssert.Contains(playReadyScript, "const useWidevineFallback = false;");
+        StringAssert.Contains(playReadyScript, "b.brand.indexOf('WebView2') === -1");
+        StringAssert.Contains(playReadyScript, "if (!useWidevineFallback)");
+
+        string widevineScript = StreamingWebViewHelper.BuildNetflixCompatibilityScript(useWidevineFallback: true);
+        StringAssert.Contains(widevineScript, "const useWidevineFallback = true;");
+        StringAssert.Contains(widevineScript, "com.microsoft.playready");
+        StringAssert.Contains(widevineScript, "navigator.mediaCapabilities.decodingInfo");
+        StringAssert.Contains(widevineScript, "com.widevine.alpha");
+        StringAssert.Contains(widevineScript, "SW_SECURE_DECODE");
+    }
+
+    [TestMethod]
+    [DataRow("""{"sl3000":true,"sl2000":true}""", true, true)]
+    [DataRow("""{"sl3000":false,"sl2000":true}""", true, false)]
+    [DataRow("""{"sl3000":false,"sl2000":false}""", false, false)]
+    [DataRow(null, false, false)]
+    [DataRow("not-json", false, false)]
+    public void ParsePlayReadyProbeResult_EvaluatesBrokerAndSl3000Cleanly(
+        string? json,
+        bool expectedAvailable,
+        bool expectedSl3000)
+    {
+        var (available, sl3000) = StreamingWebViewHelper.ParsePlayReadyProbeResult(json);
+        Assert.AreEqual(expectedAvailable, available);
+        Assert.AreEqual(expectedSl3000, sl3000);
+    }
+
+    [TestMethod]
+    public void PlayReadyProbeCache_RoundTripsAndInvalidatesOnVersionChange()
+    {
+        string tempDir = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "lumiere_pr_cache_" + System.Guid.NewGuid().ToString("N"));
+        string cachePath = System.IO.Path.Combine(tempDir, "playready-probe.json");
+        try
+        {
+            Assert.IsFalse(StreamingWebViewHelper.TryReadPlayReadyProbeCache(
+                cachePath, "158.0.4370.61", "10.0.26300.0", out _));
+
+            StreamingWebViewHelper.WritePlayReadyProbeCache(
+                cachePath, "158.0.4370.61", "10.0.26300.0", playReadyAvailable: true, playReadySl3000Supported: true);
+
+            Assert.IsTrue(StreamingWebViewHelper.TryReadPlayReadyProbeCache(
+                cachePath, "158.0.4370.61", "10.0.26300.0", out bool available));
+            Assert.IsTrue(available);
+
+            // Runtime upgrade or OS change must invalidate cached probe so PlayReady can be re-evaluated.
+            Assert.IsFalse(StreamingWebViewHelper.TryReadPlayReadyProbeCache(
+                cachePath, "158.0.4370.62", "10.0.26300.0", out _));
+            Assert.IsFalse(StreamingWebViewHelper.TryReadPlayReadyProbeCache(
+                cachePath, "158.0.4370.61", "10.0.26400.0", out _));
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void Verify_Netflix_UsesIsolatedAdaptiveEnvironment_WithoutAlteringPrimeVideo()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+
+        var netflixCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingNetflixPage.xaml.cs"));
+        var primeCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "StreamingPrimeVideoPage.xaml.cs"));
+        var helperCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Helpers", "StreamingWebViewHelper.cs"));
+
+        Assert.IsTrue(
+            netflixCs.Contains("StreamingWebViewHelper.GetOrCreateNetflixEnvironmentAsync") &&
+            netflixCs.Contains("StreamingWebViewHelper.ConfigureNetflixCoreWebView2Async"),
+            "StreamingNetflixPage must opt into the dedicated Netflix environment and compatibility setup.");
+
+        Assert.IsFalse(
+            primeCs.Contains("GetOrCreateNetflixEnvironmentAsync") ||
+            primeCs.Contains("ConfigureNetflixCoreWebView2Async"),
+            "StreamingPrimeVideoPage must continue using the shared WebView2Data environment untouched.");
+
+        Assert.IsTrue(
+            helperCs.Contains("WebView2NetflixData") &&
+            helperCs.Contains("ProbePlayReadySupportAsync") &&
+            helperCs.Contains("BuildNetflixEnvironmentArguments") &&
+            helperCs.Contains("ClearVirtualHostNameToFolderMapping") &&
+            helperCs.Contains("EnableTrackingPrevention = false") &&
+            helperCs.Contains("AddScriptToExecuteOnDocumentCreatedAsync"),
+            "StreamingWebViewHelper must isolate Netflix in WebView2NetflixData, probe PlayReady support without disabling healthy runtimes, clean up temporary probe hosts, and preserve Widevine fallback.");
+    }
+
+    [TestMethod]
+    public void ShouldSkipFluentPageTopPadding_ExcludesAllWebViewPagesAndVideoPage()
+    {
+        Assert.IsTrue(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.StreamingYouTubePage)));
+        Assert.IsTrue(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.StreamingTwitchPage)));
+        Assert.IsTrue(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.StreamingNetflixPage)));
+        Assert.IsTrue(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.StreamingPrimeVideoPage)));
+        Assert.IsTrue(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.VideoPage)));
+        Assert.IsFalse(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.HomePage)));
+        Assert.IsFalse(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(
+            typeof(LumiereMediaPlayer.Pages.StreamingMoviesPage)));
+        Assert.IsFalse(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(null));
     }
 }

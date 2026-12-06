@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Models;
 
 namespace LumiereMediaPlayer.Tests.Helpers
 {
@@ -225,6 +226,67 @@ namespace LumiereMediaPlayer.Tests.Helpers
 
             var spotifySearchClean = StreamingRouter.CleanFallbackUrl("spotify:search:Dua%20Lipa");
             Assert.AreEqual("https://open.spotify.com/search/Dua%20Lipa", spotifySearchClean);
+        }
+
+        [TestMethod]
+        public void InAppWebViewRouting_RoutesNetflixPrimeAndYouTube_ExcludesMusicAppsAndAppleTv()
+        {
+            Assert.IsTrue(StreamingRouter.TryResolveInAppWebViewRoute(
+                new Uri("netflix://title/80057281"),
+                "https://www.netflix.com/title/80057281",
+                out string netflixKey,
+                out string netflixUrl));
+            Assert.AreEqual(PageKeys.StreamNetflix, netflixKey);
+            Assert.AreEqual("https://www.netflix.com/title/80057281", netflixUrl);
+
+            Assert.IsTrue(StreamingRouter.TryResolveInAppWebViewRoute(
+                new Uri("netflix://title/80057281"),
+                string.Empty,
+                out string netflixNativeKey,
+                out string netflixNativeUrl));
+            Assert.AreEqual(PageKeys.StreamNetflix, netflixNativeKey);
+            Assert.AreEqual("https://www.netflix.com/title/80057281", netflixNativeUrl);
+
+            Assert.IsTrue(StreamingRouter.TryResolveInAppWebViewRoute(
+                new Uri("primevideo://watch?gti=B09ABC1234"),
+                "https://www.primevideo.com/detail/B09ABC1234",
+                out string primeKey,
+                out string primeUrl));
+            Assert.AreEqual(PageKeys.StreamPrimeVideo, primeKey);
+            Assert.AreEqual("https://www.primevideo.com/detail/B09ABC1234", primeUrl);
+
+            Assert.IsTrue(StreamingRouter.TryResolveInAppWebViewRoute(
+                null,
+                "https://www.amazon.in/gp/video/detail/B07XYZ9876",
+                out string primeInKey,
+                out string primeInUrl));
+            Assert.AreEqual(PageKeys.StreamPrimeVideo, primeInKey);
+            Assert.AreEqual("https://www.amazon.in/gp/video/detail/B07XYZ9876", primeInUrl);
+
+            Assert.IsTrue(StreamingRouter.TryResolveInAppWebViewRoute(
+                null,
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                out string ytKey,
+                out string ytUrl));
+            Assert.AreEqual(PageKeys.StreamYouTube, ytKey);
+            Assert.AreEqual("https://www.youtube.com/watch?v=dQw4w9WgXcQ", ytUrl);
+
+            // Music platforms & Apple TV must NOT route into embedded TV/Video webview tabs
+            Assert.IsFalse(StreamingRouter.TryResolveInAppWebViewRoute(
+                null,
+                "https://music.amazon.in/search/Rab%20Rakha",
+                out _,
+                out _));
+            Assert.IsFalse(StreamingRouter.TryResolveInAppWebViewRoute(
+                null,
+                "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+                out _,
+                out _));
+            Assert.IsFalse(StreamingRouter.TryResolveInAppWebViewRoute(
+                new Uri("videos://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx"),
+                "https://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx",
+                out _,
+                out _));
         }
     }
 }

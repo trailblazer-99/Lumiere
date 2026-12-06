@@ -24,6 +24,7 @@ namespace LumiereMediaPlayer.Services.Streaming
     {
         public string? MusicBrainzId { get; set; }
         public string? Isrc { get; set; }
+        public string? WikidataId { get; set; }
         public List<MusicCreditPerson> Credits { get; set; } = new();
         public MusicApiExternalUrls ExternalUrls { get; set; } = new();
     }
@@ -51,6 +52,8 @@ namespace LumiereMediaPlayer.Services.Streaming
         Task<List<MusicApiTrack>> SearchMusicBrainzCreditsAsync(string query, string roleFilter, int limit = 15, CancellationToken cancellationToken = default);
         Task<MusicTrackCreditsResult> GetTrackCreditsAndUrlsAsync(string trackName, string? artistName, string? isrc, CancellationToken cancellationToken = default);
         Task<MusicArtistMetadataResult> GetArtistMetadataAsync(string artistName, CancellationToken cancellationToken = default);
+        Task<MusicArtistMetadataResult> GetReleaseGroupMetadataAsync(string albumTitle, string? artistName, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new MusicArtistMetadataResult());
 
         Task<List<MusicApiTrack>> GetListenBrainzFreshReleasesAsync(int days = 14, int limit = 25, CancellationToken cancellationToken = default);
         Task<List<MusicApiTrack>> GetListenBrainzSimilarArtistsAsync(string artistMbid, int limit = 15, CancellationToken cancellationToken = default);

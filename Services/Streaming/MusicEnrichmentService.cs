@@ -571,6 +571,67 @@ namespace LumiereMediaPlayer.Services.Streaming
             return result;
         }
 
+        public async Task<MusicArtistMetadataResult> GetReleaseGroupMetadataAsync(
+            string albumTitle,
+            string? artistName,
+            CancellationToken cancellationToken = default)
+        {
+            var result = new MusicArtistMetadataResult();
+            if (string.IsNullOrWhiteSpace(albumTitle)) return result;
+
+            string trimmedTitle = albumTitle.Trim();
+            string normalizedTitle = NormalizeAlbumTitleForMetadata(trimmedTitle);
+            string cleanArtist = string.IsNullOrWhiteSpace(artistName)
+                ? string.Empty
+                : artistName.Split(',', '&')[0].Trim();
+
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(normalizedTitle)) candidates.Add(normalizedTitle);
+            if (!string.Equals(trimmedTitle, normalizedTitle, StringComparison.OrdinalIgnoreCase)) candidates.Add(trimmedTitle);
+
+            string? rgMbid = null;
+            foreach (string candidate in candidates)
+            {
+                string query = string.IsNullOrWhiteSpace(cleanArtist)
+                    ? $"releasegroup:%22{Uri.EscapeDataString(candidate)}%22"
+                    : $"releasegroup:%22{Uri.EscapeDataString(candidate)}%22%20AND%20artist:%22{Uri.EscapeDataString(cleanArtist)}%22";
+                string? searchJson = await GetMusicBrainzCachedAsync(
+                    $"https://musicbrainz.org/ws/2/release-group?query={query}&limit=5&fmt=json",
+                    cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(searchJson)) continue;
+
+                using var doc = JsonDocument.Parse(searchJson);
+                if (doc.RootElement.TryGetProperty("release-groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var rg in groups.EnumerateArray())
+                    {
+                        if (!PassesMusicBrainzEntityMatch(rg, candidate, cleanArtist, isArtist: false)) continue;
+                        rgMbid = rg.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(rgMbid)) break;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(rgMbid)) break;
+            }
+
+            if (string.IsNullOrWhiteSpace(rgMbid)) return result;
+            result.MusicBrainzId = rgMbid;
+            result.ExternalUrls.MusicBrainz = $"https://musicbrainz.org/release-group/{rgMbid}";
+
+            string? detailJson = await GetMusicBrainzCachedAsync(
+                $"https://musicbrainz.org/ws/2/release-group/{rgMbid}?inc=url-rels&fmt=json",
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(detailJson)) return result;
+
+            using var detailDoc = JsonDocument.Parse(detailJson);
+            if (detailDoc.RootElement.TryGetProperty("relations", out var rels))
+            {
+                ExtractUrlRelations(rels, result.ExternalUrls, slug => result.WikipediaSlug ??= slug, qid => result.WikidataId ??= qid);
+            }
+
+            return result;
+        }
+
         // ── LISTENBRAINZ EXPLORE & SIMILAR ARTISTS ─────────────────────────────────────────────
 
         public async Task<List<MusicApiTrack>> GetListenBrainzFreshReleasesAsync(int days = 14, int limit = 25, CancellationToken cancellationToken = default)
@@ -645,6 +706,43 @@ namespace LumiereMediaPlayer.Services.Streaming
 
         // ── WIKIPEDIA & WIKIDATA ───────────────────────────────────────────────────────────────
 
+        internal static bool IsDisambiguationOrNameList(WikipediaSummaryDto? dto)
+        {
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Extract)) return true;
+
+            if (string.Equals(dto.Type, "disambiguation", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            string desc = dto.Description?.Trim() ?? string.Empty;
+            if (desc.Length > 0 &&
+                (desc.Contains("name list", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Contains("disambiguation", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Contains("topics referred to by the same term", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Equals("given name", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Equals("surname", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Equals("family name", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Contains("given name", StringComparison.OrdinalIgnoreCase) ||
+                 desc.Contains("family name", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            string extract = dto.Extract.Trim();
+            return extract.Contains("may refer to:", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("most commonly refers to:", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a given name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a male given name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a female given name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a unisex given name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a surname", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("is a family name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("notable people with the name include", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("notable people with this name", StringComparison.OrdinalIgnoreCase) ||
+                   extract.Contains("notable people with the surname", StringComparison.OrdinalIgnoreCase);
+        }
+
         public async Task<WikipediaSummaryDto?> GetWikipediaSummaryAsync(string titleOrSlug, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrWhiteSpace(titleOrSlug)) return null;
@@ -659,11 +757,19 @@ namespace LumiereMediaPlayer.Services.Streaming
                 slug = slug.Replace(' ', '_');
             }
 
+            int fragmentOrQuery = slug.IndexOfAny(['?', '#']);
+            if (fragmentOrQuery >= 0)
+            {
+                slug = slug.Substring(0, fragmentOrQuery);
+            }
+            if (string.IsNullOrWhiteSpace(slug)) return null;
+
             string url = $"https://en.wikipedia.org/api/rest_v1/page/summary/{Uri.EscapeDataString(Uri.UnescapeDataString(slug))}";
             string? json = await GetCachedStringAsync(url, LongCacheTtl, cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json)) return null;
 
-            return JsonSerializer.Deserialize<WikipediaSummaryDto>(json, _jsonOptions);
+            var dto = JsonSerializer.Deserialize<WikipediaSummaryDto>(json, _jsonOptions);
+            return IsDisambiguationOrNameList(dto) ? null : dto;
         }
 
         public async Task<MusicApiExternalUrls> GetWikidataExternalUrlsAsync(string wikidataId, CancellationToken cancellationToken = default)
@@ -679,6 +785,18 @@ namespace LumiereMediaPlayer.Services.Streaming
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("entities", out var entities) || !entities.TryGetProperty(qid, out var entity))
                 return urls;
+
+            if (entity.TryGetProperty("sitelinks", out var sitelinks) &&
+                sitelinks.TryGetProperty("enwiki", out var enwiki) &&
+                enwiki.TryGetProperty("title", out var wikiTitleEl))
+            {
+                string? wikiTitle = wikiTitleEl.GetString();
+                if (!string.IsNullOrWhiteSpace(wikiTitle))
+                {
+                    urls.Wikipedia ??= $"https://en.wikipedia.org/wiki/{Uri.EscapeDataString(wikiTitle.Trim().Replace(' ', '_'))}";
+                }
+            }
+
             if (!entity.TryGetProperty("claims", out var claims))
                 return urls;
 
@@ -777,6 +895,24 @@ namespace LumiereMediaPlayer.Services.Streaming
             }
 
             return null;
+        }
+
+        internal static string NormalizeAlbumTitleForMetadata(string title)
+        {
+            string cleaned = NormalizeTitleForLyrics(title);
+            if (string.IsNullOrWhiteSpace(cleaned)) return string.Empty;
+
+            cleaned = Regex.Replace(
+                cleaned,
+                @"\s*[\(\[]\s*(?:original\s+motion\s+picture\s+soundtrack|original\s+soundtrack|original\s+score|soundtrack|ost|special\s+edition|expanded\s+edition|collector'?s\s+edition|bonus\s+track\s+version|ep|single)[^\)\]]*[\)\]]",
+                string.Empty,
+                RegexOptions.IgnoreCase);
+            cleaned = Regex.Replace(
+                cleaned,
+                @"\s*-\s*(?:original\s+motion\s+picture\s+soundtrack|original\s+soundtrack|original\s+score|soundtrack|ost|ep|single)$",
+                string.Empty,
+                RegexOptions.IgnoreCase);
+            return Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
         }
 
         internal static string NormalizeTitleForLyrics(string title)
@@ -885,7 +1021,12 @@ namespace LumiereMediaPlayer.Services.Streaming
                              rel.TryGetProperty("url", out var urlObj) &&
                              urlObj.TryGetProperty("resource", out var resEl))
                     {
-                        AssignMusicBrainzUrl(resEl.GetString(), result.ExternalUrls);
+                        string? raw = resEl.GetString();
+                        AssignMusicBrainzUrl(raw, result.ExternalUrls);
+                        if (string.IsNullOrWhiteSpace(result.WikidataId))
+                        {
+                            result.WikidataId = TryExtractWikidataId(raw);
+                        }
                     }
                 }
             }
@@ -938,12 +1079,27 @@ namespace LumiereMediaPlayer.Services.Streaming
                     urls.Wikipedia ??= raw;
                     onWikipedia(raw);
                 }
-                else if (raw.Contains("wikidata.org/wiki/", StringComparison.OrdinalIgnoreCase))
+                else
                 {
-                    var qMatch = Regex.Match(raw, @"wikidata\.org/wiki/(Q\d+)", RegexOptions.IgnoreCase);
-                    if (qMatch.Success) onWikidata(qMatch.Groups[1].Value);
+                    string? qid = TryExtractWikidataId(raw);
+                    if (!string.IsNullOrWhiteSpace(qid))
+                    {
+                        onWikidata(qid);
+                    }
                 }
             }
+        }
+
+        private static string? TryExtractWikidataId(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw) ||
+                !raw.Contains("wikidata.org/wiki/", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var qMatch = Regex.Match(raw, @"wikidata\.org/wiki/(Q\d+)", RegexOptions.IgnoreCase);
+            return qMatch.Success ? qMatch.Groups[1].Value : null;
         }
 
         private static void AssignMusicBrainzUrl(string? url, MusicApiExternalUrls urls)

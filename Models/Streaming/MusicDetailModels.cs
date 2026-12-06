@@ -294,6 +294,9 @@ namespace LumiereMediaPlayer.Models.Streaming
 
     public sealed class WikipediaSummaryDto
     {
+        [JsonPropertyName("type")]
+        public string? Type { get; set; }
+
         [JsonPropertyName("title")]
         public string? Title { get; set; }
 
