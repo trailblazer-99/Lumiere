@@ -2,7 +2,7 @@ name: Lumiere Media Player CI/CD
 
 on:
   push:
-    branches: [ main, master, dev ]
+    branches: [ main, master, dev, Test ]
   pull_request:
     branches: [ main, master, dev ]
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
   # Job 1: Build check for Pull Requests and development branch pushes (fast build check)
   verify-build:
     name: Verify Build (x64 Release)
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master')
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.ref != 'refs/heads/Test')
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -112,10 +112,10 @@ jobs:
         path: AppPackages/**/*.msix
         retention-days: 14
 
-  # Job 2: Build, Sign, and Deploy Package to GitHub Pages (runs on push to main or master)
+  # Job 2: Build, Sign, and Release Package (GitHub Pages deploy on main/master; signed pre-release on Test)
   deploy-release:
-    name: Build, Sign, and Deploy to GitHub Pages
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    name: Build, Sign, and Release (${{ github.ref_name }})
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/Test')
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -546,6 +546,63 @@ jobs:
           Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
         }
 
+    # Compute release metadata (production releases on main/master; pre-releases on Test)
+    - name: Prepare Release Metadata
+      id: release_meta
+      shell: powershell
+      run: |
+        $version = "1.0.1.$env:GITHUB_RUN_NUMBER"
+        $isTest = ($env:GITHUB_REF -eq "refs/heads/Test")
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        $brandName = "Lumi$([char]0x00E8)re Media Player"
+        $shortSha = if ($env:GITHUB_SHA -and $env:GITHUB_SHA.Length -ge 7) { $env:GITHUB_SHA.Substring(0, 7) } else { $env:GITHUB_SHA }
+
+        if ($isTest) {
+          $releaseTag = "v$version-test"
+          $releaseName = "$brandName v$version (Test)"
+          $prerelease = "true"
+          $bodyLines = @(
+            "Test branch pre-release build of $brandName v$version (commit ``$shortSha``)."
+            ""
+            '> **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.'
+            ""
+            "### Installation Instructions"
+            ""
+            "1. Download ``LumiereMediaPlayer_${version}_x64_arm64.msixbundle`` from **Assets** below."
+            '2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click > **Install Certificate** > **Local Machine** > **Trusted People**.'
+            '3. Double-click the `.msixbundle` to install or upgrade cleanly in place.'
+          )
+        } else {
+          $releaseTag = "v$version"
+          $releaseName = "$brandName v$version"
+          $prerelease = "false"
+          $bodyLines = @(
+            "Release of $brandName v$version."
+            ""
+            "### Installation Instructions"
+            ""
+            "**Option 1: One-Click Web Installer**"
+            "Open [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings)."
+            ""
+            "**Option 2: Direct Sideloading (.msixbundle)**"
+            "1. **Enable Developer Mode**: Windows **Settings** > **Privacy & security** (or Update & Security) > **For developers** > Turn **Developer Mode** **ON**."
+            '2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click > **Install Certificate** > **Local Machine** > **Trusted People**.'
+            '3. **Install Package**: Double-click the `.msixbundle` below to install!'
+            ""
+            "For complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md)."
+          )
+        }
+
+        New-Item -ItemType Directory -Force -Path "AppPackages" | Out-Null
+        [System.IO.File]::WriteAllText("$PWD\AppPackages\release-body.md", ($bodyLines -join "`n") + "`n", $utf8NoBom)
+
+        $outputLines = @(
+          "tag_name=$releaseTag"
+          "release_name=$releaseName"
+          "prerelease=$prerelease"
+        ) -join "`n"
+        [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $outputLines + "`n", $utf8NoBom)
+
     # Create a GitHub Release and upload the msixbundle (GitHub Releases allows files > 100MB)
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
@@ -555,29 +612,18 @@ jobs:
           Signing/LumiereMediaPlayer.cer
           scripts/Install-Lumiere.ps1
           Install.cmd
-        tag_name: v1.0.1.${{ github.run_number }}
-        name: Lumière Media Player v1.0.1.${{ github.run_number }}
-        body: |
-          Release of Lumière Media Player v1.0.1.${{ github.run_number }}.
-          
-          ### Installation Instructions
-          
-          **Option 1: One-Click Web Installer**
-          Open [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).
-          
-          **Option 2: Direct Sideloading (.msixbundle)**
-          1. **Enable Developer Mode**: Windows **Settings** > **Privacy & security** (or Update & Security) > **For developers** > Turn **Developer Mode** **ON**.
-          2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click > **Install Certificate** > **Local Machine** > **Trusted People**.
-          3. **Install Package**: Double-click the `.msixbundle` below to install!
-          
-          For complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md).
+        tag_name: ${{ steps.release_meta.outputs.tag_name }}
+        name: ${{ steps.release_meta.outputs.release_name }}
+        body_path: AppPackages/release-body.md
         draft: false
-        prerelease: false
+        prerelease: ${{ steps.release_meta.outputs.prerelease == 'true' }}
         token: ${{ secrets.GITHUB_TOKEN }}
 
     # Output a structured release package summary table to GITHUB_STEP_SUMMARY for tracking
     - name: Generate Release Package Tracking Summary
       shell: powershell
+      env:
+        RELEASE_TAG: ${{ steps.release_meta.outputs.tag_name }}
       run: |
         $summaryPath = $env:GITHUB_STEP_SUMMARY
         $bundleFile = Get-ChildItem -Path deploy\*.msixbundle -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -594,7 +640,7 @@ jobs:
           "| **Total Size** | **$sizeMb MB** |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **SHA256 Checksum** | $hash |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **Signing Certificate** | Signing/LumiereMediaPlayer.cer |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
-          "| **Release Asset URL** | [GitHub Release Download](https://github.com/$env:GITHUB_REPOSITORY/releases/tag/v1.0.1.$env:GITHUB_RUN_NUMBER) |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
+          "| **Release Asset URL** | [GitHub Release Download](https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG) |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "> [Note] This signed .msixbundle has been verified and published to GitHub Releases and is available in the Artifacts section below." | Out-File -FilePath $summaryPath -Append -Encoding utf8
         }
@@ -603,7 +649,7 @@ jobs:
     - name: Upload Release Package Artifact
       uses: actions/upload-artifact@v4
       with:
-        name: LumiereMediaPlayer-Release-Bundle-${{ github.run_number }}
+        name: LumiereMediaPlayer-${{ github.ref == 'refs/heads/Test' && 'Test' || 'Release' }}-Bundle-${{ github.run_number }}
         path: |
           deploy/*.msixbundle
           Signing/LumiereMediaPlayer.cer
@@ -612,6 +658,7 @@ jobs:
     # Generate .appinstaller, replace placeholders in index.html, and stage web files
     # We remove the heavy .msixbundle from the deploy folder so it isn't pushed to gh-pages branch
     - name: Prepare Deployment Website
+      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
       shell: powershell
       run: |
         # 1. Parse repository path
@@ -678,6 +725,7 @@ jobs:
 
     # Deploy the contents of the deploy/ folder to the gh-pages branch
     - name: Deploy to GitHub Pages
+      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
       uses: peaceiris/actions-gh-pages@v4
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
