@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,17 +19,53 @@ using Windows.Storage.Pickers;
 
 namespace LumiereMediaPlayer.ViewModels.Lumex;
 
-public sealed record PooledItemCardModel(
-    PooledMediaEntry Entry,
-    string Title,
-    string Subtitle,
-    string PeerSourceLabel,
-    string ResolutionBadge,
-    string HdrBadge,
-    string LinkBadge,
-    string FileSizeText,
-    bool IsOnline,
-    bool IsLocalOnly);
+public partial class PooledItemCardModel : ObservableObject
+{
+    public PooledMediaEntry Entry { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public string PeerSourceLabel { get; }
+    public string ResolutionBadge { get; }
+    public string HdrBadge { get; }
+    public string LinkBadge { get; }
+    public string FileSizeText { get; }
+    public bool IsOnline { get; }
+    public bool IsLocalOnly { get; }
+    public bool CanRemoveLocal { get; }
+    public Guid LocalVirtualMediaId { get; }
+
+    [ObservableProperty] public partial string? PosterUrl { get; set; }
+
+    public PooledItemCardModel(
+        PooledMediaEntry entry,
+        string title,
+        string subtitle,
+        string peerSourceLabel,
+        string resolutionBadge,
+        string hdrBadge,
+        string linkBadge,
+        string fileSizeText,
+        bool isOnline,
+        bool isLocalOnly,
+        bool canRemoveLocal,
+        Guid localVirtualMediaId,
+        string? posterUrl)
+    {
+        Entry = entry;
+        Title = title;
+        Subtitle = subtitle;
+        PeerSourceLabel = peerSourceLabel;
+        ResolutionBadge = resolutionBadge;
+        HdrBadge = hdrBadge;
+        LinkBadge = linkBadge;
+        FileSizeText = fileSizeText;
+        IsOnline = isOnline;
+        IsLocalOnly = isLocalOnly;
+        CanRemoveLocal = canRemoveLocal;
+        LocalVirtualMediaId = localVirtualMediaId;
+        PosterUrl = posterUrl;
+    }
+}
 
 public sealed record ShareRootDisplayModel(
     Guid ShareId,
@@ -72,6 +110,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private readonly EventHandler _viewersChangedHandler;
 
     private List<PooledMediaEntry> _allPooled = new();
+    private readonly ConcurrentDictionary<Guid, byte> _inFlightPosterFetches = new();
+    private readonly SemaphoreSlim _posterFetchGate = new(3, 3);
     private CancellationTokenSource? _pairPollCts;
     private bool _isInitializing;
     private bool _disposed;
@@ -226,6 +266,21 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private async Task RemoveShareAsync(Guid shareId)
     {
         await _localShares.RemoveShareAsync(shareId);
+    }
+
+    [RelayCommand]
+    private async Task RemovePooledCardAsync(PooledItemCardModel card)
+    {
+        if (card.LocalVirtualMediaId == Guid.Empty)
+        {
+            return;
+        }
+
+        bool removed = await _localShares.RemoveLocalMediaAsync(card.LocalVirtualMediaId);
+        if (removed)
+        {
+            StatusMessage = $"Removed '{card.Title}' from Lumex shares.";
+        }
     }
 
     [RelayCommand]
@@ -390,6 +445,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RefreshPoolAsync()
     {
+        _inFlightPosterFetches.Clear();
         await _localShares.LoadAndIndexSharesAsync();
         await _mesh.BroadcastCatalogToOnlinePeersAsync();
         DispatchRefresh();
@@ -572,6 +628,11 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             }
 
             var best = entry.BestSource;
+            var localSource = entry.Sources.FirstOrDefault(s => s.IsLocal);
+            bool canRemoveLocal = localSource != null;
+            Guid localMediaId = localSource?.Item.VirtualMediaId ?? Guid.Empty;
+            string? posterUrl = ResolvePosterUrlAndTriggerFetch(entry);
+
             string peerSourceLabel = best.IsLocal
                 ? (entry.Sources.Count > 1 ? $"Your Share + {entry.Sources.Count - 1}" : "Your Share")
                 : $"{best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
@@ -593,10 +654,111 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 FormatLinkBadge(best.LinkType),
                 FormatBytes(entry.PrimaryItem.FileSizeBytes),
                 entry.IsAnySourceOnline,
-                best.IsLocal && entry.Sources.Count == 1));
+                best.IsLocal && entry.Sources.Count == 1,
+                canRemoveLocal,
+                localMediaId,
+                posterUrl));
         }
 
         IsPoolEmpty = FilteredPooledItems.Count == 0;
+    }
+
+    private string? ResolvePosterUrlAndTriggerFetch(PooledMediaEntry entry)
+    {
+        var localSource = entry.Sources.FirstOrDefault(s => s.IsLocal);
+        if (localSource != null)
+        {
+            string? localPoster = _localShares.TryGetLocalPosterPathOrUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localPoster))
+            {
+                return localPoster;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.PosterUrl) &&
+                src.Item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.PosterUrl;
+            }
+        }
+
+        string postersDir = _localShares.PeerPostersCacheDirectory;
+        foreach (var src in entry.Sources)
+        {
+            if (!src.IsLocal)
+            {
+                string cached = Path.Combine(postersDir, $"{src.Item.VirtualMediaId:N}.jpg");
+                if (File.Exists(cached))
+                {
+                    return cached;
+                }
+            }
+        }
+
+        var onlineRemote = entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline);
+        if (onlineRemote != null && _inFlightPosterFetches.TryAdd(onlineRemote.Item.VirtualMediaId, 1))
+        {
+            _ = FetchAndApplyRemotePosterAsync(onlineRemote.OwnerPeerId, onlineRemote.Item.VirtualMediaId);
+        }
+
+        return null;
+    }
+
+    private async Task FetchAndApplyRemotePosterAsync(PeerId peerId, Guid virtualMediaId)
+    {
+        bool gateAcquired = false;
+        try
+        {
+            await _posterFetchGate.WaitAsync().ConfigureAwait(false);
+            gateAcquired = true;
+            if (_disposed) return;
+
+            byte[]? bytes = await _mesh.FetchPeerPosterAsync(peerId, virtualMediaId).ConfigureAwait(false);
+            if (bytes == null || bytes.Length == 0 || _disposed)
+            {
+                _inFlightPosterFetches.TryRemove(virtualMediaId, out _);
+                return;
+            }
+
+            string dir = _localShares.PeerPostersCacheDirectory;
+            Directory.CreateDirectory(dir);
+            string filePath = Path.Combine(dir, $"{virtualMediaId:N}.jpg");
+            await File.WriteAllBytesAsync(filePath, bytes).ConfigureAwait(false);
+
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                if (_disposed) return;
+                foreach (var card in FilteredPooledItems)
+                {
+                    if (card.Entry.Sources.Any(s => s.Item.VirtualMediaId == virtualMediaId))
+                    {
+                        card.PosterUrl = filePath;
+                    }
+                }
+
+                try
+                {
+                    if (App.Services != null && AppServices.LumexTelemetryViewModel.IsStreamingRemote)
+                    {
+                        AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                    }
+                }
+                catch { }
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            _inFlightPosterFetches.TryRemove(virtualMediaId, out _);
+        }
+        finally
+        {
+            if (gateAcquired)
+            {
+                _posterFetchGate.Release();
+            }
+        }
     }
 
     public static string FormatLinkBadge(TransportLinkType link) => link switch

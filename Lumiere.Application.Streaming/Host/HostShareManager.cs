@@ -32,6 +32,7 @@ public sealed class HostShareManager : IAsyncDisposable
     private readonly IHardwareTranscoder _transcoder;
     private readonly IBandwidthLimiter _bandwidthLimiter;
     private readonly IHostPowerGuard _powerGuard;
+    private readonly IMediaPosterProvider? _posterProvider;
 
     private readonly ConcurrentDictionary<Guid, ActiveHostStream> _activeStreams = new();
     private readonly ConcurrentDictionary<PeerId, PeerRuntimeState> _connectedPeers = new();
@@ -119,13 +120,15 @@ public sealed class HostShareManager : IAsyncDisposable
         ICanonicalShareResolver shareResolver,
         IHardwareTranscoder transcoder,
         IBandwidthLimiter bandwidthLimiter,
-        IHostPowerGuard powerGuard)
+        IHostPowerGuard powerGuard,
+        IMediaPosterProvider? posterProvider = null)
     {
         _fileReader = fileReader;
         _shareResolver = shareResolver;
         _transcoder = transcoder;
         _bandwidthLimiter = bandwidthLimiter;
         _powerGuard = powerGuard;
+        _posterProvider = posterProvider;
     }
 
     public event EventHandler? ActiveViewersChanged;
@@ -162,6 +165,19 @@ public sealed class HostShareManager : IAsyncDisposable
                 s.StartedAtUtc))
             .OrderBy(s => s.StartedAtUtc)
             .ToList();
+    }
+
+    public void SyncTrustedPeers(IEnumerable<TrustedPeerRecord> trustedPeers)
+    {
+        var snapshot = trustedPeers.ToList();
+        _shareResolver.UpdatePeerAcls(snapshot);
+        foreach (var peer in snapshot)
+        {
+            if (_connectedPeers.TryGetValue(peer.Id, out var state))
+            {
+                state.Trust = peer;
+            }
+        }
     }
 
     public void RegisterPeerConnection(TrustedPeerRecord trust, IPeerConnection connection)
@@ -259,6 +275,14 @@ public sealed class HostShareManager : IAsyncDisposable
                 if (subReq != null)
                 {
                     await HandleSubtitleRequestAsync(fromPeerId, connection, subReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.PosterRequest:
+                var posterReq = envelope.DeserializePayload<PosterRequestMessage>();
+                if (posterReq != null)
+                {
+                    await HandlePosterRequestAsync(fromPeerId, trust, connection, posterReq, ct).ConfigureAwait(false);
                 }
                 break;
 
@@ -602,6 +626,48 @@ public sealed class HostShareManager : IAsyncDisposable
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    private async Task HandlePosterRequestAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        PosterRequestMessage req,
+        CancellationToken ct)
+    {
+        ReadOnlyMemory<byte> payload = ReadOnlyMemory<byte>.Empty;
+
+        if (IsSharingEnabled &&
+            !trust.IsRevoked &&
+            trust.Permissions.HasFlag(SharePermissions.BrowseCatalog) &&
+            _posterProvider != null &&
+            _shareResolver.TryResolveMedia(req.VirtualMediaId, fromPeerId, out var resolved))
+        {
+            try
+            {
+                payload = await _posterProvider.GetPosterBytesAsync(req.VirtualMediaId, resolved.CanonicalPath, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                payload = ReadOnlyMemory<byte>.Empty;
+            }
+        }
+
+        if (payload.Length > 512 * 1024)
+        {
+            payload = ReadOnlyMemory<byte>.Empty;
+        }
+
+        await SendBinaryFrameAsync(
+            connection,
+            BulkFrameKind.PosterThumbnail,
+            req.RequestId,
+            requestId: 0,
+            seekEpoch: 0,
+            offsetOrSeq: 0,
+            totalSize: payload.Length,
+            payload: payload,
+            ct).ConfigureAwait(false);
     }
 
     private ActiveHostStream? GetOrCreateDirectSession(

@@ -676,7 +676,10 @@
                                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                         BorderThickness="1"
                                         VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE968;" FontSize="15" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Grid>
+                                            <FontIcon Glyph="&#xE968;" FontSize="15" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.55" />
+                                            <Image Stretch="UniformToFill" helpers:ImageBindHelper.DecodeWidth="64" helpers:ImageBindHelper.SafeUrl="{x:Bind PosterUrl}" />
+                                        </Grid>
                                     </Border>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">

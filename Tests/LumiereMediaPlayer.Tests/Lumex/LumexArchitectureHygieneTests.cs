@@ -60,6 +60,10 @@ public class LumexArchitectureHygieneTests
             "LumexPage.xaml must style search using Lumiere's PillAutoSuggestBoxStyle.");
         Assert.IsFalse(lumexXaml.Contains("ShowOnlineOnly") || lumexXaml.Contains("ShowHdrOnly"),
             "LumexPage.xaml must keep search clean without ShowOnlineOnly/ShowHdrOnly chips beside it.");
+        Assert.IsTrue(lumexXaml.Contains("helpers:ImageBindHelper.SafeUrl=\"{x:Bind PosterUrl, Mode=OneWay}\""),
+            "LumexPage.xaml pooled video cards must display video posters via ImageBindHelper.");
+        Assert.IsTrue(lumexXaml.Contains("Click=\"OnRemovePooledItemClick\""),
+            "LumexPage.xaml must let users remove videos directly from the Lumex home page.");
 
         string lumexSettingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
         Assert.IsTrue(lumexSettingsXaml.Contains("HardwareEncoderLabel"),
@@ -74,6 +78,8 @@ public class LumexArchitectureHygieneTests
         string videoPageXaml = File.ReadAllText(Path.Combine(root, "Pages", "VideoPage.xaml"));
         Assert.IsTrue(videoPageXaml.Contains("x:Name=\"LumexPlayerHudBar\"") && videoPageXaml.Contains("x:Name=\"LumexPoolQueueListView\""),
             "VideoPage.xaml must wire LumexPlayerHudBar and LumexPoolQueueListView for peer playback.");
+        Assert.IsTrue(videoPageXaml.Contains("helpers:ImageBindHelper.SafeUrl=\"{x:Bind PosterUrl}\""),
+            "VideoPage.xaml LumexPoolQueueListView must display peer video posters.");
     }
 
     [TestMethod]
@@ -103,6 +109,70 @@ public class LumexArchitectureHygieneTests
             var pooled = provider.GetLocalPoolableLibraryItems();
             Assert.AreEqual(1, pooled.Count);
             Assert.AreEqual("shared_movie", pooled[0].Title);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task LumexLocalShareProvider_RemovesSingleVideoFromFilesAndFolders()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_rm_{Guid.NewGuid():N}");
+        string storeDir = Path.Combine(tempDir, "store");
+        string folderA = Path.Combine(tempDir, "FolderA");
+        string looseDir = Path.Combine(tempDir, "Loose");
+        Directory.CreateDirectory(storeDir);
+        Directory.CreateDirectory(folderA);
+        Directory.CreateDirectory(looseDir);
+
+        string folderVid1 = Path.Combine(folderA, "movie_one.mkv");
+        string folderVid2 = Path.Combine(folderA, "movie_two.mp4");
+        string looseVid1 = Path.Combine(looseDir, "clip_a.mp4");
+        string looseVid2 = Path.Combine(looseDir, "clip_b.mp4");
+        await File.WriteAllBytesAsync(folderVid1, new byte[2048]);
+        await File.WriteAllBytesAsync(folderVid2, new byte[2048]);
+        await File.WriteAllBytesAsync(looseVid1, new byte[2048]);
+        await File.WriteAllBytesAsync(looseVid2, new byte[2048]);
+
+        try
+        {
+            var guard = new Lumiere.Infrastructure.Streaming.Storage.CanonicalShareGuard();
+            var provider = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guard, storeDir);
+            await provider.LoadAndIndexSharesAsync();
+
+            await provider.AddSharedFolderAsync(folderA);
+            await provider.AddSharedFilesAsync([
+                new LumiereMediaPlayer.Services.PickedMediaFile(looseVid1, "clip_a", ".mp4", 2048, DateTimeOffset.UtcNow),
+                new LumiereMediaPlayer.Services.PickedMediaFile(looseVid2, "clip_b", ".mp4", 2048, DateTimeOffset.UtcNow)
+            ]);
+
+            var all = provider.GetLocalPoolableLibraryItems();
+            Assert.AreEqual(4, all.Count);
+
+            var looseToRemove = all.Single(i => i.Title == "clip_a");
+            var folderToRemove = all.Single(i => i.Title == "movie_one");
+
+            Assert.IsTrue(await provider.RemoveLocalMediaAsync(looseToRemove.VirtualMediaId));
+            Assert.IsTrue(await provider.RemoveLocalMediaAsync(folderToRemove.VirtualMediaId));
+
+            var remaining = provider.GetLocalPoolableLibraryItems().Select(i => i.Title).ToHashSet();
+            Assert.AreEqual(2, remaining.Count);
+            Assert.IsTrue(remaining.Contains("movie_two"));
+            Assert.IsTrue(remaining.Contains("clip_b"));
+            Assert.IsFalse(remaining.Contains("clip_a"));
+            Assert.IsFalse(remaining.Contains("movie_one"));
+
+            // Reload from disk to confirm single-video removal & folder exclusion persist across restarts.
+            var guardReloaded = new Lumiere.Infrastructure.Streaming.Storage.CanonicalShareGuard();
+            var reloaded = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guardReloaded, storeDir);
+            await reloaded.LoadAndIndexSharesAsync();
+
+            var reloadedTitles = reloaded.GetLocalPoolableLibraryItems().Select(i => i.Title).ToHashSet();
+            Assert.AreEqual(2, reloadedTitles.Count);
+            Assert.IsTrue(reloadedTitles.Contains("movie_two"));
+            Assert.IsTrue(reloadedTitles.Contains("clip_b"));
         }
         finally
         {

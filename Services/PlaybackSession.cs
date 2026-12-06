@@ -2231,7 +2231,8 @@ public sealed class PlaybackSession : IPlaybackSession
         long fileSizeBytes = 0,
         uint bitrate = 0,
         TimeSpan duration = default,
-        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null)
+        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null,
+        string? posterUrl = null)
     {
         if (streamUri == null) return;
 
@@ -2257,7 +2258,9 @@ public sealed class PlaybackSession : IPlaybackSession
             HdrFormat = hdrFormat,
             FileSize = fileSizeBytes,
             Bitrate = bitrate,
-            Duration = duration
+            Duration = duration,
+            PosterUrl = posterUrl,
+            BackdropUrl = posterUrl
         };
 
         AppServices.PlaybackViewModel.PlayTrack(mediaItem);

@@ -498,6 +498,134 @@ public class LumexInfrastructureAndCoordinationTests
         byte[] bulkBytes = await bulkReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual("{\"type\":\"lumex-ping\"}", ctrlText);
         CollectionAssert.AreEqual(sampleBulk, bulkBytes);
+
+        // Verify transparent SCTP fragmentation for > 256 KiB payloads (e.g. 2.5 MiB video range chunk).
+        const int largeSize = (2 * 1024 * 1024) + (512 * 1024);
+        byte[] largePayload = new byte[largeSize];
+        for (int i = 0; i < largeSize; i++) largePayload[i] = (byte)((i * 17) ^ (i >> 9));
+
+        var largeReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connA.BulkFrameReceived += (_, payload) => largeReceived.TrySetResult(payload.ToArray());
+        await connB.SendBulkFrameAsync(largePayload, CancellationToken.None);
+
+        byte[] reassembled = await largeReceived.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.AreEqual(largePayload.Length, reassembled.Length);
+        CollectionAssert.AreEqual(largePayload, reassembled);
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_TwoPeers_AuthorizedAutomatically_StreamsVideoAndFetchesPosterAndRespectsUnshare()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"lumex_mesh_play_{Guid.NewGuid():N}");
+        string storeDirA = Path.Combine(tempRoot, "alice_store");
+        string mediaDirA = Path.Combine(tempRoot, "alice_media");
+        Directory.CreateDirectory(storeDirA);
+        Directory.CreateDirectory(mediaDirA);
+
+        string moviePath = Path.Combine(mediaDirA, "shared_test_clip.mp4");
+        byte[] movieBytes = new byte[3 * 1024 * 1024];
+        for (int i = 0; i < movieBytes.Length; i++) movieBytes[i] = (byte)((i * 13) ^ (i >> 7));
+        await File.WriteAllBytesAsync(moviePath, movieBytes);
+
+        try
+        {
+            var guardA = new CanonicalShareGuard();
+            var guardB = new CanonicalShareGuard();
+            var shareProviderA = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guardA, storeDirA);
+            var shareProviderB = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guardB, Path.Combine(tempRoot, "bob_store"));
+            await shareProviderA.LoadAndIndexSharesAsync();
+            await shareProviderB.LoadAndIndexSharesAsync();
+            await shareProviderA.AddSharedFolderAsync(mediaDirA);
+
+            var sharedItem = shareProviderA.GetLocalPoolableLibraryItems().Single();
+
+            // Stage a deterministic cached poster JPEG on host A under thumbnails/{VirtualMediaId:N}.jpg
+            string thumbsDirA = Path.Combine(storeDirA, "thumbnails");
+            Directory.CreateDirectory(thumbsDirA);
+            byte[] fakeJpegPoster = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03, 0xFF, 0xD9];
+            await File.WriteAllBytesAsync(Path.Combine(thumbsDirA, $"{sharedItem.VirtualMediaId:N}.jpg"), fakeJpegPoster);
+
+            var signaling = new InMemorySignalingBus();
+            var storeA = new InMemoryPeerStore("AliceHost");
+            var storeB = new InMemoryPeerStore("BobViewer");
+            var signalHub = new ConcurrentDictionary<(PeerId A, PeerId B), (LoopbackPairConnection CA, LoopbackPairConnection CB)>();
+
+            await using var hostA = new HostShareManager(
+                new RandomAccess64FileReader(), guardA, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard(), shareProviderA);
+            await using var hostB = new HostShareManager(
+                new RandomAccess64FileReader(), guardB, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard(), shareProviderB);
+            await using var bridgeA = new LoopbackRangeHttpServer();
+            await using var bridgeB = new LoopbackRangeHttpServer();
+            await using var viewerA = new ViewerStreamCoordinator(bridgeA);
+            await using var viewerB = new ViewerStreamCoordinator(bridgeB);
+
+            // Notice: callers NEVER invoke guardA.UpdatePeerAcls directly — LumexMeshCoordinator must authorize peers automatically.
+            await using var meshA = new LumexMeshCoordinator(storeA, signaling, new InMemorySignalTransport(signalHub), hostA, viewerA, shareProviderA);
+            await using var meshB = new LumexMeshCoordinator(storeB, signaling, new InMemorySignalTransport(signalHub), hostB, viewerB, shareProviderB);
+
+            await meshA.InitializeAsync("AliceHost");
+            await meshB.InitializeAsync("BobViewer");
+
+            var invite = await meshA.CreatePairingInviteAsync();
+            var accepted = await meshB.AcceptPairingInviteAsync(invite.InviteCode);
+            Assert.IsNotNull(accepted);
+
+            var joined = await meshA.PollPairingCompletionAsync(invite.InviteCode);
+            Assert.IsNotNull(joined);
+
+            for (int i = 0; i < 80 && signaling.ObservedCiphertexts.Count == 0; i++)
+            {
+                await Task.Delay(25);
+            }
+            await meshA.PollSignalingOnceAsync();
+            await meshB.PollSignalingOnceAsync();
+
+            for (int i = 0; i < 30 && meshB.BuildPooledCatalog().Count == 0; i++)
+            {
+                await Task.Delay(25);
+            }
+
+            var bobSource = meshB.BuildPooledCatalog().Single().Sources.Single(s => !s.IsLocal);
+            Assert.IsTrue(bobSource.IsOnline);
+
+            // 1. Streaming must pass Preflight (no "Requested media is not shared with this peer") and transfer exact bytes.
+            var prepared = await meshB.StartPooledStreamAsync(
+                bobSource,
+                new PeerCapabilities { MaxDecodeWidth = 3840, MaxDecodeHeight = 2160 },
+                StreamQualityPreference.FullQualityDirect);
+
+            using var http = new HttpClient();
+            byte[] fetched = await http.GetByteArrayAsync(prepared.PlaybackUri);
+            Assert.AreEqual(movieBytes.Length, fetched.Length);
+            CollectionAssert.AreEqual(movieBytes, fetched);
+
+            // 2. Poster bytes must be downloadable on peer PC B.
+            byte[]? fetchedPoster = await meshB.FetchPeerPosterAsync(bobSource.OwnerPeerId, bobSource.Item.VirtualMediaId);
+            Assert.IsNotNull(fetchedPoster);
+            CollectionAssert.AreEqual(fakeJpegPoster, fetchedPoster);
+
+            // 3. Removing the video on host A immediately blocks access if peer still requests that ID.
+            Assert.IsTrue(await shareProviderA.RemoveLocalMediaAsync(sharedItem.VirtualMediaId));
+            await viewerB.StopAsync();
+
+            bool deniedAfterRemoval = false;
+            try
+            {
+                await meshB.StartPooledStreamAsync(
+                    bobSource,
+                    new PeerCapabilities { MaxDecodeWidth = 3840, MaxDecodeHeight = 2160 },
+                    StreamQualityPreference.FullQualityDirect);
+            }
+            catch (InvalidOperationException)
+            {
+                deniedAfterRemoval = true;
+            }
+            Assert.IsTrue(deniedAfterRemoval, "Removed video must be rejected by CanonicalShareGuard immediately.");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     [TestMethod]

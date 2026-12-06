@@ -1,15 +1,22 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Lumiere.Application.Streaming.Mesh;
+using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Infrastructure.Streaming.Storage;
 using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services.Streaming;
+using Windows.Graphics.Imaging;
 using Windows.Storage.AccessCache;
+using Windows.Storage.Streams;
 
 namespace LumiereMediaPlayer.Services.Lumex;
 
@@ -20,13 +27,14 @@ public sealed record PersistedShareEntry(
     string? FolderRootPath,
     string? FalToken,
     IReadOnlyList<string> FilePaths,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    IReadOnlyList<string>? ExcludedFilePaths = null);
 
 /// <summary>
 /// Manages explicitly user-shared Lumex files and folders, builds opaque virtual catalogs off the UI thread,
-/// and populates CanonicalShareGuard without exposing local OS paths over the network.
+/// enriches posters &amp; duration metadata, and populates CanonicalShareGuard without exposing local OS paths over the network.
 /// </summary>
-public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
+public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMediaPosterProvider
 {
     private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -45,21 +53,50 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
     };
 
     private readonly CanonicalShareGuard _shareGuard;
+    private readonly ITmdbService? _tmdbService;
     private readonly string _sharesFilePath;
+    private readonly string _thumbsDir;
+    private readonly string _peerPostersDir;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
+
+    private readonly ConcurrentDictionary<Guid, string> _localFilePaths = new();
+    private readonly ConcurrentDictionary<Guid, string> _localPosterPathsOrUrls = new();
+    private readonly ConcurrentDictionary<Guid, byte> _enrichedMediaIds = new();
 
     private List<PersistedShareEntry> _persistedShares = new();
     private List<(VirtualShareRoot Root, string? FolderRootPath, List<(VirtualMediaItem Item, string FilePath, List<(Guid SubId, string SubPath, string Format)> Subs)> Entries)> _builtShares = new();
     private long _catalogRevision = 1;
 
-    public LumexLocalShareProvider(CanonicalShareGuard shareGuard, string? rootDir = null)
+    public LumexLocalShareProvider(CanonicalShareGuard shareGuard, string? rootDir = null, ITmdbService? tmdbService = null)
     {
         _shareGuard = shareGuard;
+        _tmdbService = tmdbService;
         string dir = rootDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "LumiereMediaPlayer",
             "Lumex");
         _sharesFilePath = Path.Combine(dir, "shares.json");
+        _thumbsDir = Path.Combine(dir, "thumbnails");
+        _peerPostersDir = Path.Combine(dir, "posters");
+    }
+
+    public string PeerPostersCacheDirectory => _peerPostersDir;
+
+    public string? TryGetLocalFilePath(Guid virtualMediaId) =>
+        _localFilePaths.TryGetValue(virtualMediaId, out string? path) && File.Exists(path) ? path : null;
+
+    public string? TryGetLocalPosterPathOrUrl(Guid virtualMediaId)
+    {
+        if (_localPosterPathsOrUrls.TryGetValue(virtualMediaId, out string? poster))
+        {
+            if (poster.StartsWith("http", StringComparison.OrdinalIgnoreCase) || File.Exists(poster))
+            {
+                return poster;
+            }
+        }
+
+        string cachedThumb = Path.Combine(_thumbsDir, $"{virtualMediaId:N}.jpg");
+        return File.Exists(cachedThumb) ? cachedThumb : null;
     }
 
     public event EventHandler? SharesUpdated;
@@ -138,34 +175,51 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
         try
         {
             string normalized = Path.GetFullPath(folderPath);
-            if (_persistedShares.Any(s => string.Equals(s.FolderRootPath, normalized, StringComparison.OrdinalIgnoreCase)))
+            int existingIdx = _persistedShares.FindIndex(s => string.Equals(s.FolderRootPath, normalized, StringComparison.OrdinalIgnoreCase));
+            if (existingIdx >= 0)
             {
-                return;
+                var existing = _persistedShares[existingIdx];
+                if (existing.ExcludedFilePaths is { Count: > 0 })
+                {
+                    _persistedShares[existingIdx] = existing with
+                    {
+                        ExcludedFilePaths = Array.Empty<string>(),
+                        UpdatedAtUtc = DateTimeOffset.UtcNow
+                    };
+                    await SaveSharesLockedAsync(ct).ConfigureAwait(false);
+                    await RebuildCatalogLockedAsync(ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    return;
+                }
             }
-
-            Guid shareId = Guid.NewGuid();
-            string falToken = $"lumex_folder_{shareId:N}";
-            try
+            else
             {
-                var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(normalized);
-                StorageApplicationPermissions.FutureAccessList.AddOrReplace(falToken, folder);
-            }
-            catch
-            {
-                falToken = string.Empty;
-            }
+                Guid shareId = Guid.NewGuid();
+                string falToken = $"lumex_folder_{shareId:N}";
+                try
+                {
+                    var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(normalized);
+                    StorageApplicationPermissions.FutureAccessList.AddOrReplace(falToken, folder);
+                }
+                catch
+                {
+                    falToken = string.Empty;
+                }
 
-            _persistedShares.Add(new PersistedShareEntry(
-                shareId,
-                new DirectoryInfo(normalized).Name,
-                ShareKind.FolderLibrary,
-                normalized,
-                falToken,
-                Array.Empty<string>(),
-                DateTimeOffset.UtcNow));
+                _persistedShares.Add(new PersistedShareEntry(
+                    shareId,
+                    new DirectoryInfo(normalized).Name,
+                    ShareKind.FolderLibrary,
+                    normalized,
+                    falToken,
+                    Array.Empty<string>(),
+                    DateTimeOffset.UtcNow));
 
-            await SaveSharesLockedAsync(ct).ConfigureAwait(false);
-            await RebuildCatalogLockedAsync(ct).ConfigureAwait(false);
+                await SaveSharesLockedAsync(ct).ConfigureAwait(false);
+                await RebuildCatalogLockedAsync(ct).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -200,6 +254,103 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
         SharesUpdated?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task<bool> RemoveLocalMediaAsync(Guid virtualMediaId, CancellationToken ct = default)
+    {
+        (Guid ShareId, string FilePath)? target = null;
+        lock (_builtShares)
+        {
+            foreach (var (root, _, entries) in _builtShares)
+            {
+                var match = entries.FirstOrDefault(e => e.Item.VirtualMediaId == virtualMediaId);
+                if (match.Item != null)
+                {
+                    target = (root.ShareId, match.FilePath);
+                    break;
+                }
+            }
+        }
+
+        if (target == null)
+        {
+            return false;
+        }
+
+        await _syncLock.WaitAsync(ct).ConfigureAwait(false);
+        bool modified = false;
+        try
+        {
+            int idx = _persistedShares.FindIndex(s => s.ShareId == target.Value.ShareId);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var share = _persistedShares[idx];
+            if (share.Kind == ShareKind.Files)
+            {
+                var remaining = share.FilePaths
+                    .Where(p => !string.Equals(Path.GetFullPath(p), Path.GetFullPath(target.Value.FilePath), StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (remaining.Count == 0)
+                {
+                    _persistedShares.RemoveAt(idx);
+                    if (!string.IsNullOrEmpty(share.FalToken))
+                    {
+                        try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch { }
+                    }
+                }
+                else
+                {
+                    string updatedName = remaining.Count == 1
+                        ? Path.GetFileNameWithoutExtension(remaining[0])
+                        : $"Shared Files ({remaining.Count})";
+                    _persistedShares[idx] = share with
+                    {
+                        DisplayName = updatedName,
+                        FilePaths = remaining,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow
+                    };
+                }
+                modified = true;
+            }
+            else
+            {
+                string normPath = Path.GetFullPath(target.Value.FilePath);
+                var excluded = (share.ExcludedFilePaths ?? Array.Empty<string>()).ToList();
+                if (!excluded.Any(e => string.Equals(e, normPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    excluded.Add(normPath);
+                    _persistedShares[idx] = share with
+                    {
+                        ExcludedFilePaths = excluded,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow
+                    };
+                    modified = true;
+                }
+            }
+
+            if (modified)
+            {
+                await SaveSharesLockedAsync(ct).ConfigureAwait(false);
+                await RebuildCatalogLockedAsync(ct).ConfigureAwait(false);
+                _enrichedMediaIds.TryRemove(virtualMediaId, out _);
+                _localPosterPathsOrUrls.TryRemove(virtualMediaId, out _);
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+
+        if (modified)
+        {
+            SharesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+
+        return modified;
+    }
+
     public VirtualCatalogSnapshot BuildLocalCatalogSnapshot(PeerId ownerPeerId, PeerId? targetPeerId, TrustedPeerRecord? trust)
     {
         lock (_builtShares)
@@ -217,7 +368,11 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                 allowedRoots.Add(root);
                 foreach (var (item, _, _) in entries)
                 {
-                    allowedItems.Add(item);
+                    // Never send local OS file paths over the wire; only pass safe HTTP/HTTPS poster URLs.
+                    var wireItem = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        ? item
+                        : (item.PosterUrl == null ? item : item with { PosterUrl = null });
+                    allowedItems.Add(wireItem);
                 }
             }
 
@@ -254,6 +409,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
             foreach (var share in _persistedShares)
             {
                 ct.ThrowIfCancellationRequested();
+                var excludedSet = new HashSet<string>(
+                    share.ExcludedFilePaths ?? Array.Empty<string>(),
+                    StringComparer.OrdinalIgnoreCase);
+
                 var fileList = new List<string>();
                 if (share.Kind == ShareKind.FolderLibrary && !string.IsNullOrWhiteSpace(share.FolderRootPath) && Directory.Exists(share.FolderRootPath))
                 {
@@ -261,7 +420,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                     {
                         foreach (string file in Directory.EnumerateFiles(share.FolderRootPath, "*.*", SearchOption.AllDirectories))
                         {
-                            if (SupportedVideoExtensions.Contains(Path.GetExtension(file)))
+                            if (SupportedVideoExtensions.Contains(Path.GetExtension(file)) && !excludedSet.Contains(Path.GetFullPath(file)))
                             {
                                 fileList.Add(file);
                             }
@@ -271,7 +430,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                 }
                 else
                 {
-                    fileList.AddRange(share.FilePaths.Where(p => File.Exists(p) && SupportedVideoExtensions.Contains(Path.GetExtension(p))));
+                    fileList.AddRange(share.FilePaths.Where(p =>
+                        File.Exists(p) &&
+                        SupportedVideoExtensions.Contains(Path.GetExtension(p)) &&
+                        !excludedSet.Contains(Path.GetFullPath(p))));
                 }
 
                 var entries = new List<(VirtualMediaItem, string, List<(Guid, string, string)>)>();
@@ -291,6 +453,15 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                 nextBuilt.Add((root, share.FolderRootPath, entries));
             }
 
+            _localFilePaths.Clear();
+            foreach (var (_, _, shareEntries) in nextBuilt)
+            {
+                foreach (var (vItem, safePath, _) in shareEntries)
+                {
+                    _localFilePaths[vItem.VirtualMediaId] = safePath;
+                }
+            }
+
             lock (_builtShares)
             {
                 _builtShares = nextBuilt;
@@ -303,19 +474,98 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                 (IReadOnlyList<(VirtualMediaItem, string, IReadOnlyList<(Guid, string, string)>)>)s.Item3
                     .Select(e => (e.Item1, e.Item2, (IReadOnlyList<(Guid, string, string)>)e.Item3))
                     .ToList())));
+
+            var pendingEnrich = nextBuilt
+                .SelectMany(s => s.Item3.Select(e => (e.Item1, e.Item2)))
+                .Where(pair => pair.Item1.FileSizeBytes >= 16 * 1024 && !_enrichedMediaIds.ContainsKey(pair.Item1.VirtualMediaId))
+                .ToList();
+            if (pendingEnrich.Count > 0)
+            {
+                _ = Task.Run(() => EnrichSharesInBackgroundAsync(pendingEnrich), CancellationToken.None);
+            }
         }, ct);
     }
 
-    private static (VirtualMediaItem Item, List<(Guid SubId, string SubPath, string Format)> Subs) BuildVirtualItem(Guid shareId, string filePath)
+    public async Task<ReadOnlyMemory<byte>> GetPosterBytesAsync(Guid virtualMediaId, string canonicalPath, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalPath) || !File.Exists(canonicalPath))
+        {
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
+        string cachedThumb = Path.Combine(_thumbsDir, $"{virtualMediaId:N}.jpg");
+        if (File.Exists(cachedThumb))
+        {
+            byte[] cachedBytes = await File.ReadAllBytesAsync(cachedThumb, ct).ConfigureAwait(false);
+            if (cachedBytes.Length > 0 && cachedBytes.Length <= 512 * 1024)
+            {
+                return cachedBytes;
+            }
+        }
+
+        if (_localPosterPathsOrUrls.TryGetValue(virtualMediaId, out string? existingPoster) &&
+            !existingPoster.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(existingPoster))
+        {
+            byte[] localBytes = await File.ReadAllBytesAsync(existingPoster, ct).ConfigureAwait(false);
+            if (localBytes.Length > 0 && localBytes.Length <= 512 * 1024)
+            {
+                return localBytes;
+            }
+        }
+
+        string? generated = await ExtractAndCacheFrameThumbnailAsync(virtualMediaId, canonicalPath, 2.0, ct).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(generated) && File.Exists(generated))
+        {
+            byte[] genBytes = await File.ReadAllBytesAsync(generated, ct).ConfigureAwait(false);
+            if (genBytes.Length > 0 && genBytes.Length <= 512 * 1024)
+            {
+                return genBytes;
+            }
+        }
+
+        return ReadOnlyMemory<byte>.Empty;
+    }
+
+    private (VirtualMediaItem Item, List<(Guid SubId, string SubPath, string Format)> Subs) BuildVirtualItem(Guid shareId, string filePath)
     {
         var fi = new FileInfo(filePath);
         string ext = fi.Extension.ToLowerInvariant();
         string baseName = Path.GetFileNameWithoutExtension(filePath);
         Guid virtualId = CreateDeterministicGuid($"{shareId:N}|{filePath.ToLowerInvariant()}");
 
+        MediaItem? libraryMatch = FindLibraryTrackMatch(filePath, baseName, fi.Length);
         var containerTracks = MediaTrackFormatHelper.GetContainerTracks(filePath);
         var vidTrack = containerTracks.FirstOrDefault(t => t.TrackType == 1);
         var audTracks = containerTracks.Where(t => t.TrackType == 2).ToList();
+
+        TimeSpan duration = libraryMatch != null && libraryMatch.Duration > TimeSpan.Zero ? libraryMatch.Duration : TimeSpan.Zero;
+        int width = ParseWidth(libraryMatch?.Resolution);
+        int height = ParseHeight(libraryMatch?.Resolution);
+
+        if ((duration <= TimeSpan.Zero || width <= 0) && fi.Length >= 16 * 1024)
+        {
+            try
+            {
+                using var tagFile = TagLib.File.Create(filePath);
+                if (tagFile?.Properties != null)
+                {
+                    if (duration <= TimeSpan.Zero && tagFile.Properties.Duration > TimeSpan.Zero)
+                    {
+                        duration = tagFile.Properties.Duration;
+                    }
+                    if (width <= 0 && tagFile.Properties.VideoWidth > 0)
+                    {
+                        width = tagFile.Properties.VideoWidth;
+                    }
+                    if (height <= 0 && tagFile.Properties.VideoHeight > 0)
+                    {
+                        height = tagFile.Properties.VideoHeight;
+                    }
+                }
+            }
+            catch { }
+        }
 
         var virtualAudios = audTracks.Select(a => new VirtualAudioTrack(
             a.Number,
@@ -351,7 +601,11 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
         catch { }
 
         long estimatedBitrate = 25_000_000;
-        if (fi.Length > 5L * 1024 * 1024 * 1024)
+        if (duration > TimeSpan.Zero && fi.Length > 0)
+        {
+            estimatedBitrate = (long)((fi.Length * 8.0) / duration.TotalSeconds);
+        }
+        else if (fi.Length > 5L * 1024 * 1024 * 1024)
         {
             estimatedBitrate = 55_000_000;
         }
@@ -360,7 +614,37 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
             estimatedBitrate = 4_000_000;
         }
 
+        string? wirePosterUrl = null;
+        if (!string.IsNullOrWhiteSpace(libraryMatch?.PosterUrl))
+        {
+            if (libraryMatch.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                wirePosterUrl = libraryMatch.PosterUrl;
+                _localPosterPathsOrUrls[virtualId] = wirePosterUrl;
+            }
+            else if (File.Exists(libraryMatch.PosterUrl))
+            {
+                _localPosterPathsOrUrls[virtualId] = libraryMatch.PosterUrl;
+            }
+        }
+
+        string cachedThumb = Path.Combine(_thumbsDir, $"{virtualId:N}.jpg");
+        if (wirePosterUrl == null && File.Exists(cachedThumb))
+        {
+            _localPosterPathsOrUrls.TryAdd(virtualId, cachedThumb);
+        }
+
         bool isVideo = SupportedVideoExtensions.Contains(ext);
+        if (isVideo && width <= 0)
+        {
+            width = 3840;
+            height = fi.Length > 4L * 1024 * 1024 * 1024 ? 2160 : 1080;
+        }
+
+        string resolvedHdr = !string.IsNullOrWhiteSpace(vidTrack?.HdrFormat)
+            ? vidTrack.HdrFormat
+            : (!string.IsNullOrWhiteSpace(libraryMatch?.HdrFormat) ? libraryMatch.HdrFormat : "SDR");
+
         var item = new VirtualMediaItem(
             VirtualMediaId: virtualId,
             ShareId: shareId,
@@ -369,21 +653,273 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
             SeasonNumber: null,
             EpisodeNumber: null,
             FileSizeBytes: fi.Length,
-            Duration: TimeSpan.Zero,
+            Duration: duration,
             ContainerExtension: ext,
             VideoCodec: vidTrack?.CodecId ?? (ext == ".mkv" ? "hevc" : "h264"),
             AudioCodec: audTracks.FirstOrDefault()?.CodecId ?? "aac",
-            AverageBitrateBps: estimatedBitrate,
-            Width: isVideo ? 3840 : 0,
-            Height: isVideo ? (fi.Length > 4L * 1024 * 1024 * 1024 ? 2160 : 1080) : 0,
+            AverageBitrateBps: Math.Max(500_000, estimatedBitrate),
+            Width: width,
+            Height: height,
             FrameRate: vidTrack?.FrameRate ?? 23.976,
-            HdrFormat: string.IsNullOrWhiteSpace(vidTrack?.HdrFormat) ? "SDR" : vidTrack.HdrFormat,
+            HdrFormat: resolvedHdr,
             ContentHashPrefix: $"{baseName}|{fi.Length}",
             SidecarSubtitles: virtualSubs,
             AudioTracks: virtualAudios,
-            LastModifiedUtc: new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero));
+            LastModifiedUtc: new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
+            PosterUrl: wirePosterUrl);
 
         return (item, sidecarSubs);
+    }
+
+    private async Task EnrichSharesInBackgroundAsync(List<(VirtualMediaItem Item, string FilePath)> targets)
+    {
+        bool anyChanged = false;
+
+        foreach (var (item, filePath) in targets)
+        {
+            if (!_enrichedMediaIds.TryAdd(item.VirtualMediaId, 1) || !File.Exists(filePath))
+            {
+                continue;
+            }
+
+            try
+            {
+                TimeSpan resolvedDuration = item.Duration;
+                int resolvedW = item.Width;
+                int resolvedH = item.Height;
+
+                if (resolvedDuration <= TimeSpan.Zero)
+                {
+                    try
+                    {
+                        var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(filePath).AsTask().ConfigureAwait(false);
+                        var vp = await storageFile.Properties.GetVideoPropertiesAsync().AsTask().ConfigureAwait(false);
+                        if (vp.Duration > TimeSpan.Zero)
+                        {
+                            resolvedDuration = vp.Duration;
+                        }
+                        if (vp.Width > 0 && vp.Height > 0)
+                        {
+                            resolvedW = (int)vp.Width;
+                            resolvedH = (int)vp.Height;
+                        }
+                    }
+                    catch { }
+                }
+
+                string? httpPosterUrl = item.PosterUrl;
+                if (string.IsNullOrWhiteSpace(httpPosterUrl) &&
+                    _tmdbService != null &&
+                    !VideoMetadataHelper.IsLikelyPersonalOrScreenRecording(item.Title, filePath))
+                {
+                    httpPosterUrl = await TryResolveTmdbPosterUrlAsync(item.Title, filePath).ConfigureAwait(false);
+                }
+
+                if (!string.IsNullOrWhiteSpace(httpPosterUrl))
+                {
+                    _localPosterPathsOrUrls[item.VirtualMediaId] = httpPosterUrl;
+                }
+                else
+                {
+                    double thumbTime = resolvedDuration > TimeSpan.FromSeconds(25)
+                        ? Math.Min(60.0, resolvedDuration.TotalSeconds * 0.12)
+                        : 1.0;
+                    string? thumbPath = await ExtractAndCacheFrameThumbnailAsync(item.VirtualMediaId, filePath, thumbTime, CancellationToken.None).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(thumbPath))
+                    {
+                        _localPosterPathsOrUrls[item.VirtualMediaId] = thumbPath;
+                        anyChanged = true;
+                    }
+                }
+
+                if (resolvedDuration != item.Duration ||
+                    resolvedW != item.Width ||
+                    resolvedH != item.Height ||
+                    !string.Equals(httpPosterUrl, item.PosterUrl, StringComparison.Ordinal))
+                {
+                    long updatedBitrate = resolvedDuration > TimeSpan.Zero && item.FileSizeBytes > 0
+                        ? Math.Max(500_000, (long)((item.FileSizeBytes * 8.0) / resolvedDuration.TotalSeconds))
+                        : item.AverageBitrateBps;
+
+                    var updatedItem = item with
+                    {
+                        Duration = resolvedDuration,
+                        Width = resolvedW,
+                        Height = resolvedH,
+                        AverageBitrateBps = updatedBitrate,
+                        PosterUrl = httpPosterUrl
+                    };
+
+                    if (ReplaceBuiltItem(updatedItem))
+                    {
+                        anyChanged = true;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        if (anyChanged)
+        {
+            SharesUpdated?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private bool ReplaceBuiltItem(VirtualMediaItem updated)
+    {
+        bool replaced = false;
+        lock (_builtShares)
+        {
+            foreach (var (_, _, entries) in _builtShares)
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (entries[i].Item.VirtualMediaId == updated.VirtualMediaId)
+                    {
+                        entries[i] = (updated, entries[i].FilePath, entries[i].Subs);
+                        replaced = true;
+                        break;
+                    }
+                }
+            }
+
+            if (replaced)
+            {
+                _catalogRevision++;
+                _shareGuard.RebuildIndex(_builtShares.Select(s => (
+                    s.Item1,
+                    s.Item2,
+                    (IReadOnlyList<(VirtualMediaItem, string, IReadOnlyList<(Guid, string, string)>)>)s.Item3
+                        .Select(e => (e.Item1, e.Item2, (IReadOnlyList<(Guid, string, string)>)e.Item3))
+                        .ToList())));
+            }
+        }
+
+        return replaced;
+    }
+
+    private async Task<string?> TryResolveTmdbPosterUrlAsync(string title, string filePath)
+    {
+        if (_tmdbService == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            string? year = null;
+            var yearMatch = Regex.Match(Path.GetFileName(filePath), @"\b((?:19|20)\d{2})\b");
+            if (yearMatch.Success)
+            {
+                year = yearMatch.Groups[1].Value;
+            }
+
+            var probe = new MediaItem { Title = title, SourcePath = filePath, Kind = MediaKind.Video };
+            var ep = VideoMetadataHelper.TryCreateEpisodeLookup(probe);
+            if (ep != null)
+            {
+                var tvResults = await _tmdbService.SearchTvShowsAsync(ep.SeriesTitle).ConfigureAwait(false);
+                var show = VideoMetadataHelper.SelectBestMatch(tvResults, ep.SeriesTitle, year);
+                if (!string.IsNullOrWhiteSpace(show?.PosterPath))
+                {
+                    return $"https://image.tmdb.org/t/p/w500{show.PosterPath}";
+                }
+                return null;
+            }
+
+            string cleanTitle = VideoMetadataHelper.CleanVideoTitle(title);
+            if (string.IsNullOrWhiteSpace(cleanTitle))
+            {
+                return null;
+            }
+
+            var movies = await _tmdbService.SearchMoviesAsync(cleanTitle).ConfigureAwait(false);
+            var best = VideoMetadataHelper.SelectBestMatch(movies, cleanTitle, year);
+            if (!string.IsNullOrWhiteSpace(best?.PosterPath))
+            {
+                return $"https://image.tmdb.org/t/p/w500{best.PosterPath}";
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private async Task<string?> ExtractAndCacheFrameThumbnailAsync(Guid virtualMediaId, string filePath, double seekSeconds, CancellationToken ct)
+    {
+        try
+        {
+            string outPath = Path.Combine(_thumbsDir, $"{virtualMediaId:N}.jpg");
+            if (File.Exists(outPath))
+            {
+                return outPath;
+            }
+
+            byte[]? bgra = MediaFoundationThumbnailExtractor.ExtractThumbnailBgra(filePath, seekSeconds, 480, 270);
+            if (bgra == null || bgra.Length == 0)
+            {
+                return null;
+            }
+
+            Directory.CreateDirectory(_thumbsDir);
+            using var memStream = new MemoryStream();
+            using var rasOut = memStream.AsRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, rasOut).AsTask(ct).ConfigureAwait(false);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                480,
+                270,
+                96,
+                96,
+                bgra);
+            await encoder.FlushAsync().AsTask(ct).ConfigureAwait(false);
+
+            byte[] jpgBytes = memStream.ToArray();
+            if (jpgBytes.Length == 0)
+            {
+                return null;
+            }
+
+            await File.WriteAllBytesAsync(outPath, jpgBytes, ct).ConfigureAwait(false);
+            return outPath;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static MediaItem? FindLibraryTrackMatch(string filePath, string baseName, long fileSize)
+    {
+        try
+        {
+            string norm = Path.GetFullPath(filePath);
+            var all = MediaLibraryService.AllTracks;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var t = all[i];
+                if (!string.IsNullOrWhiteSpace(t.SourcePath) &&
+                    string.Equals(Path.GetFullPath(t.SourcePath), norm, StringComparison.OrdinalIgnoreCase))
+                {
+                    return t;
+                }
+            }
+
+            for (int i = 0; i < all.Count; i++)
+            {
+                var t = all[i];
+                if (t.FileSize == fileSize &&
+                    !string.IsNullOrWhiteSpace(t.SourcePath) &&
+                    string.Equals(Path.GetFileNameWithoutExtension(t.SourcePath), baseName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return t;
+                }
+            }
+        }
+        catch { }
+
+        return null;
     }
 
     private async Task SaveSharesLockedAsync(CancellationToken ct)

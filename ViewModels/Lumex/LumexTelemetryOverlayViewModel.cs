@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -9,6 +10,7 @@ using Lumiere.Application.Streaming.Viewer;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Lumex;
 
 namespace LumiereMediaPlayer.ViewModels.Lumex;
 
@@ -20,7 +22,8 @@ public sealed record LumexQueueItemModel(
     string HdrBadge,
     string LinkBadge,
     string FileSizeText,
-    bool IsCurrent);
+    bool IsCurrent,
+    string? PosterUrl = null);
 
 /// <summary>
 /// Throttled UI-thread ViewModel driving the TransportBar Quality Flyout, VideoPage HUD/Queue, and low-throughput InfoBar.
@@ -29,6 +32,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 {
     private readonly ViewerStreamCoordinator _viewer;
     private readonly IUiDispatcherQueue _dispatcher;
+    private readonly LumexLocalShareProvider? _localShares;
     private readonly EventHandler<StreamTelemetrySnapshot> _telemetryHandler;
     private readonly EventHandler<PreparedPeerPlayback> _reloadHandler;
     private LumexMeshCoordinator? _mesh;
@@ -61,10 +65,14 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 
     public ObservableCollection<LumexQueueItemModel> PooledQueueItems { get; } = new();
 
-    public LumexTelemetryOverlayViewModel(ViewerStreamCoordinator viewer, IUiDispatcherQueue dispatcher)
+    public LumexTelemetryOverlayViewModel(
+        ViewerStreamCoordinator viewer,
+        IUiDispatcherQueue dispatcher,
+        LumexLocalShareProvider? localShares = null)
     {
         _viewer = viewer;
         _dispatcher = dispatcher;
+        _localShares = localShares;
 
         _telemetryHandler = OnTelemetryUpdated;
         _reloadHandler = (_, prep) => _dispatcher.TryEnqueue(() => ApplyPreparedMetadata(prep));
@@ -167,6 +175,21 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                 ? hdr.ToUpperInvariant()
                 : string.Empty;
 
+            string? posterUrl = null;
+            if (!string.IsNullOrWhiteSpace(remoteSource.Item.PosterUrl) &&
+                remoteSource.Item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                posterUrl = remoteSource.Item.PosterUrl;
+            }
+            else if (_localShares != null)
+            {
+                string cached = Path.Combine(_localShares.PeerPostersCacheDirectory, $"{remoteSource.Item.VirtualMediaId:N}.jpg");
+                if (File.Exists(cached))
+                {
+                    posterUrl = cached;
+                }
+            }
+
             PooledQueueItems.Add(new LumexQueueItemModel(
                 entry,
                 entry.PrimaryItem.Title,
@@ -175,7 +198,8 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                 hdrBadge,
                 LumexViewModel.FormatLinkBadge(remoteSource.LinkType),
                 LumexViewModel.FormatBytes(entry.PrimaryItem.FileSizeBytes),
-                isCurrent));
+                isCurrent,
+                posterUrl));
         }
     }
 

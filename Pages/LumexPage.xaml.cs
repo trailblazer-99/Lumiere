@@ -75,6 +75,21 @@ public sealed partial class LumexPage : Page
         }
     }
 
+    private async void OnRemovePooledItemClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: PooledItemCardModel card })
+            {
+                await ViewModel.RemovePooledCardCommand.ExecuteAsync(card);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
     private async void OnTogglePeerConnectClick(object sender, RoutedEventArgs e)
     {
         try

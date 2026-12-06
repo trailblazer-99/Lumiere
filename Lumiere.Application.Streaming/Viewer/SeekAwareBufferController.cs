@@ -245,46 +245,87 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
     private async Task<byte[]> GetOrFetchChunkAsync(long chunkIndex, CancellationToken ct)
     {
-        if (_pinnedMetadataCache.TryGetValue(chunkIndex, out var pinned))
+        while (true)
         {
-            return pinned;
+            if (_pinnedMetadataCache.TryGetValue(chunkIndex, out var pinned))
+            {
+                return pinned;
+            }
+
+            if (_windowCache.TryGetValue(chunkIndex, out var cached))
+            {
+                return cached;
+            }
+
+            CancellationToken epochToken;
+            uint epoch;
+            lock (_seekSync)
+            {
+                epochToken = _epochCts.Token;
+                epoch = _seekEpoch;
+            }
+
+            bool createdByUs = false;
+            TaskCompletionSource<byte[]> tcs;
+            if (_inFlightChunks.TryGetValue(chunkIndex, out var existing))
+            {
+                if (existing.Task.IsCanceled || existing.Task.IsFaulted)
+                {
+                    _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, existing));
+                    continue;
+                }
+
+                tcs = existing;
+            }
+            else
+            {
+                tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_inFlightChunks.TryAdd(chunkIndex, tcs))
+                {
+                    createdByUs = true;
+                }
+                else
+                {
+                    continue;
+                }
+            }
+
+            if (createdByUs)
+            {
+                long byteOffset = checked(chunkIndex * ChunkSizeBytes);
+                if (byteOffset < _totalFileSizeBytes)
+                {
+                    ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
+                    int batchCount = IsMetadataProbeRegion(chunkIndex) ? 1 : 4;
+                    var msg = WireControlEnvelope.Encode(
+                        ControlMessageTypes.RangeBatchRequest,
+                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, batchCount, ChunkSizeBytes));
+
+                    try
+                    {
+                        await _connection.SendControlAsync(msg, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                        throw;
+                    }
+                }
+            }
+
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+            try
+            {
+                return await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && !epochToken.IsCancellationRequested)
+            {
+                _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                throw new TimeoutException($"Timed out waiting for chunk {chunkIndex} from peer.");
+            }
         }
-
-        if (_windowCache.TryGetValue(chunkIndex, out var cached))
-        {
-            return cached;
-        }
-
-        CancellationToken epochToken;
-        uint epoch;
-        lock (_seekSync)
-        {
-            epochToken = _epochCts.Token;
-            epoch = _seekEpoch;
-        }
-
-        var tcs = _inFlightChunks.GetOrAdd(chunkIndex, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
-        if (tcs.Task.IsCompleted)
-        {
-            return await tcs.Task.ConfigureAwait(false);
-        }
-
-        // Only send a batch request if this chunk initiated the entry (or wait on existing).
-        long byteOffset = checked(chunkIndex * ChunkSizeBytes);
-        if (byteOffset < _totalFileSizeBytes)
-        {
-            ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
-            int batchCount = IsMetadataProbeRegion(chunkIndex) ? 1 : 4;
-            var msg = WireControlEnvelope.Encode(
-                ControlMessageTypes.RangeBatchRequest,
-                new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, batchCount, ChunkSizeBytes));
-
-            await _connection.SendControlAsync(msg, ct).ConfigureAwait(false);
-        }
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
-        using var reg = linked.Token.Register(() => tcs.TrySetCanceled(linked.Token));
-        return await tcs.Task.ConfigureAwait(false);
     }
 
     private async Task PrefetchAheadAsync(long startChunkIndex, int count)

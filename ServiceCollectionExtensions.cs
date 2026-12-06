@@ -136,6 +136,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<LumexLocalShareProvider>();
         services.AddSingleton<ILocalShareCatalogProvider>(sp => sp.GetRequiredService<LumexLocalShareProvider>());
+        services.AddSingleton<IMediaPosterProvider>(sp => sp.GetRequiredService<LumexLocalShareProvider>());
         services.AddSingleton<HostShareManager>();
         services.AddSingleton<ViewerStreamCoordinator>();
         services.AddSingleton<LumexMeshCoordinator>();

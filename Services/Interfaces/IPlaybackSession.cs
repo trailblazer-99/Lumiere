@@ -48,7 +48,8 @@ public interface IPlaybackSession : IDisposable
         long fileSizeBytes = 0,
         uint bitrate = 0,
         TimeSpan duration = default,
-        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null);
+        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null,
+        string? posterUrl = null);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);

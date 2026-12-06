@@ -115,8 +115,14 @@ public interface IChunkFileReader
 /// </summary>
 public interface ICanonicalShareResolver
 {
+    void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers);
     bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved);
     bool TryResolveSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out string canonicalPath, out string format);
+}
+
+public interface IMediaPosterProvider
+{
+    Task<ReadOnlyMemory<byte>> GetPosterBytesAsync(Guid virtualMediaId, string canonicalPath, CancellationToken ct);
 }
 
 public sealed record HardwareEncoderCapabilities(

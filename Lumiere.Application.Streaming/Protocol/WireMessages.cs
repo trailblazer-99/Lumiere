@@ -21,6 +21,7 @@ public enum BulkFrameKind : byte
     VariableInitSegment = 2,
     VariableMediaSegment = 3,
     SubtitlePayload = 4,
+    PosterThumbnail = 5,
     ErrorFrame = 255
 }
 
@@ -126,6 +127,7 @@ public static class ControlMessageTypes
     public const string TranscodeOpenResponse = "transcode.open.res";
     public const string SegmentRequest = "segment.req";
     public const string SubtitleRequest = "subtitle.req";
+    public const string PosterRequest = "poster.req";
     public const string StreamClose = "stream.close";
     public const string Ping = "ping";
     public const string Pong = "pong";
@@ -196,5 +198,7 @@ public sealed record SubtitleRequestMessage(
     ulong RequestId);
 
 public sealed record StreamCloseMessage(Guid SessionId, string Reason);
+
+public sealed record PosterRequestMessage(Guid RequestId, Guid VirtualMediaId);
 
 public sealed record PingPongMessage(long SentTicksUtc);
