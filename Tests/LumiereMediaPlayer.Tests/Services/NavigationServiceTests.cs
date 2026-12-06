@@ -28,6 +28,7 @@ public class NavigationServiceTests
             PageKeys.Playlists,
             PageKeys.NowPlaying,
             PageKeys.Settings,
+            PageKeys.Lumex,
             PageKeys.StreamMusic,
             PageKeys.StreamMovies,
             PageKeys.StreamTvShows,
@@ -69,6 +70,7 @@ public class NavigationServiceTests
         Assert.IsFalse(NavigationService.IsStreamingSection(typeof(PlaylistsPage)));
         Assert.IsFalse(NavigationService.IsStreamingSection(typeof(NowPlayingPage)));
         Assert.IsFalse(NavigationService.IsStreamingSection(typeof(SettingsPage)));
+        Assert.IsFalse(NavigationService.IsStreamingSection(typeof(LumexPage)));
 
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.Home));
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.Music));
@@ -76,6 +78,7 @@ public class NavigationServiceTests
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.Playlists));
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.NowPlaying));
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.Settings));
+        Assert.IsFalse(NavigationService.IsStreamingSection(null, null, PageKeys.Lumex));
 
         Assert.IsFalse(NavigationService.IsStreamingSection(null, null, null));
     }

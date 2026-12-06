@@ -17,7 +17,8 @@ namespace LumiereMediaPlayer.Services.Search
             ("Settings", "settings", "⚙\ufe0f"),
             ("Streaming Music", "streamMusic", "\ud83c\udfa7"),
             ("Streaming Movies", "streamMovies", "\ud83c\udf7f"),
-            ("Streaming TV Shows", "streamTvShows", "\ud83d\udcfa")
+            ("Streaming TV Shows", "streamTvShows", "\ud83d\udcfa"),
+            ("Lumex", "lumex", "\ud83c\udf10")
         };
 
         public IReadOnlyList<object>? BuildSuggestions(

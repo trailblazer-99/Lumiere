@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.LumexStreamFlyout"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <StackPanel Width="290" Spacing="10">
+        <!-- Connection Header & Link Badge -->
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="1">
+                <TextBlock Text="Lumex Peer Stream" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock Text="{x:Bind ViewModel.PeerDisplayName, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <Border Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
+                <TextBlock Text="{x:Bind ViewModel.LinkBadgeText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+            </Border>
+        </Grid>
+
+        <MenuFlyoutSeparator />
+
+        <!-- Quality Selector -->
+        <TextBlock Text="Stream Quality" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <StackPanel Spacing="4">
+            <RadioButton Content="Auto (Adaptive)" GroupName="LumexFlyoutQuality" Tag="Auto" Click="OnQualityOptionClick" IsChecked="True" />
+            <RadioButton Content="Full Quality (Direct)" GroupName="LumexFlyoutQuality" Tag="FullQualityDirect" Click="OnQualityOptionClick" />
+            <RadioButton Content="1080p High (12 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pHigh" Click="OnQualityOptionClick" />
+            <RadioButton Content="1080p Balanced (6 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pBalanced" Click="OnQualityOptionClick" />
+            <RadioButton Content="720p (3.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked720p" Click="OnQualityOptionClick" />
+            <RadioButton Content="480p (1.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked480p" Click="OnQualityOptionClick" />
+        </StackPanel>
+
+        <MenuFlyoutSeparator />
+
+        <!-- Live Telemetry (2-4 Hz Throttled) -->
+        <TextBlock Text="Live Stream Telemetry" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <Grid ColumnSpacing="12" RowSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.ActiveTierText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Transfer vs Source" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" FontSize="12" FontWeight="SemiBold">
+                <Run Text="{x:Bind ViewModel.TransferRateText, Mode=OneWay}" />
+                <Run Text=" / " />
+                <Run Text="{x:Bind ViewModel.SourceBitrateText, Mode=OneWay}" />
+            </TextBlock>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="Peer Latency" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Encoder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" MaxWidth="150" TextTrimming="CharacterEllipsis" />
+        </Grid>
+
+        <!-- Low-Throughput / Relay Warning + One-Click Variable Fallback -->
+        <Border
+            Visibility="{x:Bind ViewModel.IsWarningBannerVisible, Mode=OneWay}"
+            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,8">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{x:Bind ViewModel.WarningBannerText, Mode=OneWay}" FontSize="11" TextWrapping="Wrap" />
+                <Button Style="{StaticResource AccentButtonStyle}" Content="Switch to Variable Quality" HorizontalAlignment="Stretch" Command="{x:Bind ViewModel.SwitchToVariableFallbackCommand}" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Lumiere.Application.Streaming.Ports;
+using Lumiere.Domain.Streaming.Models;
+using static Lumiere.Infrastructure.Streaming.Transport.LibDataChannelInterop;
+
+namespace Lumiere.Infrastructure.Streaming.Transport;
+
+/// <summary>
+/// WebRTC DataChannel transport powered by native libdatachannel (ICE, STUN, optional BYO-TURN, DTLS 1.3).
+/// Uses non-trickle complete SDP gathering to minimize HTTP mailbox round-trips and 4 MB SCTP HSTCP buffers.
+/// </summary>
+public sealed class LibDataChannelPeerTransport : IPeerTransport
+{
+    private const int SctpBufferBytes = 4 * 1024 * 1024;
+    private const int MaxMessageSizeBytes = 256 * 1024;
+
+    private static int _globalInitialized;
+    private static long _nextCallbackToken;
+    private static readonly ConcurrentDictionary<IntPtr, RtcPeerSession> _sessionsByToken = new();
+    private static readonly ConcurrentDictionary<IntPtr, RtcChannelBinding> _channelsByToken = new();
+    private readonly ConcurrentDictionary<PeerId, RtcPeerSession> _sessions = new();
+
+    // Pinned static delegates so GC never collects native callback targets.
+    private static readonly unsafe RtcDescriptionCallback OnLocalDescCb = HandleLocalDescription;
+    private static readonly unsafe RtcGatheringStateCallback OnGatheringStateCb = HandleGatheringState;
+    private static readonly unsafe RtcStateChangeCallback OnStateChangeCb = HandleStateChange;
+    private static readonly unsafe RtcDataChannelCallback OnDataChannelCb = HandleDataChannel;
+    private static readonly unsafe RtcOpenCallback OnChannelOpenCb = HandleChannelOpen;
+    private static readonly unsafe RtcClosedCallback OnChannelClosedCb = HandleChannelClosed;
+    private static readonly unsafe RtcMessageCallback OnChannelMessageCb = HandleChannelMessage;
+
+    public LibDataChannelPeerTransport()
+    {
+        EnsureGlobalSctpInit();
+    }
+
+    private static unsafe void EnsureGlobalSctpInit()
+    {
+        if (Interlocked.Exchange(ref _globalInitialized, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            rtcInitLogger(RtcLogLevel.Warning, IntPtr.Zero);
+            var sctp = new RtcSctpSettings
+            {
+                RecvBufferSize = SctpBufferBytes,
+                SendBufferSize = SctpBufferBytes,
+                MaxChunksOnQueue = 2048,
+                InitialCongestionWindow = 32,
+                MaxBurst = 0,
+                CongestionControlModule = 1, // HSTCP for high-BDP Wi-Fi streams
+                DelayedSackTimeMs = 10,
+                MinRetransmitTimeoutMs = 50,
+                MaxRetransmitTimeoutMs = 1500,
+                InitialRetransmitTimeoutMs = 200,
+                MaxRetransmitAttempts = 8,
+                HeartbeatIntervalMs = 5000
+            };
+            rtcSetSctpSettings(&sctp);
+        }
+        catch
+        {
+            // Deferred to runtime when native datachannel.dll is present.
+        }
+    }
+
+    public async Task<(string SdpOrEndpointOffer, TransportLinkType CandidateHint)> CreateOfferAsync(
+        PeerId localPeerId,
+        PeerId remotePeerId,
+        PeerLinkEndpoints endpoints,
+        CancellationToken ct)
+    {
+        var session = CreateNativePeerSession(remotePeerId, endpoints);
+        _sessions[remotePeerId] = session;
+
+        // Open 1 dedicated Control channel + 3 striped Bulk channels so Control never stalls behind movie chunks.
+        session.CreateDataChannels();
+
+        SetLocalOfferDescription(session.PeerConnectionId);
+
+        string sdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
+        return (sdp, endpoints.PortMappedUdpPort.HasValue ? TransportLinkType.PortMappedDirectP2P : TransportLinkType.WanStunDirectP2P);
+    }
+
+    public async Task<(IPeerConnection Connection, string SdpOrEndpointAnswer)> AcceptOfferAsync(
+        PeerId localPeerId,
+        PeerId remotePeerId,
+        string offerPayload,
+        PeerLinkEndpoints endpoints,
+        CancellationToken ct)
+    {
+        var session = CreateNativePeerSession(remotePeerId, endpoints);
+        _sessions[remotePeerId] = session;
+
+        int rc = SetRemoteDescription(session.PeerConnectionId, offerPayload, "offer");
+        if (rc < 0)
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(offer) failed with code {rc}.");
+        }
+
+        string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
+        await session.WaitConnectedAsync(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
+        session.RefreshLinkClassification(endpoints.PortMappedUdpPort.HasValue);
+        return (session, answerSdp);
+    }
+
+    public async Task<IPeerConnection> CompleteOfferAsync(
+        PeerId remotePeerId,
+        string offerIdOrContext,
+        string answerPayload,
+        CancellationToken ct)
+    {
+        if (!_sessions.TryGetValue(remotePeerId, out var session))
+        {
+            throw new InvalidOperationException("No active outbound ICE session found for peer.");
+        }
+
+        int rc = SetRemoteDescription(session.PeerConnectionId, answerPayload, "answer");
+        if (rc < 0)
+        {
+            throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(answer) failed with code {rc}.");
+        }
+
+        await session.WaitConnectedAsync(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
+        session.RefreshLinkClassification(hasPortMap: false);
+        return session;
+    }
+
+    public Task AddIceCandidateAsync(PeerId remotePeerId, string candidateJson, CancellationToken ct)
+    {
+        if (_sessions.TryGetValue(remotePeerId, out var session) && !string.IsNullOrWhiteSpace(candidateJson))
+        {
+            AddRemoteCandidateNative(session.PeerConnectionId, candidateJson);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static unsafe void SetLocalOfferDescription(int pc)
+    {
+        using var offerTypeBytes = new Utf8Z("offer");
+        rtcSetLocalDescription(pc, offerTypeBytes.Pointer);
+    }
+
+    private static unsafe int SetRemoteDescription(int pc, string sdp, string type)
+    {
+        using var sdpZ = new Utf8Z(sdp);
+        using var typeZ = new Utf8Z(type);
+        return rtcSetRemoteDescription(pc, sdpZ.Pointer, typeZ.Pointer);
+    }
+
+    private static unsafe void AddRemoteCandidateNative(int pc, string candidate)
+    {
+        using var candZ = new Utf8Z(candidate);
+        using var midZ = new Utf8Z("0");
+        rtcAddRemoteCandidate(pc, candZ.Pointer, midZ.Pointer);
+    }
+
+    private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints)
+    {
+        var iceUrls = new List<string>();
+        foreach (string stun in endpoints.StunServers)
+        {
+            if (!string.IsNullOrWhiteSpace(stun))
+            {
+                iceUrls.Add(stun.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) ? stun : $"stun:{stun}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(endpoints.TurnServerUrl))
+        {
+            string url = endpoints.TurnServerUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(endpoints.TurnUsername) && !string.IsNullOrWhiteSpace(endpoints.TurnCredential) && !url.Contains('@'))
+            {
+                // Format turn:user:pass@host:port cleanly for libdatachannel
+                int colon = url.IndexOf(':');
+                if (colon > 0)
+                {
+                    string scheme = url[..colon];
+                    string rest = url[(colon + 1)..].TrimStart('/');
+                    url = $"{scheme}:{Uri.EscapeDataString(endpoints.TurnUsername)}:{Uri.EscapeDataString(endpoints.TurnCredential)}@{rest}";
+                }
+            }
+            iceUrls.Add(url);
+        }
+
+        var pinnedUrls = new Utf8Z[iceUrls.Count];
+        byte** serverPtrs = iceUrls.Count > 0 ? (byte**)Marshal.AllocHGlobal(IntPtr.Size * iceUrls.Count) : null;
+        try
+        {
+            for (int i = 0; i < iceUrls.Count; i++)
+            {
+                pinnedUrls[i] = new Utf8Z(iceUrls[i]);
+                serverPtrs[i] = pinnedUrls[i].Pointer;
+            }
+
+            var config = new RtcConfiguration
+            {
+                IceServers = serverPtrs,
+                IceServersCount = iceUrls.Count,
+                CertificateType = RtcCertificateType.Ecdsa,
+                IceTransportPolicy = RtcTransportPolicy.All,
+                EnableIceTcp = 1,
+                EnableIceUdpMux = 1,
+                Mtu = 1400,
+                MaxMessageSize = MaxMessageSizeBytes,
+                PortRangeBegin = endpoints.PortMappedUdpPort.HasValue ? (ushort)endpoints.PortMappedUdpPort.Value : (ushort)0,
+                PortRangeEnd = endpoints.PortMappedUdpPort.HasValue ? (ushort)endpoints.PortMappedUdpPort.Value : (ushort)0
+            };
+
+            int pc = rtcCreatePeerConnection(&config);
+            if (pc <= 0)
+            {
+                throw new InvalidOperationException($"rtcCreatePeerConnection failed ({pc}).");
+            }
+
+            var session = new RtcPeerSession(remotePeerId, pc);
+            _sessionsByToken[session.CallbackToken] = session;
+            void* userPtr = session.CallbackToken.ToPointer();
+            rtcSetUserPointer(pc, userPtr);
+            rtcSetLocalDescriptionCallback(pc, OnLocalDescCb);
+            rtcSetGatheringStateChangeCallback(pc, OnGatheringStateCb);
+            rtcSetStateChangeCallback(pc, OnStateChangeCb);
+            rtcSetDataChannelCallback(pc, OnDataChannelCb);
+            return session;
+        }
+        finally
+        {
+            for (int i = 0; i < pinnedUrls.Length; i++)
+            {
+                pinnedUrls[i].Dispose();
+            }
+            if (serverPtrs != null)
+            {
+                Marshal.FreeHGlobal((IntPtr)serverPtrs);
+            }
+        }
+    }
+
+    private static unsafe void HandleLocalDescription(int pc, byte* sdp, byte* type, void* ptr)
+    {
+        if (ptr != null && _sessionsByToken.TryGetValue((IntPtr)ptr, out var session))
+        {
+            session.NotifyLocalDescription(Marshal.PtrToStringUTF8((IntPtr)sdp) ?? string.Empty);
+        }
+    }
+
+    private static unsafe void HandleGatheringState(int pc, RtcGatheringState state, void* ptr)
+    {
+        if (ptr != null && _sessionsByToken.TryGetValue((IntPtr)ptr, out var session) && state == RtcGatheringState.Complete)
+        {
+            session.NotifyGatheringComplete();
+        }
+    }
+
+    private static unsafe void HandleStateChange(int pc, RtcState state, void* ptr)
+    {
+        if (ptr != null && _sessionsByToken.TryGetValue((IntPtr)ptr, out var session))
+        {
+            session.NotifyConnectionState(state);
+        }
+    }
+
+    private static unsafe void HandleDataChannel(int pc, int dc, void* ptr)
+    {
+        if (ptr != null && _sessionsByToken.TryGetValue((IntPtr)ptr, out var session))
+        {
+            session.AttachIncomingChannel(dc);
+        }
+    }
+
+    private static unsafe void HandleChannelOpen(int id, void* ptr)
+    {
+        if (ptr != null && _channelsByToken.TryGetValue((IntPtr)ptr, out var binding))
+        {
+            binding.Session.NotifyChannelOpened(binding);
+        }
+    }
+
+    private static unsafe void HandleChannelClosed(int id, void* ptr)
+    {
+        if (ptr != null && _channelsByToken.TryGetValue((IntPtr)ptr, out var binding))
+        {
+            binding.Session.NotifyChannelClosed(binding);
+        }
+    }
+
+    private static unsafe void HandleChannelMessage(int id, byte* message, int size, void* ptr)
+    {
+        if (ptr == null || message == null) return;
+        if (_channelsByToken.TryGetValue((IntPtr)ptr, out var binding))
+        {
+            byte[] payload = size < 0
+                ? Encoding.UTF8.GetBytes(Marshal.PtrToStringUTF8((IntPtr)message) ?? string.Empty)
+                : new ReadOnlySpan<byte>(message, size).ToArray();
+
+            binding.Session.DispatchMessage(binding.IsControlChannel, payload);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var session in _sessions.Values)
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+        _sessions.Clear();
+    }
+
+    private sealed class RtcChannelBinding
+    {
+        public required RtcPeerSession Session { get; init; }
+        public required int ChannelId { get; init; }
+        public required bool IsControlChannel { get; init; }
+        public IntPtr CallbackToken { get; set; }
+        public volatile bool IsOpen;
+    }
+
+    private sealed class RtcPeerSession : IPeerConnection
+    {
+        private readonly TaskCompletionSource<string> _gatheringTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _connectedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ConcurrentDictionary<int, RtcChannelBinding> _channels = new();
+        private readonly List<RtcChannelBinding> _bulkChannels = new();
+        private readonly object _bulkLock = new();
+
+        private RtcChannelBinding? _controlChannel;
+        private int _bulkStripeIndex;
+        private string _latestLocalSdp = string.Empty;
+        private bool _disposed;
+
+        public RtcPeerSession(PeerId remotePeerId, int peerConnectionId)
+        {
+            RemotePeerId = remotePeerId;
+            PeerConnectionId = peerConnectionId;
+            CallbackToken = (IntPtr)Interlocked.Increment(ref _nextCallbackToken);
+        }
+
+        public int PeerConnectionId { get; }
+        public IntPtr CallbackToken { get; }
+        public PeerId RemotePeerId { get; }
+        public TransportLinkType LinkType { get; private set; } = TransportLinkType.WanStunDirectP2P;
+        public int CurrentRttMs { get; private set; } = 25;
+        public bool IsConnected => !_disposed && _controlChannel?.IsOpen == true;
+
+        public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
+        public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
+        public event EventHandler<string>? Disconnected;
+
+        public void CreateDataChannels()
+        {
+            CreateAndBindChannel("lumex-control", isControl: true);
+            CreateAndBindChannel("lumex-bulk-0", isControl: false);
+            CreateAndBindChannel("lumex-bulk-1", isControl: false);
+            CreateAndBindChannel("lumex-bulk-2", isControl: false);
+        }
+
+        public unsafe void AttachIncomingChannel(int dc)
+        {
+            byte* buf = stackalloc byte[64];
+            int len = rtcGetDataChannelLabel(dc, buf, 64);
+            string label = len > 0 ? (Marshal.PtrToStringUTF8((IntPtr)buf) ?? string.Empty) : string.Empty;
+            bool isControl = label.Equals("lumex-control", StringComparison.OrdinalIgnoreCase);
+
+            var binding = new RtcChannelBinding
+            {
+                Session = this,
+                ChannelId = dc,
+                IsControlChannel = isControl,
+                CallbackToken = (IntPtr)Interlocked.Increment(ref _nextCallbackToken)
+            };
+            _channelsByToken[binding.CallbackToken] = binding;
+            WireChannelCallbacks(binding);
+        }
+
+        public async Task<string> WaitCompleteLocalSdpAsync(TimeSpan timeout, CancellationToken ct)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            using var reg = timeoutCts.Token.Register(() =>
+            {
+                if (!string.IsNullOrEmpty(_latestLocalSdp))
+                {
+                    _gatheringTcs.TrySetResult(_latestLocalSdp);
+                }
+                else
+                {
+                    _gatheringTcs.TrySetCanceled(timeoutCts.Token);
+                }
+            });
+
+            return await _gatheringTcs.Task.ConfigureAwait(false);
+        }
+
+        public async Task WaitConnectedAsync(TimeSpan timeout, CancellationToken ct)
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            using var reg = timeoutCts.Token.Register(() => _connectedTcs.TrySetCanceled(timeoutCts.Token));
+            await _connectedTcs.Task.ConfigureAwait(false);
+        }
+
+        public unsafe void RefreshLinkClassification(bool hasPortMap)
+        {
+            byte* localBuf = stackalloc byte[256];
+            byte* remoteBuf = stackalloc byte[256];
+            if (rtcGetSelectedCandidatePair(PeerConnectionId, localBuf, 256, remoteBuf, 256) < 0)
+            {
+                return;
+            }
+
+            string local = Marshal.PtrToStringUTF8((IntPtr)localBuf) ?? string.Empty;
+            string remote = Marshal.PtrToStringUTF8((IntPtr)remoteBuf) ?? string.Empty;
+
+            if (local.Contains("typ relay", StringComparison.OrdinalIgnoreCase) ||
+                remote.Contains("typ relay", StringComparison.OrdinalIgnoreCase))
+            {
+                LinkType = TransportLinkType.TurnRelayed;
+            }
+            else if (IsPrivateAddressCandidate(remote))
+            {
+                LinkType = TransportLinkType.LanDirect;
+            }
+            else
+            {
+                LinkType = hasPortMap ? TransportLinkType.PortMappedDirectP2P : TransportLinkType.WanStunDirectP2P;
+            }
+        }
+
+        public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
+        {
+            var ctrl = _controlChannel;
+            if (ctrl == null || !ctrl.IsOpen)
+            {
+                throw new InvalidOperationException("Control DataChannel is not open.");
+            }
+
+            return SendOverChannelAsync(ctrl.ChannelId, utf8Payload, ct);
+        }
+
+        public Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
+        {
+            RtcChannelBinding? target = null;
+            lock (_bulkLock)
+            {
+                if (_bulkChannels.Count > 0)
+                {
+                    int idx = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % _bulkChannels.Count;
+                    target = _bulkChannels[idx];
+                }
+            }
+
+            target ??= _controlChannel;
+            if (target == null || !target.IsOpen)
+            {
+                throw new InvalidOperationException("No open Bulk DataChannel available.");
+            }
+
+            return SendOverChannelAsync(target.ChannelId, frameBytes, ct);
+        }
+
+        private static unsafe Task SendOverChannelAsync(int channelId, ReadOnlyMemory<byte> payload, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (payload.Length > MaxMessageSizeBytes)
+            {
+                throw new ArgumentOutOfRangeException(nameof(payload), $"Frame length {payload.Length} exceeds DataChannel limit.");
+            }
+
+            fixed (byte* ptr = payload.Span)
+            {
+                int rc = rtcSendMessage(channelId, ptr, payload.Length);
+                if (rc < 0)
+                {
+                    throw new InvalidOperationException($"rtcSendMessage failed with code {rc}.");
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public void NotifyLocalDescription(string sdp) => _latestLocalSdp = sdp;
+
+        public unsafe void NotifyGatheringComplete()
+        {
+            byte* buf = stackalloc byte[16384];
+            int len = rtcGetLocalDescription(PeerConnectionId, buf, 16384);
+            string fullSdp = len > 0 ? (Marshal.PtrToStringUTF8((IntPtr)buf) ?? _latestLocalSdp) : _latestLocalSdp;
+            _gatheringTcs.TrySetResult(fullSdp);
+        }
+
+        public void NotifyConnectionState(RtcState state)
+        {
+            if (state == RtcState.Connected)
+            {
+                RefreshLinkClassification(false);
+            }
+            else if (state is RtcState.Failed or RtcState.Closed or RtcState.Disconnected)
+            {
+                _connectedTcs.TrySetException(new InvalidOperationException($"Peer connection transitioned to {state}."));
+                Disconnected?.Invoke(this, state.ToString());
+            }
+        }
+
+        public void NotifyChannelOpened(RtcChannelBinding binding)
+        {
+            binding.IsOpen = true;
+            if (binding.IsControlChannel)
+            {
+                _controlChannel = binding;
+                _connectedTcs.TrySetResult();
+            }
+        }
+
+        public void NotifyChannelClosed(RtcChannelBinding binding)
+        {
+            binding.IsOpen = false;
+            if (binding.IsControlChannel)
+            {
+                Disconnected?.Invoke(this, "Control channel closed");
+            }
+        }
+
+        public void DispatchMessage(bool isControl, byte[] payload)
+        {
+            if (isControl)
+            {
+                ControlMessageReceived?.Invoke(this, payload);
+            }
+            else
+            {
+                BulkFrameReceived?.Invoke(this, payload);
+            }
+        }
+
+        private unsafe void CreateAndBindChannel(string label, bool isControl)
+        {
+            using var labelZ = new Utf8Z(label);
+            var init = new RtcDataChannelInit
+            {
+                Reliability = new RtcReliability { Unordered = 0, Unreliable = 0 },
+                Protocol = null,
+                Negotiated = 0,
+                ManualStream = 0
+            };
+
+            int dc = rtcCreateDataChannelEx(PeerConnectionId, labelZ.Pointer, &init);
+            if (dc <= 0)
+            {
+                throw new InvalidOperationException($"Failed to create DataChannel '{label}'.");
+            }
+
+            var binding = new RtcChannelBinding
+            {
+                Session = this,
+                ChannelId = dc,
+                IsControlChannel = isControl,
+                CallbackToken = (IntPtr)Interlocked.Increment(ref _nextCallbackToken)
+            };
+            _channelsByToken[binding.CallbackToken] = binding;
+            WireChannelCallbacks(binding);
+        }
+
+        private unsafe void WireChannelCallbacks(RtcChannelBinding binding)
+        {
+            _channels[binding.ChannelId] = binding;
+            if (binding.IsControlChannel)
+            {
+                _controlChannel = binding;
+            }
+            else
+            {
+                lock (_bulkLock)
+                {
+                    _bulkChannels.Add(binding);
+                }
+            }
+
+            rtcSetUserPointer(binding.ChannelId, binding.CallbackToken.ToPointer());
+            rtcSetOpenCallback(binding.ChannelId, OnChannelOpenCb);
+            rtcSetClosedCallback(binding.ChannelId, OnChannelClosedCb);
+            rtcSetMessageCallback(binding.ChannelId, OnChannelMessageCb);
+        }
+
+        private static bool IsPrivateAddressCandidate(string cand)
+        {
+            foreach (string token in cand.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (IPAddress.TryParse(token, out var ip))
+                {
+                    byte[] bytes = ip.GetAddressBytes();
+                    if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    {
+                        if (bytes[0] == 10 ||
+                            (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                            (bytes[0] == 192 && bytes[1] == 168) ||
+                            (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)) // Tailscale CGNAT mesh
+                        {
+                            return true;
+                        }
+                    }
+                    else if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        public unsafe ValueTask DisposeAsync()
+        {
+            if (_disposed) return ValueTask.CompletedTask;
+            _disposed = true;
+
+            _sessionsByToken.TryRemove(CallbackToken, out _);
+            try { rtcSetUserPointer(PeerConnectionId, null); } catch { }
+
+            foreach (var binding in _channels.Values)
+            {
+                _channelsByToken.TryRemove(binding.CallbackToken, out _);
+                try { rtcSetUserPointer(binding.ChannelId, null); } catch { }
+                try { rtcDeleteDataChannel(binding.ChannelId); } catch { }
+            }
+            _channels.Clear();
+
+            try
+            {
+                rtcClosePeerConnection(PeerConnectionId);
+                rtcDeletePeerConnection(PeerConnectionId);
+            }
+            catch { }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private readonly unsafe struct Utf8Z : IDisposable
+    {
+        public byte* Pointer { get; }
+
+        public Utf8Z(string value)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(value);
+            Pointer = (byte*)Marshal.AllocHGlobal(utf8.Length + 1);
+            Marshal.Copy(utf8, 0, (IntPtr)Pointer, utf8.Length);
+            Pointer[utf8.Length] = 0;
+        }
+
+        public void Dispose()
+        {
+            if (Pointer != null)
+            {
+                Marshal.FreeHGlobal((IntPtr)Pointer);
+            }
+        }
+    }
+}

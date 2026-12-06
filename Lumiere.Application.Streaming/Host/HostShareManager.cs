@@ -1,0 +1,733 @@
+using System;
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Lumiere.Application.Streaming.Ports;
+using Lumiere.Application.Streaming.Protocol;
+using Lumiere.Domain.Streaming.Models;
+using Lumiere.Domain.Streaming.Policies;
+
+namespace Lumiere.Application.Streaming.Host;
+
+public sealed record ActiveViewerSessionInfo(
+    Guid SessionId,
+    PeerId ViewerPeerId,
+    string ViewerDisplayName,
+    string MediaTitle,
+    ActivePlaybackTier Tier,
+    TransportLinkType LinkType,
+    long BytesServed,
+    DateTimeOffset StartedAtUtc);
+
+/// <summary>
+/// Headless Host media catalog and streaming coordinator. Completely decoupled from Host's local PlaybackSession.
+/// </summary>
+public sealed class HostShareManager : IAsyncDisposable
+{
+    private readonly IChunkFileReader _fileReader;
+    private readonly ICanonicalShareResolver _shareResolver;
+    private readonly IHardwareTranscoder _transcoder;
+    private readonly IBandwidthLimiter _bandwidthLimiter;
+    private readonly IHostPowerGuard _powerGuard;
+
+    private readonly ConcurrentDictionary<Guid, ActiveHostStream> _activeStreams = new();
+    private readonly ConcurrentDictionary<PeerId, PeerRuntimeState> _connectedPeers = new();
+    private readonly object _policyLock = new();
+
+    private ShareSessionPolicy _policy = new();
+    private IDisposable? _wakeLock;
+    private int _disposed;
+
+    private sealed class PeerRuntimeState
+    {
+        public required IPeerConnection Connection { get; init; }
+        public required TrustedPeerRecord Trust { get; set; }
+    }
+
+    private sealed class ActiveHostStream : IAsyncDisposable
+    {
+        public required Guid SessionId { get; init; }
+        public required PeerId ViewerPeerId { get; init; }
+        public required string ViewerDisplayName { get; init; }
+        public required ResolvedShareFile ResolvedFile { get; init; }
+        public required ActivePlaybackTier Tier { get; set; }
+        public required TransportLinkType LinkType { get; init; }
+        public required DateTimeOffset StartedAtUtc { get; init; }
+        public ITranscodeSession? TranscodeSession { get; set; }
+
+        private long _latestSeekEpoch;
+        private long _bytesServed;
+        private CancellationTokenSource _epochCts = new();
+        private readonly object _epochLock = new();
+
+        public uint LatestSeekEpoch => (uint)Interlocked.Read(ref _latestSeekEpoch);
+        public long BytesServed => Interlocked.Read(ref _bytesServed);
+
+        public void AddBytesServed(long count) => Interlocked.Add(ref _bytesServed, count);
+
+        public CancellationToken GetTokenForEpoch(uint requestEpoch)
+        {
+            lock (_epochLock)
+            {
+                if (requestEpoch < (uint)_latestSeekEpoch)
+                {
+                    return new CancellationToken(canceled: true);
+                }
+
+                return _epochCts.Token;
+            }
+        }
+
+        public void AdvanceEpoch(uint newEpoch)
+        {
+            lock (_epochLock)
+            {
+                if (newEpoch <= (uint)_latestSeekEpoch)
+                {
+                    return;
+                }
+
+                Interlocked.Exchange(ref _latestSeekEpoch, newEpoch);
+                var old = _epochCts;
+                _epochCts = new CancellationTokenSource();
+                try { old.Cancel(); } catch { }
+                old.Dispose();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            lock (_epochLock)
+            {
+                try { _epochCts.Cancel(); } catch { }
+                _epochCts.Dispose();
+            }
+
+            if (TranscodeSession != null)
+            {
+                await TranscodeSession.DisposeAsync().ConfigureAwait(false);
+                TranscodeSession = null;
+            }
+        }
+    }
+
+    public HostShareManager(
+        IChunkFileReader fileReader,
+        ICanonicalShareResolver shareResolver,
+        IHardwareTranscoder transcoder,
+        IBandwidthLimiter bandwidthLimiter,
+        IHostPowerGuard powerGuard)
+    {
+        _fileReader = fileReader;
+        _shareResolver = shareResolver;
+        _transcoder = transcoder;
+        _bandwidthLimiter = bandwidthLimiter;
+        _powerGuard = powerGuard;
+    }
+
+    public event EventHandler? ActiveViewersChanged;
+
+    public ShareSessionPolicy Policy
+    {
+        get { lock (_policyLock) { return _policy; } }
+    }
+
+    public bool IsSharingEnabled { get; private set; } = true;
+
+    public void UpdatePolicy(ShareSessionPolicy policy, bool isSharingEnabled = true)
+    {
+        lock (_policyLock)
+        {
+            _policy = policy ?? throw new ArgumentNullException(nameof(policy));
+        }
+
+        IsSharingEnabled = isSharingEnabled;
+        _bandwidthLimiter.SetLimitBitsPerSecond(policy.GlobalMaxUploadBitsPerSecond);
+    }
+
+    public IReadOnlyList<ActiveViewerSessionInfo> GetActiveViewers()
+    {
+        return _activeStreams.Values
+            .Select(s => new ActiveViewerSessionInfo(
+                s.SessionId,
+                s.ViewerPeerId,
+                s.ViewerDisplayName,
+                s.ResolvedFile.Metadata.Title,
+                s.Tier,
+                s.LinkType,
+                s.BytesServed,
+                s.StartedAtUtc))
+            .OrderBy(s => s.StartedAtUtc)
+            .ToList();
+    }
+
+    public void RegisterPeerConnection(TrustedPeerRecord trust, IPeerConnection connection)
+    {
+        _connectedPeers[trust.Id] = new PeerRuntimeState
+        {
+            Connection = connection,
+            Trust = trust
+        };
+    }
+
+    public void UpdatePeerTrust(TrustedPeerRecord trust)
+    {
+        if (_connectedPeers.TryGetValue(trust.Id, out var state))
+        {
+            state.Trust = trust;
+        }
+    }
+
+    public async Task RevokePeerAsync(PeerId peerId)
+    {
+        var sessionsToKill = _activeStreams.Values
+            .Where(s => s.ViewerPeerId == peerId)
+            .Select(s => s.SessionId)
+            .ToList();
+
+        foreach (var sid in sessionsToKill)
+        {
+            await CloseStreamSessionAsync(sid).ConfigureAwait(false);
+        }
+
+        if (_connectedPeers.TryRemove(peerId, out var state))
+        {
+            try
+            {
+                await state.Connection.DisposeAsync().ConfigureAwait(false);
+            }
+            catch { }
+        }
+
+        ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task HandleControlMessageAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        WireControlEnvelope envelope,
+        CancellationToken ct)
+    {
+        switch (envelope.Type)
+        {
+            case ControlMessageTypes.PreflightRequest:
+                var preReq = envelope.DeserializePayload<PreflightRequestMessage>();
+                if (preReq != null)
+                {
+                    await HandlePreflightAsync(fromPeerId, trust, connection, preReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.RangeBatchRequest:
+                var rangeReq = envelope.DeserializePayload<RangeBatchRequestMessage>();
+                if (rangeReq != null)
+                {
+                    await HandleRangeBatchAsync(fromPeerId, trust, connection, rangeReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.CancelBeforeEpoch:
+                var cancelMsg = envelope.DeserializePayload<CancelBeforeEpochMessage>();
+                if (cancelMsg != null && _activeStreams.TryGetValue(cancelMsg.SessionId, out var streamToCancel) && streamToCancel.ViewerPeerId == fromPeerId)
+                {
+                    streamToCancel.AdvanceEpoch(cancelMsg.NewSeekEpoch);
+                }
+                break;
+
+            case ControlMessageTypes.TranscodeOpenRequest:
+                var transReq = envelope.DeserializePayload<TranscodeOpenRequestMessage>();
+                if (transReq != null)
+                {
+                    await HandleTranscodeOpenAsync(fromPeerId, trust, connection, transReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.SegmentRequest:
+                var segReq = envelope.DeserializePayload<SegmentRequestMessage>();
+                if (segReq != null)
+                {
+                    await HandleSegmentRequestAsync(fromPeerId, connection, segReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.SubtitleRequest:
+                var subReq = envelope.DeserializePayload<SubtitleRequestMessage>();
+                if (subReq != null)
+                {
+                    await HandleSubtitleRequestAsync(fromPeerId, connection, subReq, ct).ConfigureAwait(false);
+                }
+                break;
+
+            case ControlMessageTypes.StreamClose:
+                var closeMsg = envelope.DeserializePayload<StreamCloseMessage>();
+                if (closeMsg != null && _activeStreams.TryGetValue(closeMsg.SessionId, out var owned) && owned.ViewerPeerId == fromPeerId)
+                {
+                    await CloseStreamSessionAsync(closeMsg.SessionId).ConfigureAwait(false);
+                }
+                break;
+        }
+    }
+
+    private async Task HandlePreflightAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        PreflightRequestMessage req,
+        CancellationToken ct)
+    {
+        if (!IsSharingEnabled || trust.IsRevoked)
+        {
+            await SendPreflightDeniedAsync(connection, "Host sharing is paused or peer access was revoked.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!_shareResolver.TryResolveMedia(req.VirtualMediaId, fromPeerId, out var resolved))
+        {
+            await SendPreflightDeniedAsync(connection, "Requested media is not shared with this peer.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        var policy = Policy;
+        int distinctViewers = _activeStreams.Values.Select(s => s.ViewerPeerId).Distinct().Count();
+        bool alreadyActive = _activeStreams.Values.Any(s => s.ViewerPeerId == fromPeerId);
+        if (!alreadyActive && distinctViewers >= policy.MaxConcurrentPeers)
+        {
+            await SendPreflightDeniedAsync(connection, $"Host maximum concurrent peer limit ({policy.MaxConcurrentPeers}) reached.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        bool allowTranscode = policy.AllowLiveTranscoding &&
+                              trust.AllowLiveTranscode &&
+                              trust.Permissions.HasFlag(SharePermissions.StreamVariable);
+
+        var decision = PlaybackTierSelector.SelectInitialTier(
+            resolved.Metadata,
+            req.ViewerCapabilities,
+            req.Preference,
+            connection.LinkType,
+            probedThroughputBps: null,
+            hostAllowsLiveTranscode: allowTranscode,
+            viewerSupportsDirectOverRelayOverride: req.OverrideDirectOverRelay);
+
+        var response = new PreflightResponseMessage(
+            Allowed: decision.CanStream,
+            Manifest: resolved.Metadata,
+            RecommendedTier: decision.SelectedTier,
+            InitialProfile: decision.InitialVariableProfile,
+            Ladder: AbrProfile.StandardLadder,
+            LinkType: connection.LinkType,
+            HostAllowsLiveTranscode: allowTranscode,
+            WarningMessage: decision.WarningMessage,
+            DenialReason: decision.DenialReason);
+
+        var bytes = WireControlEnvelope.Encode(ControlMessageTypes.PreflightResponse, response);
+        await connection.SendControlAsync(bytes, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleRangeBatchAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        RangeBatchRequestMessage req,
+        CancellationToken ct)
+    {
+        if (!IsSharingEnabled || trust.IsRevoked || !trust.Permissions.HasFlag(SharePermissions.StreamDirect))
+        {
+            return;
+        }
+
+        var stream = GetOrCreateDirectSession(req.SessionId, fromPeerId, trust, connection, req.VirtualMediaId);
+        if (stream == null)
+        {
+            return;
+        }
+
+        var epochToken = stream.GetTokenForEpoch(req.SeekEpoch);
+        if (epochToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
+        var token = linked.Token;
+
+        int chunkCount = Math.Clamp(req.ChunkCount, 1, 8);
+        int chunkSize = Math.Clamp(req.ChunkSizeBytes, 64 * 1024, ByteRangeRequest.MaxChunkSizeBytes);
+        long totalSize = stream.ResolvedFile.Metadata.FileSizeBytes;
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(BulkFrameHeader.EncodedSize + chunkSize);
+        try
+        {
+            for (int i = 0; i < chunkCount; i++)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                long currentOffset = checked(req.StartOffset + ((long)i * chunkSize));
+                if (currentOffset >= totalSize)
+                {
+                    break;
+                }
+
+                var rangeReq = new ByteRangeRequest(
+                    req.VirtualMediaId,
+                    req.FirstRequestId + (ulong)i,
+                    req.SeekEpoch,
+                    currentOffset,
+                    chunkSize);
+
+                int toRead = rangeReq.ClampLength(totalSize);
+                if (toRead <= 0)
+                {
+                    break;
+                }
+
+                int read = await _fileReader.ReadAsync(
+                    stream.ResolvedFile.CanonicalPath,
+                    currentOffset,
+                    rented.AsMemory(BulkFrameHeader.EncodedSize, toRead),
+                    token).ConfigureAwait(false);
+
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                await _bandwidthLimiter.WaitForBudgetAsync(read, token).ConfigureAwait(false);
+
+                bool isEos = currentOffset + read >= totalSize;
+                var header = new BulkFrameHeader(
+                    BulkFrameKind.DirectRangeChunk,
+                    req.SessionId,
+                    rangeReq.RequestId,
+                    req.SeekEpoch,
+                    currentOffset,
+                    totalSize,
+                    read,
+                    isEos);
+
+                BulkFrameHeader.Write(rented.AsSpan(0, BulkFrameHeader.EncodedSize), in header);
+                await connection.SendBulkFrameAsync(
+                    rented.AsMemory(0, BulkFrameHeader.EncodedSize + read),
+                    token).ConfigureAwait(false);
+
+                stream.AddBytesServed(read);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on instant seek cancellation.
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private async Task HandleTranscodeOpenAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        TranscodeOpenRequestMessage req,
+        CancellationToken ct)
+    {
+        var policy = Policy;
+        bool allowed = IsSharingEnabled &&
+                       !trust.IsRevoked &&
+                       policy.AllowLiveTranscoding &&
+                       trust.AllowLiveTranscode &&
+                       trust.Permissions.HasFlag(SharePermissions.StreamVariable);
+
+        if (!allowed)
+        {
+            var denied = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Disabled", 2.0, "Host has disabled live transcoding."));
+            await connection.SendControlAsync(denied, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!_shareResolver.TryResolveMedia(req.VirtualMediaId, fromPeerId, out var resolved))
+        {
+            var missing = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Unavailable", 2.0, "Media item is no longer available."));
+            await connection.SendControlAsync(missing, ct).ConfigureAwait(false);
+            return;
+        }
+
+        int activeTranscodes = _activeStreams.Values.Count(s => s.SessionId != req.SessionId && s.TranscodeSession != null);
+        if (activeTranscodes >= policy.MaxConcurrentTranscodes)
+        {
+            var busy = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Busy", 2.0, $"Host max concurrent transcodes ({policy.MaxConcurrentTranscodes}) reached."));
+            await connection.SendControlAsync(busy, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var profile = AbrProfile.StandardLadder.FirstOrDefault(p => string.Equals(p.Id, req.ProfileId, StringComparison.OrdinalIgnoreCase))
+                      ?? AbrProfile.StandardLadder[2];
+
+        var stream = _activeStreams.GetOrAdd(req.SessionId, _ => new ActiveHostStream
+        {
+            SessionId = req.SessionId,
+            ViewerPeerId = fromPeerId,
+            ViewerDisplayName = trust.DisplayName,
+            ResolvedFile = resolved,
+            Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented,
+            LinkType = connection.LinkType,
+            StartedAtUtc = DateTimeOffset.UtcNow
+        });
+
+        if (stream.TranscodeSession != null)
+        {
+            await stream.TranscodeSession.DisposeAsync().ConfigureAwait(false);
+            stream.TranscodeSession = null;
+        }
+
+        EnsureWakeLock();
+        stream.Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented;
+
+        var session = await _transcoder.OpenSessionAsync(
+            new TranscodeRequest(req.SessionId, resolved.CanonicalPath, req.StartSeconds, profile, req.VideoCopyOnly),
+            ct).ConfigureAwait(false);
+
+        stream.TranscodeSession = session;
+        ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+
+        var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
+        await SendBinaryFrameAsync(
+            connection,
+            BulkFrameKind.VariableInitSegment,
+            req.SessionId,
+            requestId: 0,
+            seekEpoch: stream.LatestSeekEpoch,
+            offsetOrSeq: -1,
+            totalSize: initBytes.Length,
+            payload: initBytes,
+            ct).ConfigureAwait(false);
+
+        var openRes = new TranscodeOpenResponseMessage(
+            req.SessionId,
+            Success: true,
+            EncoderName: session.EncoderName,
+            SegmentDurationSeconds: session.SegmentDurationSeconds,
+            WarningOrError: session.CompatibilityWarning);
+
+        await connection.SendControlAsync(
+            WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, openRes),
+            ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleSegmentRequestAsync(
+        PeerId fromPeerId,
+        IPeerConnection connection,
+        SegmentRequestMessage req,
+        CancellationToken ct)
+    {
+        if (!_activeStreams.TryGetValue(req.SessionId, out var stream) ||
+            stream.ViewerPeerId != fromPeerId ||
+            stream.TranscodeSession == null)
+        {
+            return;
+        }
+
+        var epochToken = stream.GetTokenForEpoch(req.SeekEpoch);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
+
+        var segBytes = await stream.TranscodeSession.GetMediaSegmentAsync(req.SequenceNumber, linked.Token).ConfigureAwait(false);
+        if (segBytes.Length == 0)
+        {
+            return;
+        }
+
+        await _bandwidthLimiter.WaitForBudgetAsync(segBytes.Length, linked.Token).ConfigureAwait(false);
+        await SendBinaryFrameAsync(
+            connection,
+            BulkFrameKind.VariableMediaSegment,
+            req.SessionId,
+            req.RequestId,
+            req.SeekEpoch,
+            req.SequenceNumber,
+            segBytes.Length,
+            segBytes,
+            linked.Token).ConfigureAwait(false);
+
+        stream.AddBytesServed(segBytes.Length);
+    }
+
+    private async Task HandleSubtitleRequestAsync(
+        PeerId fromPeerId,
+        IPeerConnection connection,
+        SubtitleRequestMessage req,
+        CancellationToken ct)
+    {
+        if (!_shareResolver.TryResolveSubtitle(req.SubtitleVirtualId, fromPeerId, out var canonicalPath, out _))
+        {
+            return;
+        }
+
+        long length = await _fileReader.GetFileSizeAsync(canonicalPath, ct).ConfigureAwait(false);
+        if (length <= 0 || length > 8 * 1024 * 1024)
+        {
+            return;
+        }
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent((int)length);
+        try
+        {
+            int read = await _fileReader.ReadAsync(canonicalPath, 0, buffer.AsMemory(0, (int)length), ct).ConfigureAwait(false);
+            if (read > 0)
+            {
+                await SendBinaryFrameAsync(
+                    connection,
+                    BulkFrameKind.SubtitlePayload,
+                    req.SessionId,
+                    req.RequestId,
+                    0,
+                    0,
+                    read,
+                    buffer.AsMemory(0, read),
+                    ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private ActiveHostStream? GetOrCreateDirectSession(
+        Guid sessionId,
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        Guid virtualMediaId)
+    {
+        if (_activeStreams.TryGetValue(sessionId, out var existing))
+        {
+            return existing.ViewerPeerId == fromPeerId ? existing : null;
+        }
+
+        if (!_shareResolver.TryResolveMedia(virtualMediaId, fromPeerId, out var resolved))
+        {
+            return null;
+        }
+
+        var created = new ActiveHostStream
+        {
+            SessionId = sessionId,
+            ViewerPeerId = fromPeerId,
+            ViewerDisplayName = trust.DisplayName,
+            ResolvedFile = resolved,
+            Tier = ActivePlaybackTier.DirectByteRange,
+            LinkType = connection.LinkType,
+            StartedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        if (_activeStreams.TryAdd(sessionId, created))
+        {
+            EnsureWakeLock();
+            ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+            return created;
+        }
+
+        return _activeStreams.TryGetValue(sessionId, out var race) ? race : null;
+    }
+
+    private static async Task SendBinaryFrameAsync(
+        IPeerConnection connection,
+        BulkFrameKind kind,
+        Guid sessionId,
+        ulong requestId,
+        uint seekEpoch,
+        long offsetOrSeq,
+        long totalSize,
+        ReadOnlyMemory<byte> payload,
+        CancellationToken ct)
+    {
+        byte[] rented = ArrayPool<byte>.Shared.Rent(BulkFrameHeader.EncodedSize + payload.Length);
+        try
+        {
+            var header = new BulkFrameHeader(kind, sessionId, requestId, seekEpoch, offsetOrSeq, totalSize, payload.Length, false);
+            BulkFrameHeader.Write(rented.AsSpan(0, BulkFrameHeader.EncodedSize), in header);
+            payload.CopyTo(rented.AsMemory(BulkFrameHeader.EncodedSize));
+            await connection.SendBulkFrameAsync(rented.AsMemory(0, BulkFrameHeader.EncodedSize + payload.Length), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static Task SendPreflightDeniedAsync(IPeerConnection connection, string reason, CancellationToken ct)
+    {
+        var resp = new PreflightResponseMessage(
+            Allowed: false,
+            Manifest: null,
+            RecommendedTier: ActivePlaybackTier.DirectByteRange,
+            InitialProfile: null,
+            Ladder: AbrProfile.StandardLadder,
+            LinkType: connection.LinkType,
+            HostAllowsLiveTranscode: false,
+            WarningMessage: null,
+            DenialReason: reason);
+
+        return connection.SendControlAsync(WireControlEnvelope.Encode(ControlMessageTypes.PreflightResponse, resp), ct);
+    }
+
+    private async Task CloseStreamSessionAsync(Guid sessionId)
+    {
+        if (_activeStreams.TryRemove(sessionId, out var stream))
+        {
+            await stream.DisposeAsync().ConfigureAwait(false);
+            ReleaseWakeLockIfIdle();
+            ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void EnsureWakeLock()
+    {
+        if (_wakeLock == null)
+        {
+            _wakeLock = _powerGuard.AcquireActiveTransferLock("Lumex active peer stream");
+        }
+    }
+
+    private void ReleaseWakeLockIfIdle()
+    {
+        if (_activeStreams.IsEmpty && _wakeLock != null)
+        {
+            _wakeLock.Dispose();
+            _wakeLock = null;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        foreach (var sid in _activeStreams.Keys.ToList())
+        {
+            await CloseStreamSessionAsync(sid).ConfigureAwait(false);
+        }
+
+        foreach (var peer in _connectedPeers.Values)
+        {
+            try { await peer.Connection.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        _connectedPeers.Clear();
+        ReleaseWakeLockIfIdle();
+    }
+}

@@ -1551,6 +1551,9 @@ public sealed partial class MainWindow : Window
             case "streamTvShows":
                 NavigateToStreamingOption(typeof(StreamingTvShowsPage));
                 break;
+            case "lumex":
+                NavigateToLumex();
+                break;
         }
         _isNavigating = true;
         try
@@ -1629,6 +1632,16 @@ public sealed partial class MainWindow : Window
             }
         }
         SliderHelper.ApplyCircularThumb(MiniPositionSlider);
+        try
+        {
+            var lumexTelemetry = AppServices.LumexTelemetryViewModel;
+            lumexTelemetry.PropertyChanged -= OnLumexTelemetryBannerChanged;
+            lumexTelemetry.PropertyChanged += OnLumexTelemetryBannerChanged;
+            var lumexMesh = AppServices.LumexMesh;
+            lumexMesh.MeshStateChanged -= OnLumexMeshBadgeChanged;
+            lumexMesh.MeshStateChanged += OnLumexMeshBadgeChanged;
+        }
+        catch { }
         if (MiniPositionSlider != null)
         {
             MiniPositionSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnMiniSliderPointerPressed), handledEventsToo: true);
@@ -1719,11 +1732,95 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool _bypassLumexClosePrompt;
+    private bool _isLumexClosePromptOpen;
+
+    private void OnLumexTelemetryBannerChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (LumexWarningInfoBar == null) return;
+        if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsWarningBannerVisible) or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.WarningBannerText))
+        {
+            var vm = AppServices.LumexTelemetryViewModel;
+            LumexWarningInfoBar.Message = vm.WarningBannerText;
+            LumexWarningInfoBar.IsOpen = vm.IsWarningBannerVisible && vm.IsStreamingRemote;
+        }
+    }
+
+    private void OnLumexMeshBadgeChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (LumexActivePeersBadge == null) return;
+            int online = AppServices.LumexMesh.ActiveOnlinePeerCount;
+            LumexActivePeersBadge.Value = online;
+            LumexActivePeersBadge.Visibility = online > 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
+    }
+
+    private async void OnLumexSwitchVariableClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (LumexWarningInfoBar != null) LumexWarningInfoBar.IsOpen = false;
+            await AppServices.LumexTelemetryViewModel.SwitchToVariableFallbackCommand.ExecuteAsync(null);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Lumex] Failed switching to variable fallback: {ex.Message}");
+        }
+    }
+
+    private async Task PromptCloseWithActivePeersAsync()
+    {
+        if (_isLumexClosePromptOpen) return;
+        _isLumexClosePromptOpen = true;
+        try
+        {
+            int peerCount = AppServices.LumexMesh.ActiveOnlinePeerCount;
+            int streamCount = AppServices.LumexMesh.Host.GetActiveViewers().Count + (AppServices.LumexMesh.Viewer.ActiveSessionId != Guid.Empty ? 1 : 0);
+            string detail = streamCount > 0
+                ? $"There are currently {streamCount} active Lumex stream(s) and {peerCount} connected peer(s). Closing Lumiere will disconnect all peers."
+                : $"Lumex currently has {peerCount} connected peer(s). Closing Lumiere will end your shared pool availability.";
+
+            bool confirmed = await AppServices.Dialogs.ShowConfirmationAsync(
+                "Active Lumex Peer Connections",
+                detail,
+                "Disconnect & Exit",
+                "Keep Running",
+                Content?.XamlRoot);
+
+            if (!confirmed) return;
+
+            await AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(350));
+            _bypassLumexClosePrompt = true;
+            AnimateWindowExitAndClose();
+        }
+        finally
+        {
+            _isLumexClosePromptOpen = false;
+        }
+    }
+
     private void OnWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (_isCloseFinalized)
         {
             return;
+        }
+        if (!_bypassLumexClosePrompt)
+        {
+            try
+            {
+                if (AppServices.LumexMesh.HasActiveConnectionsOrStreams)
+                {
+                    args.Cancel = true;
+                    _ = PromptCloseWithActivePeersAsync();
+                    return;
+                }
+            }
+            catch
+            {
+            }
         }
         try
         {
@@ -1778,6 +1875,9 @@ public sealed partial class MainWindow : Window
             App.CancelBackgroundTasks();
             MediaLibraryService.CancelScanning();
             _playback.Session.CancelThumbnailPrefetch();
+            AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryBannerChanged;
+            AppServices.LumexMesh.MeshStateChanged -= OnLumexMeshBadgeChanged;
+            AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(300)).GetAwaiter().GetResult();
         }
         catch
         {
@@ -6145,6 +6245,7 @@ public sealed partial class MainWindow : Window
             bool isPlaylists = text == "playlists";
             bool isNowPlaying = text == "nowplaying";
             bool isStreaming = text.StartsWith("stream");
+            bool isLumex = text == "lumex";
             bool isStreamMusic = text == "streammusic" || (text == "streaming" && (ContentFrame?.Content is StreamingMusicPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingMusicPage)));
             bool isStreamMovies = text == "streammovies" || (text == "streaming" && (ContentFrame?.Content is StreamingMoviesPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingMoviesPage)));
             bool isStreamTvShows = text == "streamtvshows" || (text == "streaming" && (ContentFrame?.Content is StreamingTvShowsPage || ContentFrame?.CurrentSourcePageType == typeof(StreamingTvShowsPage)));
@@ -6219,6 +6320,11 @@ public sealed partial class MainWindow : Window
             if (SettingsNavAnimatedIcon != null)
             {
                 SettingsNavAnimatedIcon.Foreground = isSettings ? accentBrush : neutralBrush;
+            }
+            if (LumexNavIcon != null)
+            {
+                LumexNavIcon.Glyph = "\uE968";
+                LumexNavIcon.Foreground = isLumex ? accentBrush : neutralBrush;
             }
             if (FlyoutMusicNavIcon != null)
             {

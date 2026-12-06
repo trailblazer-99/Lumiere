@@ -78,12 +78,13 @@ public sealed partial class TransportBar : UserControl
     public event EventHandler? ShuffleRequested;
     public event EventHandler? RepeatRequested;
 
-    public bool HasOpenFlyout => (VolumeFlyout?.IsOpen == true) || (LiquidGlassTuneFlyout?.IsOpen == true) || (AudioMenuFlyout?.IsOpen == true) || (SubtitlesMenuFlyout?.IsOpen == true) || (MoreMenuFlyout?.IsOpen == true);
+    public bool HasOpenFlyout => (VolumeFlyout?.IsOpen == true) || (LiquidGlassTuneFlyout?.IsOpen == true) || (LumexFlyout?.IsOpen == true) || (AudioMenuFlyout?.IsOpen == true) || (SubtitlesMenuFlyout?.IsOpen == true) || (MoreMenuFlyout?.IsOpen == true);
 
     private void InitializeFlyoutRootBoundsOnce()
     {
         ThemeHelper.InitializeFlyoutRootBoundsOnce(VolumeFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(LiquidGlassTuneFlyout);
+        ThemeHelper.InitializeFlyoutRootBoundsOnce(LumexFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(MoreMenuFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(AudioMenuFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(SubtitlesMenuFlyout);
@@ -115,6 +116,17 @@ public sealed partial class TransportBar : UserControl
         InitializeTransportIconTheming();
         Loaded += (_, _) =>
         {
+            try
+            {
+                var lumexVm = AppServices.LumexTelemetryViewModel;
+                lumexVm.PropertyChanged -= OnLumexTelemetryPropertyChanged;
+                lumexVm.PropertyChanged += OnLumexTelemetryPropertyChanged;
+                if (LumexStreamButton != null)
+                {
+                    LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+            catch { }
             UpdateAcrylicBackground();
             SyncVolumeUi();
             SyncLiquidGlassSlidersUi();
@@ -167,6 +179,7 @@ public sealed partial class TransportBar : UserControl
         _iconDecayTimer?.Stop();
         _iconDecayStates.Clear();
         Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
+        try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch { }
         FlushLiquidGlassSettingsSave();
         UpdateLiquidGlassBarHost(false);
         UnregisterProgressSliderPointerHandlers();
@@ -2310,6 +2323,15 @@ public sealed partial class TransportBar : UserControl
         // SafeSetLocalResource and declarative FlyoutPresenterStyles.
     }
 
+
+    private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote) && LumexStreamButton != null)
+        {
+            bool visible = AppServices.LumexTelemetryViewModel.IsStreamingRemote;
+            LumexStreamButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
 
     public void ApplyAllFlyoutsTheming()
     {

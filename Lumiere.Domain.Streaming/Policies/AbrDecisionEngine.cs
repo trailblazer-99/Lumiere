@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using Lumiere.Domain.Streaming.Models;
+
+namespace Lumiere.Domain.Streaming.Policies;
+
+public sealed record AbrEvaluationInput(
+    ActivePlaybackTier CurrentTier,
+    AbrProfile? CurrentVariableProfile,
+    StreamQualityPreference UserPreference,
+    TransportLinkType LinkType,
+    long SourceBitrateBps,
+    long InstantThroughputBps,
+    double BufferHealthSeconds,
+    bool HostAllowsLiveTranscoding,
+    bool UserOverrideDirectOverRelay,
+    DateTimeOffset NowUtc);
+
+public sealed record AbrDecision(
+    ActivePlaybackTier TargetTier,
+    AbrProfile? TargetVariableProfile,
+    long SmoothedEwmaThroughputBps,
+    bool ShouldSwitch,
+    bool ShowLowThroughputWarning,
+    bool ShowRelayWarning,
+    bool DirectQualityAvailableHint,
+    string? StatusReason);
+
+/// <summary>
+/// Asymmetric Wi-Fi Adaptive Bitrate (ABR) decision engine with fast step-down and conservative step-up hysteresis.
+/// </summary>
+public sealed class AbrDecisionEngine
+{
+    public const double EwmaAlpha = 0.25;
+    public const double DirectLowBufferThresholdSeconds = 4.0;
+    public const double DirectThroughputMargin = 0.85;
+    public const double VariableStepDownBufferSeconds = 5.0;
+    public const double VariableStepDownMargin = 0.90;
+    public const double VariableStepUpBufferSeconds = 18.0;
+    public const double VariableStepUpMargin = 1.45;
+
+    private static readonly TimeSpan DirectLowDurationRequired = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan VariableStepDownDurationRequired = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan VariableStepUpDurationRequired = TimeSpan.FromSeconds(15.0);
+    private static readonly TimeSpan StepUpCooldownAfterDrop = TimeSpan.FromSeconds(30.0);
+
+    private readonly IReadOnlyList<AbrProfile> _ladder;
+    private long _ewmaBps;
+    private DateTimeOffset? _lowConditionStartedUtc;
+    private DateTimeOffset? _highConditionStartedUtc;
+    private DateTimeOffset _lastStepDownUtc = DateTimeOffset.MinValue;
+
+    public AbrDecisionEngine(IReadOnlyList<AbrProfile>? ladder = null)
+    {
+        _ladder = ladder ?? AbrProfile.StandardLadder;
+        if (_ladder.Count == 0)
+        {
+            throw new ArgumentException("ABR ladder must contain at least one profile.", nameof(ladder));
+        }
+    }
+
+    public long SmoothedEwmaThroughputBps => _ewmaBps;
+
+    public void Reset(long initialThroughputBps = 0)
+    {
+        _ewmaBps = Math.Max(0, initialThroughputBps);
+        _lowConditionStartedUtc = null;
+        _highConditionStartedUtc = null;
+        _lastStepDownUtc = DateTimeOffset.MinValue;
+    }
+
+    public AbrDecision Evaluate(AbrEvaluationInput input)
+    {
+        UpdateEwma(input.InstantThroughputBps);
+
+        bool isDirectLike = input.CurrentTier is ActivePlaybackTier.DirectByteRange or ActivePlaybackTier.HybridVideoCopyAudioTranscode;
+        bool isRelayGuarded = input.LinkType == TransportLinkType.TurnRelayed &&
+                              !input.UserOverrideDirectOverRelay &&
+                              input.SourceBitrateBps > PlaybackTierSelector.DefaultRelayMaxDirectBps;
+
+        // Manual locked Full Quality or manual locked resolution disables automatic profile switches.
+        if (input.UserPreference == StreamQualityPreference.FullQualityDirect)
+        {
+            bool warnLow = isDirectLike && IsDirectStarved(input.BufferHealthSeconds, input.SourceBitrateBps);
+            return new AbrDecision(
+                input.CurrentTier,
+                input.CurrentVariableProfile,
+                _ewmaBps,
+                ShouldSwitch: false,
+                ShowLowThroughputWarning: warnLow,
+                ShowRelayWarning: isRelayGuarded && isDirectLike,
+                DirectQualityAvailableHint: false,
+                StatusReason: warnLow ? "Network throughput is lower than Full Quality bitrate." : null);
+        }
+
+        var lockedProfile = AbrProfile.FindByPreference(input.UserPreference);
+        if (lockedProfile != null)
+        {
+            bool switchProfile = input.CurrentTier != ActivePlaybackTier.VariableSegmented ||
+                                 input.CurrentVariableProfile?.Id != lockedProfile.Id;
+            return new AbrDecision(
+                ActivePlaybackTier.VariableSegmented,
+                lockedProfile,
+                _ewmaBps,
+                ShouldSwitch: switchProfile && input.HostAllowsLiveTranscoding,
+                ShowLowThroughputWarning: false,
+                ShowRelayWarning: false,
+                DirectQualityAvailableHint: false,
+                StatusReason: switchProfile ? $"Locked quality to {lockedProfile.Label}." : null);
+        }
+
+        // Auto mode evaluation
+        if (isDirectLike)
+        {
+            if (isRelayGuarded && input.HostAllowsLiveTranscoding)
+            {
+                _lastStepDownUtc = input.NowUtc;
+                return new AbrDecision(
+                    ActivePlaybackTier.VariableSegmented,
+                    PlaybackTierSelector.PickBestVariableProfile(_ewmaBps > 0 ? _ewmaBps : 6_000_000, _ladder[Math.Min(2, _ladder.Count - 1)]),
+                    _ewmaBps,
+                    ShouldSwitch: true,
+                    ShowLowThroughputWarning: false,
+                    ShowRelayWarning: true,
+                    DirectQualityAvailableHint: false,
+                    StatusReason: "Switched to Variable Quality because connection is routed through a TURN relay.");
+            }
+
+            if (IsDirectStarved(input.BufferHealthSeconds, input.SourceBitrateBps))
+            {
+                _lowConditionStartedUtc ??= input.NowUtc;
+                if (input.NowUtc - _lowConditionStartedUtc.Value >= DirectLowDurationRequired)
+                {
+                    if (input.HostAllowsLiveTranscoding)
+                    {
+                        _lowConditionStartedUtc = null;
+                        _lastStepDownUtc = input.NowUtc;
+                        var fallbackProfile = PlaybackTierSelector.PickBestVariableProfile(_ewmaBps);
+                        return new AbrDecision(
+                            ActivePlaybackTier.VariableSegmented,
+                            fallbackProfile,
+                            _ewmaBps,
+                            ShouldSwitch: true,
+                            ShowLowThroughputWarning: true,
+                            ShowRelayWarning: isRelayGuarded,
+                            DirectQualityAvailableHint: false,
+                            StatusReason: $"Low Wi-Fi throughput ({_ewmaBps / 1_000_000.0:F1} Mbps); stepping down to {fallbackProfile.Label}.");
+                    }
+
+                    return new AbrDecision(
+                        input.CurrentTier,
+                        null,
+                        _ewmaBps,
+                        ShouldSwitch: false,
+                        ShowLowThroughputWarning: true,
+                        ShowRelayWarning: isRelayGuarded,
+                        DirectQualityAvailableHint: false,
+                        StatusReason: "Throughput below source bitrate (host live transcoding is disabled).");
+                }
+            }
+            else
+            {
+                _lowConditionStartedUtc = null;
+            }
+
+            return new AbrDecision(
+                input.CurrentTier,
+                null,
+                _ewmaBps,
+                ShouldSwitch: false,
+                ShowLowThroughputWarning: false,
+                ShowRelayWarning: isRelayGuarded,
+                DirectQualityAvailableHint: false,
+                StatusReason: null);
+        }
+
+        // Variable Quality segment ladder adaptation
+        int currentIndex = FindProfileIndex(input.CurrentVariableProfile);
+        var currentProfile = _ladder[currentIndex];
+        bool variableLow = input.BufferHealthSeconds < VariableStepDownBufferSeconds ||
+                           (_ewmaBps > 0 && _ewmaBps < (long)(currentProfile.TotalBps * VariableStepDownMargin));
+
+        if (variableLow)
+        {
+            _highConditionStartedUtc = null;
+            _lowConditionStartedUtc ??= input.NowUtc;
+
+            if (currentIndex > 0 && input.NowUtc - _lowConditionStartedUtc.Value >= VariableStepDownDurationRequired)
+            {
+                int nextIndex = currentIndex >= 2 && input.BufferHealthSeconds < 2.5 ? currentIndex - 2 : currentIndex - 1;
+                nextIndex = Math.Max(0, nextIndex);
+                _lowConditionStartedUtc = null;
+                _lastStepDownUtc = input.NowUtc;
+
+                var target = _ladder[nextIndex];
+                return new AbrDecision(
+                    ActivePlaybackTier.VariableSegmented,
+                    target,
+                    _ewmaBps,
+                    ShouldSwitch: true,
+                    ShowLowThroughputWarning: nextIndex == 0,
+                    ShowRelayWarning: isRelayGuarded,
+                    DirectQualityAvailableHint: false,
+                    StatusReason: $"Stepped down to {target.Label} to protect playback buffer.");
+            }
+
+            return new AbrDecision(
+                ActivePlaybackTier.VariableSegmented,
+                currentProfile,
+                _ewmaBps,
+                ShouldSwitch: false,
+                ShowLowThroughputWarning: currentIndex == 0 && input.BufferHealthSeconds < 3.0,
+                ShowRelayWarning: isRelayGuarded,
+                DirectQualityAvailableHint: false,
+                StatusReason: null);
+        }
+
+        _lowConditionStartedUtc = null;
+
+        // Conservative step-up with cooldown hysteresis to prevent Wi-Fi oscillation.
+        if (currentIndex < _ladder.Count - 1 &&
+            input.NowUtc - _lastStepDownUtc >= StepUpCooldownAfterDrop)
+        {
+            var nextProfile = _ladder[currentIndex + 1];
+            bool canStepUp = input.BufferHealthSeconds > VariableStepUpBufferSeconds &&
+                             _ewmaBps > (long)(nextProfile.TotalBps * VariableStepUpMargin);
+
+            if (canStepUp)
+            {
+                _highConditionStartedUtc ??= input.NowUtc;
+                if (input.NowUtc - _highConditionStartedUtc.Value >= VariableStepUpDurationRequired)
+                {
+                    _highConditionStartedUtc = null;
+                    return new AbrDecision(
+                        ActivePlaybackTier.VariableSegmented,
+                        nextProfile,
+                        _ewmaBps,
+                        ShouldSwitch: true,
+                        ShowLowThroughputWarning: false,
+                        ShowRelayWarning: isRelayGuarded,
+                        DirectQualityAvailableHint: false,
+                        StatusReason: $"Stepped up to {nextProfile.Label} after sustained headroom.");
+                }
+            }
+            else
+            {
+                _highConditionStartedUtc = null;
+            }
+        }
+        else
+        {
+            _highConditionStartedUtc = null;
+        }
+
+        // Never auto-upgrade from Variable back to Direct mid-playback (would force a container reload).
+        // Expose a passive hint instead so the user can manually opt back into Full Quality.
+        bool directHint = !isRelayGuarded &&
+                          input.SourceBitrateBps > 0 &&
+                          input.BufferHealthSeconds > VariableStepUpBufferSeconds &&
+                          _ewmaBps > (long)(input.SourceBitrateBps * 1.45);
+
+        return new AbrDecision(
+            ActivePlaybackTier.VariableSegmented,
+            currentProfile,
+            _ewmaBps,
+            ShouldSwitch: false,
+            ShowLowThroughputWarning: false,
+            ShowRelayWarning: isRelayGuarded,
+            DirectQualityAvailableHint: directHint,
+            StatusReason: null);
+    }
+
+    private void UpdateEwma(long sampleBps)
+    {
+        if (sampleBps <= 0)
+        {
+            return;
+        }
+
+        if (_ewmaBps <= 0)
+        {
+            _ewmaBps = sampleBps;
+            return;
+        }
+
+        _ewmaBps = (long)((EwmaAlpha * sampleBps) + ((1.0 - EwmaAlpha) * _ewmaBps));
+    }
+
+    private bool IsDirectStarved(double bufferSeconds, long sourceBitrateBps)
+    {
+        if (bufferSeconds < DirectLowBufferThresholdSeconds)
+        {
+            return true;
+        }
+
+        return sourceBitrateBps > 0 &&
+               _ewmaBps > 0 &&
+               _ewmaBps < (long)(sourceBitrateBps * DirectThroughputMargin);
+    }
+
+    private int FindProfileIndex(AbrProfile? current)
+    {
+        if (current != null)
+        {
+            for (int i = 0; i < _ladder.Count; i++)
+            {
+                if (string.Equals(_ladder[i].Id, current.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+        }
+
+        return Math.Min(2, _ladder.Count - 1);
+    }
+}

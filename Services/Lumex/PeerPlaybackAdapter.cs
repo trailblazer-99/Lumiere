@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Lumiere.Application.Streaming.Mesh;
+using Lumiere.Application.Streaming.Viewer;
+using Lumiere.Domain.Streaming.Models;
+using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Models;
+
+namespace LumiereMediaPlayer.Services.Lumex;
+
+public interface IPeerPlaybackAdapter : IDisposable
+{
+    Task PlayPooledSourceAsync(
+        PooledMediaSource source,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool overrideDirectOverRelay = false,
+        CancellationToken ct = default);
+
+    Task StopRemotePlaybackAsync();
+}
+
+/// <summary>
+/// Connects Lumex ViewerStreamCoordinator output directly into Lumiere's native IPlaybackSession
+/// and HdrPipelineService without duplicating player state.
+/// </summary>
+public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
+{
+    private readonly LumexMeshCoordinator _mesh;
+    private readonly IPlaybackSession _playbackSession;
+    private readonly IDisplayManager _displayManager;
+    private readonly IUiDispatcherQueue _dispatcher;
+
+    private bool _disposed;
+
+    public PeerPlaybackAdapter(
+        LumexMeshCoordinator mesh,
+        IPlaybackSession playbackSession,
+        IDisplayManager displayManager,
+        IUiDispatcherQueue dispatcher)
+    {
+        _mesh = mesh;
+        _playbackSession = playbackSession;
+        _displayManager = displayManager;
+        _dispatcher = dispatcher;
+
+        _mesh.Viewer.AttachPositionProvider(() => _playbackSession.PositionSeconds);
+        _mesh.Viewer.StreamReloadRequested += OnStreamReloadRequested;
+        _playbackSession.StateChanged += OnPlaybackSessionStateChanged;
+    }
+
+    private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _mesh.Viewer.ActiveSessionId == Guid.Empty) return;
+
+        var track = _playbackSession.CurrentTrack;
+        if (track == null || !string.Equals(track.Album, "Lumex P2P", StringComparison.Ordinal))
+        {
+            _ = StopRemotePlaybackAsync();
+        }
+    }
+
+    public async Task PlayPooledSourceAsync(
+        PooledMediaSource source,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool overrideDirectOverRelay = false,
+        CancellationToken ct = default)
+    {
+        if (source.IsLocal)
+        {
+            await _mesh.Viewer.StopAsync().ConfigureAwait(false);
+            var localMatch = FindLocalMediaItem(source.Item);
+            if (localMatch != null)
+            {
+                await _dispatcher.EnqueueAsync(() => _playbackSession.PlayTrack(localMatch)).ConfigureAwait(false);
+            }
+            return;
+        }
+
+        var caps = DetectLocalViewerCapabilities();
+        var prepared = await _mesh.StartPooledStreamAsync(
+            source,
+            caps,
+            preference,
+            overrideDirectOverRelay,
+            ct).ConfigureAwait(false);
+
+        await DispatchPlayPreparedAsync(prepared, seekSeconds: 0).ConfigureAwait(false);
+    }
+
+    public async Task StopRemotePlaybackAsync()
+    {
+        await _mesh.Viewer.StopAsync().ConfigureAwait(false);
+        AppServices.LumexTelemetryViewModel.NotifyStreamCleared();
+    }
+
+    private void OnStreamReloadRequested(object? sender, PreparedPeerPlayback prepared)
+    {
+        double targetSeconds = _playbackSession.PositionSeconds;
+        _ = DispatchPlayPreparedAsync(prepared, targetSeconds);
+    }
+
+    private async Task DispatchPlayPreparedAsync(PreparedPeerPlayback prepared, double seekSeconds)
+    {
+        await _dispatcher.EnqueueAsync(() =>
+        {
+            string tierBadge = prepared.InitialTier switch
+            {
+                ActivePlaybackTier.DirectByteRange => "Full Quality (Direct)",
+                ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (MF Audio)",
+                _ => prepared.InitialProfile?.Label ?? "Variable Quality"
+            };
+
+            _playbackSession.PlayPeerStream(
+                prepared.PlaybackUri,
+                prepared.Media.Title,
+                peerSubtitle: $"Lumex • {prepared.PeerDisplayName} • {tierBadge}",
+                codec: prepared.Media.VideoCodec,
+                resolution: prepared.Media.ResolutionLabel,
+                hdrFormat: prepared.Media.HdrFormat,
+                fileSizeBytes: prepared.Media.FileSizeBytes,
+                bitrate: (uint)Math.Clamp(prepared.Media.AverageBitrateBps, 0, uint.MaxValue),
+                duration: prepared.Media.Duration,
+                sidecarSubtitles: prepared.SubtitleUris);
+
+            if (seekSeconds > 1.0)
+            {
+                _playbackSession.Seek(seekSeconds);
+            }
+
+            if (prepared.Media.IsVideo && App.MainWindowInstance != null)
+            {
+                App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+            }
+        }).ConfigureAwait(false);
+    }
+
+    private PeerCapabilities DetectLocalViewerCapabilities()
+    {
+        bool hdr = _displayManager.IsHdrActive || _displayManager.CanStreamHdr || _displayManager.SupportsHdr10;
+        return new PeerCapabilities
+        {
+            SupportsHdr10 = hdr,
+            SupportsDolbyVision = false,
+            MaxDecodeWidth = 3840,
+            MaxDecodeHeight = 2160
+        };
+    }
+
+    private static MediaItem? FindLocalMediaItem(VirtualMediaItem item)
+    {
+        foreach (var track in MediaLibraryService.AllTracks)
+        {
+            if (string.Equals(track.Title, item.Title, StringComparison.OrdinalIgnoreCase) &&
+                track.FileSize == item.FileSizeBytes)
+            {
+                return track;
+            }
+        }
+        return null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
+        _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;
+    }
+}

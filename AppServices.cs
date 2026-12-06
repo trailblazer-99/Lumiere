@@ -1,10 +1,13 @@
 using System;
+using Lumiere.Application.Streaming.Mesh;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.Services.Hardware;
+using LumiereMediaPlayer.Services.Lumex;
 using LumiereMediaPlayer.Services.Search;
 using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.ViewModels;
+using LumiereMediaPlayer.ViewModels.Lumex;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LumiereMediaPlayer;
@@ -102,6 +105,18 @@ public static class AppServices
 
     public static PlaybackViewModel PlaybackViewModel
         => App.Services.GetRequiredService<PlaybackViewModel>();
+
+    public static LumexMeshCoordinator LumexMesh
+        => App.Services.GetRequiredService<LumexMeshCoordinator>();
+
+    public static IPeerPlaybackAdapter LumexPlayback
+        => App.Services.GetRequiredService<IPeerPlaybackAdapter>();
+
+    public static LumexViewModel LumexViewModel
+        => App.Services.GetRequiredService<LumexViewModel>();
+
+    public static LumexTelemetryOverlayViewModel LumexTelemetryViewModel
+        => App.Services.GetRequiredService<LumexTelemetryOverlayViewModel>();
 
     // ── Deferred ViewModels ─────────────────────────────────────────
     // These use Lazy<T> to preserve the original behavior where each

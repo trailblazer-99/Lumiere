@@ -1,0 +1,318 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace Lumiere.Infrastructure.Streaming.Transcoding;
+
+/// <summary>
+/// SDK-verified Windows Media Foundation and DXGI/D3D11 native P/Invoke + COM vtable helpers.
+/// All GUIDs and vtable slots match Windows SDK 10.0.28000.0 (mfapi.h / mfobjects.h / mfreadwrite.h / mfidl.h).
+/// </summary>
+internal static unsafe class MediaFoundationInterop
+{
+    internal const uint MF_VERSION = (0x0002u << 16) | 0x0070u;
+    internal const uint MFSTARTUP_LITE = 0x1;
+    internal const uint MFT_ENUM_FLAG_HARDWARE = 0x00000004;
+    internal const uint MFT_ENUM_FLAG_SORTANDFILTER = 0x00000040;
+    internal const uint MF_SOURCE_READER_FIRST_AUDIO_STREAM = 0xFFFFFFFD;
+    internal const uint MF_SOURCE_READER_FIRST_VIDEO_STREAM = 0xFFFFFFFC;
+    internal const uint MF_SOURCE_READERF_ENDOFSTREAM = 0x2;
+    internal const uint MF_SOURCE_READERF_ERROR = 0x1;
+    internal const uint MFVideoInterlace_Progressive = 2;
+
+    internal static readonly Guid IID_IStream = new("0000000c-0000-0000-C000-000000000046");
+    internal static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
+    internal static readonly Guid MFT_CATEGORY_VIDEO_ENCODER = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
+    internal static readonly Guid MFT_FRIENDLY_NAME_Attribute = new("314ffbae-5b41-4c95-9c19-4e7d586face3");
+
+    internal static readonly Guid MFMediaType_Video = new("73646976-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFMediaType_Audio = new("73647561-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFVideoFormat_HEVC = new("43564548-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFVideoFormat_NV12 = new("3231564E-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFAudioFormat_AAC = new("00001610-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFAudioFormat_PCM = new("00000001-0000-0010-8000-00AA00389B71");
+
+    internal static readonly Guid MF_MT_MAJOR_TYPE = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
+    internal static readonly Guid MF_MT_SUBTYPE = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+    internal static readonly Guid MF_MT_AVG_BITRATE = new("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
+    internal static readonly Guid MF_MT_MAX_KEYFRAME_SPACING = new("c16eb52b-73a1-476f-8d62-839d6a020652");
+    internal static readonly Guid MF_MT_FRAME_SIZE = new("1652c33d-d6b2-4012-b834-72030849a37d");
+    internal static readonly Guid MF_MT_FRAME_RATE = new("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
+    internal static readonly Guid MF_MT_INTERLACE_MODE = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
+    internal static readonly Guid MF_MT_AUDIO_NUM_CHANNELS = new("37e48bf5-645e-4c5b-89de-ada9e29b696a");
+    internal static readonly Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
+    internal static readonly Guid MF_MT_AUDIO_AVG_BYTES_PER_SECOND = new("1aab75c8-cfef-451c-ab95-ac034b8e1731");
+
+    internal static readonly Guid MF_SOURCE_READER_D3D_MANAGER = new("ec822da2-e1e9-4b29-a0d8-563c719f5269");
+    internal static readonly Guid MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING = new("fb394f3d-ccf1-42ee-bbb3-f9b845d5681d");
+    internal static readonly Guid MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = new("a634a91c-822b-41b9-a494-4de4643612b0");
+    internal static readonly Guid MF_SINK_WRITER_DISABLE_THROTTLING = new("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+    internal static readonly Guid MF_SINK_WRITER_D3D_MANAGER = new("ec822da2-e1e9-4b29-a0d8-563c719f5269");
+
+    internal static readonly Guid MF_MPEG4SINK_MOOV_BEFORE_MDAT = new("f672e3ac-e1e6-4f10-b5ec-5f3b30828816");
+    internal static readonly Guid MF_MPEG4SINK_MIN_FRAGMENT_DURATION = new("a30b570c-8efd-45e8-94fe-27c84b5bdff6");
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MFT_REGISTER_TYPE_INFO
+    {
+        public Guid guidMajorType;
+        public Guid guidSubtype;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    internal struct PROPVARIANT_I8
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public long hVal;
+    }
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFStartup(uint version, uint dwFlags);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFShutdown();
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateAttributes(out IntPtr ppMFAttributes, uint cInitialSize);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateMediaType(out IntPtr ppMFType);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateDXGIDeviceManager(out uint resetToken, out IntPtr ppDeviceManager);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateMFByteStreamOnStream(IntPtr pStream, out IntPtr ppByteStream);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFTEnumEx(
+        Guid guidCategory,
+        uint flags,
+        MFT_REGISTER_TYPE_INFO* pInputType,
+        MFT_REGISTER_TYPE_INFO* pOutputType,
+        out IntPtr* pppMFTActivate,
+        out uint pnumMFTActivate);
+
+    [DllImport("mf.dll")]
+    internal static extern int MFCreateFMPEG4MediaSink(
+        IntPtr pIByteStream,
+        IntPtr pVideoMediaType,
+        IntPtr pAudioMediaType,
+        out IntPtr ppIMediaSink);
+
+    [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode)]
+    internal static extern int MFCreateSourceReaderFromURL(
+        string pwszURL,
+        IntPtr pAttributes,
+        out IntPtr ppSourceReader);
+
+    [DllImport("mfreadwrite.dll")]
+    internal static extern int MFCreateSinkWriterFromMediaSink(
+        IntPtr pMediaSink,
+        IntPtr pAttributes,
+        out IntPtr ppSinkWriter);
+
+    [DllImport("d3d11.dll")]
+    internal static extern int D3D11CreateDevice(
+        IntPtr pAdapter,
+        int driverType,
+        IntPtr software,
+        uint flags,
+        IntPtr pFeatureLevels,
+        uint featureLevels,
+        uint sdkVersion,
+        out IntPtr ppDevice,
+        out uint pFeatureLevel,
+        out IntPtr ppImmediateContext);
+
+    internal static ulong PackSizeOrRate(uint high32, uint low32) => ((ulong)high32 << 32) | low32;
+
+    internal static void SafeRelease(ref IntPtr comPtr)
+    {
+        if (comPtr != IntPtr.Zero)
+        {
+            Marshal.Release(comPtr);
+            comPtr = IntPtr.Zero;
+        }
+    }
+
+    // IMFAttributes vtable helpers (verified slots from mfobjects.h lines 460-590)
+    internal static int AttrGetUINT32(IntPtr attr, in Guid key, out uint val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, uint*, int>)vtbl[7];
+        fixed (Guid* pKey = &key)
+        fixed (uint* pVal = &val)
+            return fn(attr, pKey, pVal);
+    }
+
+    internal static int AttrGetUINT64(IntPtr attr, in Guid key, out ulong val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, ulong*, int>)vtbl[8];
+        fixed (Guid* pKey = &key)
+        fixed (ulong* pVal = &val)
+            return fn(attr, pKey, pVal);
+    }
+
+    internal static int AttrGetGUID(IntPtr attr, in Guid key, out Guid val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, Guid*, int>)vtbl[10];
+        fixed (Guid* pKey = &key)
+        fixed (Guid* pVal = &val)
+            return fn(attr, pKey, pVal);
+    }
+
+    internal static string? AttrGetAllocatedString(IntPtr attr, in Guid key)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, uint*, int>)vtbl[13];
+        IntPtr strPtr = IntPtr.Zero;
+        uint len = 0;
+        fixed (Guid* pKey = &key)
+        {
+            if (fn(attr, pKey, &strPtr, &len) < 0 || strPtr == IntPtr.Zero)
+            {
+                return null;
+            }
+        }
+
+        try
+        {
+            return Marshal.PtrToStringUni(strPtr);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(strPtr);
+        }
+    }
+
+    internal static int AttrSetUINT32(IntPtr attr, in Guid key, uint val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, uint, int>)vtbl[21];
+        fixed (Guid* pKey = &key)
+            return fn(attr, pKey, val);
+    }
+
+    internal static int AttrSetUINT64(IntPtr attr, in Guid key, ulong val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, ulong, int>)vtbl[22];
+        fixed (Guid* pKey = &key)
+            return fn(attr, pKey, val);
+    }
+
+    internal static int AttrSetGUID(IntPtr attr, in Guid key, in Guid val)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, Guid*, int>)vtbl[24];
+        fixed (Guid* pKey = &key)
+        fixed (Guid* pVal = &val)
+            return fn(attr, pKey, pVal);
+    }
+
+    internal static int AttrSetUnknown(IntPtr attr, in Guid key, IntPtr punk)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr, int>)vtbl[27];
+        fixed (Guid* pKey = &key)
+            return fn(attr, pKey, punk);
+    }
+
+    // IMFDXGIDeviceManager slot 7 = ResetDevice (verified mfobjects.h line 6659)
+    internal static int DxgiManagerResetDevice(IntPtr manager, IntPtr d3dDevice, uint resetToken)
+    {
+        IntPtr* vtbl = *(IntPtr**)manager;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, int>)vtbl[7];
+        return fn(manager, d3dDevice, resetToken);
+    }
+
+    // IMFSourceReader verified vtable slots (mfreadwrite.h lines 470-555)
+    internal static int SourceReaderSetStreamSelection(IntPtr reader, uint streamIndex, bool selected)
+    {
+        IntPtr* vtbl = *(IntPtr**)reader;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, int, int>)vtbl[4];
+        return fn(reader, streamIndex, selected ? 1 : 0);
+    }
+
+    internal static int SourceReaderGetCurrentMediaType(IntPtr reader, uint streamIndex, out IntPtr mediaType)
+    {
+        IntPtr* vtbl = *(IntPtr**)reader;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtbl[6];
+        fixed (IntPtr* pType = &mediaType)
+            return fn(reader, streamIndex, pType);
+    }
+
+    internal static int SourceReaderSetCurrentMediaType(IntPtr reader, uint streamIndex, IntPtr mediaType)
+    {
+        IntPtr* vtbl = *(IntPtr**)reader;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)vtbl[7];
+        return fn(reader, streamIndex, IntPtr.Zero, mediaType);
+    }
+
+    internal static int SourceReaderSetCurrentPosition(IntPtr reader, long position100Ns)
+    {
+        IntPtr* vtbl = *(IntPtr**)reader;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, PROPVARIANT_I8*, int>)vtbl[8];
+        Guid guidNull = Guid.Empty;
+        var pv = new PROPVARIANT_I8 { vt = 20 /* VT_I8 */, hVal = position100Ns };
+        return fn(reader, &guidNull, &pv);
+    }
+
+    internal static int SourceReaderReadSample(
+        IntPtr reader,
+        uint streamIndex,
+        uint controlFlags,
+        out uint actualStreamIndex,
+        out uint streamFlags,
+        out long timestamp100Ns,
+        out IntPtr sample)
+    {
+        IntPtr* vtbl = *(IntPtr**)reader;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, uint, uint*, uint*, long*, IntPtr*, int>)vtbl[9];
+        fixed (uint* pAct = &actualStreamIndex)
+        fixed (uint* pFlags = &streamFlags)
+        fixed (long* pTs = &timestamp100Ns)
+        fixed (IntPtr* pSample = &sample)
+            return fn(reader, streamIndex, controlFlags, pAct, pFlags, pTs, pSample);
+    }
+
+    // IMFSinkWriter verified vtable slots (mfreadwrite.h lines 1355-1413)
+    internal static int SinkWriterAddStream(IntPtr writer, IntPtr targetMediaType, out uint streamIndex)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint*, int>)vtbl[3];
+        fixed (uint* pIdx = &streamIndex)
+            return fn(writer, targetMediaType, pIdx);
+    }
+
+    internal static int SinkWriterSetInputMediaType(IntPtr writer, uint streamIndex, IntPtr inputMediaType)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)vtbl[4];
+        return fn(writer, streamIndex, inputMediaType, IntPtr.Zero);
+    }
+
+    internal static int SinkWriterBeginWriting(IntPtr writer)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, int>)vtbl[5];
+        return fn(writer);
+    }
+
+    internal static int SinkWriterWriteSample(IntPtr writer, uint streamIndex, IntPtr sample)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, int>)vtbl[6];
+        return fn(writer, streamIndex, sample);
+    }
+
+    internal static int SinkWriterFinalize(IntPtr writer)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, int>)vtbl[11];
+        return fn(writer);
+    }
+}

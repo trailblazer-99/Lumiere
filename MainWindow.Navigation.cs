@@ -282,6 +282,9 @@ public sealed partial class MainWindow
             case "streamSports":
                 NavigateToStreamingOption(typeof(StreamingSportsPage));
                 break;
+            case "lumex":
+                NavigateToLumex();
+                break;
         }
     }
 
@@ -1023,6 +1026,11 @@ public sealed partial class MainWindow
         NavigateTo(typeof(NowPlayingPage), isRootNavSwitch: true);
     }
 
+    private void NavigateToLumex()
+    {
+        NavigateTo(typeof(LumexPage), isRootNavSwitch: true);
+    }
+
     private void NavigateForTrack(MediaItem track)
     {
         Type currentSourcePageType = ContentFrame.CurrentSourcePageType;
@@ -1180,6 +1188,7 @@ public sealed partial class MainWindow
         if (content is PlaylistsPage || pageType == typeof(PlaylistsPage)) return FindNavItem("playlists");
         if (content is NowPlayingPage || pageType == typeof(NowPlayingPage)) return NowPlayingNavItem;
         if (content is SettingsPage || pageType == typeof(SettingsPage)) return SettingsNavItem;
+        if (content is LumexPage || pageType == typeof(LumexPage)) return FindNavItem("lumex");
         if (NavigationService.IsStreamingSection(pageType, content)) return StreamingNavItem;
         return null;
     }
@@ -1734,6 +1743,11 @@ public sealed partial class MainWindow
                 activeNavTag = "streamMusic";
                 SafeSetSelectedItem(StreamingNavItem);
                 UpdateStreamingFlyoutSelection();
+            }
+            else if (ContentFrame.Content is LumexPage)
+            {
+                activeNavTag = "lumex";
+                SafeSetSelectedItem(FindNavItem("lumex"));
             }
             if (!string.IsNullOrEmpty(activeNavTag))
             {

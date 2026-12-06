@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>x64;ARM64;AnyCPU</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj" />
+    <ProjectReference Include="..\Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Condition="'$(Platform)' != 'ARM64'" Include="runtimes\win-x64\native\datachannel.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x64\native\datachannel.dll" />
+    <Content Condition="'$(Platform)' != 'x64'" Include="runtimes\win-arm64\native\datachannel.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-arm64\native\datachannel.dll" />
+    <Content Include="LICENSE_libdatachannel.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

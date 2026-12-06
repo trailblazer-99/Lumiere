@@ -157,5 +157,21 @@ public sealed class AppSettings
     // ── Sports & Live Events ────────────────────────────────────────
     public List<string> FavoriteSportsLeagues { get; set; } = [];
     public List<string> FavoriteSportsTeams { get; set; } = [];
+
+    // ── Lumex Peer-to-Peer Mesh ─────────────────────────────────────
+    public string LumexDisplayName { get; set; } = string.Empty;
+    public bool LumexSharingEnabled { get; set; } = true;
+    public int LumexMaxConcurrentPeers { get; set; } = 3;
+    public int LumexMaxUploadMbps { get; set; } = 0; // 0 = unlimited
+    public bool LumexAllowLiveTranscoding { get; set; } = true;
+    public string LumexStunServers { get; set; } = "stun.l.google.com:19302, stun.cloudflare.com:3478";
+    public string LumexCustomTurnUrl { get; set; } = string.Empty;
+    public string LumexCustomTurnUsername { get; set; } = string.Empty;
+    private string? _lumexTurnCredential;
+    public string LumexTurnCredential
+    {
+        get => _lumexTurnCredential ??= Helpers.SecureStorageHelper.GetSecret("LumexTurnCredential");
+        set => _lumexTurnCredential = value;
+    }
 }
 

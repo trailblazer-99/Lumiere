@@ -15,7 +15,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**;Lumiere.Domain.Streaming\**;Lumiere.Application.Streaming\**;Lumiere.Infrastructure.Streaming\**</DefaultItemExcludes>
     <Version>1.0.1.0</Version>
     <ApplicationVersion>1.0.1.0</ApplicationVersion>
     <ApplicationDisplayVersion>1.0.1.0</ApplicationDisplayVersion>
@@ -178,6 +178,12 @@
     <None Update="appsettings.json.example">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj" />
+    <ProjectReference Include="Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj" />
+    <ProjectReference Include="Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj" />
   </ItemGroup>
 
   <ItemGroup>

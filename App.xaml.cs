@@ -280,6 +280,8 @@ public partial class App : Application
                     await LumiereMediaPlayer.Services.MediaLibraryService.LoadLibraryAsync();
                     if (token.IsCancellationRequested) return;
 
+                    _ = AppServices.LumexViewModel.EnsureInitializedAsync();
+
                     AudioPipelineHelper.CleanupTempTranscodedFiles();
 
                     // Ensure Windows DXGI UserGpuPreferences matches saved GPU preference (including MSIX AUMID)

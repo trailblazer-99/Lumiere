@@ -44,10 +44,19 @@ jobs:
       shell: cmd
 
     - name: Restore NuGet Packages
-      run: msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
+      run: |
+        msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
+        dotnet restore LumiereProxy\LumiereProxy.csproj
+      shell: powershell
 
     - name: Code Format Check
-      run: dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+      run: |
+        dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+        dotnet format Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj --verify-no-changes
+        dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
+        dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes
+        dotnet format LumiereProxy\LumiereProxy.csproj --verify-no-changes
+      shell: powershell
 
     - name: Build Verification (x64 Package)
       run: |
@@ -156,10 +165,19 @@ jobs:
         [System.IO.File]::WriteAllText("$PWD\appsettings.json", $json, $utf8NoBom)
 
     - name: Restore NuGet Packages (Release Gate)
-      run: msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
+      run: |
+        msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
+        dotnet restore LumiereProxy\LumiereProxy.csproj
+      shell: powershell
 
     - name: Code Format Check (Release Gate)
-      run: dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+      run: |
+        dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+        dotnet format Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj --verify-no-changes
+        dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
+        dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes
+        dotnet format LumiereProxy\LumiereProxy.csproj --verify-no-changes
+      shell: powershell
 
     - name: Build Core Application (Release Gate)
       run: dotnet build LumiereMediaPlayer.csproj -c Release -p:Platform=x64 --nologo

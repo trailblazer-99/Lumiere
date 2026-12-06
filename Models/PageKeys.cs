@@ -19,4 +19,5 @@ public static class PageKeys
     public const string StreamNetflix = "streamNetflix";
     public const string StreamPrimeVideo = "streamPrimeVideo";
     public const string StreamSports = "streamSports";
+    public const string Lumex = "lumex";
 }

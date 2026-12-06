@@ -114,6 +114,15 @@ public sealed class SettingsService : ISettingsService
     private const string AutoCheckForUpdatesKey = "AutoCheckForUpdates";
     private const string FavoriteSportsLeaguesKey = "FavoriteSportsLeagues";
     private const string FavoriteSportsTeamsKey = "FavoriteSportsTeams";
+    private const string LumexDisplayNameKey = "LumexDisplayName";
+    private const string LumexSharingEnabledKey = "LumexSharingEnabled";
+    private const string LumexMaxConcurrentPeersKey = "LumexMaxConcurrentPeers";
+    private const string LumexMaxUploadMbpsKey = "LumexMaxUploadMbps";
+    private const string LumexAllowLiveTranscodingKey = "LumexAllowLiveTranscoding";
+    private const string LumexStunServersKey = "LumexStunServers";
+    private const string LumexCustomTurnUrlKey = "LumexCustomTurnUrl";
+    private const string LumexCustomTurnUsernameKey = "LumexCustomTurnUsername";
+    private string _lastSavedTurnCredential = string.Empty;
 
     private static readonly string FallbackSettingsDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -271,7 +280,22 @@ public sealed class SettingsService : ISettingsService
             AutoCheckForUpdates = ReadBool(settingsValues, AutoCheckForUpdatesKey, false),
             FavoriteSportsLeagues = settingsValues.TryGetValue(FavoriteSportsLeaguesKey, out var fsl) && fsl is string sFsl ? DeserializeFolders(sFsl) : [],
             FavoriteSportsTeams = settingsValues.TryGetValue(FavoriteSportsTeamsKey, out var fst) && fst is string sFst ? DeserializeFolders(sFst) : [],
+            LumexDisplayName = settingsValues.TryGetValue(LumexDisplayNameKey, out var ldn) && ldn is string sLdn ? sLdn : string.Empty,
+            LumexSharingEnabled = ReadBool(settingsValues, LumexSharingEnabledKey, true),
+            LumexMaxConcurrentPeers = ReadInt(settingsValues, LumexMaxConcurrentPeersKey, 3),
+            LumexMaxUploadMbps = ReadInt(settingsValues, LumexMaxUploadMbpsKey, 0),
+            LumexAllowLiveTranscoding = ReadBool(settingsValues, LumexAllowLiveTranscodingKey, true),
+            LumexStunServers = settingsValues.TryGetValue(LumexStunServersKey, out var lstun) && lstun is string sLstun && !string.IsNullOrWhiteSpace(sLstun) ? sLstun : "stun.l.google.com:19302, stun.cloudflare.com:3478",
+            LumexCustomTurnUrl = settingsValues.TryGetValue(LumexCustomTurnUrlKey, out var lturn) && lturn is string sLturn ? sLturn : string.Empty,
+            LumexCustomTurnUsername = settingsValues.TryGetValue(LumexCustomTurnUsernameKey, out var luser) && luser is string sLuser ? sLuser : string.Empty,
         };
+
+        var storedTurnCred = Helpers.SecureStorageHelper.GetSecret("LumexTurnCredential");
+        if (!string.IsNullOrEmpty(storedTurnCred))
+        {
+            Current.LumexTurnCredential = storedTurnCred;
+        }
+        _lastSavedTurnCredential = Current.LumexTurnCredential ?? string.Empty;
 
         var storedGeminiKey = Helpers.SecureStorageHelper.GetSecret("GeminiApiKey");
         if (!string.IsNullOrEmpty(storedGeminiKey))
@@ -372,6 +396,13 @@ public sealed class SettingsService : ISettingsService
 
     private void ExecuteSave()
     {
+        string currentTurnCred = Current.LumexTurnCredential ?? string.Empty;
+        if (!string.Equals(_lastSavedTurnCredential, currentTurnCred, StringComparison.Ordinal))
+        {
+            Helpers.SecureStorageHelper.SaveSecret("LumexTurnCredential", currentTurnCred);
+            _lastSavedTurnCredential = currentTurnCred;
+        }
+
         string currentGeminiKey = Current.GeminiApiKey ?? string.Empty;
         if (!string.Equals(_lastSavedGeminiKey, currentGeminiKey, StringComparison.Ordinal))
         {
@@ -525,6 +556,14 @@ public sealed class SettingsService : ISettingsService
         values[AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates;
         values[FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues);
         values[FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams);
+        values[LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty;
+        values[LumexSharingEnabledKey] = Current.LumexSharingEnabled;
+        values[LumexMaxConcurrentPeersKey] = Current.LumexMaxConcurrentPeers;
+        values[LumexMaxUploadMbpsKey] = Current.LumexMaxUploadMbps;
+        values[LumexAllowLiveTranscodingKey] = Current.LumexAllowLiveTranscoding;
+        values[LumexStunServersKey] = Current.LumexStunServers ?? string.Empty;
+        values[LumexCustomTurnUrlKey] = Current.LumexCustomTurnUrl ?? string.Empty;
+        values[LumexCustomTurnUsernameKey] = Current.LumexCustomTurnUsername ?? string.Empty;
     }
 
     private void SaveToFileFallback()
@@ -638,7 +677,15 @@ public sealed class SettingsService : ISettingsService
                 [EnableSwipeNavigationKey] = Current.EnableSwipeNavigation,
                 [AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates,
                 [FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues),
-                [FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams)
+                [FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams),
+                [LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty,
+                [LumexSharingEnabledKey] = Current.LumexSharingEnabled,
+                [LumexMaxConcurrentPeersKey] = Current.LumexMaxConcurrentPeers,
+                [LumexMaxUploadMbpsKey] = Current.LumexMaxUploadMbps,
+                [LumexAllowLiveTranscodingKey] = Current.LumexAllowLiveTranscoding,
+                [LumexStunServersKey] = Current.LumexStunServers ?? string.Empty,
+                [LumexCustomTurnUrlKey] = Current.LumexCustomTurnUrl ?? string.Empty,
+                [LumexCustomTurnUsernameKey] = Current.LumexCustomTurnUsername ?? string.Empty
             };
 
             var json = System.Text.Json.JsonSerializer.Serialize(dict, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });

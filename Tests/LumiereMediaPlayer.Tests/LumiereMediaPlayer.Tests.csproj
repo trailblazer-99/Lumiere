@@ -30,6 +30,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj" />
+    <ProjectReference Include="..\..\Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj" />
+    <ProjectReference Include="..\..\Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj" />
     <ProjectReference Include="..\..\LumiereMediaPlayer.csproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>

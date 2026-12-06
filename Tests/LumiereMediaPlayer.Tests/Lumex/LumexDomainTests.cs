@@ -1,0 +1,182 @@
+using System;
+using System.Collections.Generic;
+using Lumiere.Domain.Streaming.Models;
+using Lumiere.Domain.Streaming.Policies;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace LumiereMediaPlayer.Tests.Lumex;
+
+[TestClass]
+public class LumexDomainTests
+{
+    [TestMethod]
+    public void ByteRangeRequest_SupportsOffsetsBeyond100Gb_AndClampsSafely()
+    {
+        const long size120Gb = 120L * 1024 * 1024 * 1024;
+        const long offset119Gb = size120Gb - 512_000;
+
+        var req = new ByteRangeRequest(Guid.NewGuid(), 42UL, 3u, offset119Gb, ByteRangeRequest.DefaultChunkSizeBytes);
+        Assert.AreEqual(offset119Gb, req.Offset);
+        Assert.AreEqual(512_000, req.ClampLength(size120Gb));
+        Assert.AreEqual(0, req.ClampLength(offset119Gb));
+    }
+
+    [TestMethod]
+    public void PeerId_ShortAuthString_IsSymmetricRegardlessOfOrder()
+    {
+        var idA = PeerId.FromPublicKey(new byte[] { 1, 2, 3, 4 });
+        var idB = PeerId.FromPublicKey(new byte[] { 5, 6, 7, 8 });
+        byte[] nonce = [10, 20, 30, 40];
+
+        string sas1 = PeerId.ComputeShortAuthString(idA, idB, nonce);
+        string sas2 = PeerId.ComputeShortAuthString(idB, idA, nonce);
+
+        Assert.AreEqual(6, sas1.Length);
+        Assert.AreEqual(sas1, sas2);
+    }
+
+    [TestMethod]
+    public void TrustedPeerRecord_AndScopedToken_EnforceShareAclsAndRevocation()
+    {
+        Guid share1 = Guid.NewGuid();
+        Guid share2 = Guid.NewGuid();
+        var peerId = new PeerId("abcdef0123456789");
+
+        var trust = new TrustedPeerRecord
+        {
+            Id = peerId,
+            DisplayName = "Alex",
+            PublicKeyBase64 = "AAAA",
+            AllowedShareIds = [share1]
+        };
+
+        Assert.IsTrue(trust.CanAccessShare(share1));
+        Assert.IsFalse(trust.CanAccessShare(share2));
+
+        var revoked = trust with { IsRevoked = true };
+        Assert.IsFalse(revoked.CanAccessShare(share1));
+
+        var now = DateTimeOffset.UtcNow;
+        var token = new ScopedSessionToken(Guid.NewGuid(), peerId, share1, null, now, now.AddMinutes(10));
+        Assert.IsTrue(token.IsValidAt(now.AddMinutes(1), peerId, share1));
+        Assert.IsFalse(token.IsValidAt(now.AddMinutes(1), peerId, share2));
+        Assert.IsFalse(token.IsValidAt(now.AddMinutes(11), peerId, share1));
+    }
+
+    [TestMethod]
+    public void PlaybackTierSelector_RespectsRelayGuardrail_AndHybridAudioFallback()
+    {
+        var remux4k = new VirtualMediaItem(
+            Guid.NewGuid(), Guid.NewGuid(), "Dune Part Two 4K REMUX", null, null, null,
+            85L * 1024 * 1024 * 1024, TimeSpan.FromMinutes(166), ".mkv", "hevc", "truehd",
+            65_000_000, 3840, 2160, 23.976, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+
+        var caps = new PeerCapabilities(); // Supports hevc video, lacks truehd audio
+
+        // 1. Over LAN/WAN Direct: should pick Hybrid Direct (video copy + MF audio transcode)
+        var hybrid = PlaybackTierSelector.SelectInitialTier(
+            remux4k, caps, StreamQualityPreference.Auto, TransportLinkType.WanStunDirectP2P,
+            probedThroughputBps: 100_000_000, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+        Assert.IsTrue(hybrid.CanStream);
+        Assert.AreEqual(ActivePlaybackTier.HybridVideoCopyAudioTranscode, hybrid.SelectedTier);
+
+        // 2. Over TURN Relay without override: steps down to Variable Quality with relay warning
+        var relayed = PlaybackTierSelector.SelectInitialTier(
+            remux4k, caps, StreamQualityPreference.Auto, TransportLinkType.TurnRelayed,
+            probedThroughputBps: 50_000_000, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+        Assert.IsTrue(relayed.CanStream);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, relayed.SelectedTier);
+        Assert.IsTrue(relayed.IsRelayDowngradeWarning);
+
+        // 3. Standard AAC + HEVC over LAN: pure Full Direct Stream
+        var directReady = remux4k with { AudioCodec = "eac3" };
+        var direct = PlaybackTierSelector.SelectInitialTier(
+            directReady, caps, StreamQualityPreference.Auto, TransportLinkType.LanDirect,
+            probedThroughputBps: 150_000_000, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+        Assert.AreEqual(ActivePlaybackTier.DirectByteRange, direct.SelectedTier);
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_FastStepDown_AndConservativeHysteresisStepUp()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Healthy Direct start
+        var ok = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 80_000_000, 12.0, true, false, t0));
+        Assert.IsFalse(ok.ShouldSwitch);
+
+        // Wi-Fi collapses (< 4s buffer for >= 2.5s) -> fast step-down
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 4_000_000, 3.0, true, false, t0.AddSeconds(1)));
+        var dropped = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 4_000_000, 2.5, true, false, t0.AddSeconds(4)));
+
+        Assert.IsTrue(dropped.ShouldSwitch);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, dropped.TargetTier);
+
+        // Immediate throughput spike 10s later must NOT step up due to 30s cooldown
+        var blockedCooldown = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[0], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 40_000_000, 25.0, true, false, t0.AddSeconds(14)));
+        Assert.IsFalse(blockedCooldown.ShouldSwitch);
+
+        // Sustained high throughput > 30s cooldown + 15s window -> steps up 1 rung cleanly
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[0], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 40_000_000, 25.0, true, false, t0.AddSeconds(36)));
+        var steppedUp = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[0], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 50_000_000, 40_000_000, 25.0, true, false, t0.AddSeconds(52)));
+
+        Assert.IsTrue(steppedUp.ShouldSwitch);
+        Assert.AreEqual(AbrProfile.StandardLadder[1].Id, steppedUp.TargetVariableProfile?.Id);
+    }
+
+    [TestMethod]
+    public void PooledCatalogMerger_GroupsDuplicates_AndRanksSourcesByLinkQuality()
+    {
+        var localId = new PeerId("0000");
+        var peerRelay = new TrustedPeerRecord { Id = new PeerId("1111"), DisplayName = "RelayPeer", PublicKeyBase64 = "AA==" };
+        var peerLan = new TrustedPeerRecord { Id = new PeerId("2222"), DisplayName = "LanPeer", PublicKeyBase64 = "BB==" };
+
+        var itemRelay = new VirtualMediaItem(Guid.NewGuid(), Guid.NewGuid(), "Interstellar", null, null, null, 70_000_000_000, TimeSpan.FromMinutes(169), ".mkv", "hevc", "eac3", 55_000_000, 3840, 2160, 23.976, "HDR10", "hash-interstellar", [], [], DateTimeOffset.UtcNow);
+        var itemLan = itemRelay with { VirtualMediaId = Guid.NewGuid() };
+
+        var snapRelay = new VirtualCatalogSnapshot(peerRelay.Id, 1, DateTimeOffset.UtcNow, [], [itemRelay]);
+        var snapLan = new VirtualCatalogSnapshot(peerLan.Id, 1, DateTimeOffset.UtcNow, [], [itemLan]);
+
+        var merged = PooledCatalogMerger.Merge(
+            localId,
+            "MyPC",
+            Array.Empty<VirtualMediaItem>(),
+            [
+                (peerRelay, true, TransportLinkType.TurnRelayed, snapRelay),
+                (peerLan, true, TransportLinkType.LanDirect, snapLan)
+            ]);
+
+        Assert.AreEqual(1, merged.Count);
+        Assert.AreEqual(2, merged[0].Sources.Count);
+        Assert.AreEqual(TransportLinkType.LanDirect, merged[0].BestSource.LinkType);
+        Assert.AreEqual("LanPeer", merged[0].BestSource.OwnerDisplayName);
+    }
+
+    [TestMethod]
+    public void SessionStateMachine_ValidatesLifecycleTransitions()
+    {
+        var sm = new SessionStateMachine();
+        Assert.AreEqual(StreamSessionState.Idle, sm.CurrentState);
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.PreflightProbing) == false);
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.ResolvingPeer));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.IceNegotiating));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.Handshaking));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.PreflightProbing));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.ActiveDirect));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.ActiveVariable));
+        Assert.IsTrue(sm.TryTransition(StreamSessionState.TornDown));
+    }
+}

@@ -38,6 +38,17 @@ public interface IPlaybackSession : IDisposable
     void Pause();
     void PlayTrack(MediaItem track);
     void PlayStream(Uri streamUri, string title, string? subtitle = null, string? thumbnail = null);
+    void PlayPeerStream(
+        Uri streamUri,
+        string title,
+        string peerSubtitle,
+        string? codec = null,
+        string? resolution = null,
+        string? hdrFormat = null,
+        long fileSizeBytes = 0,
+        uint bitrate = 0,
+        TimeSpan duration = default,
+        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);

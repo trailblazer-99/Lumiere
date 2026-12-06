@@ -133,7 +133,9 @@ public class ArchitecturalHygieneTests
             nameof(MusicLibraryViewModel),
             nameof(PlaylistsViewModel),
             nameof(NowPlayingViewModel),
-            nameof(StreamingSportsViewModel)
+            nameof(StreamingSportsViewModel),
+            nameof(LumiereMediaPlayer.ViewModels.Lumex.LumexViewModel),
+            nameof(LumiereMediaPlayer.ViewModels.Lumex.LumexTelemetryOverlayViewModel)
         };
 
         foreach (var vmName in vmsRequiringDisposal)

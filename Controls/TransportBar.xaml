@@ -404,7 +404,33 @@
                     Orientation="Horizontal"
                     Spacing="8"
                     VerticalAlignment="Center">
-                
+
+                <Button
+                    x:Name="LumexStreamButton"
+                    AutomationProperties.Name="Lumex peer stream quality and telemetry"
+                    Style="{StaticResource TransportIconButtonStyle}"
+                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                    helpers:SpringAnimationHelper.HoverScale="1.05"
+                    ToolTipService.ToolTip="Lumex Quality &amp; Telemetry"
+                    Visibility="Collapsed">
+                    <FontIcon x:Name="LumexStreamIcon" FontSize="16" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                    <Button.Flyout>
+                        <Flyout x:Name="LumexFlyout" Placement="Top" helpers:FlyoutHelper.FollowBackdrop="True">
+                            <Flyout.FlyoutPresenterStyle>
+                                <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                    <Setter Property="Padding" Value="14,12" />
+                                    <Setter Property="Background" Value="{ThemeResource VolumeFlyoutPresenterBackground}" />
+                                    <Setter Property="BorderBrush" Value="{ThemeResource VolumeFlyoutPresenterBorderBrush}" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Setter Property="CornerRadius" Value="8" />
+                                    <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
+                                </Style>
+                            </Flyout.FlyoutPresenterStyle>
+                            <animatedvisuals:LumexStreamFlyout x:Name="LumexStreamFlyoutContent" />
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+
                 <Button
                     x:Name="AudioButton"
                     AutomationProperties.Name="Audio track"

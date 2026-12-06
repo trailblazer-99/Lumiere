@@ -1792,18 +1792,33 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
-        // If it's a web URL
-
         if (Uri.TryCreate(track.SourcePath, UriKind.Absolute, out var uri) &&
-
             (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-
         {
-
             Log($"CreatePlaybackSourceAsync: Treating as web URI: {uri}");
-
             mediaSource = MediaSource.CreateFromUri(uri);
-
+            if (_peerSubtitlesByUri.TryGetValue(uri.ToString(), out var peerSubs))
+            {
+                foreach (var (subUri, lang, title) in peerSubs)
+                {
+                    try
+                    {
+                        var timedText = TimedTextSource.CreateFromUri(subUri);
+                        timedText.Resolved += (_, resolvedArgs) =>
+                        {
+                            foreach (var t in resolvedArgs.Tracks)
+                            {
+                                if (!string.IsNullOrWhiteSpace(title)) t.Label = title;
+                            }
+                        };
+                        mediaSource.ExternalTimedTextSources.Add(timedText);
+                    }
+                    catch (Exception subEx)
+                    {
+                        Log($"Attach peer subtitle failed: {subEx.Message}");
+                    }
+                }
+            }
         }
 
         else
@@ -2203,6 +2218,50 @@ public sealed class PlaybackSession : IPlaybackSession
     /// Plays an in-app direct stream URL (HLS / DASH / MP4) in video mode.
 
     /// </summary>
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>> _peerSubtitlesByUri = new(StringComparer.OrdinalIgnoreCase);
+
+    public void PlayPeerStream(
+        Uri streamUri,
+        string title,
+        string peerSubtitle,
+        string? codec = null,
+        string? resolution = null,
+        string? hdrFormat = null,
+        long fileSizeBytes = 0,
+        uint bitrate = 0,
+        TimeSpan duration = default,
+        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null)
+    {
+        if (streamUri == null) return;
+
+        if (sidecarSubtitles != null && sidecarSubtitles.Count > 0)
+        {
+            _peerSubtitlesByUri[streamUri.ToString()] = sidecarSubtitles;
+        }
+        else
+        {
+            _peerSubtitlesByUri.TryRemove(streamUri.ToString(), out _);
+        }
+
+        var mediaItem = new MediaItem
+        {
+            Id = Guid.NewGuid().ToString(),
+            Title = title,
+            Artist = peerSubtitle,
+            Album = "Lumex P2P",
+            SourcePath = streamUri.ToString(),
+            Kind = MediaKind.Video,
+            Codec = codec,
+            Resolution = resolution,
+            HdrFormat = hdrFormat,
+            FileSize = fileSizeBytes,
+            Bitrate = bitrate,
+            Duration = duration
+        };
+
+        AppServices.PlaybackViewModel.PlayTrack(mediaItem);
+    }
 
     public void PlayStream(Uri streamUri, string title, string? subtitle = null, string? thumbnail = null)
 

@@ -1,10 +1,22 @@
 using System;
+using System.Net.Http;
+using Lumiere.Application.Streaming.Host;
+using Lumiere.Application.Streaming.Mesh;
+using Lumiere.Application.Streaming.Ports;
+using Lumiere.Application.Streaming.Viewer;
+using Lumiere.Infrastructure.Streaming.PlaybackBridge;
+using Lumiere.Infrastructure.Streaming.Signaling;
+using Lumiere.Infrastructure.Streaming.Storage;
+using Lumiere.Infrastructure.Streaming.Transcoding;
+using Lumiere.Infrastructure.Streaming.Transport;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.Services.Hardware;
+using LumiereMediaPlayer.Services.Lumex;
 using LumiereMediaPlayer.Services.Search;
 using LumiereMediaPlayer.Services.Streaming;
 using LumiereMediaPlayer.ViewModels;
+using LumiereMediaPlayer.ViewModels.Lumex;
 using LumiereMediaPlayer.ViewModels.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -103,6 +115,34 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<VideoSurfaceController>();
         services.AddSingleton<IVideoSurfaceController>(sp => sp.GetRequiredService<VideoSurfaceController>());
+
+        // ── Lumex Any-to-Any P2P Mesh & Streaming ────────────────────
+        services.AddSingleton<CanonicalShareGuard>();
+        services.AddSingleton<ICanonicalShareResolver>(sp => sp.GetRequiredService<CanonicalShareGuard>());
+        services.AddSingleton<IChunkFileReader, RandomAccess64FileReader>();
+        services.AddSingleton<ITrustedPeerStore, DpapiTrustedPeerStore>();
+        services.AddSingleton<IBandwidthLimiter, TokenBucketRateLimiter>();
+        services.AddSingleton<IHostPowerGuard, Win32PowerRequestGuard>();
+        services.AddSingleton<IHardwareTranscoder, MediaFoundationHardwareTranscoder>();
+        services.AddSingleton<ILocalHttpStreamBridge, LoopbackRangeHttpServer>();
+        services.AddSingleton<IPeerTransport, CompositePeerTransport>();
+        services.AddSingleton<ISignalingChannel>(sp =>
+        {
+            var cfg = sp.GetRequiredService<IConfigService>().Config;
+            return new LumiereProxySignalingClient(
+                new HttpClient { Timeout = TimeSpan.FromSeconds(25) },
+                cfg.ProxyBaseUrl,
+                cfg.ProxyAppToken);
+        });
+        services.AddSingleton<LumexLocalShareProvider>();
+        services.AddSingleton<ILocalShareCatalogProvider>(sp => sp.GetRequiredService<LumexLocalShareProvider>());
+        services.AddSingleton<HostShareManager>();
+        services.AddSingleton<ViewerStreamCoordinator>();
+        services.AddSingleton<LumexMeshCoordinator>();
+        services.AddSingleton<PeerPlaybackAdapter>();
+        services.AddSingleton<IPeerPlaybackAdapter>(sp => sp.GetRequiredService<PeerPlaybackAdapter>());
+        services.AddSingleton<LumexViewModel>();
+        services.AddSingleton<LumexTelemetryOverlayViewModel>();
 
         // ── ViewModels (Singletons matching AppServices Lazy singletons) ───
         services.AddSingleton<PlaybackViewModel>();

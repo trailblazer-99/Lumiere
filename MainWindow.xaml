@@ -904,6 +904,30 @@
                         </NavigationViewItem>
                     </NavigationViewItem.MenuItems>
                 </NavigationViewItem>
+
+                <NavigationViewItem
+                    x:Name="NavLumexItem"
+                    Content="Lumex"
+                    Tag="lumex"
+                    PointerEntered="OnNavItemPointerEntered"
+                    PointerPressed="OnNavItemPointerPressed">
+                    <NavigationViewItem.Icon>
+                        <FontIcon
+                            x:Name="LumexNavIcon"
+                            IsHitTestVisible="False"
+                            FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                            Glyph="&#xE968;"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            RenderTransformOrigin="0.5,0.5">
+                            <FontIcon.RenderTransform>
+                                <CompositeTransform Rotation="0" ScaleX="1" ScaleY="1" />
+                            </FontIcon.RenderTransform>
+                        </FontIcon>
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="LumexActivePeersBadge" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
@@ -1970,6 +1994,24 @@
             VerticalAlignment="Stretch"
             Canvas.ZIndex="580"
             Visibility="Collapsed" />
+
+        <!-- Lumex Low-Throughput / TURN Relay Warning Banner -->
+        <InfoBar
+            x:Name="LumexWarningInfoBar"
+            Grid.Row="0"
+            Canvas.ZIndex="680"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="16,56,16,0"
+            MaxWidth="640"
+            Severity="Warning"
+            IsOpen="False"
+            IsClosable="True"
+            Title="Lumex Stream Notice">
+            <InfoBar.ActionButton>
+                <Button Content="Switch to Variable Quality" Click="OnLumexSwitchVariableClick" />
+            </InfoBar.ActionButton>
+        </InfoBar>
 
         <!-- Floating Bottom Pop-up Toast Host (e.g. "No updates") -->
         <Border

@@ -34,7 +34,8 @@ public class NavigationService : INavigationService
         { PageKeys.StreamTwitch, typeof(StreamingTwitchPage) },
         { PageKeys.StreamNetflix, typeof(StreamingNetflixPage) },
         { PageKeys.StreamPrimeVideo, typeof(StreamingPrimeVideoPage) },
-        { PageKeys.StreamSports, typeof(StreamingSportsPage) }
+        { PageKeys.StreamSports, typeof(StreamingSportsPage) },
+        { PageKeys.Lumex, typeof(LumexPage) }
     };
 
     public void Initialize(NavigationView navigationView, Frame frame)
