@@ -53,12 +53,31 @@ public class UpdatePipelineHealthReport
     public List<string> DiagnosticLogs { get; set; } = [];
 }
 
+public enum UpdateInstallOutcome
+{
+    Failed,
+    Cancelled,
+    InstalledInApp,
+    InstallerLaunched,
+    BrowserFallbackLaunched
+}
+
+public sealed class UpdateInstallResult
+{
+    public bool Succeeded { get; init; }
+    public UpdateInstallOutcome Outcome { get; init; }
+    public string StatusMessage { get; init; } = string.Empty;
+}
+
 public static class UpdateService
 {
     private static readonly HttpClient _httpClient;
+    private static readonly HttpClient _downloadHttpClient;
     private const string AppInstallerUrl = "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller";
     private const string GitHubReleasesApiUrl = "https://api.github.com/repos/trailblazer-99/Lumiere/releases/latest";
     private const string GitHubReleasesUrl = "https://github.com/trailblazer-99/Lumiere/releases/latest";
+    private static readonly TimeSpan DownloadHeaderTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DownloadReadTimeout = TimeSpan.FromSeconds(45);
 
     public static AppUpdateInfo? LastCheckResult { get; set; }
 
@@ -105,18 +124,48 @@ public static class UpdateService
 
     static UpdateService()
     {
-        var handler = new HttpClientHandler
+        var apiHandler = new HttpClientHandler
         {
             AutomaticDecompression = System.Net.DecompressionMethods.GZip |
                                      System.Net.DecompressionMethods.Deflate |
                                      System.Net.DecompressionMethods.Brotli
         };
-        _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
+        _httpClient = new HttpClient(apiHandler) { Timeout = TimeSpan.FromSeconds(12) };
+        ConfigureDefaultHeaders(_httpClient);
 
+        var downloadHandler = new HttpClientHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.None
+        };
+        _downloadHttpClient = new HttpClient(downloadHandler) { Timeout = Timeout.InfiniteTimeSpan };
+        ConfigureDefaultHeaders(_downloadHttpClient);
+    }
+
+    private static void ConfigureDefaultHeaders(HttpClient client)
+    {
         string arch = RuntimeInformation.ProcessArchitecture.ToString();
         string osVer = Environment.OSVersion.Version.ToString();
-        _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"LumiereMediaPlayer/1.0.1 ({arch}; Windows NT {osVer})");
-        _httpClient.DefaultRequestHeaders.Accept.ParseAdd("*/*");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"LumiereMediaPlayer/1.0.1 ({arch}; Windows NT {osVer})");
+        client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
+    }
+
+    internal static string FormatDisplayVersion(Version version) =>
+        version.Revision > 0
+            ? $"{version.Major}.{version.Minor}.{version.Build}.{version.Revision}"
+            : $"{version.Major}.{version.Minor}.{version.Build}";
+
+    internal static string GetCurrentPackageDisplayVersion()
+    {
+        try
+        {
+            var pv = Package.Current.Id.Version;
+            return FormatDisplayVersion(new Version(pv.Major, pv.Minor, pv.Build, pv.Revision));
+        }
+        catch
+        {
+            var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
+            return asmVer != null ? FormatDisplayVersion(asmVer) : "1.0.0 (Development build)";
+        }
     }
 
     public static bool TryParseVersion(string? raw, out Version? version)
@@ -164,7 +213,7 @@ public static class UpdateService
         {
             var packageVersion = Package.Current.Id.Version;
             currentVersion = new Version(packageVersion.Major, packageVersion.Minor, packageVersion.Build, packageVersion.Revision);
-            result.CurrentVersion = $"{currentVersion.Major}.{currentVersion.Minor}.{currentVersion.Build}";
+            result.CurrentVersion = FormatDisplayVersion(currentVersion);
             result.IsPackaged = true;
         }
         catch
@@ -172,7 +221,7 @@ public static class UpdateService
             result.IsPackaged = false;
             var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
             currentVersion = asmVer ?? new Version(1, 0, 1, 0);
-            result.CurrentVersion = $"{currentVersion.Major}.{currentVersion.Minor}.{currentVersion.Build}";
+            result.CurrentVersion = FormatDisplayVersion(currentVersion);
         }
 
         // 2. Check network connectivity on device
@@ -490,8 +539,13 @@ public static class UpdateService
             if (Directory.Exists(downloadDir))
             {
                 var files = Directory.GetFiles(downloadDir, "*.msixbundle")
+                    .Concat(Directory.GetFiles(downloadDir, "*.msix"))
                     .Concat(Directory.GetFiles(downloadDir, "*.appinstaller"))
-                    .Concat(Directory.GetFiles(downloadDir, "LumiereUpdate*.*"));
+                    .Concat(Directory.GetFiles(downloadDir, "*.msixbundle.tmp"))
+                    .Concat(Directory.GetFiles(downloadDir, "*.msix.tmp"))
+                    .Concat(Directory.GetFiles(downloadDir, "*.appinstaller.tmp"))
+                    .Concat(Directory.GetFiles(downloadDir, "LumiereUpdate*.*"))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var file in files)
                 {
@@ -510,6 +564,19 @@ public static class UpdateService
         catch { }
     }
 
+    private static void DeleteFileQuietly(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch { }
+    }
+
     public static bool IsSafeUpdateUri(string? rawUri, out Uri? parsedUri)
     {
         parsedUri = null;
@@ -520,11 +587,17 @@ public static class UpdateService
         return true;
     }
 
-    private static bool ValidateDownloadedPackageIntegrity(string filePath)
+    internal static bool ValidateDownloadedPackageIntegrity(string filePath, string? expectedPackagePath = null)
     {
         try
         {
-            if (filePath.EndsWith(".appinstaller", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+            if (new FileInfo(filePath).Length <= 0) return false;
+
+            string effectivePath = !string.IsNullOrWhiteSpace(expectedPackagePath) ? expectedPackagePath : filePath;
+            string extension = Path.GetExtension(effectivePath);
+
+            if (extension.Equals(".appinstaller", StringComparison.OrdinalIgnoreCase))
             {
                 var doc = XDocument.Load(filePath);
                 var root = doc.Root;
@@ -540,8 +613,8 @@ public static class UpdateService
                 return false;
             }
 
-            if (filePath.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
-                filePath.EndsWith(".msix", StringComparison.OrdinalIgnoreCase))
+            if (extension.Equals(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".msix", StringComparison.OrdinalIgnoreCase))
             {
                 using var archive = System.IO.Compression.ZipFile.OpenRead(filePath);
                 bool hasSignature = archive.Entries.Any(e => e.FullName.Equals("AppxSignature.p7x", StringComparison.OrdinalIgnoreCase));
@@ -562,7 +635,28 @@ public static class UpdateService
         IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        CleanStaleUpdatePackages();
+        var result = await InstallUpdateDetailedAsync(directDownloadUri, progress, cancellationToken).ConfigureAwait(false);
+        return result.Succeeded;
+    }
+
+    public static Task<UpdateInstallResult> InstallUpdateDetailedAsync(
+        string? directDownloadUri = null,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        InstallUpdateInternalAsync(directDownloadUri, progress, cancellationToken);
+
+    internal static async Task<UpdateInstallResult> InstallUpdateInternalAsync(
+        string? directDownloadUri = null,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default,
+        HttpClient? httpClientOverride = null,
+        Func<string, bool, CancellationToken, Task<UpdateInstallOutcome>>? packageLauncherOverride = null,
+        string? downloadDirectoryOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(downloadDirectoryOverride))
+        {
+            CleanStaleUpdatePackages();
+        }
 
         string targetUri = !string.IsNullOrWhiteSpace(directDownloadUri)
             ? directDownloadUri
@@ -571,10 +665,14 @@ public static class UpdateService
         if (!IsSafeUpdateUri(targetUri, out var safeTargetUri) || safeTargetUri == null)
         {
             Debug.WriteLine($"[UpdateService] Rejected non-HTTPS update URI: {targetUri}");
-            return false;
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Failed,
+                StatusMessage = "Update URL is invalid or insecure."
+            };
         }
 
-        // If targetUri is a direct downloadable package (.msixbundle, .msix, .appinstaller)
         string pathWithoutQuery = safeTargetUri.AbsolutePath;
         bool isPackageFile = pathWithoutQuery.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
                              pathWithoutQuery.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) ||
@@ -582,137 +680,398 @@ public static class UpdateService
 
         if (isPackageFile)
         {
-            string? tempPackagePath = null;
-            try
+            string? localPackagePath = BuildSafeLocalPackagePath(safeTargetUri, downloadDirectoryOverride);
+            if (localPackagePath == null)
             {
-                string downloadDir = Path.GetFullPath(GetUpdateDownloadDirectory());
-                Directory.CreateDirectory(downloadDir);
-                string fileName = Path.GetFileName(safeTargetUri.LocalPath);
-                foreach (char c in Path.GetInvalidFileNameChars())
+                return new UpdateInstallResult
                 {
-                    fileName = fileName.Replace(c, '_');
-                }
-                if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains(".."))
-                {
-                    fileName = "LumiereUpdate.msixbundle";
-                }
-                string localPackagePath = Path.GetFullPath(Path.Combine(downloadDir, fileName));
-                if (!localPackagePath.StartsWith(downloadDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(Path.GetDirectoryName(localPackagePath), downloadDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
+                    Succeeded = false,
+                    Outcome = UpdateInstallOutcome.Failed,
+                    StatusMessage = "Invalid update package filename."
+                };
+            }
 
-                tempPackagePath = localPackagePath + ".tmp";
+            HttpClient downloadClient = httpClientOverride ?? _downloadHttpClient;
 
-                using (var response = await _httpClient.GetAsync(safeTargetUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
-                {
-                    response.EnsureSuccessStatusCode();
-
-                    long? totalBytes = response.Content.Headers.ContentLength;
-                    using var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                    using (var fileStream = new FileStream(tempPackagePath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-                    {
-                        byte[] buffer = new byte[81920];
-                        long totalRead = 0;
-                        int bytesRead;
-
-                        while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0)
-                        {
-                            await fileStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
-                            totalRead += bytesRead;
-                            if (totalBytes.HasValue && totalBytes.Value > 0)
-                            {
-                                double pct = Math.Min(100.0, (double)totalRead / totalBytes.Value * 100.0);
-                                progress?.Report(pct);
-                            }
-                        }
-                    }
-                }
-
-                if (!ValidateDownloadedPackageIntegrity(tempPackagePath))
-                {
-                    Debug.WriteLine("[UpdateService] Downloaded update package failed structural/signature validation.");
-                    return false;
-                }
-
-                File.Move(tempPackagePath, localPackagePath, overwrite: true);
-                tempPackagePath = null;
+            bool ready = await TryReuseValidCachedPackageAsync(downloadClient, safeTargetUri, localPackagePath, cancellationToken).ConfigureAwait(false);
+            if (ready)
+            {
                 progress?.Report(100.0);
+            }
+            else
+            {
+                var downloadResult = await DownloadAndStagePackageAsync(
+                    downloadClient, safeTargetUri, localPackagePath, progress, cancellationToken).ConfigureAwait(false);
 
-                // Tier 1: Try native WinRT PackageManager deployment with ForceApplicationShutdown
-                try
+                if (!downloadResult.Succeeded)
                 {
-                    var packageManager = new Windows.Management.Deployment.PackageManager();
-                    var deploymentOp = packageManager.AddPackageAsync(
-                        new Uri(localPackagePath),
-                        null,
-                        Windows.Management.Deployment.DeploymentOptions.ForceApplicationShutdown);
-
-                    var task = deploymentOp.AsTask(cancellationToken);
-                    var deployResult = await task.ConfigureAwait(false);
-                    if (deployResult != null && (deployResult.IsRegistered || deployResult.ExtendedErrorCode == null))
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[UpdateService] PackageManager fallback: {ex.Message}");
-                }
-
-                // Tier 2: Launch the downloaded package file locally to invoke native Windows App Installer
-                try
-                {
-                    var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(localPackagePath);
-                    bool launched = await Windows.System.Launcher.LaunchFileAsync(storageFile);
-                    if (launched) return true;
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[UpdateService] LaunchFileAsync failed: {ex.Message}");
-                }
-
-                try
-                {
-                    using var process = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = localPackagePath,
-                        UseShellExecute = true
-                    });
-                    if (process != null) return true;
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[UpdateService] Process.Start fallback failed: {ex.Message}");
+                    return downloadResult;
                 }
             }
-            catch (OperationCanceledException)
+
+            bool isPackaged = IsCurrentProcessPackaged();
+            UpdateInstallOutcome launchOutcome = packageLauncherOverride != null
+                ? await packageLauncherOverride(localPackagePath, isPackaged, cancellationToken).ConfigureAwait(false)
+                : await TryInstallOrLaunchPackageAsync(localPackagePath, isPackaged, cancellationToken).ConfigureAwait(false);
+
+            if (launchOutcome == UpdateInstallOutcome.InstalledInApp)
             {
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[UpdateService] In-app package download failed: {ex.Message}");
-            }
-            finally
-            {
-                if (!string.IsNullOrEmpty(tempPackagePath) && File.Exists(tempPackagePath))
+                return new UpdateInstallResult
                 {
-                    try { File.Delete(tempPackagePath); } catch { }
-                }
+                    Succeeded = true,
+                    Outcome = UpdateInstallOutcome.InstalledInApp,
+                    StatusMessage = "Installing update..."
+                };
+            }
+
+            if (launchOutcome == UpdateInstallOutcome.InstallerLaunched)
+            {
+                return new UpdateInstallResult
+                {
+                    Succeeded = true,
+                    Outcome = UpdateInstallOutcome.InstallerLaunched,
+                    StatusMessage = "Windows App Installer opened — click Update to finish installing."
+                };
+            }
+
+            if (launchOutcome == UpdateInstallOutcome.Cancelled || cancellationToken.IsCancellationRequested)
+            {
+                return new UpdateInstallResult
+                {
+                    Succeeded = false,
+                    Outcome = UpdateInstallOutcome.Cancelled,
+                    StatusMessage = "Update cancelled."
+                };
             }
         }
 
-        // Fallback: If downloading or launching the local package fails, open the HTTPS release URL in the browser
+        // Fallback: If target is a web release page or local installer handoff failed, open HTTPS URI in browser on the UI thread
         try
         {
-            return await Windows.System.Launcher.LaunchUriAsync(safeTargetUri);
+            bool browserLaunched = await InvokeOnUiThreadAsync(
+                () => Windows.System.Launcher.LaunchUriAsync(safeTargetUri).AsTask()).ConfigureAwait(false);
+
+            return browserLaunched
+                ? new UpdateInstallResult
+                {
+                    Succeeded = true,
+                    Outcome = UpdateInstallOutcome.BrowserFallbackLaunched,
+                    StatusMessage = "Opened update download in browser. Run the downloaded installer to update."
+                }
+                : new UpdateInstallResult
+                {
+                    Succeeded = false,
+                    Outcome = UpdateInstallOutcome.Failed,
+                    StatusMessage = "Unable to launch installer or browser. Try downloading from GitHub Releases."
+                };
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[UpdateService] Browser fallback failed: {ex.Message}");
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Failed,
+                StatusMessage = $"Unable to launch installer: {ex.Message}"
+            };
+        }
+    }
+
+    private static string? BuildSafeLocalPackagePath(Uri packageUri, string? downloadDirectoryOverride)
+    {
+        string downloadDir = Path.GetFullPath(
+            !string.IsNullOrWhiteSpace(downloadDirectoryOverride) ? downloadDirectoryOverride : GetUpdateDownloadDirectory());
+        Directory.CreateDirectory(downloadDir);
+
+        string fileName = Path.GetFileName(packageUri.LocalPath);
+        foreach (char c in Path.GetInvalidFileNameChars())
+        {
+            fileName = fileName.Replace(c, '_');
+        }
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains(".."))
+        {
+            fileName = "LumiereUpdate.msixbundle";
+        }
+
+        string localPackagePath = Path.GetFullPath(Path.Combine(downloadDir, fileName));
+        if (!localPackagePath.StartsWith(downloadDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(Path.GetDirectoryName(localPackagePath), downloadDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return localPackagePath;
+    }
+
+    private static async Task<bool> TryReuseValidCachedPackageAsync(
+        HttpClient client,
+        Uri safeTargetUri,
+        string localPackagePath,
+        CancellationToken cancellationToken)
+    {
+        if (!ValidateDownloadedPackageIntegrity(localPackagePath, localPackagePath))
+        {
             return false;
         }
+
+        try
+        {
+            long localLength = new FileInfo(localPackagePath).Length;
+            using var headCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headCts.CancelAfter(TimeSpan.FromSeconds(10));
+            using var req = new HttpRequestMessage(HttpMethod.Head, safeTargetUri);
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headCts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            long? remoteLength = resp.Content.Headers.ContentLength;
+            return remoteLength.HasValue && remoteLength.Value > 0 && localLength == remoteLength.Value;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            Debug.WriteLine($"[UpdateService] Cached package verification skipped: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static async Task<UpdateInstallResult> DownloadAndStagePackageAsync(
+        HttpClient client,
+        Uri safeTargetUri,
+        string localPackagePath,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        string tempPackagePath = localPackagePath + ".tmp";
+        DeleteFileQuietly(tempPackagePath);
+
+        try
+        {
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headerCts.CancelAfter(DownloadHeaderTimeout);
+
+            using var response = await client.GetAsync(
+                safeTargetUri, HttpCompletionOption.ResponseHeadersRead, headerCts.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            long? totalBytes = response.Content.Headers.ContentLength;
+            using var contentStream = await response.Content.ReadAsStreamAsync(headerCts.Token).ConfigureAwait(false);
+            using (var fileStream = new FileStream(tempPackagePath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                byte[] buffer = new byte[81920];
+                long totalRead = 0;
+                int lastReportedPercent = -1;
+
+                progress?.Report(0.0);
+
+                while (true)
+                {
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    readCts.CancelAfter(DownloadReadTimeout);
+
+                    int bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, readCts.Token).ConfigureAwait(false);
+                    if (bytesRead <= 0)
+                    {
+                        break;
+                    }
+
+                    await fileStream.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
+                    totalRead += bytesRead;
+
+                    if (totalBytes.HasValue && totalBytes.Value > 0)
+                    {
+                        double rawPct = Math.Min(99.0, (double)totalRead / totalBytes.Value * 100.0);
+                        int wholePct = (int)rawPct;
+                        if (wholePct > lastReportedPercent)
+                        {
+                            lastReportedPercent = wholePct;
+                            progress?.Report(wholePct);
+                        }
+                    }
+                }
+            }
+
+            if (!ValidateDownloadedPackageIntegrity(tempPackagePath, localPackagePath))
+            {
+                Debug.WriteLine("[UpdateService] Downloaded update package failed structural/signature validation.");
+                DeleteFileQuietly(tempPackagePath);
+                return new UpdateInstallResult
+                {
+                    Succeeded = false,
+                    Outcome = UpdateInstallOutcome.Failed,
+                    StatusMessage = "Downloaded update package failed integrity check. Please try again."
+                };
+            }
+
+            File.Move(tempPackagePath, localPackagePath, overwrite: true);
+            progress?.Report(100.0);
+
+            return new UpdateInstallResult
+            {
+                Succeeded = true,
+                Outcome = UpdateInstallOutcome.InstallerLaunched
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            DeleteFileQuietly(tempPackagePath);
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Cancelled,
+                StatusMessage = "Update cancelled."
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            DeleteFileQuietly(tempPackagePath);
+            Debug.WriteLine("[UpdateService] In-app package download timed out waiting for server data.");
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Failed,
+                StatusMessage = "Download timed out. Check your connection and try again."
+            };
+        }
+        catch (Exception ex)
+        {
+            DeleteFileQuietly(tempPackagePath);
+            Debug.WriteLine($"[UpdateService] In-app package download failed: {ex.Message}");
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Failed,
+                StatusMessage = "Unable to download update package. Check your connection and try again."
+            };
+        }
+    }
+
+    private static bool IsCurrentProcessPackaged()
+    {
+        try
+        {
+            _ = Package.Current.Id;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task<UpdateInstallOutcome> TryInstallOrLaunchPackageAsync(
+        string localPackagePath,
+        bool isPackaged,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return UpdateInstallOutcome.Cancelled;
+        }
+
+        // Unpackaged execution can deploy directly via PackageManager without packageManagement manifest limits.
+        if (!isPackaged && await TryInstallViaPackageManagerAsync(localPackagePath, cancellationToken).ConfigureAwait(false))
+        {
+            return UpdateInstallOutcome.InstalledInApp;
+        }
+
+        // Launch downloaded package via WinRT StorageFile on the UI thread so Windows App Installer handles
+        // app shutdown, MSIX bundle installation, and automatic relaunch cleanly.
+        try
+        {
+            bool launched = await InvokeOnUiThreadAsync(async () =>
+            {
+                var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(localPackagePath);
+                return await Windows.System.Launcher.LaunchFileAsync(storageFile);
+            }).ConfigureAwait(false);
+
+            if (launched)
+            {
+                return UpdateInstallOutcome.InstallerLaunched;
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[UpdateService] LaunchFileAsync failed: {ex.Message}");
+        }
+
+        // ShellExecute fallback: COM DelegateExecute activations for .msixbundle often return a null Process handle
+        // on success and throw Win32Exception on failure.
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = localPackagePath,
+                UseShellExecute = true
+            });
+            return UpdateInstallOutcome.InstallerLaunched;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[UpdateService] Process.Start fallback failed: {ex.Message}");
+        }
+
+        // Last local resort if App Installer UI could not be opened on packaged systems.
+        if (isPackaged && await TryInstallViaPackageManagerAsync(localPackagePath, cancellationToken).ConfigureAwait(false))
+        {
+            return UpdateInstallOutcome.InstalledInApp;
+        }
+
+        return UpdateInstallOutcome.Failed;
+    }
+
+    private static async Task<bool> TryInstallViaPackageManagerAsync(string localPackagePath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var packageManager = new Windows.Management.Deployment.PackageManager();
+            var deploymentOp = packageManager.AddPackageAsync(
+                new Uri(localPackagePath),
+                null,
+                Windows.Management.Deployment.DeploymentOptions.ForceApplicationShutdown);
+
+            var deployResult = await deploymentOp.AsTask(cancellationToken).ConfigureAwait(false);
+            if (deployResult != null && (deployResult.IsRegistered || deployResult.ExtendedErrorCode == null))
+            {
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[UpdateService] PackageManager fallback: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    private static Task<bool> InvokeOnUiThreadAsync(Func<Task<bool>> action)
+    {
+        var dispatcher = LumiereMediaPlayer.App.MainDispatcher;
+        if (dispatcher == null || LumiereMediaPlayer.App.IsOnMainUiThread)
+        {
+            return action();
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool enqueued = dispatcher.TryEnqueue(async () =>
+        {
+            try
+            {
+                bool result = await action();
+                tcs.TrySetResult(result);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+
+        if (!enqueued)
+        {
+            return action();
+        }
+
+        return tcs.Task;
     }
 }

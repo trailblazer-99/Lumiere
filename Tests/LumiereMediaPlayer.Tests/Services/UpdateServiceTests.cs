@@ -1,4 +1,12 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.ViewModels;
@@ -252,5 +260,268 @@ public class UpdateServiceTests
 
         var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
         Assert.AreEqual(UpdateService.IsDevelopmentDevice, vm.IsDevelopmentDevice);
+    }
+
+    [TestMethod]
+    public void ValidateDownloadedPackageIntegrity_AcceptsTmpFiles_WhenExpectedPackageExtensionIsValid()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumiere_update_val_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] validBundleBytes = CreateSyntheticMsixZipBytes(includeSignature: true, includeBlockMap: true);
+            string msixBundleTmp = Path.Combine(tempDir, "LumiereMediaPlayer_1.0.1.154_x64_arm64.msixbundle.tmp");
+            File.WriteAllBytes(msixBundleTmp, validBundleBytes);
+            Assert.IsTrue(UpdateService.ValidateDownloadedPackageIntegrity(
+                msixBundleTmp,
+                Path.Combine(tempDir, "LumiereMediaPlayer_1.0.1.154_x64_arm64.msixbundle")));
+
+            string msixTmp = Path.Combine(tempDir, "LumiereMediaPlayer_1.0.1.154_x64.msix.tmp");
+            File.WriteAllBytes(msixTmp, validBundleBytes);
+            Assert.IsTrue(UpdateService.ValidateDownloadedPackageIntegrity(msixTmp, ".msix"));
+
+            string appInstallerTmp = Path.Combine(tempDir, "LumiereMediaPlayer.appinstaller.tmp");
+            File.WriteAllText(appInstallerTmp,
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><AppInstaller Version=\"1.0.1.154\" xmlns=\"http://schemas.microsoft.com/appx/appinstaller/2021\"><MainBundle Uri=\"https://example.com/app.msixbundle\" /></AppInstaller>");
+            Assert.IsTrue(UpdateService.ValidateDownloadedPackageIntegrity(appInstallerTmp, ".appinstaller"));
+
+            // Reject unsigned bundle (missing AppxSignature.p7x)
+            string unsignedTmp = Path.Combine(tempDir, "unsigned.msixbundle.tmp");
+            File.WriteAllBytes(unsignedTmp, CreateSyntheticMsixZipBytes(includeSignature: false, includeBlockMap: true));
+            Assert.IsFalse(UpdateService.ValidateDownloadedPackageIntegrity(unsignedTmp, ".msixbundle"));
+
+            // Reject insecure http:// .appinstaller payload
+            string insecureAppInstallerTmp = Path.Combine(tempDir, "insecure.appinstaller.tmp");
+            File.WriteAllText(insecureAppInstallerTmp,
+                "<AppInstaller><MainBundle Uri=\"http://example.com/app.msixbundle\" /></AppInstaller>");
+            Assert.IsFalse(UpdateService.ValidateDownloadedPackageIntegrity(insecureAppInstallerTmp, ".appinstaller"));
+
+            // Reject corrupt bytes
+            string corruptTmp = Path.Combine(tempDir, "corrupt.msixbundle.tmp");
+            File.WriteAllBytes(corruptTmp, new byte[] { 1, 2, 3, 4 });
+            Assert.IsFalse(UpdateService.ValidateDownloadedPackageIntegrity(corruptTmp, ".msixbundle"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task InstallUpdateInternalAsync_DownloadsStagesValidatesCaches_AndLaunchesInstaller()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumiere_update_dl_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] bundleBytes = CreateSyntheticMsixZipBytes(includeSignature: true, includeBlockMap: true);
+            int getCount = 0;
+            int headCount = 0;
+
+            using var handler = new StubPackageHttpHandler(req =>
+            {
+                if (req.Method == HttpMethod.Head)
+                {
+                    headCount++;
+                    var headResp = new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent([])
+                    };
+                    headResp.Content.Headers.ContentLength = bundleBytes.Length;
+                    return headResp;
+                }
+
+                getCount++;
+                var getResp = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(bundleBytes)
+                };
+                getResp.Content.Headers.ContentLength = bundleBytes.Length;
+                return getResp;
+            });
+
+            using var client = new HttpClient(handler);
+            var reported = new List<double>();
+            var progress = new SyncProgress<double>(v => reported.Add(v));
+            string? launchedPath = null;
+
+            string downloadUri = "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.154/LumiereMediaPlayer_1.0.1.154_x64_arm64.msixbundle";
+
+            // First invocation downloads to .tmp, validates, moves atomically, and launches installer
+            var firstResult = await UpdateService.InstallUpdateInternalAsync(
+                downloadUri,
+                progress,
+                CancellationToken.None,
+                httpClientOverride: client,
+                packageLauncherOverride: (path, _, _) =>
+                {
+                    launchedPath = path;
+                    return Task.FromResult(UpdateInstallOutcome.InstallerLaunched);
+                },
+                downloadDirectoryOverride: tempDir);
+
+            Assert.IsTrue(firstResult.Succeeded);
+            Assert.AreEqual(UpdateInstallOutcome.InstallerLaunched, firstResult.Outcome);
+            Assert.AreEqual(1, getCount);
+            Assert.IsNotNull(launchedPath);
+            Assert.IsTrue(File.Exists(launchedPath));
+            Assert.IsFalse(File.Exists(launchedPath + ".tmp"), ".tmp file must be moved cleanly.");
+            Assert.IsTrue(reported.Count > 0 && reported[^1] == 100.0);
+
+            // Second invocation validates cached bundle via HEAD and re-launches immediately without re-downloading GET body
+            var secondResult = await UpdateService.InstallUpdateInternalAsync(
+                downloadUri,
+                progress: null,
+                CancellationToken.None,
+                httpClientOverride: client,
+                packageLauncherOverride: (_, _, _) => Task.FromResult(UpdateInstallOutcome.InstallerLaunched),
+                downloadDirectoryOverride: tempDir);
+
+            Assert.IsTrue(secondResult.Succeeded);
+            Assert.AreEqual(UpdateInstallOutcome.InstallerLaunched, secondResult.Outcome);
+            Assert.AreEqual(1, headCount);
+            Assert.AreEqual(1, getCount, "Cached valid bundle matching remote Content-Length should not re-download.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task InstallUpdateInternalAsync_CorruptDownload_DeletesTmpAndReturnsFailure()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumiere_update_corrupt_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] badBytes = "not-a-valid-msixbundle"u8.ToArray();
+            using var handler = new StubPackageHttpHandler(_ =>
+            {
+                var resp = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(badBytes)
+                };
+                resp.Content.Headers.ContentLength = badBytes.Length;
+                return resp;
+            });
+
+            using var client = new HttpClient(handler);
+            bool launcherCalled = false;
+
+            var result = await UpdateService.InstallUpdateInternalAsync(
+                "https://example.com/LumiereMediaPlayer_1.0.1.154_x64_arm64.msixbundle",
+                progress: null,
+                CancellationToken.None,
+                httpClientOverride: client,
+                packageLauncherOverride: (_, _, _) =>
+                {
+                    launcherCalled = true;
+                    return Task.FromResult(UpdateInstallOutcome.InstallerLaunched);
+                },
+                downloadDirectoryOverride: tempDir);
+
+            Assert.IsFalse(result.Succeeded);
+            Assert.AreEqual(UpdateInstallOutcome.Failed, result.Outcome);
+            Assert.IsFalse(launcherCalled);
+            Assert.AreEqual(0, Directory.GetFiles(tempDir).Length, "Corrupt .tmp file must be cleaned up.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void GeneralSettingsViewModel_ApplyInstallResult_MapsAllOutcomesCleanly()
+    {
+        var mockSettings = new Mock<ISettingsService>();
+        mockSettings.Setup(s => s.Current).Returns(new global::LumiereMediaPlayer.Models.AppSettings());
+        var vm = new global::LumiereMediaPlayer.ViewModels.Settings.GeneralSettingsViewModel(mockSettings.Object)
+        {
+            LatestVersion = "1.0.1.154"
+        };
+
+        vm.ApplyInstallResult(new UpdateInstallResult
+        {
+            Succeeded = true,
+            Outcome = UpdateInstallOutcome.InstallerLaunched,
+            StatusMessage = "Opened"
+        });
+        Assert.AreEqual("Update", vm.InstallButtonText);
+        Assert.IsTrue(vm.UpdateStatusText.Contains("Windows App Installer"));
+        Assert.IsTrue(vm.UpdateStatusText.Contains("1.0.1.154"));
+
+        vm.ApplyInstallResult(new UpdateInstallResult
+        {
+            Succeeded = true,
+            Outcome = UpdateInstallOutcome.InstalledInApp,
+            StatusMessage = "Installing"
+        });
+        Assert.AreEqual("Installing...", vm.InstallButtonText);
+
+        vm.ApplyInstallResult(new UpdateInstallResult
+        {
+            Succeeded = false,
+            Outcome = UpdateInstallOutcome.Failed,
+            StatusMessage = "Download timed out."
+        });
+        Assert.AreEqual("Update", vm.InstallButtonText);
+        Assert.AreEqual("Download timed out.", vm.UpdateStatusText);
+
+        vm.ApplyInstallResult(new UpdateInstallResult
+        {
+            Succeeded = false,
+            Outcome = UpdateInstallOutcome.Cancelled
+        });
+        Assert.AreEqual("Update", vm.InstallButtonText);
+        Assert.IsTrue(vm.UpdateStatusText.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static byte[] CreateSyntheticMsixZipBytes(bool includeSignature, bool includeBlockMap)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            if (includeSignature)
+            {
+                using var writer = new StreamWriter(archive.CreateEntry("AppxSignature.p7x").Open());
+                writer.Write("sig");
+            }
+            if (includeBlockMap)
+            {
+                using var writer = new StreamWriter(archive.CreateEntry("AppxBlockMap.xml").Open());
+                writer.Write("<BlockMap/>");
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private sealed class StubPackageHttpHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+
+        public StubPackageHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder)
+        {
+            _responder = responder;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(_responder(request));
+        }
+    }
+
+    private sealed class SyncProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _handler;
+
+        public SyncProgress(Action<T> handler)
+        {
+            _handler = handler;
+        }
+
+        public void Report(T value) => _handler(value);
     }
 }

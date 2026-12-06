@@ -135,15 +135,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
         _ = CheckWindowsHelloStatusAsync();
 
-        try
-        {
-            var packageVersion = Windows.ApplicationModel.Package.Current.Id.Version;
-            UpdateStatusText = $"Current version: v{packageVersion.Major}.{packageVersion.Minor}.{packageVersion.Build}";
-        }
-        catch
-        {
-            UpdateStatusText = "Current version: v1.0.0 (Development build)";
-        }
+        UpdateStatusText = $"Current version: v{UpdateService.GetCurrentPackageDisplayVersion()}";
     }
 
     public GeneralSettingsViewModel()
@@ -638,6 +630,9 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         if (!IsUpdateAvailable || IsCheckingForUpdates || IsInstallingUpdate) return;
         IsInstallingUpdate = true;
         InstallButtonText = "Downloading...";
+        UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+            ? "Downloading update package..."
+            : $"Downloading v{LatestVersion}...";
 
         try
         {
@@ -646,30 +641,76 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 if (percent < 100.0)
                 {
                     InstallButtonText = $"Downloading {percent:F0}%...";
+                    UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+                        ? $"Downloading update ({percent:F0}%)..."
+                        : $"Downloading v{LatestVersion} ({percent:F0}%)...";
                 }
                 else
                 {
                     InstallButtonText = "Installing...";
+                    UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+                        ? "Launching Windows App Installer..."
+                        : $"Launching installer for v{LatestVersion}...";
                 }
             });
 
-            bool launched = await UpdateService.InstallUpdateAsync(_downloadUri, progress);
-            if (launched)
-            {
-                InstallButtonText = "Installing...";
-            }
-            else
-            {
-                InstallButtonText = "Update";
-            }
+            var result = await UpdateService.InstallUpdateDetailedAsync(_downloadUri, progress);
+            ApplyInstallResult(result);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             InstallButtonText = "Update";
+            UpdateStatusText = $"Update failed: {ex.Message}";
         }
         finally
         {
             IsInstallingUpdate = false;
+        }
+    }
+
+    internal void ApplyInstallResult(UpdateInstallResult result)
+    {
+        if (result == null)
+        {
+            InstallButtonText = "Update";
+            UpdateStatusText = "Update failed. Please try again.";
+            return;
+        }
+
+        switch (result.Outcome)
+        {
+            case UpdateInstallOutcome.InstalledInApp:
+                InstallButtonText = "Installing...";
+                UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+                    ? "Installing update..."
+                    : $"Installing v{LatestVersion}...";
+                break;
+
+            case UpdateInstallOutcome.InstallerLaunched:
+                InstallButtonText = "Update";
+                UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+                    ? result.StatusMessage
+                    : $"Windows App Installer opened for v{LatestVersion} — click Update to finish installing.";
+                break;
+
+            case UpdateInstallOutcome.BrowserFallbackLaunched:
+                InstallButtonText = "Update";
+                UpdateStatusText = result.StatusMessage;
+                break;
+
+            case UpdateInstallOutcome.Cancelled:
+                InstallButtonText = "Update";
+                UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
+                    ? "Update cancelled."
+                    : $"v{LatestVersion} (Update cancelled)";
+                break;
+
+            default:
+                InstallButtonText = "Update";
+                UpdateStatusText = string.IsNullOrWhiteSpace(result.StatusMessage)
+                    ? "Update failed. Please try again."
+                    : result.StatusMessage;
+                break;
         }
     }
 
