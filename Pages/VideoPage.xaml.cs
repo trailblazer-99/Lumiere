@@ -16,16 +16,21 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.ViewModels.Lumex;
 
 namespace LumiereMediaPlayer.Pages;
 
 public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
 {
     public VideoViewModel ViewModel { get; } = AppServices.VideoViewModel;
+    public LumexTelemetryOverlayViewModel LumexTelemetry { get; } = AppServices.LumexTelemetryViewModel;
     private readonly ITmdbService _tmdbService = AppServices.TmdbService;
     private readonly PropertyChangedEventHandler _viewModelPropertyChangedHandler;
     private readonly PropertyChangedEventHandler _playbackPropertyChangedHandler;
+    private readonly PropertyChangedEventHandler _lumexTelemetryChangedHandler;
     private readonly RoutedEventHandler _closeFullscreenHandler;
+    private DispatcherTimer? _lumexHudHideTimer;
+    private bool _isLumexHudPointerOver;
     private bool _eventHandlersDetached = true;
     private bool _isNavigatedFrom;
     private bool _isMetadataModalTracked;
@@ -68,6 +73,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
         _viewModelPropertyChangedHandler = OnViewModelPropertyChanged;
         _playbackPropertyChangedHandler = OnPlaybackPropertyChanged;
+        _lumexTelemetryChangedHandler = OnLumexTelemetryPropertyChanged;
         _closeFullscreenHandler = (_, _) => HideMetadataOverlay();
 
         AttachEventHandlers();
@@ -103,6 +109,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         {
             HdrStatusBadge.Visibility = isFullscreen ? Visibility.Collapsed : ViewModel.HdrBadgeVisibility;
         }
+        UpdateLumexPlayerPresentation();
 
         if (isFullscreen)
         {
@@ -400,6 +407,9 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         AppServices.PlaybackViewModel.PropertyChanged -= _playbackPropertyChangedHandler;
         AppServices.PlaybackViewModel.PropertyChanged += _playbackPropertyChangedHandler;
 
+        LumexTelemetry.PropertyChanged -= _lumexTelemetryChangedHandler;
+        LumexTelemetry.PropertyChanged += _lumexTelemetryChangedHandler;
+
         AppServices.DisplayManager.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged;
         AppServices.DisplayManager.AdvancedColorInfoChanged += OnAdvancedColorInfoChanged;
 
@@ -431,6 +441,8 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             VideoPlayerContainer.DoubleTapped += OnVideoDoubleTapped;
             VideoPlayerContainer.Tapped -= OnVideoTapped;
             VideoPlayerContainer.Tapped += OnVideoTapped;
+            VideoPlayerContainer.PointerMoved -= OnVideoContainerPointerMovedForHud;
+            VideoPlayerContainer.PointerMoved += OnVideoContainerPointerMovedForHud;
             VideoPlayerContainer.PointerWheelChanged -= OnVideoPointerWheelChanged;
             VideoPlayerContainer.PointerWheelChanged += OnVideoPointerWheelChanged;
         }
@@ -451,11 +463,13 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         if (_eventHandlersDetached) return;
         _eventHandlersDetached = true;
         CancelPendingVideoTap();
+        _lumexHudHideTimer?.Stop();
         if (VideoPlayerContainer != null)
         {
             VideoPlayerContainer.PointerPressed -= OnVideoPointerPressed;
             VideoPlayerContainer.DoubleTapped -= OnVideoDoubleTapped;
             VideoPlayerContainer.Tapped -= OnVideoTapped;
+            VideoPlayerContainer.PointerMoved -= OnVideoContainerPointerMovedForHud;
             VideoPlayerContainer.PointerWheelChanged -= OnVideoPointerWheelChanged;
         }
 
@@ -478,6 +492,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         this.KeyDown -= OnPageKeyDown;
         ViewModel.PropertyChanged -= _viewModelPropertyChangedHandler;
         AppServices.PlaybackViewModel.PropertyChanged -= _playbackPropertyChangedHandler;
+        LumexTelemetry.PropertyChanged -= _lumexTelemetryChangedHandler;
         AppServices.DisplayManager.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged;
         AppServices.Settings.SettingsChanged -= OnSettingsChanged;
 
@@ -635,6 +650,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             EnsurePlayerDocked();
             UpdateLayoutForWidth(this.ActualWidth);
             SyncMediaPlayer(true);
+            UpdateLumexPlayerPresentation();
             UpdateUiLuminance();
             UpdateEmptyState();
             PageContent.Opacity = 1.0;
@@ -1718,6 +1734,158 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
 
             ViewModel.PlayVideoCommand.Execute(video);
         }
+    }
+
+    private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isNavigatedFrom) return;
+        if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.IsStreamingRemote))
+        {
+            DispatcherQueue?.TryEnqueue(UpdateLumexPlayerPresentation);
+        }
+    }
+
+    private void UpdateLumexPlayerPresentation()
+    {
+        bool isLumex = LumexTelemetry.IsStreamingRemote;
+        bool showHud = isLumex && !_isFullscreen;
+
+        if (LumexPlayerHudBar != null)
+        {
+            LumexPlayerHudBar.Visibility = showHud ? Visibility.Visible : Visibility.Collapsed;
+            if (showHud)
+            {
+                ShowLumexHudBar();
+            }
+            else
+            {
+                _lumexHudHideTimer?.Stop();
+            }
+        }
+
+        if (LocalUpNextListView != null)
+        {
+            LocalUpNextListView.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (LumexPoolQueueListView != null)
+        {
+            LumexPoolQueueListView.Visibility = isLumex ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (LumexPoolBadge != null)
+        {
+            LumexPoolBadge.Visibility = isLumex ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (QueueSelectAllCheckBox != null)
+        {
+            QueueSelectAllCheckBox.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (QueueRefreshButton != null)
+        {
+            QueueRefreshButton.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (isLumex && LumexTelemetry.PooledQueueItems.Count == 0)
+        {
+            LumexTelemetry.RefreshPooledQueue();
+        }
+    }
+
+    private void ShowLumexHudBar()
+    {
+        if (LumexPlayerHudBar == null || !LumexTelemetry.IsStreamingRemote || _isFullscreen) return;
+
+        LumexPlayerHudBar.Opacity = 1.0;
+        if (_lumexHudHideTimer == null)
+        {
+            _lumexHudHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _lumexHudHideTimer.Tick += (_, _) =>
+            {
+                _lumexHudHideTimer.Stop();
+                if (!_isLumexHudPointerOver && LumexPlayerHudBar != null)
+                {
+                    LumexPlayerHudBar.Opacity = 0.0;
+                }
+            };
+        }
+
+        _lumexHudHideTimer.Stop();
+        if (!_isLumexHudPointerOver)
+        {
+            _lumexHudHideTimer.Start();
+        }
+    }
+
+    private void OnVideoContainerPointerMovedForHud(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        ShowLumexHudBar();
+    }
+
+    private void OnLumexHudPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _isLumexHudPointerOver = true;
+        ShowLumexHudBar();
+    }
+
+    private void OnLumexHudPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _isLumexHudPointerOver = false;
+        if (LumexTelemetry.IsStreamingRemote && !_isFullscreen)
+        {
+            _lumexHudHideTimer?.Stop();
+            _lumexHudHideTimer?.Start();
+        }
+    }
+
+    private void OnLumexHudTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnBackToLumexClick(object sender, RoutedEventArgs e)
+    {
+        App.MainWindowInstance?.NavigateTo(typeof(LumexPage));
+    }
+
+    private async void OnLumexQueueItemTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        try
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement fe)
+            {
+                await PlayLumexQueueItemAsync(fe.DataContext);
+            }
+        }
+        catch (Exception ex)
+        {
+            LumexTelemetry.StatusNotice = ex.Message;
+            LumexTelemetry.HasStatusNotice = true;
+        }
+    }
+
+    private async void OnLumexQueuePlayButtonClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement fe)
+            {
+                await PlayLumexQueueItemAsync(fe.DataContext);
+            }
+        }
+        catch (Exception ex)
+        {
+            LumexTelemetry.StatusNotice = ex.Message;
+            LumexTelemetry.HasStatusNotice = true;
+        }
+    }
+
+    private async System.Threading.Tasks.Task PlayLumexQueueItemAsync(object? dataContext)
+    {
+        if (dataContext is not LumexQueueItemModel item || item.IsCurrent) return;
+
+        var source = item.Entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline)
+                     ?? item.Entry.BestSource;
+        await AppServices.LumexPlayback.PlayPooledSourceAsync(source, LumexTelemetry.SelectedPreference);
     }
 }
 

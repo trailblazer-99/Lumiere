@@ -120,6 +120,7 @@ public sealed class CompositePeerTransport : IPeerTransport
         public ChunkFramingConnection(IPeerConnection inner)
         {
             _inner = inner;
+            _inner.Connected += (_, e) => Connected?.Invoke(this, e);
             _inner.ControlMessageReceived += (_, e) => ControlMessageReceived?.Invoke(this, e);
             _inner.BulkFrameReceived += OnInnerBulkFrame;
             _inner.Disconnected += (_, r) => Disconnected?.Invoke(this, r);
@@ -130,6 +131,7 @@ public sealed class CompositePeerTransport : IPeerTransport
         public int CurrentRttMs => _inner.CurrentRttMs;
         public bool IsConnected => _inner.IsConnected;
 
+        public event EventHandler? Connected;
         public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
         public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
         public event EventHandler<string>? Disconnected;

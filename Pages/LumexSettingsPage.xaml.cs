@@ -1,0 +1,129 @@
+using System;
+using System.ComponentModel;
+using LumiereMediaPlayer.ViewModels.Lumex;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace LumiereMediaPlayer.Pages;
+
+public sealed partial class LumexSettingsPage : Page
+{
+    private bool _subscribed;
+    public LumexViewModel ViewModel { get; }
+
+    public LumexSettingsPage()
+    {
+        ViewModel = AppServices.LumexViewModel;
+        InitializeComponent();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LumexViewModel.StatusMessage))
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                SettingsStatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            });
+        }
+    }
+
+    private async void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!_subscribed)
+            {
+                ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _subscribed = true;
+            }
+            SettingsStatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            await ViewModel.EnsureInitializedAsync();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_subscribed)
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribed = false;
+        }
+    }
+
+    private void OnBackToLumexClick(object sender, RoutedEventArgs e)
+    {
+        if (Frame?.CanGoBack == true)
+        {
+            Frame.GoBack();
+        }
+        else
+        {
+            App.MainWindowInstance?.NavigateTo(typeof(LumexPage), isRootNavSwitch: true);
+        }
+    }
+
+    private async void OnRemoveShareClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: Guid shareId })
+            {
+                await ViewModel.RemoveShareCommand.ExecuteAsync(shareId);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async void OnKickViewerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: ActiveViewerDisplayModel viewer })
+            {
+                await ViewModel.KickViewerCommand.ExecuteAsync(viewer.ViewerPeerId);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async void OnTogglePeerTranscodeClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: TrustedPeerDisplayModel peer })
+            {
+                await ViewModel.TogglePeerTranscodeCommand.ExecuteAsync(peer);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async void OnRevokePeerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: TrustedPeerDisplayModel peer })
+            {
+                await ViewModel.RevokePeerCommand.ExecuteAsync(peer.PeerId);
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+}

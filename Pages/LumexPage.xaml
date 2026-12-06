@@ -5,6 +5,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:LumiereMediaPlayer.ViewModels.Lumex"
+    xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -16,7 +17,7 @@
             <VisualStateGroup x:Name="LumexLayoutStates">
                 <VisualState x:Name="WideState">
                     <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="720" />
+                        <AdaptiveTrigger MinWindowWidth="780" />
                     </VisualState.StateTriggers>
                 </VisualState>
                 <VisualState x:Name="NarrowState">
@@ -24,24 +25,38 @@
                         <AdaptiveTrigger MinWindowWidth="0" />
                     </VisualState.StateTriggers>
                     <VisualState.Setters>
-                        <Setter Target="PageContent.Margin" Value="16,0,16,24" />
-                        <Setter Target="PooledGridLayout.MinItemWidth" Value="240" />
+                        <Setter Target="PageContent.Margin" Value="16,12,16,24" />
+                        <Setter Target="PooledGridLayout.MinItemWidth" Value="230" />
+                        <Setter Target="LumexHeaderCol1.Width" Value="0" />
+                        <Setter Target="LumexHeaderActions.(Grid.Row)" Value="1" />
+                        <Setter Target="LumexHeaderActions.(Grid.Column)" Value="0" />
+                        <Setter Target="LumexHeaderActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="LumexHeaderActions.Margin" Value="0,12,0,0" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
-        <ScrollViewer Margin="0,48,0,0">
-            <StackPanel x:Name="PageContent" Margin="32,0,32,24" Spacing="20">
+        <ScrollViewer
+            Margin="0,48,0,0"
+            HorizontalScrollMode="Disabled"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalContentAlignment="Stretch"
+            VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="PageContent" Margin="32,12,32,32" Spacing="24" HorizontalAlignment="Stretch">
 
-                <!-- Header & Mesh Status -->
+                <!-- Header -->
                 <Grid ColumnSpacing="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition x:Name="LumexHeaderCol1" Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Spacing="6">
+                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6">
                         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE968;" FontSize="24" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource PageTitleTextStyle}" Text="Lumex" VerticalAlignment="Center" />
@@ -51,29 +66,69 @@
                                     <Run Text="{x:Bind ViewModel.LocalPeerShortId, Mode=OneWay}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </TextBlock>
                             </Border>
+                            <Border Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Ellipse Width="8" Height="8" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="{x:Bind ViewModel.HasConnectedPeers, Mode=OneWay}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind ViewModel.MeshStatusSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                         <TextBlock Style="{StaticResource PageSubtitleTextStyle}" Text="Peer-to-peer media Server" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <StackPanel x:Name="LumexHeaderActions" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="20" Height="20" />
-                        <Button Command="{x:Bind ViewModel.RefreshPoolCommand}" ToolTipService.ToolTip="Refresh pooled library and broadcast catalog">
+                        <Button CornerRadius="8" Click="OnOpenPairDialogClick" ToolTipService.ToolTip="Pair a new computer once">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                                <TextBlock Text="Sync Pool" />
+                                <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                <TextBlock Text="Pair PC" />
                             </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource AccentButtonStyle}" CornerRadius="8" ToolTipService.ToolTip="Share videos or a folder into the peer pool">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                <TextBlock Text="Share Videos" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="Share Video Files..." Command="{x:Bind ViewModel.PickShareFilesCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8E5;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="Share Video Folder..." Command="{x:Bind ViewModel.PickShareFolderCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8B7;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button CornerRadius="8" Command="{x:Bind ViewModel.RefreshPoolCommand}" ToolTipService.ToolTip="Sync &amp; refresh pooled videos">
+                            <FontIcon Glyph="&#xE72C;" FontSize="15" />
+                        </Button>
+                        <Button
+                            x:Name="LumexSettingsButton"
+                            CornerRadius="8"
+                            Width="36"
+                            Height="36"
+                            Padding="0"
+                            Click="OnOpenLumexSettingsClick"
+                            AutomationProperties.Name="Lumex Settings"
+                            ToolTipService.ToolTip="Lumex Settings">
+                            <AnimatedIcon Width="18" Height="18" Foreground="{ThemeResource TextFillColorPrimaryBrush}">
+                                <AnimatedIcon.Source>
+                                    <animatedvisuals:AnimatedSettingsVisualSource />
+                                </AnimatedIcon.Source>
+                                <AnimatedIcon.FallbackIconSource>
+                                    <SymbolIconSource Symbol="Setting" />
+                                </AnimatedIcon.FallbackIconSource>
+                            </AnimatedIcon>
                         </Button>
                     </StackPanel>
                 </Grid>
 
-                <!-- Section Navigation Pills -->
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <ToggleButton x:Name="PoolTabButton" Content="Pooled Library" IsChecked="True" CornerRadius="8" Click="OnSectionTabClick" Tag="0" />
-                    <ToggleButton x:Name="SharesTabButton" Content="My Shares &amp; Host" IsChecked="False" CornerRadius="8" Click="OnSectionTabClick" Tag="1" />
-                    <ToggleButton x:Name="PeersTabButton" Content="Trusted Peers &amp; Network" IsChecked="False" CornerRadius="8" Click="OnSectionTabClick" Tag="2" />
-                </StackPanel>
-
-                <!-- Status Message Banner -->
+                <!-- Feedback Banner -->
                 <InfoBar
                     x:Name="StatusInfoBar"
                     IsOpen="False"
@@ -81,310 +136,213 @@
                     Severity="Informational"
                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
 
-                <!-- SECTION 0: POOLED LIBRARY -->
-                <StackPanel x:Name="PooledLibraryPanel" Spacing="16" Visibility="Visible">
-                    <Grid ColumnSpacing="10">
+                <!-- Connected Devices Strip -->
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Paired Computers" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Pair once — stays saved until you unpair" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Border
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="14,12"
+                        Visibility="{x:Bind ViewModel.HasTrustedPeers, Mode=OneWay}">
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinColumnSpacing="12" MinRowSpacing="10" MinItemWidth="290" MinItemHeight="68" ItemsJustification="Start" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TrustedPeerDisplayModel">
+                                    <Border
+                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="12,10">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Grid Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                                <FontIcon Glyph="&#xE7F4;" FontSize="16" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Grid>
+
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock Text="{x:Bind DisplayName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Ellipse Width="7" Height="7" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="{x:Bind IsOnline}" VerticalAlignment="Center" />
+                                                    <Ellipse Width="7" Height="7" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="{x:Bind IsConnecting}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{x:Bind StatusText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <Button
+                                                Grid.Column="2"
+                                                Content="{x:Bind ActionLabel}"
+                                                CornerRadius="8"
+                                                Padding="12,5"
+                                                FontSize="12"
+                                                Tag="{x:Bind}"
+                                                Click="OnTogglePeerConnectClick" />
+
+                                            <Button
+                                                Grid.Column="3"
+                                                CornerRadius="8"
+                                                Width="30"
+                                                Height="30"
+                                                Padding="0"
+                                                ToolTipService.ToolTip="Peer options">
+                                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                                <Button.Flyout>
+                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                        <MenuFlyoutItem Text="Permissions in Settings" Click="OnOpenLumexSettingsClick">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE713;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                        <MenuFlyoutItem Text="Unpair Computer" Tag="{x:Bind}" Click="OnRevokePeerClick">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE74D;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
+                                                    </MenuFlyout>
+                                                </Button.Flyout>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </Border>
+                </StackPanel>
+
+                <!-- Search Dialog (Visual Parity With App Search Dialogs, Zero Controls Beside It) -->
+                <AutoSuggestBox
+                    x:Name="LumexPoolSearchBox"
+                    Style="{StaticResource PillAutoSuggestBoxStyle}"
+                    PlaceholderText="Search pooled videos..."
+                    Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                    Width="340"
+                    Height="36"
+                    HorizontalAlignment="Left">
+                    <AutoSuggestBox.QueryIcon>
+                        <AnimatedIcon x:Name="LumexSearchAnimatedIcon">
+                            <AnimatedIcon.Source>
+                                <animatedvisuals:AnimatedFindVisualSource />
+                            </AnimatedIcon.Source>
+                            <AnimatedIcon.FallbackIconSource>
+                                <SymbolIconSource Symbol="Find" />
+                            </AnimatedIcon.FallbackIconSource>
+                        </AnimatedIcon>
+                    </AutoSuggestBox.QueryIcon>
+                </AutoSuggestBox>
+
+                <!-- Pooled Video Library Grid -->
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-
-                        <AutoSuggestBox
-                            Grid.Column="0"
-                            PlaceholderText="Search pooled movies, shows, peers..."
-                            Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-
-                        <ToggleButton
-                            Grid.Column="1"
-                            Content="Online Only"
-                            IsChecked="{x:Bind ViewModel.ShowOnlineOnly, Mode=TwoWay}"
-                            ToolTipService.ToolTip="Show only videos from currently connected peers and your shared videos (hides offline cached items)" />
-
-                        <ToggleButton
-                            Grid.Column="2"
-                            Content="HDR Only"
-                            IsChecked="{x:Bind ViewModel.ShowHdrOnly, Mode=TwoWay}"
-                            ToolTipService.ToolTip="Show only HDR10, HLG, or Dolby Vision videos" />
-
-                        <ComboBox
-                            Grid.Column="3"
-                            Width="190"
-                            SelectedIndex="{x:Bind ViewModel.SelectedQualityIndex, Mode=TwoWay}"
-                            ToolTipService.ToolTip="Default playback quality preference">
-                            <ComboBoxItem Content="Auto (Direct / Adaptive)" />
-                            <ComboBoxItem Content="Full Quality (Direct)" />
-                            <ComboBoxItem Content="1080p High (12 Mbps)" />
-                            <ComboBoxItem Content="1080p Balanced (6 Mbps)" />
-                            <ComboBoxItem Content="720p (3.5 Mbps)" />
-                            <ComboBoxItem Content="480p (1.5 Mbps)" />
-                        </ComboBox>
+                        <TextBlock Grid.Column="0" Text="Pooled Library" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Click any video to stream — quality can be tuned in the video player" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                     </Grid>
 
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.FilteredPooledItems, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
                                 x:Name="PooledGridLayout"
-                                MinColumnSpacing="12"
-                                MinRowSpacing="12"
-                                MinItemWidth="290"
-                                MinItemHeight="132"
-                                Orientation="Horizontal" />
+                                MinColumnSpacing="14"
+                                MinRowSpacing="14"
+                                MinItemWidth="260"
+                                MinItemHeight="178"
+                                Orientation="Horizontal"
+                                ItemsJustification="Start" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:PooledItemCardModel">
-                                <Border
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                <Button
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch"
+                                    Padding="0"
+                                    CornerRadius="12"
                                     BorderThickness="1"
-                                    CornerRadius="10"
-                                    Padding="14">
-                                    <Grid RowSpacing="8">
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    Tag="{x:Bind}"
+                                    Click="OnPlayPooledItemClick">
+                                    <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="*" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
 
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                            <TextBlock Text="{x:Bind Subtitle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2">
+                                        <!-- Top Stage Banner -->
+                                        <Grid Grid.Row="0" Background="{ThemeResource ControlFillColorSecondaryBrush}" Padding="12,10">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="7,3">
+                                                    <TextBlock Text="{x:Bind PeerSourceLabel}" FontSize="11" FontWeight="SemiBold" />
+                                                </Border>
+                                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="6" Padding="7,3">
                                                     <TextBlock Text="{x:Bind ResolutionBadge}" FontSize="11" FontWeight="SemiBold" />
                                                 </Border>
-                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2">
-                                                    <TextBlock Text="{x:Bind HdrBadge}" FontSize="11" Foreground="{ThemeResource AccentFillColorDefaultBrush}" FontWeight="SemiBold" />
-                                                </Border>
-                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2">
-                                                    <TextBlock Text="{x:Bind LinkBadge}" FontSize="11" />
+                                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="6" Padding="7,3">
+                                                    <TextBlock Text="{x:Bind HdrBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                                 </Border>
                                             </StackPanel>
-                                        </StackPanel>
 
-                                        <Grid Grid.Row="1" ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch" VerticalAlignment="Bottom">
+                                                <TextBlock Text="{x:Bind FileSizeText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
 
-                                            <TextBlock Text="{x:Bind FileSizeText}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                            <Button
-                                                Grid.Column="1"
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                Padding="12,5"
-                                                IsEnabled="{x:Bind IsOnline}"
-                                                Tag="{x:Bind}"
-                                                Click="OnPlayPooledItemClick">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <FontIcon Glyph="&#xE768;" FontSize="12" />
-                                                    <TextBlock Text="Stream" FontSize="12" />
-                                                </StackPanel>
-                                            </Button>
+                                            <Border
+                                                Width="36"
+                                                Height="36"
+                                                CornerRadius="18"
+                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Bottom"
+                                                IsHitTestVisible="False">
+                                                <FontIcon Glyph="&#xE768;" FontSize="14" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
                                         </Grid>
+
+                                        <!-- Title & Peer Subtitle -->
+                                        <StackPanel Grid.Row="1" Padding="12,10" Spacing="2">
+                                            <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            <TextBlock Text="{x:Bind Subtitle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        </StackPanel>
                                     </Grid>
-                                </Border>
+                                </Button>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
-                </StackPanel>
 
-                <!-- SECTION 1: MY SHARES & HOST GUARDRAILS -->
-                <StackPanel x:Name="MySharesPanel" Spacing="16" Visibility="Collapsed">
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="12">
-                            <Grid>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Headless Host Sharing" FontSize="16" FontWeight="SemiBold" />
-                                    <TextBlock Text="Shared files stream silently to paired peers without interrupting or playing in your own Lumiere player." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind ViewModel.IsSharingEnabled, Mode=TwoWay}" OnContent="Sharing On" OffContent="Paused" />
-                            </Grid>
-
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Button Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.PickShareFolderCommand}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
-                                        <TextBlock Text="Share Folder" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Command="{x:Bind ViewModel.PickShareFilesCommand}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                                        <TextBlock Text="Share Files" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
-
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ShareRoots, Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="8" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:ShareRootDisplayModel">
-                                        <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="8" Padding="12,8">
-                                            <Grid>
-                                                <StackPanel VerticalAlignment="Center" Spacing="2">
-                                                    <TextBlock Text="{x:Bind DisplayName}" FontWeight="SemiBold" />
-                                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                                        <Run Text="{x:Bind KindLabel}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{x:Bind ItemCount}" />
-                                                        <Run Text=" items" />
-                                                    </TextBlock>
-                                                </StackPanel>
-                                                <Button HorizontalAlignment="Right" Content="Remove" Tag="{x:Bind ShareId}" Click="OnRemoveShareClick" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Host Thermal & Bandwidth Guardrails -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="12">
-                            <TextBlock Text="Host Guardrails" FontSize="16" FontWeight="SemiBold" />
-                            <Grid ColumnSpacing="16" RowSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <NumberBox Grid.Column="0" Header="Max Concurrent Peers" Minimum="1" Maximum="8" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.MaxConcurrentPeers, Mode=TwoWay}" />
-                                <NumberBox Grid.Column="1" Header="Upload Cap (Mbps, 0 = Max)" Minimum="0" Maximum="1000" SpinButtonPlacementMode="Inline" Value="{x:Bind ViewModel.MaxUploadMbps, Mode=TwoWay}" />
-                                <ToggleSwitch Grid.Column="2" Header="Live Hardware Transcoding" IsOn="{x:Bind ViewModel.AllowLiveTranscoding, Mode=TwoWay}" VerticalAlignment="Bottom" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Connected Viewers -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="Active Peer Streams" FontSize="16" FontWeight="SemiBold" />
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveViewers, Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="8" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:ActiveViewerDisplayModel">
-                                        <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="8" Padding="12,8">
-                                            <Grid>
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="{x:Bind ViewerDisplayName}" FontWeight="SemiBold" />
-                                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                                        <Run Text="{x:Bind MediaTitle}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{x:Bind TierLabel}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{x:Bind LinkBadge}" />
-                                                        <Run Text=" (" />
-                                                        <Run Text="{x:Bind ServedText}" />
-                                                        <Run Text=")" />
-                                                    </TextBlock>
-                                                </StackPanel>
-                                                <Button HorizontalAlignment="Right" Content="Kick" Tag="{x:Bind}" Click="OnKickViewerClick" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- SECTION 2: TRUSTED PEERS & ZERO-COST NETWORK -->
-                <StackPanel x:Name="TrustedPeersPanel" Spacing="16" Visibility="Collapsed">
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="12">
-                            <TextBlock Text="Pair a Trusted Peer (Two-Way Mesh)" FontSize="16" FontWeight="SemiBold" />
-                            <TextBlock Text="{x:Bind ViewModel.PairingStatusText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <StackPanel Grid.Column="0" Spacing="8">
-                                    <Button Style="{StaticResource AccentButtonStyle}" Content="Generate Invite Code" Command="{x:Bind ViewModel.CreatePairingCodeCommand}" />
-                                    <TextBox Header="Your Active Invite Code" IsReadOnly="True" Text="{x:Bind ViewModel.ActiveInviteCode, Mode=OneWay}" PlaceholderText="Click Generate Invite Code" />
-                                </StackPanel>
-
-                                <StackPanel Grid.Column="1" Spacing="8">
-                                    <TextBox Header="Enter Peer Invite Code" Text="{x:Bind ViewModel.JoinInviteCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="e.g. A7K9P2QX" />
-                                    <Button Content="Pair &amp; Connect" Command="{x:Bind ViewModel.AcceptPairingCodeCommand}" />
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Paired Peers -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="Paired Devices" FontSize="16" FontWeight="SemiBold" />
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="8" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:TrustedPeerDisplayModel">
-                                        <Border Background="{ThemeResource ControlFillColorDefaultBrush}" CornerRadius="8" Padding="12,10">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock FontWeight="SemiBold">
-                                                        <Run Text="{x:Bind DisplayName}" />
-                                                        <Run Text=" (" />
-                                                        <Run Text="{x:Bind ShortId}" />
-                                                        <Run Text=")" />
-                                                    </TextBlock>
-                                                    <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
-                                                        <Run Text="{x:Bind LinkBadge}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{x:Bind SharedItemCount}" />
-                                                        <Run Text=" shared items" />
-                                                    </TextBlock>
-                                                </StackPanel>
-
-                                                <ToggleButton Grid.Column="1" Content="Allow Transcode" IsChecked="{x:Bind AllowLiveTranscode}" Tag="{x:Bind}" Click="OnTogglePeerTranscodeClick" />
-                                                <Button Grid.Column="2" Content="Connect" Tag="{x:Bind}" Click="OnConnectPeerClick" />
-                                                <Button Grid.Column="3" Content="Unpair" Tag="{x:Bind}" Click="OnRevokePeerClick" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Zero-Cost Network & Optional BYO-TURN -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
-                        <StackPanel Spacing="12">
-                            <TextBlock Text="Zero-Cost Discovery &amp; Optional BYO-TURN" FontSize="16" FontWeight="SemiBold" />
-                            <TextBlock Text="Uses LAN mDNS, UPnP automatic port mapping, free public STUN, and LumiereProxy E2EE mailbox by default ($0 cost). Only supply a custom TURN relay if your network enforces double symmetric CGNAT." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-
-                            <TextBox Header="Local Peer Display Name" Text="{x:Bind ViewModel.LocalDeviceName, Mode=TwoWay}" />
-                            <TextBox Header="STUN Servers (Comma-Separated)" Text="{x:Bind ViewModel.StunServersText, Mode=TwoWay}" />
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="2*" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Grid.Column="0" Header="Optional Custom TURN URL" Text="{x:Bind ViewModel.CustomTurnUrl, Mode=TwoWay}" PlaceholderText="turn:your-relay.example.com:3478" />
-                                <TextBox Grid.Column="1" Header="TURN Username" Text="{x:Bind ViewModel.CustomTurnUsername, Mode=TwoWay}" />
-                                <PasswordBox Grid.Column="2" Header="TURN Credential" Password="{x:Bind ViewModel.CustomTurnCredential, Mode=TwoWay}" />
-                            </Grid>
-                            <Button Style="{StaticResource AccentButtonStyle}" Content="Save Network Settings" Command="{x:Bind ViewModel.SaveNetworkSettingsCommand}" />
+                    <!-- Clean Empty State -->
+                    <Border
+                        Visibility="{x:Bind ViewModel.IsPoolEmpty, Mode=OneWay}"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="28">
+                        <StackPanel HorizontalAlignment="Center" Spacing="8" MaxWidth="460">
+                            <FontIcon Glyph="&#xE968;" FontSize="32" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="No videos in the pool yet" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Click Share Videos to add your own videos, or Pair PC and click Connect to pull in your friend's shared library." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

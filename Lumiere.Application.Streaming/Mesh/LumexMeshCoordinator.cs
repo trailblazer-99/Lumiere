@@ -15,6 +15,14 @@ using Lumiere.Domain.Streaming.Policies;
 
 namespace Lumiere.Application.Streaming.Mesh;
 
+public enum PeerLinkStatus
+{
+    Offline = 0,
+    Connecting = 1,
+    Connected = 2,
+    Failed = 3
+}
+
 public interface ILocalShareCatalogProvider
 {
     VirtualCatalogSnapshot BuildLocalCatalogSnapshot(PeerId ownerPeerId, PeerId? targetPeerId, TrustedPeerRecord? trust);
@@ -47,6 +55,8 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         null,
         null);
 
+    private long _fastPollUntilUtcTicks;
+
     private bool _started;
     private int _disposed;
 
@@ -54,7 +64,9 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     {
         public required TrustedPeerRecord Trust { get; set; }
         public IPeerConnection? Connection { get; set; }
-        public bool IsOnline => Connection?.IsConnected == true;
+        public PeerLinkStatus Status { get; set; } = PeerLinkStatus.Offline;
+        public string? StatusDetail { get; set; }
+        public bool IsOnline => Connection?.IsConnected == true && Status == PeerLinkStatus.Connected;
         public TransportLinkType LinkType => Connection?.LinkType ?? TransportLinkType.Offline;
     }
 
@@ -179,7 +191,8 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         };
 
         await _peerStore.SaveTrustedPeerAsync(trust, ct).ConfigureAwait(false);
-        _peerLinks[trust.Id] = new PeerLinkEntry { Trust = trust };
+        _peerLinks[trust.Id] = new PeerLinkEntry { Trust = trust, Status = PeerLinkStatus.Connecting, StatusDetail = "Establishing P2P link..." };
+        BoostSignalingPolling(TimeSpan.FromSeconds(25));
         MeshStateChanged?.Invoke(this, EventArgs.Empty);
 
         // Initiate direct connection right after pairing.
@@ -211,7 +224,8 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         };
 
         await _peerStore.SaveTrustedPeerAsync(trust, ct).ConfigureAwait(false);
-        _peerLinks[trust.Id] = new PeerLinkEntry { Trust = trust };
+        _peerLinks[trust.Id] = new PeerLinkEntry { Trust = trust, Status = PeerLinkStatus.Connecting, StatusDetail = "Waiting for peer handshake..." };
+        BoostSignalingPolling(TimeSpan.FromSeconds(25));
         MeshStateChanged?.Invoke(this, EventArgs.Empty);
         await PollSignalingOnceAsync(ct).ConfigureAwait(false);
         return trust;
@@ -230,6 +244,10 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             return true;
         }
 
+        entry.Status = PeerLinkStatus.Connecting;
+        entry.StatusDetail = "Sending encrypted P2P offer...";
+        MeshStateChanged?.Invoke(this, EventArgs.Empty);
+
         await _connectLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -238,22 +256,51 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 return true;
             }
 
-            var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, _endpoints, ct).ConfigureAwait(false);
             if (!_signaling.IsConfigured)
             {
+                entry.Status = PeerLinkStatus.Failed;
+                entry.StatusDetail = "Signaling proxy is not configured.";
+                MeshStateChanged?.Invoke(this, EventArgs.Empty);
                 return false;
             }
 
+            var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, _endpoints, ct).ConfigureAwait(false);
             string cipher = SealPayloadForPeer(offerPayload, entry.Trust.PublicKeyBase64, identity.PrivateKeyPkcs8Base64);
             await _signaling.PostSignalAsync(
                 new SignalingEnvelope(Guid.NewGuid().ToString("N"), identity.Id, peerId, "offer", cipher, DateTimeOffset.UtcNow),
                 ct).ConfigureAwait(false);
 
+            entry.StatusDetail = "Waiting for peer response...";
+            BoostSignalingPolling(TimeSpan.FromSeconds(25));
+            MeshStateChanged?.Invoke(this, EventArgs.Empty);
+            _ = PollSignalingBurstThenMarkTimeoutAsync(peerId, _lifetimeCts.Token);
             return true;
+        }
+        catch (Exception ex)
+        {
+            entry.Status = PeerLinkStatus.Failed;
+            entry.StatusDetail = ex.Message;
+            MeshStateChanged?.Invoke(this, EventArgs.Empty);
+            return false;
         }
         finally
         {
             _connectLock.Release();
+        }
+    }
+
+    public async Task DisconnectPeerAsync(PeerId peerId)
+    {
+        if (_peerLinks.TryGetValue(peerId, out var entry))
+        {
+            if (entry.Connection != null)
+            {
+                try { await entry.Connection.DisposeAsync().ConfigureAwait(false); } catch { }
+                entry.Connection = null;
+            }
+            entry.Status = PeerLinkStatus.Offline;
+            entry.StatusDetail = null;
+            MeshStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -326,15 +373,19 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         return PooledCatalogMerger.Merge(identity.Id, identity.DisplayName, localItems, peerTuples);
     }
 
-    public IReadOnlyList<(TrustedPeerRecord Peer, bool IsOnline, TransportLinkType LinkType, int SharedCount)> GetPeerSummaries()
+    public IReadOnlyList<(TrustedPeerRecord Peer, PeerLinkStatus Status, TransportLinkType LinkType, int SharedCount, string? StatusDetail)> GetPeerSummaries()
     {
         return _peerLinks.Values
             .Select(entry =>
             {
                 int count = _peerCatalogs.TryGetValue(entry.Trust.Id, out var snap) ? snap.Items.Count : 0;
-                return (entry.Trust, entry.IsOnline, entry.LinkType, count);
+                PeerLinkStatus effective = entry.IsOnline
+                    ? PeerLinkStatus.Connected
+                    : entry.Status;
+                return (entry.Trust, effective, entry.LinkType, count, entry.StatusDetail);
             })
-            .OrderByDescending(x => x.IsOnline)
+            .OrderByDescending(x => x.effective == PeerLinkStatus.Connected)
+            .ThenByDescending(x => x.effective == PeerLinkStatus.Connecting)
             .ThenBy(x => x.Trust.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -372,8 +423,21 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     {
         var entry = _peerLinks.GetOrAdd(trust.Id, _ => new PeerLinkEntry { Trust = trust });
         entry.Connection = connection;
+        entry.Status = connection.IsConnected ? PeerLinkStatus.Connected : PeerLinkStatus.Connecting;
+        entry.StatusDetail = connection.IsConnected ? null : "Finalizing encrypted DataChannels...";
 
         _hostShare.RegisterPeerConnection(trust, connection);
+
+        connection.Connected += (_, _) =>
+        {
+            if (ReferenceEquals(entry.Connection, connection))
+            {
+                entry.Status = PeerLinkStatus.Connected;
+                entry.StatusDetail = null;
+                _ = SyncCatalogWithPeerAsync(trust, connection, _lifetimeCts.Token);
+                MeshStateChanged?.Invoke(this, EventArgs.Empty);
+            }
+        };
 
         connection.ControlMessageReceived += (_, bytes) =>
         {
@@ -388,16 +452,21 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             }
         };
 
-        connection.Disconnected += (_, _) =>
+        connection.Disconnected += (_, reason) =>
         {
             if (ReferenceEquals(entry.Connection, connection))
             {
                 entry.Connection = null;
+                entry.Status = PeerLinkStatus.Offline;
+                entry.StatusDetail = string.IsNullOrWhiteSpace(reason) ? null : reason;
             }
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
         };
 
-        _ = SyncCatalogWithPeerAsync(trust, connection, _lifetimeCts.Token);
+        if (connection.IsConnected)
+        {
+            _ = SyncCatalogWithPeerAsync(trust, connection, _lifetimeCts.Token);
+        }
         MeshStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -477,15 +546,39 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         }
     }
 
+    private void BoostSignalingPolling(TimeSpan duration)
+    {
+        long target = DateTimeOffset.UtcNow.Add(duration).Ticks;
+        Interlocked.Exchange(ref _fastPollUntilUtcTicks, target);
+    }
+
+    private async Task PollSignalingBurstThenMarkTimeoutAsync(PeerId peerId, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(18), ct).ConfigureAwait(false);
+            if (_peerLinks.TryGetValue(peerId, out var entry) && entry.Status == PeerLinkStatus.Connecting)
+            {
+                entry.Status = PeerLinkStatus.Offline;
+                entry.StatusDetail = "Peer did not respond (ensure Lumiere is open on the other PC).";
+                MeshStateChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch { }
+    }
+
     private async Task RunSignalingPollLoopAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 await PollSignalingOnceAsync(ct).ConfigureAwait(false);
-                await timer.WaitForNextTickAsync(ct).ConfigureAwait(false);
+
+                bool fastMode = DateTimeOffset.UtcNow.Ticks < Interlocked.Read(ref _fastPollUntilUtcTicks) ||
+                                _peerLinks.Values.Any(p => p.Status == PeerLinkStatus.Connecting);
+                TimeSpan delay = fastMode ? TimeSpan.FromMilliseconds(750) : TimeSpan.FromSeconds(10);
+                await Task.Delay(delay, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -493,7 +586,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             }
             catch
             {
-                try { await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false); } catch { break; }
+                try { await Task.Delay(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false); } catch { break; }
             }
         }
     }
@@ -505,38 +598,48 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             return;
         }
 
-        if (env.Kind == "offer")
+        try
         {
-            string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
-            if (string.IsNullOrEmpty(payload))
+            if (env.Kind == "offer")
             {
-                return;
+                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                if (string.IsNullOrEmpty(payload))
+                {
+                    return;
+                }
+                var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, _endpoints, ct).ConfigureAwait(false);
+                AttachPeerConnection(entry.Trust, conn);
+                string cipher = SealPayloadForPeer(answer, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                await _signaling.PostSignalAsync(
+                    new SignalingEnvelope(Guid.NewGuid().ToString("N"), _identity.Id, env.FromPeerId, "answer", cipher, DateTimeOffset.UtcNow),
+                    ct).ConfigureAwait(false);
+                BoostSignalingPolling(TimeSpan.FromSeconds(15));
             }
-            var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, _endpoints, ct).ConfigureAwait(false);
-            AttachPeerConnection(entry.Trust, conn);
-            string cipher = SealPayloadForPeer(answer, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
-            await _signaling.PostSignalAsync(
-                new SignalingEnvelope(Guid.NewGuid().ToString("N"), _identity.Id, env.FromPeerId, "answer", cipher, DateTimeOffset.UtcNow),
-                ct).ConfigureAwait(false);
+            else if (env.Kind == "answer")
+            {
+                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                if (string.IsNullOrEmpty(payload))
+                {
+                    return;
+                }
+                var conn = await _transport.CompleteOfferAsync(env.FromPeerId, env.FromPeerId.Value, payload, ct).ConfigureAwait(false);
+                AttachPeerConnection(entry.Trust, conn);
+            }
+            else if (env.Kind == "candidate")
+            {
+                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                if (string.IsNullOrEmpty(payload))
+                {
+                    return;
+                }
+                await _transport.AddIceCandidateAsync(env.FromPeerId, payload, ct).ConfigureAwait(false);
+            }
         }
-        else if (env.Kind == "answer")
+        catch (Exception ex)
         {
-            string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
-            if (string.IsNullOrEmpty(payload))
-            {
-                return;
-            }
-            var conn = await _transport.CompleteOfferAsync(env.FromPeerId, env.FromPeerId.Value, payload, ct).ConfigureAwait(false);
-            AttachPeerConnection(entry.Trust, conn);
-        }
-        else if (env.Kind == "candidate")
-        {
-            string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
-            if (string.IsNullOrEmpty(payload))
-            {
-                return;
-            }
-            await _transport.AddIceCandidateAsync(env.FromPeerId, payload, ct).ConfigureAwait(false);
+            entry.Status = PeerLinkStatus.Failed;
+            entry.StatusDetail = ex.Message;
+            MeshStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 

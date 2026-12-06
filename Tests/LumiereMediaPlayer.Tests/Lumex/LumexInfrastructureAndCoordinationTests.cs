@@ -39,9 +39,16 @@ public class LumexInfrastructureAndCoordinationTests
         public int CurrentRttMs => 2;
         public bool IsConnected { get; private set; } = true;
 
+        public event EventHandler? Connected;
         public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
         public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
         public event EventHandler<string>? Disconnected;
+
+        public void RaiseConnected()
+        {
+            IsConnected = true;
+            Connected?.Invoke(this, EventArgs.Empty);
+        }
 
         public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
         {
@@ -423,6 +430,12 @@ public class LumexInfrastructureAndCoordinationTests
         var pooledB = meshB.BuildPooledCatalog();
         Assert.IsTrue(pooledA.Any(e => e.Sources.Any(s => !s.IsLocal && s.Item.VirtualMediaId == itemBob.VirtualMediaId)), "Alice must see Bob's shared movie in pooled catalog.");
         Assert.IsTrue(pooledB.Any(e => e.Sources.Any(s => !s.IsLocal && s.Item.VirtualMediaId == itemAlice.VirtualMediaId)), "Bob must see Alice's shared movie in pooled catalog.");
+
+        var alicePeerSummary = meshA.GetPeerSummaries().Single();
+        Assert.AreEqual(PeerLinkStatus.Connected, alicePeerSummary.Status);
+
+        await meshA.DisconnectPeerAsync(alicePeerSummary.Peer.Id);
+        Assert.AreEqual(PeerLinkStatus.Offline, meshA.GetPeerSummaries().Single().Status);
     }
 
     [TestMethod]
@@ -436,6 +449,55 @@ public class LumexInfrastructureAndCoordinationTests
         StringAssert.Contains(sdp, "v=0");
         StringAssert.Contains(sdp, "m=application");
         StringAssert.Contains(sdp, "webrtc-datachannel");
+    }
+
+    [TestMethod]
+    public async Task LibDataChannelPeerTransport_TwoLocalPeers_ConnectDataChannelsAndTransferFrames()
+    {
+        await using var transportA = new LibDataChannelPeerTransport();
+        await using var transportB = new LibDataChannelPeerTransport();
+        var peerA = new PeerId("aaaa1111");
+        var peerB = new PeerId("bbbb2222");
+        var endpoints = new PeerLinkEndpoints(string.Empty, [], null, null, null, null);
+
+        var (offerSdp, _) = await transportA.CreateOfferAsync(peerA, peerB, endpoints, CancellationToken.None);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(offerSdp));
+
+        // AcceptOfferAsync must return immediately with answerSdp (no ICE/DataChannel deadlock wait).
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var (connB, answerSdp) = await transportB.AcceptOfferAsync(peerB, peerA, offerSdp, endpoints, CancellationToken.None);
+        sw.Stop();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(answerSdp));
+        Assert.IsTrue(sw.Elapsed < TimeSpan.FromSeconds(5), $"AcceptOfferAsync took {sw.Elapsed.TotalSeconds:F1}s; should return immediately without waiting for peer answer.");
+
+        var connAConnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connBConnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.Connected += (_, _) => connBConnected.TrySetResult(true);
+
+        var connA = await transportA.CompleteOfferAsync(peerB, string.Empty, answerSdp, CancellationToken.None);
+        connA.Connected += (_, _) => connAConnected.TrySetResult(true);
+        if (connA.IsConnected) connAConnected.TrySetResult(true);
+        if (connB.IsConnected) connBConnected.TrySetResult(true);
+
+        var completed = await Task.WhenAll(
+            connAConnected.Task.WaitAsync(TimeSpan.FromSeconds(10)),
+            connBConnected.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.IsTrue(completed[0] && completed[1], "Both peers must establish live SCTP DataChannels over WebRTC.");
+        Assert.IsTrue(connA.IsConnected && connB.IsConnected);
+
+        var ctrlReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bulkReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.ControlMessageReceived += (_, payload) => ctrlReceived.TrySetResult(Encoding.UTF8.GetString(payload.Span));
+        connA.BulkFrameReceived += (_, payload) => bulkReceived.TrySetResult(payload.ToArray());
+
+        await connA.SendControlAsync("{\"type\":\"lumex-ping\"}"u8.ToArray(), CancellationToken.None);
+        byte[] sampleBulk = [10, 20, 30, 40, 50, 60];
+        await connB.SendBulkFrameAsync(sampleBulk, CancellationToken.None);
+
+        string ctrlText = await ctrlReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        byte[] bulkBytes = await bulkReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual("{\"type\":\"lumex-ping\"}", ctrlText);
+        CollectionAssert.AreEqual(sampleBulk, bulkBytes);
     }
 
     [TestMethod]

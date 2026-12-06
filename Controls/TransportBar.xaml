@@ -408,12 +408,19 @@
                 <Button
                     x:Name="LumexStreamButton"
                     AutomationProperties.Name="Lumex peer stream quality and telemetry"
-                    Style="{StaticResource TransportIconButtonStyle}"
+                    Style="{StaticResource GlassPillButtonStyle}"
+                    Height="30"
+                    Padding="10,0"
+                    CornerRadius="15"
+                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
                     ToolTipService.ToolTip="Lumex Quality &amp; Telemetry"
                     Visibility="Collapsed">
-                    <FontIcon x:Name="LumexStreamIcon" FontSize="16" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon x:Name="LumexStreamIcon" FontSize="13" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LumexQualityPillText" Text="Auto" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
                     <Button.Flyout>
                         <Flyout x:Name="LumexFlyout" Placement="Top" helpers:FlyoutHelper.FollowBackdrop="True">
                             <Flyout.FlyoutPresenterStyle>

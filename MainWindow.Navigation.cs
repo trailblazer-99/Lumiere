@@ -1189,7 +1189,7 @@ public sealed partial class MainWindow
         if (content is PlaylistsPage || pageType == typeof(PlaylistsPage)) return FindNavItem("playlists");
         if (content is NowPlayingPage || pageType == typeof(NowPlayingPage)) return NowPlayingNavItem;
         if (content is SettingsPage || pageType == typeof(SettingsPage)) return SettingsNavItem;
-        if (content is LumexPage || pageType == typeof(LumexPage)) return FindNavItem("lumex");
+        if (content is LumexPage || content is LumexSettingsPage || pageType == typeof(LumexPage) || pageType == typeof(LumexSettingsPage)) return FindNavItem("lumex");
         if (NavigationService.IsStreamingSection(pageType, content)) return StreamingNavItem;
         return null;
     }
@@ -1745,7 +1745,7 @@ public sealed partial class MainWindow
                 SafeSetSelectedItem(StreamingNavItem);
                 UpdateStreamingFlyoutSelection();
             }
-            else if (ContentFrame.Content is LumexPage)
+            else if (ContentFrame.Content is LumexPage || ContentFrame.Content is LumexSettingsPage)
             {
                 activeNavTag = "lumex";
                 SafeSetSelectedItem(FindNavItem("lumex"));

@@ -1,15 +1,29 @@
 using System;
+using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Viewer;
 using Lumiere.Domain.Streaming.Models;
+using Lumiere.Domain.Streaming.Policies;
 using LumiereMediaPlayer.Services;
 
 namespace LumiereMediaPlayer.ViewModels.Lumex;
 
+public sealed record LumexQueueItemModel(
+    PooledMediaEntry Entry,
+    string Title,
+    string PeerSourceLabel,
+    string ResolutionLabel,
+    string HdrBadge,
+    string LinkBadge,
+    string FileSizeText,
+    bool IsCurrent);
+
 /// <summary>
-/// Throttled UI-thread ViewModel driving the TransportBar Quality Flyout and low-throughput / relay warning InfoBar.
+/// Throttled UI-thread ViewModel driving the TransportBar Quality Flyout, VideoPage HUD/Queue, and low-throughput InfoBar.
 /// </summary>
 public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposable
 {
@@ -17,22 +31,35 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     private readonly IUiDispatcherQueue _dispatcher;
     private readonly EventHandler<StreamTelemetrySnapshot> _telemetryHandler;
     private readonly EventHandler<PreparedPeerPlayback> _reloadHandler;
+    private LumexMeshCoordinator? _mesh;
+    private Guid _currentMediaId;
     private DateTimeOffset _lastUiUpdate = DateTimeOffset.MinValue;
     private bool _disposed;
 
     [ObservableProperty] public partial bool IsStreamingRemote { get; set; }
     [ObservableProperty] public partial string PeerDisplayName { get; set; } = string.Empty;
+    [ObservableProperty] public partial string StreamTitle { get; set; } = string.Empty;
     [ObservableProperty] public partial string LinkBadgeText { get; set; } = "Direct P2P";
+    [ObservableProperty] public partial string SourceLinkSummary { get; set; } = string.Empty;
+    [ObservableProperty] public partial string CompactQualityPillText { get; set; } = "Auto";
     [ObservableProperty] public partial string ActiveTierText { get; set; } = "Full Quality (Direct)";
     [ObservableProperty] public partial string TransferRateText { get; set; } = "0.0 Mbps";
     [ObservableProperty] public partial string SourceBitrateText { get; set; } = "0.0 Mbps";
     [ObservableProperty] public partial string BufferHealthText { get; set; } = "0.0 s";
+    [ObservableProperty] public partial double BufferPercent { get; set; }
+    [ObservableProperty] public partial string BufferAndSpeedText { get; set; } = string.Empty;
     [ObservableProperty] public partial string RttText { get; set; } = "-- ms";
     [ObservableProperty] public partial string EncoderText { get; set; } = "Untouched Direct";
+    [ObservableProperty] public partial string HdrBadgeText { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool IsHdrBadgeVisible { get; set; }
     [ObservableProperty] public partial bool IsWarningBannerVisible { get; set; }
     [ObservableProperty] public partial string WarningBannerText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsDirectOverrideHintVisible { get; set; }
+    [ObservableProperty] public partial bool HasStatusNotice { get; set; }
+    [ObservableProperty] public partial string StatusNotice { get; set; } = string.Empty;
     [ObservableProperty] public partial StreamQualityPreference SelectedPreference { get; set; } = StreamQualityPreference.Auto;
+
+    public ObservableCollection<LumexQueueItemModel> PooledQueueItems { get; } = new();
 
     public LumexTelemetryOverlayViewModel(ViewerStreamCoordinator viewer, IUiDispatcherQueue dispatcher)
     {
@@ -40,42 +67,172 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         _dispatcher = dispatcher;
 
         _telemetryHandler = OnTelemetryUpdated;
-        _reloadHandler = (_, prep) => _dispatcher.TryEnqueue(() =>
-        {
-            IsStreamingRemote = true;
-            PeerDisplayName = prep.PeerDisplayName;
-            LinkBadgeText = LumexViewModel.FormatLinkBadge(prep.LinkType);
-            IsWarningBannerVisible = !string.IsNullOrWhiteSpace(prep.WarningMessage);
-            WarningBannerText = prep.WarningMessage ?? string.Empty;
-        });
+        _reloadHandler = (_, prep) => _dispatcher.TryEnqueue(() => ApplyPreparedMetadata(prep));
 
         _viewer.TelemetryUpdated += _telemetryHandler;
         _viewer.StreamReloadRequested += _reloadHandler;
     }
 
+    public void SyncRequestedPreference(StreamQualityPreference preference)
+    {
+        if (_disposed) return;
+        _dispatcher.TryEnqueue(() =>
+        {
+            SelectedPreference = preference;
+            CompactQualityPillText = FormatCompactQualityPill(preference);
+        });
+    }
+
+    public void NotifyStreamStarted(PreparedPeerPlayback prepared, LumexMeshCoordinator? mesh)
+    {
+        if (_disposed) return;
+
+        if (_mesh != mesh)
+        {
+            if (_mesh != null)
+            {
+                _mesh.MeshStateChanged -= OnMeshStateChanged;
+            }
+            _mesh = mesh;
+            if (_mesh != null)
+            {
+                _mesh.MeshStateChanged += OnMeshStateChanged;
+            }
+        }
+
+        _currentMediaId = prepared.Media.VirtualMediaId;
+
+        _dispatcher.TryEnqueue(() =>
+        {
+            ApplyPreparedMetadata(prepared);
+            RefreshPooledQueueOnUiThread();
+        });
+    }
+
+    public void RefreshPooledQueue()
+    {
+        if (_disposed) return;
+        _dispatcher.TryEnqueue(RefreshPooledQueueOnUiThread);
+    }
+
+    private void OnMeshStateChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || !IsStreamingRemote) return;
+        _dispatcher.TryEnqueue(RefreshPooledQueueOnUiThread);
+    }
+
+    private void ApplyPreparedMetadata(PreparedPeerPlayback prep)
+    {
+        _currentMediaId = prep.Media.VirtualMediaId;
+        IsStreamingRemote = true;
+        PeerDisplayName = prep.PeerDisplayName;
+        StreamTitle = prep.Media.Title;
+        LinkBadgeText = LumexViewModel.FormatLinkBadge(prep.LinkType);
+        SourceLinkSummary = $"Streaming from {prep.PeerDisplayName} · {LinkBadgeText}";
+        ActiveTierText = prep.InitialTier switch
+        {
+            ActivePlaybackTier.DirectByteRange => "Full Quality (Direct)",
+            ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (MF Audio)",
+            _ => prep.InitialProfile?.Label ?? "Variable Quality"
+        };
+        SourceBitrateText = $"{prep.Media.AverageBitrateBps / 1_000_000.0:F1} Mbps";
+        CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, prep.InitialTier);
+
+        string hdr = prep.Media.HdrFormat?.Trim() ?? string.Empty;
+        IsHdrBadgeVisible = !string.IsNullOrEmpty(hdr) &&
+                            !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
+        HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;
+        BufferAndSpeedText = $"{SourceBitrateText} source";
+        StatusNotice = string.Empty;
+        HasStatusNotice = false;
+        IsWarningBannerVisible = !string.IsNullOrWhiteSpace(prep.WarningMessage);
+        WarningBannerText = prep.WarningMessage ?? string.Empty;
+    }
+
+    private void RefreshPooledQueueOnUiThread()
+    {
+        PooledQueueItems.Clear();
+        if (_mesh == null || !IsStreamingRemote) return;
+
+        var pooled = _mesh.BuildPooledCatalog();
+        foreach (var entry in pooled)
+        {
+            // Surface online remote videos from paired peers so Up Next feels like a live streaming queue.
+            var remoteSource = entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline);
+            if (remoteSource == null) continue;
+
+            bool isCurrent = entry.Sources.Any(s => s.Item.VirtualMediaId == _currentMediaId);
+            string hdr = entry.PrimaryItem.HdrFormat?.Trim() ?? string.Empty;
+            string hdrBadge = !string.IsNullOrEmpty(hdr) && !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase)
+                ? hdr.ToUpperInvariant()
+                : string.Empty;
+
+            PooledQueueItems.Add(new LumexQueueItemModel(
+                entry,
+                entry.PrimaryItem.Title,
+                remoteSource.OwnerDisplayName,
+                entry.PrimaryItem.ResolutionLabel,
+                hdrBadge,
+                LumexViewModel.FormatLinkBadge(remoteSource.LinkType),
+                LumexViewModel.FormatBytes(entry.PrimaryItem.FileSizeBytes),
+                isCurrent));
+        }
+    }
+
     public void NotifyStreamCleared()
     {
+        _currentMediaId = Guid.Empty;
         _dispatcher.TryEnqueue(() =>
         {
             IsStreamingRemote = false;
+            SelectedPreference = StreamQualityPreference.Auto;
+            PeerDisplayName = string.Empty;
+            StreamTitle = string.Empty;
+            SourceLinkSummary = string.Empty;
+            CompactQualityPillText = "Auto";
+            HdrBadgeText = string.Empty;
+            IsHdrBadgeVisible = false;
+            BufferPercent = 0;
+            BufferAndSpeedText = string.Empty;
+            StatusNotice = string.Empty;
+            HasStatusNotice = false;
             IsWarningBannerVisible = false;
+            WarningBannerText = string.Empty;
             IsDirectOverrideHintVisible = false;
+            PooledQueueItems.Clear();
         });
     }
 
     [RelayCommand]
     public async Task SetQualityPreferenceAsync(StreamQualityPreference preference)
     {
-        SelectedPreference = preference;
-        bool overrideRelay = preference == StreamQualityPreference.FullQualityDirect;
-        await _viewer.SwitchQualityPreferenceAsync(preference, overrideRelay).ConfigureAwait(false);
+        _dispatcher.TryEnqueue(() =>
+        {
+            SelectedPreference = preference;
+            CompactQualityPillText = FormatCompactQualityPill(preference);
+            StatusNotice = $"Switching to {CompactQualityPillText}…";
+            HasStatusNotice = true;
+        });
+
+        try
+        {
+            bool overrideRelay = preference == StreamQualityPreference.FullQualityDirect;
+            await _viewer.SwitchQualityPreferenceAsync(preference, overrideRelay).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                StatusNotice = $"Quality switch issue: {ex.Message}";
+                HasStatusNotice = true;
+            });
+        }
     }
 
     [RelayCommand]
     public async Task SwitchToVariableFallbackAsync()
     {
-        SelectedPreference = StreamQualityPreference.Auto;
-        await _viewer.SwitchToVariableQualityFallbackAsync().ConfigureAwait(false);
+        await SetQualityPreferenceAsync(StreamQualityPreference.Auto).ConfigureAwait(false);
     }
 
     private void OnTelemetryUpdated(object? sender, StreamTelemetrySnapshot snapshot)
@@ -92,20 +249,41 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 
         _dispatcher.TryEnqueue(() =>
         {
-            IsStreamingRemote = _viewer.ActiveSessionId != Guid.Empty;
+            bool active = _viewer.ActiveSessionId != Guid.Empty;
+            IsStreamingRemote = active;
             PeerDisplayName = snapshot.PeerDisplayName;
             LinkBadgeText = LumexViewModel.FormatLinkBadge(snapshot.LinkType);
+            SourceLinkSummary = $"Streaming from {snapshot.PeerDisplayName} · {LinkBadgeText}";
             ActiveTierText = snapshot.ActiveProfileLabel;
+            CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, snapshot.ActiveTier);
             TransferRateText = $"{snapshot.EwmaThroughputBps / 1_000_000.0:F1} Mbps";
             SourceBitrateText = $"{snapshot.SourceBitrateBps / 1_000_000.0:F1} Mbps";
             BufferHealthText = $"{snapshot.BufferHealthSeconds:F1} s";
+            BufferPercent = Math.Clamp(snapshot.BufferHealthSeconds / 15.0 * 100.0, 0, 100);
+            BufferAndSpeedText = $"{TransferRateText} • {BufferHealthText} buf";
             RttText = $"{snapshot.RoundTripTimeMs} ms";
             EncoderText = snapshot.EncoderName;
             IsDirectOverrideHintVisible = snapshot.DirectQualityAvailableHint;
             IsWarningBannerVisible = snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive;
             WarningBannerText = snapshot.WarningMessage ?? string.Empty;
+            if (HasStatusNotice)
+            {
+                StatusNotice = string.Empty;
+                HasStatusNotice = false;
+            }
         });
     }
+
+    public static string FormatCompactQualityPill(StreamQualityPreference pref, ActivePlaybackTier? activeTier = null) => pref switch
+    {
+        StreamQualityPreference.Auto => activeTier == ActivePlaybackTier.DirectByteRange ? "Auto • Direct" : "Auto",
+        StreamQualityPreference.FullQualityDirect => "Direct",
+        StreamQualityPreference.Locked1080pHigh => "1080p High",
+        StreamQualityPreference.Locked1080pBalanced => "1080p",
+        StreamQualityPreference.Locked720p => "720p",
+        StreamQualityPreference.Locked480p => "480p",
+        _ => "Auto"
+    };
 
     public void Dispose()
     {
@@ -113,5 +291,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         _disposed = true;
         _viewer.TelemetryUpdated -= _telemetryHandler;
         _viewer.StreamReloadRequested -= _reloadHandler;
+        if (_mesh != null)
+        {
+            _mesh.MeshStateChanged -= OnMeshStateChanged;
+        }
     }
 }

@@ -56,6 +56,24 @@ public class LumexArchitectureHygieneTests
             "LumexPage.xaml must display 'Peer-to-peer media Server' subtitle under Lumex.");
         Assert.IsFalse(lumexXaml.Contains("HardwareEncoderLabel"),
             "LumexPage.xaml must not show the 'Native MF...' hardware encoder banner text.");
+        Assert.IsTrue(lumexXaml.Contains("PillAutoSuggestBoxStyle"),
+            "LumexPage.xaml must style search using Lumiere's PillAutoSuggestBoxStyle.");
+        Assert.IsFalse(lumexXaml.Contains("ShowOnlineOnly") || lumexXaml.Contains("ShowHdrOnly"),
+            "LumexPage.xaml must keep search clean without ShowOnlineOnly/ShowHdrOnly chips beside it.");
+
+        string lumexSettingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
+        Assert.IsTrue(lumexSettingsXaml.Contains("HardwareEncoderLabel"),
+            "LumexSettingsPage.xaml (+1 settings page) must host hardware encoder diagnostics.");
+        Assert.IsTrue(lumexSettingsXaml.Contains("HorizontalContentAlignment=\"Stretch\""),
+            "LumexSettingsPage.xaml ScrollViewer must stretch content cleanly without offset or clipping.");
+        Assert.IsFalse(lumexSettingsXaml.Contains("MaxWidth=\"1040\""),
+            "LumexSettingsPage.xaml PageContent must stretch full width without artificial MaxWidth side gap.");
+        Assert.IsTrue(lumexXaml.Contains("HorizontalContentAlignment=\"Stretch\""),
+            "LumexPage.xaml ScrollViewer must stretch content cleanly across the viewport.");
+
+        string videoPageXaml = File.ReadAllText(Path.Combine(root, "Pages", "VideoPage.xaml"));
+        Assert.IsTrue(videoPageXaml.Contains("x:Name=\"LumexPlayerHudBar\"") && videoPageXaml.Contains("x:Name=\"LumexPoolQueueListView\""),
+            "VideoPage.xaml must wire LumexPlayerHudBar and LumexPoolQueueListView for peer playback.");
     }
 
     [TestMethod]

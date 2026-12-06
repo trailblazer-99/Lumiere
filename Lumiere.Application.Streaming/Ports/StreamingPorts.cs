@@ -68,6 +68,7 @@ public interface IPeerConnection : IAsyncDisposable
     int CurrentRttMs { get; }
     bool IsConnected { get; }
 
+    event EventHandler? Connected;
     event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
     event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
     event EventHandler<string>? Disconnected;

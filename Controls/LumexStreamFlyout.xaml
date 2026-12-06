@@ -27,7 +27,7 @@
 
         <!-- Quality Selector -->
         <TextBlock Text="Stream Quality" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-        <StackPanel Spacing="4">
+        <StackPanel x:Name="QualityOptionsPanel" Spacing="4">
             <RadioButton Content="Auto (Adaptive)" GroupName="LumexFlyoutQuality" Tag="Auto" Click="OnQualityOptionClick" IsChecked="True" />
             <RadioButton Content="Full Quality (Direct)" GroupName="LumexFlyoutQuality" Tag="FullQualityDirect" Click="OnQualityOptionClick" />
             <RadioButton Content="1080p High (12 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pHigh" Click="OnQualityOptionClick" />
@@ -35,6 +35,15 @@
             <RadioButton Content="720p (3.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked720p" Click="OnQualityOptionClick" />
             <RadioButton Content="480p (1.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked480p" Click="OnQualityOptionClick" />
         </StackPanel>
+
+        <!-- Quality Switch Status Notice -->
+        <TextBlock
+            Visibility="{x:Bind ViewModel.HasStatusNotice, Mode=OneWay}"
+            Text="{x:Bind ViewModel.StatusNotice, Mode=OneWay}"
+            FontSize="11"
+            FontWeight="SemiBold"
+            Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+            TextWrapping="Wrap" />
 
         <MenuFlyoutSeparator />
 
@@ -46,6 +55,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -66,11 +76,19 @@
             <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
 
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="Peer Latency" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+            <ProgressBar
+                Grid.Row="3"
+                Grid.ColumnSpan="2"
+                Minimum="0"
+                Maximum="100"
+                Value="{x:Bind ViewModel.BufferPercent, Mode=OneWay}"
+                Margin="0,2,0,4" />
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="Encoder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" MaxWidth="150" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Peer Latency" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" MaxWidth="150" TextTrimming="CharacterEllipsis" />
         </Grid>
 
         <!-- Low-Throughput / Relay Warning + One-Click Variable Fallback -->

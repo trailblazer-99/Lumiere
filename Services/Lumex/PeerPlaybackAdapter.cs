@@ -79,6 +79,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         }
 
         var caps = DetectLocalViewerCapabilities();
+        AppServices.LumexTelemetryViewModel.SyncRequestedPreference(preference);
         var prepared = await _mesh.StartPooledStreamAsync(
             source,
             caps,
@@ -111,6 +112,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (MF Audio)",
                 _ => prepared.InitialProfile?.Label ?? "Variable Quality"
             };
+
+            AppServices.LumexTelemetryViewModel.NotifyStreamStarted(prepared, _mesh);
 
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,

@@ -121,10 +121,7 @@ public sealed partial class TransportBar : UserControl
                 var lumexVm = AppServices.LumexTelemetryViewModel;
                 lumexVm.PropertyChanged -= OnLumexTelemetryPropertyChanged;
                 lumexVm.PropertyChanged += OnLumexTelemetryPropertyChanged;
-                if (LumexStreamButton != null)
-                {
-                    LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
-                }
+                SyncLumexQualityPillUi(lumexVm);
             }
             catch { }
             UpdateAcrylicBackground();
@@ -2326,10 +2323,22 @@ public sealed partial class TransportBar : UserControl
 
     private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote) && LumexStreamButton != null)
+        if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText))
         {
-            bool visible = AppServices.LumexTelemetryViewModel.IsStreamingRemote;
-            LumexStreamButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            DispatcherQueue?.TryEnqueue(() => SyncLumexQualityPillUi(AppServices.LumexTelemetryViewModel));
+        }
+    }
+
+    private void SyncLumexQualityPillUi(ViewModels.Lumex.LumexTelemetryOverlayViewModel lumexVm)
+    {
+        if (LumexStreamButton != null)
+        {
+            LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (LumexQualityPillText != null)
+        {
+            LumexQualityPillText.Text = lumexVm.CompactQualityPillText;
         }
     }
 
