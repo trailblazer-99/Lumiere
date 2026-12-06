@@ -55,7 +55,7 @@ namespace Lumiere.Proxy
             // 0. Version endpoint for troubleshooting deployment
             if (service.Equals("version", StringComparison.OrdinalIgnoreCase))
             {
-                return new OkObjectResult(new { Version = "2.2.0", Status = "TMDB, Watchmode, Gemini, MusicAPI, Spotify, YouTube, TIDAL, Discogs, Genius Proxy" });
+                return new OkObjectResult(new { Version = "2.3.0", Status = "TMDB, Watchmode, Gemini, MusicAPI, Spotify, YouTube, TIDAL, Discogs, Genius, Lumex Proxy" });
             }
 
             // 1. Verify Secret App Token using constant-time comparison (prevents timing attacks and unauthorized proxy abuse)

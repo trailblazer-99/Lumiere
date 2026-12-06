@@ -53,7 +53,7 @@ internal static class LumexSignalingStore
     {
         EnsureTables();
         string[] segments = endpointPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length < 2)
+        if (segments.Length == 0)
         {
             return new BadRequestObjectResult("Invalid Lumex signaling route.");
         }

@@ -189,14 +189,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         var files = await _filePickers.PickMultipleMediaFilesAsync(
             PickerLocationId.VideosLibrary,
             PickerViewMode.List,
-            ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flac", ".mp3", ".wav", ".aac", ".m4a").ConfigureAwait(false);
+            ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts");
 
         if (files.Count == 0) return;
 
         IsBusy = true;
         try
         {
-            await _localShares.AddSharedFilesAsync(files).ConfigureAwait(false);
+            await _localShares.AddSharedFilesAsync(files);
             StatusMessage = $"Added {files.Count} file(s) to Lumex shares.";
         }
         finally
@@ -208,13 +208,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task PickShareFolderAsync()
     {
-        string? folder = await _filePickers.PickSingleFolderPathAsync(PickerLocationId.VideosLibrary).ConfigureAwait(false);
+        string? folder = await _filePickers.PickSingleFolderPathAsync(PickerLocationId.VideosLibrary);
         if (string.IsNullOrWhiteSpace(folder)) return;
 
         IsBusy = true;
         try
         {
-            await _localShares.AddSharedFolderAsync(folder).ConfigureAwait(false);
+            await _localShares.AddSharedFolderAsync(folder);
             StatusMessage = $"Shared folder added to Lumex pool.";
         }
         finally
@@ -226,7 +226,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RemoveShareAsync(Guid shareId)
     {
-        await _localShares.RemoveShareAsync(shareId).ConfigureAwait(false);
+        await _localShares.RemoveShareAsync(shareId);
     }
 
     [RelayCommand]
@@ -250,7 +250,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            PairingStatusText = $"Could not publish pairing code: {ex.Message}";
+            await _dispatcher.EnqueueAsync(() => PairingStatusText = $"Could not publish pairing code: {ex.Message}").ConfigureAwait(false);
         }
     }
 
@@ -265,8 +265,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
         try
         {
-            await EnsureInitializedAsync().ConfigureAwait(false);
-            var result = await _mesh.AcceptPairingInviteAsync(JoinInviteCode).ConfigureAwait(false);
+            await EnsureInitializedAsync();
+            var result = await _mesh.AcceptPairingInviteAsync(JoinInviteCode);
             if (result == null)
             {
                 PairingStatusText = "Invite code not found, expired, or signaling proxy unreachable.";
@@ -287,7 +287,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await _mesh.ConnectToPeerAsync(peerId).ConfigureAwait(false);
+            await _mesh.ConnectToPeerAsync(peerId);
             StatusMessage = $"Sent encrypted P2P connection offer to peer {peerId.ShortLabel}.";
         }
         catch (Exception ex)
@@ -299,14 +299,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RevokePeerAsync(PeerId peerId)
     {
-        await _mesh.RevokeAndUnpairPeerAsync(peerId).ConfigureAwait(false);
+        await _mesh.RevokeAndUnpairPeerAsync(peerId);
         StatusMessage = $"Unpaired and disconnected peer {peerId.ShortLabel}.";
     }
 
     [RelayCommand]
     private async Task KickViewerAsync(PeerId viewerPeerId)
     {
-        await _mesh.Host.RevokePeerAsync(viewerPeerId).ConfigureAwait(false);
+        await _mesh.Host.RevokePeerAsync(viewerPeerId);
         StatusMessage = $"Disconnected active viewer {viewerPeerId.ShortLabel}.";
     }
 
@@ -314,7 +314,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private async Task TogglePeerTranscodeAsync(TrustedPeerDisplayModel model)
     {
         var updated = model.RawRecord with { AllowLiveTranscode = !model.AllowLiveTranscode };
-        await _mesh.UpdatePeerPermissionsAsync(updated).ConfigureAwait(false);
+        await _mesh.UpdatePeerPermissionsAsync(updated);
     }
 
     [RelayCommand]
@@ -372,7 +372,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            await _playbackAdapter.PlayPooledSourceAsync(source, preference, overrideRelay).ConfigureAwait(false);
+            await _playbackAdapter.PlayPooledSourceAsync(source, preference, overrideRelay);
         }
         catch (Exception ex)
         {

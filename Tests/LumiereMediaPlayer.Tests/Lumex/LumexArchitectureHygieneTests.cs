@@ -48,6 +48,48 @@ public class LumexArchitectureHygieneTests
         string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         Assert.IsTrue(mainCs.Contains("HasActiveConnectionsOrStreams") && mainCs.Contains("PromptCloseWithActivePeersAsync"),
             "MainWindow.OnWindowClosing must prompt before closing when Lumex peers/streams are active.");
+
+        string lumexXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml"));
+        Assert.IsFalse(lumexXaml.Contains("<RadioButton") && lumexXaml.Contains("DefaultButtonStyle"),
+            "LumexPage.xaml must never apply Button-targeted styles to RadioButton controls.");
+        Assert.IsTrue(lumexXaml.Contains("Text=\"Peer-to-peer media Server\""),
+            "LumexPage.xaml must display 'Peer-to-peer media Server' subtitle under Lumex.");
+        Assert.IsFalse(lumexXaml.Contains("HardwareEncoderLabel"),
+            "LumexPage.xaml must not show the 'Native MF...' hardware encoder banner text.");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task LumexLocalShareProvider_OnlyPoolsExplicitlyAddedVideos()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_shares_{Guid.NewGuid():N}");
+        string storeDir = Path.Combine(tempDir, "store");
+        string mediaDir = Path.Combine(tempDir, "media");
+        Directory.CreateDirectory(storeDir);
+        Directory.CreateDirectory(mediaDir);
+
+        string videoPath = Path.Combine(mediaDir, "shared_movie.mkv");
+        string audioPath = Path.Combine(mediaDir, "ignored_song.mp3");
+        await File.WriteAllBytesAsync(videoPath, new byte[1024]);
+        await File.WriteAllBytesAsync(audioPath, new byte[1024]);
+
+        try
+        {
+            var guard = new Lumiere.Infrastructure.Streaming.Storage.CanonicalShareGuard();
+            var provider = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guard, storeDir);
+            await provider.LoadAndIndexSharesAsync();
+
+            // Initially empty — never sweeps unrelated local library videos
+            Assert.AreEqual(0, provider.GetLocalPoolableLibraryItems().Count);
+
+            await provider.AddSharedFolderAsync(mediaDir);
+            var pooled = provider.GetLocalPoolableLibraryItems();
+            Assert.AreEqual(1, pooled.Count);
+            Assert.AreEqual("shared_movie", pooled[0].Title);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     private static string GetProjectRoot()

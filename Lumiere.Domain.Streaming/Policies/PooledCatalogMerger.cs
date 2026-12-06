@@ -38,6 +38,11 @@ public static class PooledCatalogMerger
 
         foreach (var localItem in localSharedOrLibraryItems)
         {
+            if (!localItem.IsVideo)
+            {
+                continue;
+            }
+
             string key = BuildGroupKey(localItem);
             AddSource(grouped, key, new PooledMediaSource(
                 localPeerId,
@@ -57,6 +62,11 @@ public static class PooledCatalogMerger
 
             foreach (var item in snapshot.Items)
             {
+                if (!item.IsVideo)
+                {
+                    continue;
+                }
+
                 string key = BuildGroupKey(item);
                 AddSource(grouped, key, new PooledMediaSource(
                     peer.Id,

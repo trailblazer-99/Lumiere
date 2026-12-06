@@ -190,6 +190,7 @@ public sealed partial class MainWindow
         finally
         {
             _isNavigating = false;
+            EnsureSelectedNavItemMatchesCurrentPage();
         }
     }
 

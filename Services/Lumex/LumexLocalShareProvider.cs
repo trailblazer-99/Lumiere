@@ -28,10 +28,9 @@ public sealed record PersistedShareEntry(
 /// </summary>
 public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
 {
-    private static readonly HashSet<string> SupportedMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts",
-        ".mp3", ".flac", ".wav", ".aac", ".m4a", ".ogg", ".opus", ".alac"
+        ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts"
     };
 
     private static readonly HashSet<string> SupportedSubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -101,7 +100,13 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
         await _syncLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var validPaths = files.Select(f => f.Path).Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var validPaths = files
+                .Select(f => f.Path)
+                .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                            File.Exists(p) &&
+                            SupportedVideoExtensions.Contains(Path.GetExtension(p)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
             if (validPaths.Count == 0) return;
 
             string displayName = validPaths.Count == 1 ? Path.GetFileNameWithoutExtension(validPaths[0]) : $"Shared Files ({validPaths.Count})";
@@ -222,35 +227,22 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
 
     public IReadOnlyList<VirtualMediaItem> GetLocalPoolableLibraryItems()
     {
-        var items = new List<VirtualMediaItem>();
-        foreach (var track in MediaLibraryService.VideoTracks)
+        lock (_builtShares)
         {
-            if (string.IsNullOrEmpty(track.SourcePath)) continue;
+            var items = new List<VirtualMediaItem>();
+            foreach (var (_, _, entries) in _builtShares)
+            {
+                foreach (var (item, _, _) in entries)
+                {
+                    if (item.IsVideo)
+                    {
+                        items.Add(item);
+                    }
+                }
+            }
 
-            items.Add(new VirtualMediaItem(
-                VirtualMediaId: CreateDeterministicGuid($"local|{track.SourcePath}"),
-                ShareId: Guid.Empty,
-                Title: track.Title,
-                SeriesTitle: track.SeriesTitle,
-                SeasonNumber: track.IsSeries ? track.SeasonNumber : null,
-                EpisodeNumber: track.IsSeries ? track.EpisodeNumber : null,
-                FileSizeBytes: track.FileSize,
-                Duration: track.Duration,
-                ContainerExtension: track.FileExtension ?? Path.GetExtension(track.SourcePath),
-                VideoCodec: track.Codec ?? "Unknown",
-                AudioCodec: track.AudioFormat ?? "Unknown",
-                AverageBitrateBps: track.Bitrate,
-                Width: ParseWidth(track.Resolution),
-                Height: ParseHeight(track.Resolution),
-                FrameRate: track.FrameRate,
-                HdrFormat: track.HdrFormat ?? "SDR",
-                ContentHashPrefix: $"{track.Title}|{track.FileSize}",
-                SidecarSubtitles: Array.Empty<VirtualSubtitleTrack>(),
-                AudioTracks: Array.Empty<VirtualAudioTrack>(),
-                LastModifiedUtc: track.LastModifiedUtc == default ? DateTimeOffset.UtcNow : new DateTimeOffset(DateTime.SpecifyKind(track.LastModifiedUtc, DateTimeKind.Utc))));
+            return items;
         }
-
-        return items;
     }
 
     private Task RebuildCatalogLockedAsync(CancellationToken ct)
@@ -269,7 +261,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                     {
                         foreach (string file in Directory.EnumerateFiles(share.FolderRootPath, "*.*", SearchOption.AllDirectories))
                         {
-                            if (SupportedMediaExtensions.Contains(Path.GetExtension(file)))
+                            if (SupportedVideoExtensions.Contains(Path.GetExtension(file)))
                             {
                                 fileList.Add(file);
                             }
@@ -279,7 +271,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
                 }
                 else
                 {
-                    fileList.AddRange(share.FilePaths.Where(File.Exists));
+                    fileList.AddRange(share.FilePaths.Where(p => File.Exists(p) && SupportedVideoExtensions.Contains(Path.GetExtension(p))));
                 }
 
                 var entries = new List<(VirtualMediaItem, string, List<(Guid, string, string)>)>();
@@ -368,6 +360,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
             estimatedBitrate = 4_000_000;
         }
 
+        bool isVideo = SupportedVideoExtensions.Contains(ext);
         var item = new VirtualMediaItem(
             VirtualMediaId: virtualId,
             ShareId: shareId,
@@ -381,8 +374,8 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider
             VideoCodec: vidTrack?.CodecId ?? (ext == ".mkv" ? "hevc" : "h264"),
             AudioCodec: audTracks.FirstOrDefault()?.CodecId ?? "aac",
             AverageBitrateBps: estimatedBitrate,
-            Width: 3840,
-            Height: fi.Length > 4L * 1024 * 1024 * 1024 ? 2160 : 1080,
+            Width: isVideo ? 3840 : 0,
+            Height: isVideo ? (fi.Length > 4L * 1024 * 1024 * 1024 ? 2160 : 1080) : 0,
             FrameRate: vidTrack?.FrameRate ?? 23.976,
             HdrFormat: string.IsNullOrWhiteSpace(vidTrack?.HdrFormat) ? "SDR" : vidTrack.HdrFormat,
             ContentHashPrefix: $"{baseName}|{fi.Length}",

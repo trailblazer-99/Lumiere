@@ -10,18 +10,22 @@ public sealed partial class LumexPage : Page
 {
     public LumexViewModel ViewModel { get; }
 
+    private bool _subscribed;
+
     public LumexPage()
     {
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
-        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(LumexViewModel.StatusMessage))
         {
-            StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            });
         }
     }
 
@@ -29,11 +33,26 @@ public sealed partial class LumexPage : Page
     {
         try
         {
+            if (!_subscribed)
+            {
+                ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _subscribed = true;
+            }
+            StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
         }
         catch (Exception ex)
         {
             ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_subscribed)
+        {
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _subscribed = false;
         }
     }
 
@@ -44,6 +63,9 @@ public sealed partial class LumexPage : Page
             return;
         }
 
+        PoolTabButton.IsChecked = idx == 0;
+        SharesTabButton.IsChecked = idx == 1;
+        PeersTabButton.IsChecked = idx == 2;
         PooledLibraryPanel.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
         MySharesPanel.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
         TrustedPeersPanel.Visibility = idx == 2 ? Visibility.Visible : Visibility.Collapsed;

@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Lumiere.Domain.Streaming.Models;
 
 /// <summary>
 /// Stable cryptographic identifier derived from the SHA-256 digest of a peer's public identity key.
 /// </summary>
+[JsonConverter(typeof(PeerIdJsonConverter))]
 public readonly record struct PeerId
 {
     public string Value { get; }
@@ -55,6 +58,47 @@ public readonly record struct PeerId
     }
 
     public override string ToString() => Value;
+}
+
+public sealed class PeerIdJsonConverter : JsonConverter<PeerId>
+{
+    public override PeerId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string? val = reader.GetString();
+            return string.IsNullOrWhiteSpace(val) ? default : new PeerId(val);
+        }
+
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            string? found = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    string prop = reader.GetString() ?? string.Empty;
+                    reader.Read();
+                    if (string.Equals(prop, "value", StringComparison.OrdinalIgnoreCase) && reader.TokenType == JsonTokenType.String)
+                    {
+                        found = reader.GetString();
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+            }
+            return string.IsNullOrWhiteSpace(found) ? default : new PeerId(found);
+        }
+
+        return default;
+    }
+
+    public override void Write(Utf8JsonWriter writer, PeerId value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.Value ?? string.Empty);
+    }
 }
 
 [Flags]

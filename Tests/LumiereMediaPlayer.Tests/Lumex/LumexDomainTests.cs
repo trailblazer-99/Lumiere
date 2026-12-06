@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -178,5 +179,31 @@ public class LumexDomainTests
         Assert.IsTrue(sm.TryTransition(StreamSessionState.ActiveDirect));
         Assert.IsTrue(sm.TryTransition(StreamSessionState.ActiveVariable));
         Assert.IsTrue(sm.TryTransition(StreamSessionState.TornDown));
+    }
+
+    [TestMethod]
+    public void PeerId_SerializesAsFlatString_AndDeserializesStringOrLegacyObject()
+    {
+        var original = new PeerId("ab12cd34");
+        string json = JsonSerializer.Serialize(original);
+        Assert.AreEqual("\"ab12cd34\"", json);
+
+        var fromString = JsonSerializer.Deserialize<PeerId>(json);
+        Assert.AreEqual(original, fromString);
+
+        var fromLegacyObj = JsonSerializer.Deserialize<PeerId>("{\"value\":\"ab12cd34\"}");
+        Assert.AreEqual(original, fromLegacyObj);
+    }
+
+    [TestMethod]
+    public void PooledCatalogMerger_ExcludesAudioOnlyItemsFromVideoPool()
+    {
+        var localId = new PeerId("0000");
+        var videoItem = new VirtualMediaItem(Guid.NewGuid(), Guid.NewGuid(), "Movie", null, null, null, 1_000_000_000, TimeSpan.FromMinutes(90), ".mp4", "h264", "aac", 5_000_000, 1920, 1080, 24.0, "SDR", "vid1", [], [], DateTimeOffset.UtcNow);
+        var audioItem = new VirtualMediaItem(Guid.NewGuid(), Guid.NewGuid(), "Song", null, null, null, 10_000_000, TimeSpan.FromMinutes(3), ".flac", "Unknown", "flac", 1_000_000, 0, 0, 0, "SDR", "aud1", [], [], DateTimeOffset.UtcNow);
+
+        var merged = PooledCatalogMerger.Merge(localId, "MyPC", [videoItem, audioItem], []);
+        Assert.AreEqual(1, merged.Count);
+        Assert.AreEqual(videoItem.VirtualMediaId, merged[0].PrimaryItem.VirtualMediaId);
     }
 }
