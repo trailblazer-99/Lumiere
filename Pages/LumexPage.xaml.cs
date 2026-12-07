@@ -1,14 +1,23 @@
 using System;
 using System.ComponentModel;
+using Lumiere.Domain.Streaming.Models;
+using LumiereMediaPlayer.Controls;
+using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.ViewModels.Lumex;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 
 namespace LumiereMediaPlayer.Pages;
 
 public sealed partial class LumexPage : Page
 {
     private bool _subscribed;
+    private bool _isPerfFlyoutOpen;
+    private DispatcherTimer? _hostTelemetryTimer;
+    private EventHandler? _settingsChangedHandler;
+
     public LumexViewModel ViewModel { get; }
 
     public LumexPage()
@@ -26,6 +35,15 @@ public sealed partial class LumexPage : Page
                 StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             });
         }
+        else if (e.PropertyName == nameof(LumexViewModel.HasActiveViewers))
+        {
+            DispatcherQueue?.TryEnqueue(SyncHostTelemetryTimerState);
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue?.TryEnqueue(UpdateCardOrientationLayout);
     }
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -35,10 +53,15 @@ public sealed partial class LumexPage : Page
             if (!_subscribed)
             {
                 ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+                _settingsChangedHandler ??= OnSettingsChanged;
+                AppServices.Settings.SettingsChanged += _settingsChangedHandler;
                 _subscribed = true;
             }
+
+            UpdateCardOrientationLayout();
             StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
+            SyncHostTelemetryTimerState();
         }
         catch (Exception ex)
         {
@@ -48,10 +71,125 @@ public sealed partial class LumexPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        StopHostTelemetryTimer();
         if (_subscribed)
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            if (_settingsChangedHandler != null)
+            {
+                AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
+            }
             _subscribed = false;
+        }
+    }
+
+    private void OnPooledItemElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        ExtractMediaCard(args.Element)?.ApplyOrientation(AppServices.Settings.Current.CardOrientation);
+    }
+
+    private void UpdateCardOrientationLayout()
+    {
+        var orientation = AppServices.Settings.Current.CardOrientation;
+        bool isHorizontal = orientation == CardOrientation.Horizontal;
+        double minWidth = isHorizontal ? 280.0 : 150.0;
+        double minHeight = isHorizontal ? 225.0 : 290.0;
+
+        if (PooledGridLayout != null)
+        {
+            PooledGridLayout.MinItemWidth = minWidth;
+            PooledGridLayout.MinItemHeight = minHeight;
+            PooledGridLayout.MinColumnSpacing = isHorizontal ? 16 : 12;
+            PooledGridLayout.MinRowSpacing = 16;
+        }
+
+        if (PooledItemsRepeater?.ItemsSourceView == null) return;
+        for (int i = 0; i < PooledItemsRepeater.ItemsSourceView.Count; i++)
+        {
+            ExtractMediaCard(PooledItemsRepeater.TryGetElement(i))?.ApplyOrientation(orientation);
+        }
+    }
+
+    private static MediaCard? ExtractMediaCard(UIElement? element)
+    {
+        if (element is Grid grid)
+        {
+            foreach (var child in grid.Children)
+            {
+                if (child is Button btn && btn.Content is MediaCard card)
+                {
+                    return card;
+                }
+            }
+        }
+        else if (element is Button directBtn && directBtn.Content is MediaCard directCard)
+        {
+            return directCard;
+        }
+
+        return null;
+    }
+
+    private void OnHostPerfFlyoutOpening(object sender, object e)
+    {
+        _isPerfFlyoutOpen = true;
+        ViewModel.RefreshHostTelemetry();
+        SyncHostTelemetryTimerState();
+    }
+
+    private void OnHostPerfFlyoutClosed(object sender, object e)
+    {
+        _isPerfFlyoutOpen = false;
+        SyncHostTelemetryTimerState();
+    }
+
+    private void SyncHostTelemetryTimerState()
+    {
+        if (_isPerfFlyoutOpen || ViewModel.HasActiveViewers)
+        {
+            StartHostTelemetryTimer();
+        }
+        else
+        {
+            StopHostTelemetryTimer();
+        }
+    }
+
+    private void StartHostTelemetryTimer()
+    {
+        if (_hostTelemetryTimer == null)
+        {
+            _hostTelemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _hostTelemetryTimer.Tick += (_, _) => ViewModel.RefreshHostTelemetry();
+        }
+
+        if (!_hostTelemetryTimer.IsEnabled)
+        {
+            _hostTelemetryTimer.Start();
+        }
+    }
+
+    private void StopHostTelemetryTimer()
+    {
+        if (_hostTelemetryTimer != null && _hostTelemetryTimer.IsEnabled)
+        {
+            _hostTelemetryTimer.Stop();
+        }
+    }
+
+    private async void OnKickViewerFromPerfClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement { Tag: ActiveViewerDisplayModel viewer })
+            {
+                await ViewModel.KickViewerCommand.ExecuteAsync(viewer.ViewerPeerId);
+                ViewModel.RefreshHostTelemetry();
+            }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
         }
     }
 
@@ -83,6 +221,110 @@ public sealed partial class LumexPage : Page
             {
                 await ViewModel.RemovePooledCardCommand.ExecuteAsync(card);
             }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private void OnPooledCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement element || element.Tag is not PooledItemCardModel card)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var flyout = new MenuFlyout();
+        FlyoutHelper.SetFollowBackdrop(flyout, true);
+        if (Application.Current?.Resources?.TryGetValue("CinematicMenuFlyoutPresenterStyle", out var styleObj) == true &&
+            styleObj is Style cinematicStyle)
+        {
+            flyout.MenuFlyoutPresenterStyle = cinematicStyle;
+        }
+
+        flyout.Opening += (_, _) =>
+        {
+            ThemeHelper.ApplySystemBackdropToFlyout(flyout);
+            ThemeHelper.ApplyDarkThemeToMenuFlyout(flyout);
+            ThemeHelper.UpdateFlyoutPresenterInstance(flyout);
+        };
+
+        var playAuto = new MenuFlyoutItem
+        {
+            Text = card.HasRemoteSource ? "Stream (Auto)" : "Play",
+            Icon = new FontIcon { Glyph = "\uE768" }
+        };
+        playAuto.Click += (_, _) => _ = SafePlayPreferenceAsync(card, StreamQualityPreference.Auto);
+        flyout.Items.Add(playAuto);
+
+        if (card.HasRemoteSource)
+        {
+            var playDirect = new MenuFlyoutItem
+            {
+                Text = "Play Full Quality (Direct)",
+                Icon = new FontIcon { Glyph = "\uE968" }
+            };
+            playDirect.Click += (_, _) => _ = SafePlayPreferenceAsync(card, StreamQualityPreference.FullQualityDirect);
+            flyout.Items.Add(playDirect);
+
+            var qualitySubMenu = new MenuFlyoutSubItem
+            {
+                Text = "Stream Quality",
+                Icon = new FontIcon { Glyph = "\uE9E9" }
+            };
+            FlyoutHelper.MakeSubMenuFast(qualitySubMenu);
+
+            foreach (var (label, pref) in new[]
+            {
+                ("Auto (Adaptive)", StreamQualityPreference.Auto),
+                ("Full Quality (Direct)", StreamQualityPreference.FullQualityDirect),
+                ("1080p High (12 Mbps)", StreamQualityPreference.Locked1080pHigh),
+                ("1080p Balanced (6 Mbps)", StreamQualityPreference.Locked1080pBalanced),
+                ("720p (3.5 Mbps)", StreamQualityPreference.Locked720p),
+                ("480p (1.5 Mbps)", StreamQualityPreference.Locked480p)
+            })
+            {
+                var presetItem = new MenuFlyoutItem { Text = label };
+                presetItem.Click += (_, _) => _ = SafePlayPreferenceAsync(card, pref);
+                qualitySubMenu.Items.Add(presetItem);
+            }
+
+            flyout.Items.Add(qualitySubMenu);
+        }
+
+        var propertiesItem = new MenuFlyoutItem
+        {
+            Text = "Properties",
+            Icon = new FontIcon { Glyph = "\uE946" }
+        };
+        propertiesItem.Click += (_, _) => _ = RunUiActionSafeAsync(() => MediaFlyoutHelper.ShowPropertiesDialogAsync(card.DisplayMedia, XamlRoot));
+        flyout.Items.Add(propertiesItem);
+
+        if (card.CanRemoveLocal)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var removeItem = new MenuFlyoutItem
+            {
+                Text = "Remove from Lumex Shares",
+                Icon = new FontIcon { Glyph = "\uE74D" }
+            };
+            removeItem.Click += (_, _) => _ = RunUiActionSafeAsync(() => ViewModel.RemovePooledCardCommand.ExecuteAsync(card));
+            flyout.Items.Add(removeItem);
+        }
+
+        flyout.ShowAt(element, e.GetPosition(element));
+    }
+
+    private System.Threading.Tasks.Task SafePlayPreferenceAsync(PooledItemCardModel card, StreamQualityPreference preference)
+        => RunUiActionSafeAsync(() => ViewModel.PlayEntryWithPreferenceAsync(card.Entry, preference));
+
+    private async System.Threading.Tasks.Task RunUiActionSafeAsync(Func<System.Threading.Tasks.Task> action)
+    {
+        try
+        {
+            await action();
         }
         catch (Exception ex)
         {
@@ -208,7 +450,7 @@ public sealed partial class LumexPage : Page
                 XamlRoot = XamlRoot
             };
 
-            await dialog.ShowAsync();
+            await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
         }
         catch (Exception ex)
         {

@@ -2335,10 +2335,7 @@ public sealed partial class TransportBar : UserControl
         if (LumexStreamButton != null)
         {
             LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (LumexQualityPillText != null)
-        {
-            LumexQualityPillText.Text = lumexVm.CompactQualityPillText;
+            ToolTipService.SetToolTip(LumexStreamButton, $"Lumex Quality & Telemetry ({lumexVm.CompactQualityPillText})");
         }
     }
 

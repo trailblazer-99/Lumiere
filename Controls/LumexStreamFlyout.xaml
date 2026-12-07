@@ -18,9 +18,14 @@
                 <TextBlock Text="Lumex Peer Stream" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 <TextBlock Text="{x:Bind ViewModel.PeerDisplayName, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
             </StackPanel>
-            <Border Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
-                <TextBlock Text="{x:Bind ViewModel.LinkBadgeText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
-            </Border>
+            <StackPanel Orientation="Horizontal" Spacing="6" Grid.Column="1" VerticalAlignment="Center">
+                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                    <TextBlock Text="{x:Bind ViewModel.CompactQualityPillText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                </Border>
+                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                    <TextBlock Text="{x:Bind ViewModel.LinkBadgeText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                </Border>
+            </StackPanel>
         </Grid>
 
         <MenuFlyoutSeparator />

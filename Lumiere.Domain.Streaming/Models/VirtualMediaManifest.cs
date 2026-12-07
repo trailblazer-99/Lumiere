@@ -59,7 +59,10 @@ public sealed record VirtualMediaItem(
     IReadOnlyList<VirtualSubtitleTrack> SidecarSubtitles,
     IReadOnlyList<VirtualAudioTrack> AudioTracks,
     DateTimeOffset LastModifiedUtc,
-    string? PosterUrl = null)
+    string? PosterUrl = null,
+    string? BackdropUrl = null,
+    string? LogoUrl = null,
+    string? ReleaseYear = null)
 {
     public bool IsVideo => Width > 0 || Height > 0 || IsKnownVideoExtension(ContainerExtension);
 

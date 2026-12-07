@@ -20,13 +20,13 @@ namespace Lumiere.Infrastructure.Streaming.Transport;
 /// </summary>
 public sealed class LibDataChannelPeerTransport : IPeerTransport
 {
-    private const int SctpBufferBytes = 4 * 1024 * 1024;
+    private const int SctpBufferBytes = 8 * 1024 * 1024;
     private const int MaxMessageSizeBytes = 256 * 1024;
     private const uint FragmentMagic = 0x4C584631; // "LXF1" internal WebRTC chunk fragment header
     private const int FragmentHeaderBytes = 16;
     private const int MaxFragmentPayloadBytes = 192 * 1024;
-    private const int SctpBufferedHighWaterBytes = 1536 * 1024;
-    private const int SctpBufferedLowWaterBytes = 256 * 1024;
+    private const int SctpBufferedHighWaterBytes = 4 * 1024 * 1024;
+    private const int SctpBufferedLowWaterBytes = 1536 * 1024;
 
     private static int _globalInitialized;
     private static long _nextCallbackToken;
@@ -63,8 +63,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             {
                 RecvBufferSize = SctpBufferBytes,
                 SendBufferSize = SctpBufferBytes,
-                MaxChunksOnQueue = 2048,
-                InitialCongestionWindow = 32,
+                MaxChunksOnQueue = 4096,
+                InitialCongestionWindow = 64,
                 MaxBurst = 0,
                 CongestionControlModule = 1, // HSTCP for high-BDP Wi-Fi streams
                 DelayedSackTimeMs = 10,
@@ -536,7 +536,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             {
                 LinkType = TransportLinkType.TurnRelayed;
             }
-            else if (IsPrivateAddressCandidate(remote))
+            else if (IsPrivateAddressCandidate(remote) ||
+                     (local.Contains("typ host", StringComparison.OrdinalIgnoreCase) && remote.Contains("typ host", StringComparison.OrdinalIgnoreCase)))
             {
                 LinkType = TransportLinkType.LanDirect;
             }

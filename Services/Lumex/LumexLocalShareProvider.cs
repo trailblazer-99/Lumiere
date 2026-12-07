@@ -61,6 +61,9 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
 
     private readonly ConcurrentDictionary<Guid, string> _localFilePaths = new();
     private readonly ConcurrentDictionary<Guid, string> _localPosterPathsOrUrls = new();
+    private readonly ConcurrentDictionary<Guid, string> _localBackdropUrls = new();
+    private readonly ConcurrentDictionary<Guid, string> _localLogoUrls = new();
+    private readonly ConcurrentDictionary<Guid, string> _localReleaseYears = new();
     private readonly ConcurrentDictionary<Guid, byte> _enrichedMediaIds = new();
 
     private List<PersistedShareEntry> _persistedShares = new();
@@ -98,6 +101,15 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         string cachedThumb = Path.Combine(_thumbsDir, $"{virtualMediaId:N}.jpg");
         return File.Exists(cachedThumb) ? cachedThumb : null;
     }
+
+    public string? TryGetLocalBackdropUrl(Guid virtualMediaId) =>
+        _localBackdropUrls.TryGetValue(virtualMediaId, out string? backdrop) ? backdrop : TryGetLocalPosterPathOrUrl(virtualMediaId);
+
+    public string? TryGetLocalLogoUrl(Guid virtualMediaId) =>
+        _localLogoUrls.TryGetValue(virtualMediaId, out string? logo) ? logo : null;
+
+    public string? TryGetLocalReleaseYear(Guid virtualMediaId) =>
+        _localReleaseYears.TryGetValue(virtualMediaId, out string? year) ? year : null;
 
     public event EventHandler? SharesUpdated;
 
@@ -368,10 +380,13 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 allowedRoots.Add(root);
                 foreach (var (item, _, _) in entries)
                 {
-                    // Never send local OS file paths over the wire; only pass safe HTTP/HTTPS poster URLs.
-                    var wireItem = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    // Never send local OS file paths over the wire; only pass safe HTTP/HTTPS artwork URLs.
+                    string? safePoster = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ? item.PosterUrl : null;
+                    string? safeBackdrop = (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ? item.BackdropUrl : null;
+                    string? safeLogo = (!string.IsNullOrEmpty(item.LogoUrl) && item.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ? item.LogoUrl : null;
+                    var wireItem = (safePoster == item.PosterUrl && safeBackdrop == item.BackdropUrl && safeLogo == item.LogoUrl)
                         ? item
-                        : (item.PosterUrl == null ? item : item with { PosterUrl = null });
+                        : item with { PosterUrl = safePoster, BackdropUrl = safeBackdrop, LogoUrl = safeLogo };
                     allowedItems.Add(wireItem);
                 }
             }
@@ -628,6 +643,33 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             }
         }
 
+        string? wireBackdropUrl = null;
+        if (!string.IsNullOrWhiteSpace(libraryMatch?.BackdropUrl))
+        {
+            if (libraryMatch.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                wireBackdropUrl = libraryMatch.BackdropUrl;
+                _localBackdropUrls[virtualId] = wireBackdropUrl;
+            }
+            else if (File.Exists(libraryMatch.BackdropUrl))
+            {
+                _localBackdropUrls[virtualId] = libraryMatch.BackdropUrl;
+            }
+        }
+
+        string? wireLogoUrl = (!string.IsNullOrWhiteSpace(libraryMatch?.LogoUrl) && libraryMatch.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            ? libraryMatch.LogoUrl
+            : null;
+        if (!string.IsNullOrWhiteSpace(wireLogoUrl))
+        {
+            _localLogoUrls[virtualId] = wireLogoUrl;
+        }
+
+        string? releaseYear = !string.IsNullOrWhiteSpace(libraryMatch?.ReleaseYear)
+            ? libraryMatch.ReleaseYear
+            : ext.TrimStart('.').ToUpperInvariant();
+        _localReleaseYears[virtualId] = releaseYear;
+
         string cachedThumb = Path.Combine(_thumbsDir, $"{virtualId:N}.jpg");
         if (wirePosterUrl == null && File.Exists(cachedThumb))
         {
@@ -666,7 +708,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             SidecarSubtitles: virtualSubs,
             AudioTracks: virtualAudios,
             LastModifiedUtc: new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
-            PosterUrl: wirePosterUrl);
+            PosterUrl: wirePosterUrl,
+            BackdropUrl: wireBackdropUrl,
+            LogoUrl: wireLogoUrl,
+            ReleaseYear: releaseYear);
 
         return (item, sidecarSubs);
     }
@@ -708,18 +753,42 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 }
 
                 string? httpPosterUrl = item.PosterUrl;
-                if (string.IsNullOrWhiteSpace(httpPosterUrl) &&
+                string? httpBackdropUrl = item.BackdropUrl;
+                string? httpLogoUrl = item.LogoUrl;
+                string? resolvedYear = item.ReleaseYear;
+
+                if ((string.IsNullOrWhiteSpace(httpPosterUrl) || string.IsNullOrWhiteSpace(httpBackdropUrl) || string.IsNullOrWhiteSpace(httpLogoUrl)) &&
                     _tmdbService != null &&
                     !VideoMetadataHelper.IsLikelyPersonalOrScreenRecording(item.Title, filePath))
                 {
-                    httpPosterUrl = await TryResolveTmdbPosterUrlAsync(item.Title, filePath).ConfigureAwait(false);
+                    var tmdbArt = await TryResolveTmdbArtworkAsync(item.Title, filePath).ConfigureAwait(false);
+                    httpPosterUrl ??= tmdbArt.PosterUrl;
+                    httpBackdropUrl ??= tmdbArt.BackdropUrl;
+                    httpLogoUrl ??= tmdbArt.LogoUrl;
+                    if (!string.IsNullOrWhiteSpace(tmdbArt.ReleaseYear))
+                    {
+                        resolvedYear = tmdbArt.ReleaseYear;
+                    }
                 }
 
                 if (!string.IsNullOrWhiteSpace(httpPosterUrl))
                 {
                     _localPosterPathsOrUrls[item.VirtualMediaId] = httpPosterUrl;
                 }
-                else
+                if (!string.IsNullOrWhiteSpace(httpBackdropUrl))
+                {
+                    _localBackdropUrls[item.VirtualMediaId] = httpBackdropUrl;
+                }
+                if (!string.IsNullOrWhiteSpace(httpLogoUrl))
+                {
+                    _localLogoUrls[item.VirtualMediaId] = httpLogoUrl;
+                }
+                if (!string.IsNullOrWhiteSpace(resolvedYear))
+                {
+                    _localReleaseYears[item.VirtualMediaId] = resolvedYear;
+                }
+
+                if (string.IsNullOrWhiteSpace(httpPosterUrl))
                 {
                     double thumbTime = resolvedDuration > TimeSpan.FromSeconds(25)
                         ? Math.Min(60.0, resolvedDuration.TotalSeconds * 0.12)
@@ -728,6 +797,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     if (!string.IsNullOrEmpty(thumbPath))
                     {
                         _localPosterPathsOrUrls[item.VirtualMediaId] = thumbPath;
+                        _localBackdropUrls.TryAdd(item.VirtualMediaId, thumbPath);
                         anyChanged = true;
                     }
                 }
@@ -735,7 +805,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 if (resolvedDuration != item.Duration ||
                     resolvedW != item.Width ||
                     resolvedH != item.Height ||
-                    !string.Equals(httpPosterUrl, item.PosterUrl, StringComparison.Ordinal))
+                    !string.Equals(httpPosterUrl, item.PosterUrl, StringComparison.Ordinal) ||
+                    !string.Equals(httpBackdropUrl, item.BackdropUrl, StringComparison.Ordinal) ||
+                    !string.Equals(httpLogoUrl, item.LogoUrl, StringComparison.Ordinal) ||
+                    !string.Equals(resolvedYear, item.ReleaseYear, StringComparison.Ordinal))
                 {
                     long updatedBitrate = resolvedDuration > TimeSpan.Zero && item.FileSizeBytes > 0
                         ? Math.Max(500_000, (long)((item.FileSizeBytes * 8.0) / resolvedDuration.TotalSeconds))
@@ -747,7 +820,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         Width = resolvedW,
                         Height = resolvedH,
                         AverageBitrateBps = updatedBitrate,
-                        PosterUrl = httpPosterUrl
+                        PosterUrl = httpPosterUrl,
+                        BackdropUrl = httpBackdropUrl,
+                        LogoUrl = httpLogoUrl,
+                        ReleaseYear = resolvedYear
                     };
 
                     if (ReplaceBuiltItem(updatedItem))
@@ -798,11 +874,11 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         return replaced;
     }
 
-    private async Task<string?> TryResolveTmdbPosterUrlAsync(string title, string filePath)
+    private async Task<(string? PosterUrl, string? BackdropUrl, string? LogoUrl, string? ReleaseYear)> TryResolveTmdbArtworkAsync(string title, string filePath)
     {
         if (_tmdbService == null)
         {
-            return null;
+            return (null, null, null, null);
         }
 
         try
@@ -820,29 +896,44 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             {
                 var tvResults = await _tmdbService.SearchTvShowsAsync(ep.SeriesTitle).ConfigureAwait(false);
                 var show = VideoMetadataHelper.SelectBestMatch(tvResults, ep.SeriesTitle, year);
-                if (!string.IsNullOrWhiteSpace(show?.PosterPath))
+                if (show == null)
                 {
-                    return $"https://image.tmdb.org/t/p/w500{show.PosterPath}";
+                    return (null, null, null, null);
                 }
-                return null;
+
+                var (cleanBackdrop, showLogo) = await _tmdbService.GetTvShowBackdropAndLogoAsync(show.Id).ConfigureAwait(false);
+                string? posterUrl = !string.IsNullOrWhiteSpace(show.PosterPath) ? $"https://image.tmdb.org/t/p/w500{show.PosterPath}" : null;
+                string? backdropUrl = cleanBackdrop ?? (!string.IsNullOrWhiteSpace(show.BackdropPath) ? $"https://image.tmdb.org/t/p/w1280{show.BackdropPath}" : null);
+                string? releaseYear = !string.IsNullOrWhiteSpace(show.FirstAirDate) && show.FirstAirDate.Length >= 4
+                    ? show.FirstAirDate.Substring(0, 4)
+                    : year;
+                return (posterUrl, backdropUrl, showLogo, releaseYear);
             }
 
             string cleanTitle = VideoMetadataHelper.CleanVideoTitle(title);
             if (string.IsNullOrWhiteSpace(cleanTitle))
             {
-                return null;
+                return (null, null, null, null);
             }
 
             var movies = await _tmdbService.SearchMoviesAsync(cleanTitle).ConfigureAwait(false);
             var best = VideoMetadataHelper.SelectBestMatch(movies, cleanTitle, year);
-            if (!string.IsNullOrWhiteSpace(best?.PosterPath))
+            if (best == null)
             {
-                return $"https://image.tmdb.org/t/p/w500{best.PosterPath}";
+                return (null, null, null, null);
             }
+
+            var (movieBackdrop, movieLogo) = await _tmdbService.GetMovieBackdropAndLogoAsync(best.Id).ConfigureAwait(false);
+            string? mPoster = !string.IsNullOrWhiteSpace(best.PosterPath) ? $"https://image.tmdb.org/t/p/w500{best.PosterPath}" : null;
+            string? mBackdrop = movieBackdrop ?? (!string.IsNullOrWhiteSpace(best.BackdropPath) ? $"https://image.tmdb.org/t/p/w1280{best.BackdropPath}" : null);
+            string? mYear = !string.IsNullOrWhiteSpace(best.ReleaseDate) && best.ReleaseDate.Length >= 4
+                ? best.ReleaseDate.Substring(0, 4)
+                : year;
+            return (mPoster, mBackdrop, movieLogo, mYear);
         }
         catch { }
 
-        return null;
+        return (null, null, null, null);
     }
 
     private async Task<string?> ExtractAndCacheFrameThumbnailAsync(Guid virtualMediaId, string filePath, double seekSeconds, CancellationToken ct)

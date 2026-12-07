@@ -2232,7 +2232,10 @@ public sealed class PlaybackSession : IPlaybackSession
         uint bitrate = 0,
         TimeSpan duration = default,
         IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null,
-        string? posterUrl = null)
+        string? posterUrl = null,
+        string? backdropUrl = null,
+        string? logoUrl = null,
+        string? releaseYear = null)
     {
         if (streamUri == null) return;
 
@@ -2260,7 +2263,9 @@ public sealed class PlaybackSession : IPlaybackSession
             Bitrate = bitrate,
             Duration = duration,
             PosterUrl = posterUrl,
-            BackdropUrl = posterUrl
+            BackdropUrl = backdropUrl ?? posterUrl,
+            LogoUrl = logoUrl,
+            ReleaseYear = releaseYear
         };
 
         AppServices.PlaybackViewModel.PlayTrack(mediaItem);

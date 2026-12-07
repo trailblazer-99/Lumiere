@@ -37,7 +37,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     private TaskCompletionSource<PreflightResponseMessage>? _pendingPreflight;
     private TaskCompletionSource<TranscodeOpenResponseMessage>? _pendingTranscodeOpen;
-    private byte[]? _activeInitSegment;
+    private TaskCompletionSource<byte[]>? _initSegmentTcs;
     private long _nextReqId = 1;
 
     private Guid _activeSessionId;
@@ -222,7 +222,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 break;
 
             case BulkFrameKind.VariableInitSegment:
-                _activeInitSegment = payload.ToArray();
+                _initSegmentTcs?.TrySetResult(payload.ToArray());
                 break;
 
             case BulkFrameKind.VariableMediaSegment:
@@ -290,7 +290,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         bool videoCopyOnly = tier == ActivePlaybackTier.HybridVideoCopyAudioTranscode;
         _stateMachine.TransitionOrThrow(videoCopyOnly ? StreamSessionState.ActiveHybrid : StreamSessionState.ActiveVariable);
 
-        _activeInitSegment = null;
+        _initSegmentTcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingTranscodeOpen = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         string profileId = profile?.Id ?? AbrProfile.StandardLadder[2].Id;
@@ -301,14 +301,21 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         await connection.SendControlAsync(openReq, ct).ConfigureAwait(false);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-        using var reg = timeoutCts.Token.Register(() => _pendingTranscodeOpen.TrySetCanceled(timeoutCts.Token));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+        using var reg = timeoutCts.Token.Register(() =>
+        {
+            _pendingTranscodeOpen.TrySetCanceled(timeoutCts.Token);
+            _initSegmentTcs.TrySetCanceled(timeoutCts.Token);
+        });
 
         var openRes = await _pendingTranscodeOpen.Task.ConfigureAwait(false);
         if (!openRes.Success)
         {
             throw new InvalidOperationException(openRes.WarningOrError ?? "Failed to start remote Windows Media Foundation transcode session.");
         }
+
+        // Wait for VariableInitSegment across the bulk channel so init.mp4 is never empty when HLS starts.
+        byte[] initBytes = await _initSegmentTcs.Task.ConfigureAwait(false);
 
         _activeEncoderName = openRes.EncoderName;
         if (!string.IsNullOrWhiteSpace(openRes.WarningOrError))
@@ -321,7 +328,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _sessionToken,
             Math.Max(1.0, media.Duration.TotalSeconds - startSeconds),
             openRes.SegmentDurationSeconds,
-            _ => Task.FromResult<ReadOnlyMemory<byte>>(_activeInitSegment ?? Array.Empty<byte>()),
+            _ => Task.FromResult<ReadOnlyMemory<byte>>(initBytes),
             (seq, segCt) => FetchRemoteSegmentAsync(connection, seq, segCt));
     }
 
@@ -336,7 +343,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         await connection.SendControlAsync(msg, ct).ConfigureAwait(false);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
         using var reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
         return await tcs.Task.ConfigureAwait(false);
     }
@@ -392,6 +399,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 long instantBps = _bufferController?.SampleIntervalThroughputBps() ?? 0;
                 double bufferSec = _bufferController?.EstimateBufferHealthSeconds(_activeMedia.AverageBitrateBps) ?? 8.0;
+                bool isTransferIdle = _bufferController?.IsTransferIdle ?? false;
 
                 var decision = _abrEngine.Evaluate(new AbrEvaluationInput(
                     _activeTier,
@@ -403,7 +411,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     bufferSec,
                     _hostAllowsTranscode,
                     _overrideDirectOverRelay,
-                    DateTimeOffset.UtcNow));
+                    DateTimeOffset.UtcNow,
+                    IsTransferIdle: isTransferIdle));
 
                 _isLowBwWarning = decision.ShowLowThroughputWarning;
                 _isRelayWarning = decision.ShowRelayWarning;

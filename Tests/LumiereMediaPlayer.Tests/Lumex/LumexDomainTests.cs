@@ -206,4 +206,33 @@ public class LumexDomainTests
         Assert.AreEqual(1, merged.Count);
         Assert.AreEqual(videoItem.VirtualMediaId, merged[0].PrimaryItem.VirtualMediaId);
     }
+
+    [TestMethod]
+    public void AbrDecisionEngine_DoesNotDowngradeLanDirect_WhenTransferIsIdleOrShortDip()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Idle player (filled OS buffer; read loop paused): low-buffer reading must never force downgrade.
+        var idleEval = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 25_000_000, 1_000_000, 0.5, true, false, t0, IsTransferIdle: true));
+        Assert.IsFalse(idleEval.ShouldSwitch);
+
+        // Even during active reads, LAN direct requires 6 seconds of sustained congestion, not a 3-second transient.
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 25_000_000, 8_000_000, 2.0, true, false, t0.AddSeconds(1)));
+        var briefDip = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 25_000_000, 8_000_000, 2.0, true, false, t0.AddSeconds(4)));
+        Assert.IsFalse(briefDip.ShouldSwitch);
+
+        // Once low-buffer persists >= 6 seconds while actively reading on LAN, Auto steps down cleanly.
+        var sustainedCongestion = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 25_000_000, 8_000_000, 2.0, true, false, t0.AddSeconds(8)));
+        Assert.IsTrue(sustainedCongestion.ShouldSwitch);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, sustainedCongestion.TargetTier);
+    }
 }

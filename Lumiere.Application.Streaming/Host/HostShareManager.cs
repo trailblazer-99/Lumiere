@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,21 @@ public sealed record ActiveViewerSessionInfo(
     ActivePlaybackTier Tier,
     TransportLinkType LinkType,
     long BytesServed,
-    DateTimeOffset StartedAtUtc);
+    DateTimeOffset StartedAtUtc,
+    string ProfileLabel = "Full Direct",
+    long CurrentUploadBps = 0,
+    int PeerRttMs = 0);
+
+public sealed record HostPerformanceSnapshot(
+    bool IsSharingEnabled,
+    bool AllowLiveTranscoding,
+    int ActiveViewerCount,
+    int ConnectedPeerCount,
+    long TotalUploadBps,
+    long TotalBytesServed,
+    long MaxUploadBitsPerSecond,
+    int MaxConcurrentPeers,
+    int AverageRttMs);
 
 /// <summary>
 /// Headless Host media catalog and streaming coordinator. Completely decoupled from Host's local PlaybackSession.
@@ -57,17 +72,42 @@ public sealed class HostShareManager : IAsyncDisposable
         public required ActivePlaybackTier Tier { get; set; }
         public required TransportLinkType LinkType { get; init; }
         public required DateTimeOffset StartedAtUtc { get; init; }
+        public required IPeerConnection Connection { get; init; }
+        public string ProfileLabel { get; set; } = "Full Direct";
         public ITranscodeSession? TranscodeSession { get; set; }
 
         private long _latestSeekEpoch;
         private long _bytesServed;
+        private long _bytesWindow;
+        private long _lastSampleTicks = Stopwatch.GetTimestamp();
+        private long _lastSampledBps;
         private CancellationTokenSource _epochCts = new();
         private readonly object _epochLock = new();
 
         public uint LatestSeekEpoch => (uint)Interlocked.Read(ref _latestSeekEpoch);
         public long BytesServed => Interlocked.Read(ref _bytesServed);
 
-        public void AddBytesServed(long count) => Interlocked.Add(ref _bytesServed, count);
+        public void AddBytesServed(long count)
+        {
+            Interlocked.Add(ref _bytesServed, count);
+            Interlocked.Add(ref _bytesWindow, count);
+        }
+
+        public long SampleUploadBps()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long prev = Interlocked.Exchange(ref _lastSampleTicks, now);
+            double elapsedSec = (double)(now - prev) / Stopwatch.Frequency;
+            if (elapsedSec < 0.2)
+            {
+                return Interlocked.Read(ref _lastSampledBps);
+            }
+
+            long bytes = Interlocked.Exchange(ref _bytesWindow, 0);
+            long bps = bytes > 0 ? (long)((bytes * 8.0) / elapsedSec) : 0;
+            Interlocked.Exchange(ref _lastSampledBps, bps);
+            return bps;
+        }
 
         public CancellationToken GetTokenForEpoch(uint requestEpoch)
         {
@@ -162,9 +202,33 @@ public sealed class HostShareManager : IAsyncDisposable
                 s.Tier,
                 s.LinkType,
                 s.BytesServed,
-                s.StartedAtUtc))
+                s.StartedAtUtc,
+                s.ProfileLabel,
+                s.SampleUploadBps(),
+                s.Connection.CurrentRttMs))
             .OrderBy(s => s.StartedAtUtc)
             .ToList();
+    }
+
+    public HostPerformanceSnapshot GetPerformanceSnapshot()
+    {
+        var policy = Policy;
+        var viewers = GetActiveViewers();
+        long totalBps = viewers.Sum(v => v.CurrentUploadBps);
+        long totalServed = viewers.Sum(v => v.BytesServed);
+        var connected = _connectedPeers.Values.Where(p => p.Connection.IsConnected).ToList();
+        int avgRtt = connected.Count > 0 ? (int)Math.Round(connected.Average(p => p.Connection.CurrentRttMs)) : 0;
+
+        return new HostPerformanceSnapshot(
+            IsSharingEnabled,
+            policy.AllowLiveTranscoding,
+            viewers.Count,
+            connected.Count,
+            totalBps,
+            totalServed,
+            policy.GlobalMaxUploadBitsPerSecond,
+            policy.MaxConcurrentPeers,
+            avgRtt);
     }
 
     public void SyncTrustedPeers(IEnumerable<TrustedPeerRecord> trustedPeers)
@@ -379,7 +443,7 @@ public sealed class HostShareManager : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
         var token = linked.Token;
 
-        int chunkCount = Math.Clamp(req.ChunkCount, 1, 8);
+        int chunkCount = Math.Clamp(req.ChunkCount, 1, 32);
         int chunkSize = Math.Clamp(req.ChunkSizeBytes, 64 * 1024, ByteRangeRequest.MaxChunkSizeBytes);
         long totalSize = stream.ResolvedFile.Metadata.FileSizeBytes;
 
@@ -507,7 +571,9 @@ public sealed class HostShareManager : IAsyncDisposable
             ResolvedFile = resolved,
             Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented,
             LinkType = connection.LinkType,
-            StartedAtUtc = DateTimeOffset.UtcNow
+            StartedAtUtc = DateTimeOffset.UtcNow,
+            Connection = connection,
+            ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label
         });
 
         if (stream.TranscodeSession != null)
@@ -518,6 +584,7 @@ public sealed class HostShareManager : IAsyncDisposable
 
         EnsureWakeLock();
         stream.Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented;
+        stream.ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label;
 
         var session = await _transcoder.OpenSessionAsync(
             new TranscodeRequest(req.SessionId, resolved.CanonicalPath, req.StartSeconds, profile, req.VideoCopyOnly),
@@ -695,7 +762,9 @@ public sealed class HostShareManager : IAsyncDisposable
             ResolvedFile = resolved,
             Tier = ActivePlaybackTier.DirectByteRange,
             LinkType = connection.LinkType,
-            StartedAtUtc = DateTimeOffset.UtcNow
+            StartedAtUtc = DateTimeOffset.UtcNow,
+            Connection = connection,
+            ProfileLabel = "Full Direct"
         };
 
         if (_activeStreams.TryAdd(sessionId, created))

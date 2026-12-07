@@ -17,7 +17,8 @@ namespace Lumiere.Infrastructure.Streaming.Transcoding;
 /// </summary>
 public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
 {
-    private const int MaxRetainedSegments = 48;
+    private const int DefaultMaxRetainedHistorySegments = 12;
+    private const int ProducerMaxLeadSegments = 18;
 
     private readonly MemoryStream _boxBuffer = new(256 * 1024);
     private readonly List<byte> _initAccumulator = new();
@@ -29,6 +30,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
 
     private byte[]? _initSegment;
     private int _nextSequenceNumber;
+    private int _highestRequestedSeq;
     private long _logicalPosition;
     private bool _hasSeenMoov;
     private bool _pendingHasMoof;
@@ -54,6 +56,8 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
 
     public Task<byte[]> WaitForSegmentAsync(int sequenceNumber, CancellationToken ct)
     {
+        UpdateHighestRequestedLocked(sequenceNumber, lockTaken: false);
+
         if (_segments.TryGetValue(sequenceNumber, out var existing))
         {
             return Task.FromResult(existing);
@@ -61,6 +65,8 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
 
         lock (_sync)
         {
+            UpdateHighestRequestedLocked(sequenceNumber, lockTaken: true);
+
             if (_segments.TryGetValue(sequenceNumber, out existing))
             {
                 return Task.FromResult(existing);
@@ -76,6 +82,46 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
                 _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
 
             return WaitWithCancellationAsync(waiter.Task, ct);
+        }
+    }
+
+    public void WaitForConsumerBudget(CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            while (!_completed &&
+                   !ct.IsCancellationRequested &&
+                   (_nextSequenceNumber - _highestRequestedSeq) > ProducerMaxLeadSegments)
+            {
+                Monitor.Wait(_sync, 50);
+            }
+        }
+    }
+
+    private void UpdateHighestRequestedLocked(int sequenceNumber, bool lockTaken)
+    {
+        if (sequenceNumber <= Volatile.Read(ref _highestRequestedSeq))
+        {
+            return;
+        }
+
+        if (lockTaken)
+        {
+            if (sequenceNumber > _highestRequestedSeq)
+            {
+                _highestRequestedSeq = sequenceNumber;
+                Monitor.PulseAll(_sync);
+            }
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (sequenceNumber > _highestRequestedSeq)
+            {
+                _highestRequestedSeq = sequenceNumber;
+                Monitor.PulseAll(_sync);
+            }
         }
     }
 
@@ -108,6 +154,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
                 kvp.Value.TrySetResult(Array.Empty<byte>());
             }
             _segmentWaiters.Clear();
+            Monitor.PulseAll(_sync);
         }
     }
 
@@ -236,10 +283,16 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
         int seq = _nextSequenceNumber++;
         _segments[seq] = segmentBytes;
 
-        int pruneCutoff = seq - MaxRetainedSegments;
-        if (pruneCutoff >= 0)
+        int pruneCutoff = Volatile.Read(ref _highestRequestedSeq) - DefaultMaxRetainedHistorySegments;
+        if (pruneCutoff > 0)
         {
-            _segments.TryRemove(pruneCutoff, out _);
+            foreach (int oldKey in _segments.Keys)
+            {
+                if (oldKey < pruneCutoff)
+                {
+                    _segments.TryRemove(oldKey, out _);
+                }
+            }
         }
 
         if (_segmentWaiters.TryRemove(seq, out var waiter))

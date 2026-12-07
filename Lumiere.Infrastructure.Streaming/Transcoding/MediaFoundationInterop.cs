@@ -221,6 +221,14 @@ internal static unsafe class MediaFoundationInterop
             return fn(attr, pKey, punk);
     }
 
+    // IMFSample verified slot 36 = SetSampleTime (mfobjects.h line 1215)
+    internal static int SampleSetTime(IntPtr sample, long timestamp100Ns)
+    {
+        IntPtr* vtbl = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, long, int>)vtbl[36];
+        return fn(sample, timestamp100Ns);
+    }
+
     // IMFDXGIDeviceManager slot 7 = ResetDevice (verified mfobjects.h line 6659)
     internal static int DxgiManagerResetDevice(IntPtr manager, IntPtr d3dDevice, uint resetToken)
     {

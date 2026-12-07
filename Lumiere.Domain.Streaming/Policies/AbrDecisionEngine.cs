@@ -14,7 +14,8 @@ public sealed record AbrEvaluationInput(
     double BufferHealthSeconds,
     bool HostAllowsLiveTranscoding,
     bool UserOverrideDirectOverRelay,
-    DateTimeOffset NowUtc);
+    DateTimeOffset NowUtc,
+    bool IsTransferIdle = false);
 
 public sealed record AbrDecision(
     ActivePlaybackTier TargetTier,
@@ -40,6 +41,7 @@ public sealed class AbrDecisionEngine
     public const double VariableStepUpMargin = 1.45;
 
     private static readonly TimeSpan DirectLowDurationRequired = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan LanDirectLowDurationRequired = TimeSpan.FromSeconds(6.0);
     private static readonly TimeSpan VariableStepDownDurationRequired = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan VariableStepUpDurationRequired = TimeSpan.FromSeconds(15.0);
     private static readonly TimeSpan StepUpCooldownAfterDrop = TimeSpan.FromSeconds(30.0);
@@ -126,10 +128,17 @@ public sealed class AbrDecisionEngine
                     StatusReason: "Switched to Variable Quality because connection is routed through a TURN relay.");
             }
 
-            if (IsDirectStarved(input.BufferHealthSeconds, input.SourceBitrateBps))
+            bool isLocalOrLan = input.LinkType is TransportLinkType.LocalHost or TransportLinkType.LanDirect or TransportLinkType.VirtualLanDirect;
+            if (input.IsTransferIdle)
             {
+                // Player has paused HTTP reads because its own internal buffer is satisfied; do not treat as starvation.
+                _lowConditionStartedUtc = null;
+            }
+            else if (IsDirectStarved(input.BufferHealthSeconds, input.SourceBitrateBps, isLocalOrLan))
+            {
+                TimeSpan requiredHold = isLocalOrLan ? LanDirectLowDurationRequired : DirectLowDurationRequired;
                 _lowConditionStartedUtc ??= input.NowUtc;
-                if (input.NowUtc - _lowConditionStartedUtc.Value >= DirectLowDurationRequired)
+                if (input.NowUtc - _lowConditionStartedUtc.Value >= requiredHold)
                 {
                     if (input.HostAllowsLiveTranscoding)
                     {
@@ -286,16 +295,17 @@ public sealed class AbrDecisionEngine
         _ewmaBps = (long)((EwmaAlpha * sampleBps) + ((1.0 - EwmaAlpha) * _ewmaBps));
     }
 
-    private bool IsDirectStarved(double bufferSeconds, long sourceBitrateBps)
+    private bool IsDirectStarved(double bufferSeconds, long sourceBitrateBps, bool isLocalOrLan = false)
     {
         if (bufferSeconds < DirectLowBufferThresholdSeconds)
         {
             return true;
         }
 
+        double margin = isLocalOrLan ? 0.65 : DirectThroughputMargin;
         return sourceBitrateBps > 0 &&
                _ewmaBps > 0 &&
-               _ewmaBps < (long)(sourceBitrateBps * DirectThroughputMargin);
+               _ewmaBps < (long)(sourceBitrateBps * margin);
     }
 
     private int FindProfileIndex(AbrProfile? current)

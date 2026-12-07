@@ -61,6 +61,7 @@ public sealed partial class MediaCard : UserControl
             new PropertyMetadata(null, (d, e) => ((MediaCard)d).RefreshLocationBindings()));
 
     public event EventHandler? SelectionChanged;
+    public bool UseCustomContextMenu { get; set; }
     private bool _suppressSelectionChanged;
 
     private void RefreshLocationBindings()
@@ -266,6 +267,11 @@ public sealed partial class MediaCard : UserControl
 
     private void OnCardRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
+        if (UseCustomContextMenu || ContextFlyout != null)
+        {
+            return;
+        }
+
         e.Handled = true;
         var mediaItem = GetAssociatedMediaItem();
         if (mediaItem == null)

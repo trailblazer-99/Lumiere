@@ -814,4 +814,57 @@ public class LumexInfrastructureAndCoordinationTests
         uint nOutBufferSize,
         out uint lpBytesReturned,
         IntPtr lpOverlapped);
+
+    [TestMethod]
+    public async Task SegmentedFmp4BoxSinkStream_RetainsEarlySegmentsUntilConsumerAdvances()
+    {
+        using var sink = new SegmentedFmp4BoxSinkStream();
+        sink.WriteRawBytes(MakeBox("ftyp", new byte[12]));
+        sink.WriteRawBytes(MakeBox("moov", new byte[16]));
+
+        for (int i = 0; i < 60; i++)
+        {
+            sink.WriteRawBytes(MakeBox("moof", new byte[12]));
+            sink.WriteRawBytes(MakeBox("mdat", new byte[24]));
+        }
+
+        // Before viewer consumes segment 0, segment 0 must NOT have been pruned even when 60 segments were buffered.
+        byte[] seg0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
+        Assert.IsTrue(seg0.Length > 0);
+
+        // Once consumer reaches segment 25, trailing history up to 12 segments behind stays valid, while very old segments prune.
+        byte[] seg25 = await sink.WaitForSegmentAsync(25, CancellationToken.None);
+        Assert.IsTrue(seg25.Length > 0);
+        byte[] seg15 = await sink.WaitForSegmentAsync(15, CancellationToken.None);
+        Assert.IsTrue(seg15.Length > 0);
+    }
+
+    [TestMethod]
+    public async Task SeekAwareBufferController_UsesLowLatencyChunks_AndReportsHealthyBeforeAndDuringIdle()
+    {
+        Assert.AreEqual(512 * 1024, SeekAwareBufferController.ChunkSizeBytes);
+
+        var conn = new LoopbackPairConnection { RemotePeerId = new PeerId("beef") };
+        await using var buffer = new SeekAwareBufferController(Guid.NewGuid(), Guid.NewGuid(), 100_000_000, conn);
+        Assert.AreEqual(12.0, buffer.EstimateBufferHealthSeconds(25_000_000));
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_GetPerformanceSnapshot_ReturnsConsistentHostState()
+    {
+        var shareGuard = new CanonicalShareGuard();
+        await using var host = new HostShareManager(
+            new RandomAccess64FileReader(),
+            shareGuard,
+            new StubTranscoder(),
+            new TokenBucketRateLimiter(),
+            new NoopPowerGuard());
+
+        var snap = host.GetPerformanceSnapshot();
+        Assert.AreEqual(0, snap.ActiveViewerCount);
+        Assert.AreEqual(0, snap.ConnectedPeerCount);
+        Assert.AreEqual(0L, snap.TotalUploadBps);
+        Assert.AreEqual(0L, snap.TotalBytesServed);
+        Assert.IsTrue(snap.IsSharingEnabled);
+    }
 }

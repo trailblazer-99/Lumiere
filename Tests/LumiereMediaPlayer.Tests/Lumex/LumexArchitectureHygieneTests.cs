@@ -60,10 +60,27 @@ public class LumexArchitectureHygieneTests
             "LumexPage.xaml must style search using Lumiere's PillAutoSuggestBoxStyle.");
         Assert.IsFalse(lumexXaml.Contains("ShowOnlineOnly") || lumexXaml.Contains("ShowHdrOnly"),
             "LumexPage.xaml must keep search clean without ShowOnlineOnly/ShowHdrOnly chips beside it.");
-        Assert.IsTrue(lumexXaml.Contains("helpers:ImageBindHelper.SafeUrl=\"{x:Bind PosterUrl, Mode=OneWay}\""),
-            "LumexPage.xaml pooled video cards must display video posters via ImageBindHelper.");
+        Assert.IsTrue(lumexXaml.Contains("<controls:MediaCard")
+            && lumexXaml.Contains("PosterUrl=\"{x:Bind PosterUrl, Mode=OneWay}\"")
+            && lumexXaml.Contains("BackdropUrl=\"{x:Bind BackdropUrl, Mode=OneWay}\"")
+            && lumexXaml.Contains("LogoUrl=\"{x:Bind LogoUrl, Mode=OneWay}\""),
+            "LumexPage.xaml pooled library must use MediaCard with poster, backdrop, and title logo parity.");
+        Assert.IsTrue(lumexXaml.Contains("x:Name=\"HostPerformanceButton\"") && lumexXaml.Contains("x:Name=\"HostPerformanceFlyout\""),
+            "LumexPage.xaml must include the host live stream performance button and telemetry flyout.");
         Assert.IsTrue(lumexXaml.Contains("Click=\"OnRemovePooledItemClick\""),
             "LumexPage.xaml must let users remove videos directly from the Lumex home page.");
+
+        string lumexPageCs = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml.cs"));
+        Assert.IsTrue(lumexPageCs.Contains("UpdateCardOrientationLayout") && lumexPageCs.Contains("OnPooledCardRightTapped"),
+            "LumexPage.xaml.cs must mirror Home/Video card orientation sizing and right-click context actions.");
+
+        string transportBarXaml = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml"));
+        int lumexBtnIdx = transportBarXaml.IndexOf("x:Name=\"LumexStreamButton\"", StringComparison.Ordinal);
+        Assert.IsTrue(lumexBtnIdx > 0, "LumexStreamButton must exist in TransportBar.xaml.");
+        int lumexBtnEndIdx = transportBarXaml.IndexOf(">", lumexBtnIdx, StringComparison.Ordinal);
+        string lumexBtnTag = transportBarXaml[lumexBtnIdx..lumexBtnEndIdx];
+        Assert.IsTrue(lumexBtnTag.Contains("TransportIconButtonStyle"),
+            "LumexStreamButton must use TransportIconButtonStyle to match all sibling transport controls.");
 
         string lumexSettingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
         Assert.IsTrue(lumexSettingsXaml.Contains("HardwareEncoderLabel"),

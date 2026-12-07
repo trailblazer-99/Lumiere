@@ -13,6 +13,7 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Lumex;
 using Windows.Storage.Pickers;
@@ -35,6 +36,15 @@ public partial class PooledItemCardModel : ObservableObject
     public Guid LocalVirtualMediaId { get; }
 
     [ObservableProperty] public partial string? PosterUrl { get; set; }
+    [ObservableProperty] public partial string? BackdropUrl { get; set; }
+    [ObservableProperty] public partial string? LogoUrl { get; set; }
+    public string? ReleaseYear { get; }
+    public MediaItem DisplayMedia { get; }
+    public bool HasRemoteSource => Entry.Sources.Any(s => !s.IsLocal);
+
+    partial void OnPosterUrlChanged(string? value) => DisplayMedia.PosterUrl = value;
+    partial void OnBackdropUrlChanged(string? value) => DisplayMedia.BackdropUrl = value;
+    partial void OnLogoUrlChanged(string? value) => DisplayMedia.LogoUrl = value;
 
     public PooledItemCardModel(
         PooledMediaEntry entry,
@@ -49,7 +59,10 @@ public partial class PooledItemCardModel : ObservableObject
         bool isLocalOnly,
         bool canRemoveLocal,
         Guid localVirtualMediaId,
-        string? posterUrl)
+        string? posterUrl,
+        string? backdropUrl = null,
+        string? logoUrl = null,
+        string? releaseYear = null)
     {
         Entry = entry;
         Title = title;
@@ -64,6 +77,26 @@ public partial class PooledItemCardModel : ObservableObject
         CanRemoveLocal = canRemoveLocal;
         LocalVirtualMediaId = localVirtualMediaId;
         PosterUrl = posterUrl;
+        BackdropUrl = backdropUrl;
+        LogoUrl = logoUrl;
+        ReleaseYear = releaseYear;
+        DisplayMedia = new MediaItem
+        {
+            Id = entry.PrimaryItem.VirtualMediaId.ToString("N"),
+            Kind = MediaKind.Video,
+            Title = title,
+            Artist = subtitle,
+            LocationRep = peerSourceLabel,
+            PosterUrl = posterUrl,
+            BackdropUrl = backdropUrl,
+            LogoUrl = logoUrl,
+            ReleaseYear = releaseYear,
+            Resolution = string.IsNullOrWhiteSpace(resolutionBadge) ? "Video" : resolutionBadge,
+            HdrFormat = string.IsNullOrWhiteSpace(hdrBadge) ? "SDR" : hdrBadge,
+            Codec = string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec) ? "Unknown" : entry.PrimaryItem.VideoCodec.ToUpperInvariant(),
+            FileSize = entry.PrimaryItem.FileSizeBytes,
+            Duration = entry.PrimaryItem.Duration
+        };
     }
 }
 
@@ -93,7 +126,10 @@ public sealed record ActiveViewerDisplayModel(
     string MediaTitle,
     string TierLabel,
     string LinkBadge,
-    string ServedText);
+    string ServedText,
+    string ProfileLabel = "Full Direct",
+    string UploadRateText = "0.0 Mbps",
+    string RttText = "-- ms");
 
 public partial class LumexViewModel : ObservableObject, IDisposable
 {
@@ -133,6 +169,18 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string HardwareEncoderLabel { get; set; } = "Hardware MFT Ready";
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsBusy { get; set; }
+
+    // Live host performance telemetry (surfaced on LumexPage Host Stream Health flyout)
+    [ObservableProperty] public partial bool HasActiveViewers { get; set; }
+    [ObservableProperty] public partial int ActiveViewerCount { get; set; }
+    [ObservableProperty] public partial string HostPerfButtonLabel { get; set; } = "Stream Health";
+    [ObservableProperty] public partial string HostUploadSpeedText { get; set; } = "0.0 Mbps";
+    [ObservableProperty] public partial string HostTotalServedText { get; set; } = "0 B";
+    [ObservableProperty] public partial string HostSharingStateText { get; set; } = "Sharing On";
+    [ObservableProperty] public partial string HostUploadCapText { get; set; } = "Unlimited";
+    [ObservableProperty] public partial string HostAverageRttText { get; set; } = "-- ms";
+    [ObservableProperty] public partial string HostConnectedPeersCountText { get; set; } = "0 / 3";
+    [ObservableProperty] public partial string HostStreamSummaryText { get; set; } = "No peers are actively streaming from this PC.";
 
     // Host guardrails (managed inside +1 LumexSettingsPage)
     [ObservableProperty] public partial bool IsSharingEnabled { get; set; } = true;
@@ -599,8 +647,16 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     ? "Peers offline · Click Connect"
                     : "Pair a PC to begin";
 
+        RefreshHostTelemetry();
+    }
+
+    public void RefreshHostTelemetry()
+    {
+        var snapshot = _mesh.Host.GetPerformanceSnapshot();
+        var viewers = _mesh.Host.GetActiveViewers();
+
         ActiveViewers.Clear();
-        foreach (var v in _mesh.Host.GetActiveViewers())
+        foreach (var v in viewers)
         {
             ActiveViewers.Add(new ActiveViewerDisplayModel(
                 v.SessionId,
@@ -609,7 +665,36 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 v.MediaTitle,
                 v.Tier.ToString(),
                 FormatLinkBadge(v.LinkType),
-                FormatBytes(v.BytesServed)));
+                FormatBytes(v.BytesServed),
+                v.ProfileLabel,
+                FormatBitrate(v.CurrentUploadBps),
+                v.PeerRttMs > 0 ? $"{v.PeerRttMs} ms" : "-- ms"));
+        }
+
+        ActiveViewerCount = snapshot.ActiveViewerCount;
+        HasActiveViewers = snapshot.ActiveViewerCount > 0;
+        HostUploadSpeedText = FormatBitrate(snapshot.TotalUploadBps);
+        HostTotalServedText = FormatBytes(snapshot.TotalBytesServed);
+        HostSharingStateText = !snapshot.IsSharingEnabled
+            ? "Paused"
+            : snapshot.AllowLiveTranscoding ? "Sharing • Direct + GPU" : "Sharing • Direct Only";
+        HostUploadCapText = snapshot.MaxUploadBitsPerSecond > 0
+            ? FormatBitrate(snapshot.MaxUploadBitsPerSecond)
+            : "Unlimited (LAN Max)";
+        HostAverageRttText = snapshot.AverageRttMs > 0 ? $"{snapshot.AverageRttMs} ms" : "-- ms";
+        HostConnectedPeersCountText = $"{snapshot.ConnectedPeerCount} online · max {snapshot.MaxConcurrentPeers}";
+
+        if (snapshot.ActiveViewerCount > 0)
+        {
+            HostPerfButtonLabel = $"Live · {HostUploadSpeedText}";
+            HostStreamSummaryText = $"Serving {snapshot.ActiveViewerCount} stream{(snapshot.ActiveViewerCount == 1 ? string.Empty : "s")} at {HostUploadSpeedText} ({HostTotalServedText} sent)";
+        }
+        else
+        {
+            HostPerfButtonLabel = "Stream Health";
+            HostStreamSummaryText = snapshot.ConnectedPeerCount > 0
+                ? $"Ready · {snapshot.ConnectedPeerCount} peer{(snapshot.ConnectedPeerCount == 1 ? string.Empty : "s")} connected, waiting for playback"
+                : "No peers are actively streaming from this PC.";
         }
     }
 
@@ -632,17 +717,21 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             bool canRemoveLocal = localSource != null;
             Guid localMediaId = localSource?.Item.VirtualMediaId ?? Guid.Empty;
             string? posterUrl = ResolvePosterUrlAndTriggerFetch(entry);
+            string? backdropUrl = ResolveBackdropUrl(entry, localSource);
+            string? logoUrl = ResolveLogoUrl(entry, localSource);
+            string? releaseYear = ResolveReleaseYear(entry, localSource);
 
             string peerSourceLabel = best.IsLocal
                 ? (entry.Sources.Count > 1 ? $"Your Share + {entry.Sources.Count - 1}" : "Your Share")
                 : $"{best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
 
-            string codecTag = string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)
-                ? "VIDEO"
-                : entry.PrimaryItem.VideoCodec.ToUpperInvariant();
-            string subtitle = best.IsLocal
-                ? $"Shared by You • {codecTag}"
-                : $"Shared by {best.OwnerDisplayName} • {codecTag}";
+            var subtitleParts = new List<string>(3);
+            if (!entry.IsAnySourceOnline) subtitleParts.Add("Offline");
+            if (!string.IsNullOrWhiteSpace(releaseYear)) subtitleParts.Add(releaseYear);
+            if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.ResolutionLabel)) subtitleParts.Add(entry.PrimaryItem.ResolutionLabel);
+            else if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)) subtitleParts.Add(entry.PrimaryItem.VideoCodec.ToUpperInvariant());
+            if (entry.PrimaryItem.FileSizeBytes > 0) subtitleParts.Add(FormatBytes(entry.PrimaryItem.FileSizeBytes));
+            string subtitle = string.Join(" • ", subtitleParts);
 
             FilteredPooledItems.Add(new PooledItemCardModel(
                 entry,
@@ -657,10 +746,81 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 best.IsLocal && entry.Sources.Count == 1,
                 canRemoveLocal,
                 localMediaId,
-                posterUrl));
+                posterUrl,
+                backdropUrl,
+                logoUrl,
+                releaseYear));
         }
 
         IsPoolEmpty = FilteredPooledItems.Count == 0;
+    }
+
+    private string? ResolveBackdropUrl(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localBackdrop = _localShares.TryGetLocalBackdropUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localBackdrop))
+            {
+                return localBackdrop;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.BackdropUrl) &&
+                src.Item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.BackdropUrl;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveLogoUrl(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localLogo = _localShares.TryGetLocalLogoUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localLogo))
+            {
+                return localLogo;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.LogoUrl) &&
+                src.Item.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.LogoUrl;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveReleaseYear(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localYear = _localShares.TryGetLocalReleaseYear(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localYear))
+            {
+                return localYear;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.ReleaseYear))
+            {
+                return src.Item.ReleaseYear;
+            }
+        }
+
+        return null;
     }
 
     private string? ResolvePosterUrlAndTriggerFetch(PooledMediaEntry entry)
@@ -778,6 +938,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         if (bytes >= 1_048_576L) return $"{bytes / 1_048_576.0:F1} MB";
         if (bytes >= 1024L) return $"{bytes / 1024.0:F0} KB";
         return $"{bytes} B";
+    }
+
+    public static string FormatBitrate(long bitsPerSecond)
+    {
+        if (bitsPerSecond >= 1_000_000_000L) return $"{bitsPerSecond / 1_000_000_000.0:F2} Gbps";
+        if (bitsPerSecond >= 1_000_000L) return $"{bitsPerSecond / 1_000_000.0:F1} Mbps";
+        if (bitsPerSecond >= 1_000L) return $"{bitsPerSecond / 1_000.0:F0} Kbps";
+        return "0.0 Mbps";
     }
 
     public void Dispose()

@@ -126,6 +126,10 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             AppServices.LumexTelemetryViewModel.NotifyStreamStarted(prepared, _mesh);
 
             string? resolvedPoster = ResolvePosterForPlayback(prepared.Media);
+            string? resolvedBackdrop = ResolveBackdropForPlayback(prepared.Media, resolvedPoster);
+            string? resolvedLogo = !string.IsNullOrWhiteSpace(prepared.Media.LogoUrl) && prepared.Media.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? prepared.Media.LogoUrl
+                : _localShares.TryGetLocalLogoUrl(prepared.Media.VirtualMediaId);
 
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
@@ -138,7 +142,10 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 bitrate: (uint)Math.Clamp(prepared.Media.AverageBitrateBps, 0, uint.MaxValue),
                 duration: prepared.Media.Duration,
                 sidecarSubtitles: prepared.SubtitleUris,
-                posterUrl: resolvedPoster);
+                posterUrl: resolvedPoster,
+                backdropUrl: resolvedBackdrop,
+                logoUrl: resolvedLogo,
+                releaseYear: prepared.Media.ReleaseYear);
 
             if (seekSeconds > 1.0)
             {
@@ -175,6 +182,16 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         return System.IO.File.Exists(cachedPeerPoster) ? cachedPeerPoster : _localShares.TryGetLocalPosterPathOrUrl(media.VirtualMediaId);
     }
 
+    private string? ResolveBackdropForPlayback(VirtualMediaItem media, string? fallbackPoster)
+    {
+        if (!string.IsNullOrWhiteSpace(media.BackdropUrl) && media.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return media.BackdropUrl;
+        }
+
+        return _localShares.TryGetLocalBackdropUrl(media.VirtualMediaId) ?? fallbackPoster;
+    }
+
     private MediaItem? FindLocalMediaItem(VirtualMediaItem item)
     {
         string? directPath = _localShares.TryGetLocalFilePath(item.VirtualMediaId);
@@ -190,6 +207,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         if (!string.IsNullOrWhiteSpace(directPath))
         {
             string? poster = _localShares.TryGetLocalPosterPathOrUrl(item.VirtualMediaId);
+            string? backdrop = _localShares.TryGetLocalBackdropUrl(item.VirtualMediaId) ?? poster;
+            string? logo = _localShares.TryGetLocalLogoUrl(item.VirtualMediaId);
             return new MediaItem
             {
                 Id = item.VirtualMediaId.ToString("N"),
@@ -205,7 +224,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 Bitrate = (uint)Math.Clamp(item.AverageBitrateBps, 0, uint.MaxValue),
                 Duration = item.Duration,
                 PosterUrl = poster,
-                BackdropUrl = poster
+                BackdropUrl = backdrop,
+                LogoUrl = logo,
+                ReleaseYear = item.ReleaseYear
             };
         }
 
