@@ -28,6 +28,7 @@ public interface IPlaybackSession : IDisposable
     void TrimThumbnailCache(int targetCount = 0);
 
     event EventHandler? StateChanged;
+    event EventHandler<double>? VariableSeekRequested;
 
     void ToggleMute();
     int GetActiveSubtitleTrackIndex();

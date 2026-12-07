@@ -594,6 +594,22 @@ public sealed class HostShareManager : IAsyncDisposable
         ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
 
         var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
+        if (initBytes.IsEmpty)
+        {
+            var failedInit = new TranscodeOpenResponseMessage(
+                req.SessionId,
+                Success: false,
+                EncoderName: session.EncoderName,
+                SegmentDurationSeconds: session.SegmentDurationSeconds,
+                WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.");
+
+            await connection.SendControlAsync(
+                WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, failedInit),
+                ct).ConfigureAwait(false);
+            await CloseStreamSessionAsync(req.SessionId).ConfigureAwait(false);
+            return;
+        }
+
         await SendBinaryFrameAsync(
             connection,
             BulkFrameKind.VariableInitSegment,
@@ -636,6 +652,17 @@ public sealed class HostShareManager : IAsyncDisposable
         var segBytes = await stream.TranscodeSession.GetMediaSegmentAsync(req.SequenceNumber, linked.Token).ConfigureAwait(false);
         if (segBytes.Length == 0)
         {
+            // Explicitly signal EOS/missing segment immediately so the viewer serves HTTP 404 instead of timing out for 25s.
+            await SendBinaryFrameAsync(
+                connection,
+                BulkFrameKind.VariableMediaSegment,
+                req.SessionId,
+                req.RequestId,
+                req.SeekEpoch,
+                req.SequenceNumber,
+                0,
+                ReadOnlyMemory<byte>.Empty,
+                linked.Token).ConfigureAwait(false);
             return;
         }
 

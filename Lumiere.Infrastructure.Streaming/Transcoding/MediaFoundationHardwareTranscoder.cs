@@ -130,7 +130,15 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     private readonly CancellationTokenSource _pumpCts = new();
     private Task? _pumpTask;
     private string? _compatibilityWarning;
+    private string _diagnosticStage = "Init";
+    private string _diagnosticLog = string.Empty;
+    private int _samplesWritten;
+    private uint _lastActualStream;
+    private uint _lastTargetSinkStream;
+    private long _lastSampleTimestamp;
     private bool _disposed;
+
+    public override string ToString() => $"stage={_diagnosticStage}(act={_lastActualStream}->sink={_lastTargetSinkStream},ts={_lastSampleTimestamp}),samples={_samplesWritten},log=[{_diagnosticLog}],warn='{_compatibilityWarning}',sink=[{_boxSink.GetDiagnostics()}]";
 
     public MediaFoundationTranscodeSession(TranscodeRequest request, string encoderName)
     {
@@ -179,13 +187,14 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         {
             if (_request.VideoCopyOnly)
             {
-                if (RunTranscodeLoopWindows(videoCopyOnly: true) || _pumpCts.IsCancellationRequested || _boxSink.HasInitializationSegment)
+                if (RunTranscodeLoopWindows(videoCopyOnly: true) || _pumpCts.IsCancellationRequested)
                 {
                     return;
                 }
 
-                // Hybrid compressed MKV video copy failed before init segment; fall back cleanly to GPU H.264 transcode.
+                // Hybrid compressed MKV video copy failed before producing video; reset any partial header bytes and fall back to GPU H.264 transcode.
                 _compatibilityWarning = null;
+                _boxSink.ResetBeforeRetry();
                 RunTranscodeLoopWindows(videoCopyOnly: false);
             }
             else
@@ -215,20 +224,25 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         IntPtr sinkAttrs = IntPtr.Zero;
         IntPtr sinkWriter = IntPtr.Zero;
         bool wroteAnySample = false;
+        bool hasVideo = false;
+        int videoSamplesWritten = 0;
 
         try
         {
             MFStartup(MF_VERSION, MFSTARTUP_LITE);
 
-            // 1. Setup DXGI device manager so hardware decode + GPU resize + hardware encode stay in VRAM.
+            // 1. Setup DXGI device manager when video transcoding is enabled so hardware decode + GPU resize + hardware encode stay in VRAM.
+            // VideoCopyOnly passes compressed video packets + PCM audio without DXGI video surfaces.
             uint resetToken = 0;
-            if (D3D11CreateDevice(IntPtr.Zero, 1 /* HARDWARE */, IntPtr.Zero, 0x820 /* VIDEO_SUPPORT | BGRA_SUPPORT */, IntPtr.Zero, 0, 7, out d3dDevice, out _, out d3dCtx) >= 0 &&
+            if (!videoCopyOnly &&
+                D3D11CreateDevice(IntPtr.Zero, 1 /* HARDWARE */, IntPtr.Zero, 0x820 /* VIDEO_SUPPORT | BGRA_SUPPORT */, IntPtr.Zero, 0, 7, out d3dDevice, out _, out d3dCtx) >= 0 &&
                 d3dDevice != IntPtr.Zero)
             {
                 if (Marshal.QueryInterface(d3dDevice, in IID_ID3D10Multithread, out IntPtr mtPtr) >= 0 && mtPtr != IntPtr.Zero)
                 {
                     IntPtr* mtVtbl = *(IntPtr**)mtPtr;
-                    var setMt = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)mtVtbl[3];
+                    // ID3D10Multithread slots: 0-2 IUnknown, 3 Enter, 4 Leave, 5 SetMultithreadProtected(BOOL)
+                    var setMt = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)mtVtbl[5];
                     setMt(mtPtr, 1);
                     Marshal.Release(mtPtr);
                 }
@@ -257,6 +271,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
             }
 
+            _diagnosticStage = "ReaderOpen";
             int openHr = MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, readerAttrs, out sourceReader);
             if (openHr < 0 || sourceReader == IntPtr.Zero)
             {
@@ -280,9 +295,10 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             //    (skipping TrueHD/DTS tracks when an AC3/EAC3/AAC track exists on the file).
             SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
 
-            bool hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType);
+            hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType);
             bool hasAudio = TryConfigureReaderAudio(sourceReader, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels);
 
+            _diagnosticStage = $"ReaderConfigured(v={hasVideo},a={hasAudio})";
             if (!hasVideo && !hasAudio)
             {
                 _compatibilityWarning = "No decodable video or audio tracks found by Windows Media Foundation.";
@@ -321,7 +337,8 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             {
                 try
                 {
-                    AttrSetUINT32(mediaSinkAttrs, in MF_MPEG4SINK_MOOV_BEFORE_MDAT, 1);
+                    // Note: never set MF_MPEG4SINK_MOOV_BEFORE_MDAT on FMP4 live streaming sink; that triggers full-file
+                    // Finalize remuxing instead of streaming fragmented moov + 2s moof/mdat boxes immediately.
                     AttrSetUINT64(mediaSinkAttrs, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)(_request.SegmentDurationSeconds * 10_000_000.0));
                 }
                 finally
@@ -382,10 +399,16 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 }
             }
 
+            _diagnosticStage = "BeginWriting";
             ThrowIfFailed(SinkWriterBeginWriting(sinkWriter), "SinkWriter.BeginWriting");
+            _diagnosticStage = "ReadLoop";
 
             long baseTimestamp = -1;
-            while (!_pumpCts.IsCancellationRequested)
+            bool videoEnded = !hasVideo;
+            bool audioEnded = !hasAudio;
+            int audioSamplesWritten = 0;
+            _diagnosticStage = "ReadLoop";
+            while (!_pumpCts.IsCancellationRequested && !(videoEnded && audioEnded))
             {
                 _boxSink.WaitForConsumerBudget(_pumpCts.Token);
                 if (_pumpCts.IsCancellationRequested)
@@ -397,14 +420,36 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 int readHr = SourceReaderReadSample(sourceReader, streamMask, 0, out uint actualIdx, out uint flags, out long ts, out IntPtr sample);
                 if (readHr < 0 || (flags & MF_SOURCE_READERF_ERROR) != 0)
                 {
+                    _diagnosticLog += $"BRK(s={_samplesWritten},hr=0x{readHr:X8},f=0x{flags:X},act={actualIdx},ts={ts});";
+                    _diagnosticStage = $"ReadBreak(hr=0x{readHr:X8},flags=0x{flags:X},act={actualIdx})";
                     SafeRelease(ref sample);
                     break;
                 }
 
                 if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
                 {
+                    if (hasVideo && actualIdx == videoNativeStreamIdx) videoEnded = true;
+                    else if (hasAudio && actualIdx == audioNativeStreamIdx) audioEnded = true;
+                    else
+                    {
+                        videoEnded = true;
+                        audioEnded = true;
+                    }
+
+                    _diagnosticLog += $"EOS(s={_samplesWritten},act={actualIdx},f=0x{flags:X},ts={ts});";
+                    _diagnosticStage = $"EOS(act={actualIdx},v={videoSamplesWritten},a={audioSamplesWritten})";
                     SafeRelease(ref sample);
-                    break;
+                    if (videoEnded && audioEnded)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (_samplesWritten < 5)
+                {
+                    _diagnosticLog += $"R(s={_samplesWritten},act={actualIdx},f=0x{flags:X},ts={ts},smp={(sample != IntPtr.Zero ? 1 : 0)});";
                 }
 
                 if (sample == IntPtr.Zero)
@@ -424,14 +469,19 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                         SampleSetTime(sample, ts - baseTimestamp);
                     }
 
-                    uint targetSinkStream = hasVideo && (!hasAudio || actualIdx == videoNativeStreamIdx)
-                        ? sinkVideoIdx
-                        : sinkAudioIdx;
+                    bool isVideoSample = hasVideo && (!hasAudio || actualIdx == videoNativeStreamIdx);
+                    uint targetSinkStream = isVideoSample ? sinkVideoIdx : sinkAudioIdx;
+                    _lastActualStream = actualIdx;
+                    _lastTargetSinkStream = targetSinkStream;
+                    _lastSampleTimestamp = ts;
                     int writeHr = SinkWriterWriteSample(sinkWriter, targetSinkStream, sample);
                     if (writeHr < 0)
                     {
+                        _diagnosticStage = $"WriteSampleFailed(hr=0x{writeHr:X8})";
                         Marshal.ThrowExceptionForHR(writeHr);
                     }
+                    _samplesWritten++;
+                    if (isVideoSample) videoSamplesWritten++; else audioSamplesWritten++;
                     wroteAnySample = true;
                 }
                 finally
@@ -440,17 +490,20 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 }
             }
 
-            if (!_pumpCts.IsCancellationRequested && wroteAnySample)
+            bool producedValidStream = wroteAnySample && (!hasVideo || videoSamplesWritten > 0);
+            if (!_pumpCts.IsCancellationRequested && producedValidStream)
             {
+                _diagnosticStage = "Finalizing";
                 SinkWriterFinalize(sinkWriter);
+                _diagnosticStage = "Done";
             }
 
-            return wroteAnySample;
+            return producedValidStream;
         }
         catch (Exception ex)
         {
             _compatibilityWarning ??= $"Windows Media Foundation encode stopped: {ex.Message}";
-            return wroteAnySample;
+            return wroteAnySample && (!hasVideo || videoSamplesWritten > 0);
         }
         finally
         {

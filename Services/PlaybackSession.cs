@@ -849,6 +849,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
     public event EventHandler? StateChanged;
+    public event EventHandler<double>? VariableSeekRequested;
 
 
 
@@ -1987,6 +1988,62 @@ public sealed class PlaybackSession : IPlaybackSession
                     });
                 }
             };
+
+            bool audioFallbackApplied = false;
+            playbackItem.AudioTracksChanged += (sender, args) =>
+            {
+                if (audioFallbackApplied || sender.AudioTracks.Count <= 1) return;
+                try
+                {
+                    int currentIdx = sender.AudioTracks.SelectedIndex >= 0 ? sender.AudioTracks.SelectedIndex : 0;
+                    if (currentIdx >= sender.AudioTracks.Count) return;
+
+                    var current = sender.AudioTracks[currentIdx];
+                    string sub = current.GetEncodingProperties()?.Subtype ?? string.Empty;
+                    var decStatus = current.SupportInfo?.DecoderStatus ?? Windows.Media.Core.MediaDecoderStatus.FullySupported;
+                    bool currentUnsupported =
+                        decStatus == Windows.Media.Core.MediaDecoderStatus.UnsupportedSubtype ||
+                        decStatus == Windows.Media.Core.MediaDecoderStatus.UnsupportedEncoderProperties ||
+                        sub.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) ||
+                        sub.Contains("MLP", StringComparison.OrdinalIgnoreCase);
+
+                    if (!currentUnsupported)
+                    {
+                        audioFallbackApplied = true;
+                        return;
+                    }
+
+                    for (int i = 0; i < sender.AudioTracks.Count; i++)
+                    {
+                        if (i == currentIdx) continue;
+                        var candidate = sender.AudioTracks[i];
+                        var cStatus = candidate.SupportInfo?.DecoderStatus ?? Windows.Media.Core.MediaDecoderStatus.Degraded;
+                        string cSub = candidate.GetEncodingProperties()?.Subtype ?? string.Empty;
+                        if (cStatus is Windows.Media.Core.MediaDecoderStatus.FullySupported or Windows.Media.Core.MediaDecoderStatus.Degraded &&
+                            !cSub.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) &&
+                            !cSub.Contains("MLP", StringComparison.OrdinalIgnoreCase))
+                        {
+                            audioFallbackApplied = true;
+                            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                            int chosenIndex = i;
+                            dispatcher?.TryEnqueue(() =>
+                            {
+                                try
+                                {
+                                    if (chosenIndex < sender.AudioTracks.Count)
+                                    {
+                                        sender.AudioTracks.SelectedIndex = chosenIndex;
+                                        Log($"AudioTracksChanged: auto-selected decodable track {chosenIndex} ({cSub}) over unsupported track {currentIdx} ({sub})");
+                                    }
+                                }
+                                catch { }
+                            });
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            };
             return playbackItem;
         }
 
@@ -2678,7 +2735,21 @@ public sealed class PlaybackSession : IPlaybackSession
             if ((!double.IsFinite(maxDuration) || maxDuration <= 0) && CurrentTrack != null) maxDuration = CurrentTrack.Duration.TotalSeconds;
             if (!double.IsFinite(maxDuration) || maxDuration <= 0) maxDuration = 100; // fallback
 
-            var targetTime = TimeSpan.FromSeconds(Math.Clamp(seconds, 0, maxDuration));
+            double clampedSeconds = Math.Clamp(seconds, 0, maxDuration);
+
+            // Variable/Hybrid P2P HLS sessions produce 2s fMP4 segments sequentially on the Host;
+            // large jumps past the active 20s lookahead window reload the Host transcoder at the target position.
+            if (CurrentTrack is { } activeTrack &&
+                string.Equals(activeTrack.Album, "Lumex P2P", StringComparison.Ordinal) &&
+                activeTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true &&
+                Math.Abs(clampedSeconds - PositionSeconds) > 20.0 &&
+                VariableSeekRequested != null)
+            {
+                VariableSeekRequested.Invoke(this, clampedSeconds);
+                return;
+            }
+
+            var targetTime = TimeSpan.FromSeconds(clampedSeconds);
             session.Position = targetTime;
 
             if (_externalAudioPlayer != null)

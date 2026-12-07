@@ -33,6 +33,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     private readonly IDisplayManager _displayManager;
     private readonly IUiDispatcherQueue _dispatcher;
 
+    private CancellationTokenSource? _variableSeekCts;
     private bool _disposed;
 
     public PeerPlaybackAdapter(
@@ -51,6 +52,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         _mesh.Viewer.AttachPositionProvider(() => _playbackSession.PositionSeconds);
         _mesh.Viewer.StreamReloadRequested += OnStreamReloadRequested;
         _playbackSession.StateChanged += OnPlaybackSessionStateChanged;
+        _playbackSession.VariableSeekRequested += OnVariableSeekRequested;
     }
 
     private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
@@ -108,8 +110,36 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
     private void OnStreamReloadRequested(object? sender, PreparedPeerPlayback prepared)
     {
-        double targetSeconds = _playbackSession.PositionSeconds;
+        // Variable/Hybrid streams already begin at prepared.StartPositionSeconds on the host transcoder;
+        // only Direct byte-range streams start at byte 0 and need an explicit player seek.
+        double targetSeconds = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
+            ? (prepared.StartPositionSeconds > 0 ? prepared.StartPositionSeconds : _playbackSession.PositionSeconds)
+            : 0.0;
         _ = DispatchPlayPreparedAsync(prepared, targetSeconds);
+    }
+
+    private void OnVariableSeekRequested(object? sender, double targetStreamSeconds)
+    {
+        if (_disposed) return;
+
+        CancellationTokenSource nextCts = new();
+        CancellationTokenSource? prevCts = Interlocked.Exchange(ref _variableSeekCts, nextCts);
+        try { prevCts?.Cancel(); } catch { }
+        try { prevCts?.Dispose(); } catch { }
+
+        double movieTargetSeconds = _mesh.Viewer.StreamStartOffsetSeconds + targetStreamSeconds;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _mesh.Viewer.SeekVariableStreamAsync(movieTargetSeconds, nextCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Lumex] Variable stream seek failed: {ex.Message}");
+            }
+        });
     }
 
     private async Task DispatchPlayPreparedAsync(PreparedPeerPlayback prepared, double seekSeconds)
@@ -237,7 +267,10 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         if (_disposed) return;
         _disposed = true;
+        try { _variableSeekCts?.Cancel(); } catch { }
+        try { _variableSeekCts?.Dispose(); } catch { }
         _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
         _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;
+        _playbackSession.VariableSeekRequested -= OnVariableSeekRequested;
     }
 }

@@ -314,20 +314,26 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                 {
                     ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
                     int batchCount = IsTailProbeRegion(chunkIndex) ? 1 : 4;
+                    int actualBatchCount = 1;
                     for (int b = 1; b < batchCount; b++)
                     {
                         long batchIdx = chunkIndex + b;
                         long batchOff = checked(batchIdx * ChunkSizeBytes);
                         if (batchOff >= _totalFileSizeBytes) break;
-                        if (!_windowCache.ContainsKey(batchIdx) && !_pinnedMetadataCache.ContainsKey(batchIdx))
+                        if (_windowCache.ContainsKey(batchIdx) || _pinnedMetadataCache.ContainsKey(batchIdx))
                         {
-                            _inFlightChunks.TryAdd(batchIdx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
+                            break;
                         }
+                        if (!_inFlightChunks.TryAdd(batchIdx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                        {
+                            break;
+                        }
+                        actualBatchCount++;
                     }
 
                     var msg = WireControlEnvelope.Encode(
                         ControlMessageTypes.RangeBatchRequest,
-                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, batchCount, ChunkSizeBytes));
+                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, actualBatchCount, ChunkSizeBytes));
 
                     try
                     {
@@ -392,12 +398,21 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
                 if (!alreadyHave)
                 {
-                    _inFlightChunks.TryAdd(idx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
+                    if (!_inFlightChunks.TryAdd(idx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                    {
+                        if (firstMissing >= 0) break;
+                        continue;
+                    }
                     if (firstMissing < 0)
                     {
                         firstMissing = idx;
                     }
                     missingRun++;
+                }
+                else if (firstMissing >= 0)
+                {
+                    // Stop at first cached/in-flight gap so the contiguous range sent to the host matches _inFlightChunks 1:1.
+                    break;
                 }
             }
 
