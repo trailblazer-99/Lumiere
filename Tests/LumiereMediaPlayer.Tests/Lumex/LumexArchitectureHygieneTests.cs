@@ -82,6 +82,10 @@ public class LumexArchitectureHygieneTests
         Assert.IsTrue(lumexBtnTag.Contains("TransportIconButtonStyle"),
             "LumexStreamButton must use TransportIconButtonStyle to match all sibling transport controls.");
 
+        string playbackSessionCs = File.ReadAllText(Path.Combine(root, "Services", "PlaybackSession.cs"));
+        Assert.IsTrue(playbackSessionCs.Contains("AdaptiveMediaSource.CreateFromUriAsync"),
+            "PlaybackSession must load Lumex .m3u8 variable/hybrid streams via AdaptiveMediaSource so WMF does not fail with 0xC00D36CB.");
+
         string lumexSettingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
         Assert.IsTrue(lumexSettingsXaml.Contains("HardwareEncoderLabel"),
             "LumexSettingsPage.xaml (+1 settings page) must host hardware encoder diagnostics.");

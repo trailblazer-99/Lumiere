@@ -175,11 +175,32 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             return;
         }
 
-        RunTranscodeLoopWindows();
+        try
+        {
+            if (_request.VideoCopyOnly)
+            {
+                if (RunTranscodeLoopWindows(videoCopyOnly: true) || _pumpCts.IsCancellationRequested || _boxSink.HasInitializationSegment)
+                {
+                    return;
+                }
+
+                // Hybrid compressed MKV video copy failed before init segment; fall back cleanly to GPU H.264 transcode.
+                _compatibilityWarning = null;
+                RunTranscodeLoopWindows(videoCopyOnly: false);
+            }
+            else
+            {
+                RunTranscodeLoopWindows(videoCopyOnly: false);
+            }
+        }
+        finally
+        {
+            _boxSink.MarkCompleted();
+        }
     }
 
     [SupportedOSPlatform("windows")]
-    private unsafe void RunTranscodeLoopWindows()
+    private unsafe bool RunTranscodeLoopWindows(bool videoCopyOnly)
     {
         IntPtr d3dDevice = IntPtr.Zero;
         IntPtr d3dCtx = IntPtr.Zero;
@@ -193,6 +214,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         IntPtr mediaSink = IntPtr.Zero;
         IntPtr sinkAttrs = IntPtr.Zero;
         IntPtr sinkWriter = IntPtr.Zero;
+        bool wroteAnySample = false;
 
         try
         {
@@ -218,34 +240,53 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             }
 
             // 2. Open SourceReader on host local media file.
+            // MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING cannot be combined with MF_SOURCE_READER_D3D_MANAGER (returns E_INVALIDARG 0x80070057);
+            // use MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING when D3D manager is active, and fall back to basic reader if needed.
             ThrowIfFailed(MFCreateAttributes(out readerAttrs, 4), "MFCreateAttributes(reader)");
             AttrSetUINT32(readerAttrs, in MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
-            if (!_request.VideoCopyOnly)
-            {
-                AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
-            }
             if (dxgiManager != IntPtr.Zero)
             {
                 AttrSetUnknown(readerAttrs, in MF_SOURCE_READER_D3D_MANAGER, dxgiManager);
+                if (!videoCopyOnly)
+                {
+                    AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
+                }
+            }
+            else if (!videoCopyOnly)
+            {
+                AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
             }
 
             int openHr = MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, readerAttrs, out sourceReader);
             if (openHr < 0 || sourceReader == IntPtr.Zero)
             {
-                _compatibilityWarning = $"Windows Media Foundation could not demux this source container (0x{openHr:X8}). Try Full Direct Stream instead.";
-                return;
+                SafeRelease(ref sourceReader);
+                SafeRelease(ref readerAttrs);
+                ThrowIfFailed(MFCreateAttributes(out readerAttrs, 2), "MFCreateAttributes(reader-fallback)");
+                if (!videoCopyOnly)
+                {
+                    AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+                }
+                openHr = MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, readerAttrs, out sourceReader);
             }
 
-            // 3. Detect exact native 0-based stream indices so mixed Audio-first containers route cleanly,
-            // then configure video & audio input types on SourceReader.
-            FindPrimaryNativeStreamIndices(sourceReader, out uint videoNativeStreamIdx, out uint audioNativeStreamIdx);
-            bool hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, _request.VideoCopyOnly, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType);
-            bool hasAudio = TryConfigureReaderAudio(sourceReader, out uint audioRate, out uint audioChannels);
+            if (openHr < 0 || sourceReader == IntPtr.Zero)
+            {
+                _compatibilityWarning = $"Windows Media Foundation could not demux this source container (0x{openHr:X8}). Try Full Direct Stream instead.";
+                return false;
+            }
+
+            // 3. Deselect all streams initially, then select the primary video track and the first decodable audio track
+            //    (skipping TrueHD/DTS tracks when an AC3/EAC3/AAC track exists on the file).
+            SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
+
+            bool hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType);
+            bool hasAudio = TryConfigureReaderAudio(sourceReader, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels);
 
             if (!hasVideo && !hasAudio)
             {
                 _compatibilityWarning = "No decodable video or audio tracks found by Windows Media Foundation.";
-                return;
+                return false;
             }
 
             if (_request.StartPositionSeconds > 0.25)
@@ -268,7 +309,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
             if (hasVideo)
             {
-                videoOutType = BuildTargetVideoType(_request.TargetProfile, srcW, srcH, frameRatePacked, _request.VideoCopyOnly, videoInSubtype, sourceVideoType);
+                videoOutType = BuildTargetVideoType(_request.TargetProfile, srcW, srcH, frameRatePacked, videoCopyOnly, videoInSubtype, sourceVideoType);
             }
             if (hasAudio)
             {
@@ -276,8 +317,18 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             }
 
             ThrowIfFailed(MFCreateFMPEG4MediaSink(mfByteStream, videoOutType, audioOutType, out mediaSink), "MFCreateFMPEG4MediaSink");
-            AttrSetUINT32(mediaSink, in MF_MPEG4SINK_MOOV_BEFORE_MDAT, 1);
-            AttrSetUINT64(mediaSink, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)(_request.SegmentDurationSeconds * 10_000_000.0));
+            if (Marshal.QueryInterface(mediaSink, in IID_IMFAttributes, out IntPtr mediaSinkAttrs) >= 0 && mediaSinkAttrs != IntPtr.Zero)
+            {
+                try
+                {
+                    AttrSetUINT32(mediaSinkAttrs, in MF_MPEG4SINK_MOOV_BEFORE_MDAT, 1);
+                    AttrSetUINT64(mediaSinkAttrs, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)(_request.SegmentDurationSeconds * 10_000_000.0));
+                }
+                finally
+                {
+                    Marshal.Release(mediaSinkAttrs);
+                }
+            }
 
             ThrowIfFailed(MFCreateAttributes(out sinkAttrs, 3), "MFCreateAttributes(sink)");
             AttrSetUINT32(sinkAttrs, in MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
@@ -299,11 +350,11 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 IntPtr vidIn = IntPtr.Zero;
                 try
                 {
-                    if (_request.VideoCopyOnly)
+                    if (videoCopyOnly)
                     {
                         ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, sinkVideoIdx, videoOutType), "SinkWriterSetInputMediaType(video-copy)");
                     }
-                    else if (SourceReaderGetCurrentMediaType(sourceReader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, out vidIn) >= 0)
+                    else if (SourceReaderGetCurrentMediaType(sourceReader, videoNativeStreamIdx, out vidIn) >= 0)
                     {
                         ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, sinkVideoIdx, vidIn), "SinkWriterSetInputMediaType(video)");
                     }
@@ -320,7 +371,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 IntPtr audIn = IntPtr.Zero;
                 try
                 {
-                    if (SourceReaderGetCurrentMediaType(sourceReader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, out audIn) >= 0)
+                    if (SourceReaderGetCurrentMediaType(sourceReader, audioNativeStreamIdx, out audIn) >= 0)
                     {
                         ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, sinkAudioIdx, audIn), "SinkWriterSetInputMediaType(audio)");
                     }
@@ -342,7 +393,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     break;
                 }
 
-                uint streamMask = hasVideo && hasAudio ? 0xFFFFFFFEu : (hasVideo ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+                uint streamMask = MF_SOURCE_READER_ALL_STREAMS;
                 int readHr = SourceReaderReadSample(sourceReader, streamMask, 0, out uint actualIdx, out uint flags, out long ts, out IntPtr sample);
                 if (readHr < 0 || (flags & MF_SOURCE_READERF_ERROR) != 0)
                 {
@@ -376,7 +427,12 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     uint targetSinkStream = hasVideo && (!hasAudio || actualIdx == videoNativeStreamIdx)
                         ? sinkVideoIdx
                         : sinkAudioIdx;
-                    SinkWriterWriteSample(sinkWriter, targetSinkStream, sample);
+                    int writeHr = SinkWriterWriteSample(sinkWriter, targetSinkStream, sample);
+                    if (writeHr < 0)
+                    {
+                        Marshal.ThrowExceptionForHR(writeHr);
+                    }
+                    wroteAnySample = true;
                 }
                 finally
                 {
@@ -384,18 +440,20 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 }
             }
 
-            if (!_pumpCts.IsCancellationRequested)
+            if (!_pumpCts.IsCancellationRequested && wroteAnySample)
             {
                 SinkWriterFinalize(sinkWriter);
             }
+
+            return wroteAnySample;
         }
         catch (Exception ex)
         {
             _compatibilityWarning ??= $"Windows Media Foundation encode stopped: {ex.Message}";
+            return wroteAnySample;
         }
         finally
         {
-            _boxSink.MarkCompleted();
             SafeRelease(ref sinkWriter);
             SafeRelease(ref sinkAttrs);
             SafeRelease(ref mediaSink);
@@ -411,62 +469,44 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         }
     }
 
-    private static void FindPrimaryNativeStreamIndices(IntPtr reader, out uint videoStreamIdx, out uint audioStreamIdx)
-    {
-        videoStreamIdx = 0;
-        audioStreamIdx = 1;
-        bool foundVideo = false;
-        bool foundAudio = false;
-
-        for (uint s = 0; s < 16 && !(foundVideo && foundAudio); s++)
-        {
-            if (SourceReaderGetCurrentMediaType(reader, s, out IntPtr mediaType) < 0 || mediaType == IntPtr.Zero)
-            {
-                continue;
-            }
-
-            try
-            {
-                if (AttrGetGUID(mediaType, in MF_MT_MAJOR_TYPE, out Guid major) >= 0)
-                {
-                    if (!foundVideo && major == MFMediaType_Video)
-                    {
-                        videoStreamIdx = s;
-                        foundVideo = true;
-                    }
-                    else if (!foundAudio && major == MFMediaType_Audio)
-                    {
-                        audioStreamIdx = s;
-                        foundAudio = true;
-                    }
-                }
-            }
-            finally
-            {
-                SafeRelease(ref mediaType);
-            }
-        }
-    }
-
     private static bool TryConfigureReaderVideo(
         IntPtr reader,
         Domain.Streaming.Models.AbrProfile profile,
         bool videoCopyOnly,
+        out uint selectedStreamIdx,
         out uint width,
         out uint height,
         out ulong frameRatePacked,
         out Guid subtype,
         out IntPtr currentType)
     {
+        selectedStreamIdx = 0;
         width = (uint)profile.MaxWidth;
         height = (uint)profile.MaxHeight;
         frameRatePacked = PackSizeOrRate(30000, 1001);
         subtype = MFVideoFormat_H264;
         currentType = IntPtr.Zero;
 
-        if (SourceReaderGetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, out var nativeType) < 0 || nativeType == IntPtr.Zero)
+        IntPtr nativeType = IntPtr.Zero;
+        for (uint s = 0; s < 16; s++)
         {
-            SourceReaderSetStreamSelection(reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, false);
+            if (SourceReaderGetCurrentMediaType(reader, s, out IntPtr candidate) < 0 || candidate == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            if (AttrGetGUID(candidate, in MF_MT_MAJOR_TYPE, out Guid major) >= 0 && major == MFMediaType_Video)
+            {
+                selectedStreamIdx = s;
+                nativeType = candidate;
+                break;
+            }
+
+            SafeRelease(ref candidate);
+        }
+
+        if (nativeType == IntPtr.Zero)
+        {
             return false;
         }
 
@@ -485,6 +525,8 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             }
             AttrGetGUID(nativeType, in MF_MT_SUBTYPE, out subtype);
 
+            SourceReaderSetStreamSelection(reader, selectedStreamIdx, true);
+
             if (videoCopyOnly)
             {
                 width = srcW;
@@ -501,7 +543,11 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 {
                     AttrSetGUID(decodedType, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
                     AttrSetGUID(decodedType, in MF_MT_SUBTYPE, in MFVideoFormat_NV12);
-                    SourceReaderSetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, decodedType);
+                    if (SourceReaderSetCurrentMediaType(reader, selectedStreamIdx, decodedType) < 0)
+                    {
+                        SourceReaderSetStreamSelection(reader, selectedStreamIdx, false);
+                        return false;
+                    }
                 }
                 finally
                 {
@@ -520,50 +566,72 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         }
     }
 
-    private static bool TryConfigureReaderAudio(IntPtr reader, out uint sampleRate, out uint channels)
+    private static bool TryConfigureReaderAudio(IntPtr reader, out uint selectedStreamIdx, out uint sampleRate, out uint channels)
     {
+        selectedStreamIdx = 1;
         sampleRate = 48000;
         channels = 2;
 
-        if (SourceReaderGetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, out var nativeAudio) < 0 || nativeAudio == IntPtr.Zero)
+        // Scan all audio streams in order so containers where Track 1 is undecodable TrueHD/DTS-HD
+        // automatically fall back to a natively decodable secondary E-AC3/AC3/AAC audio track.
+        for (uint s = 0; s < 16; s++)
         {
-            SourceReaderSetStreamSelection(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, false);
-            return false;
-        }
-
-        try
-        {
-            if (AttrGetUINT32(nativeAudio, in MF_MT_AUDIO_SAMPLES_PER_SECOND, out uint sr) >= 0 && sr > 0)
+            if (SourceReaderGetCurrentMediaType(reader, s, out IntPtr nativeAudio) < 0 || nativeAudio == IntPtr.Zero)
             {
-                sampleRate = sr;
-            }
-            if (AttrGetUINT32(nativeAudio, in MF_MT_AUDIO_NUM_CHANNELS, out uint ch) >= 0 && ch > 0)
-            {
-                channels = Math.Min(ch, 2u); // Normalize stereo AAC for universal Wi-Fi compatibility
+                continue;
             }
 
-            if (MFCreateMediaType(out IntPtr pcmType) >= 0)
+            try
             {
-                try
+                if (AttrGetGUID(nativeAudio, in MF_MT_MAJOR_TYPE, out Guid major) < 0 || major != MFMediaType_Audio)
                 {
-                    AttrSetGUID(pcmType, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
-                    AttrSetGUID(pcmType, in MF_MT_SUBTYPE, in MFAudioFormat_PCM);
-                    AttrSetUINT32(pcmType, in MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate);
-                    AttrSetUINT32(pcmType, in MF_MT_AUDIO_NUM_CHANNELS, channels);
-                    SourceReaderSetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, pcmType);
+                    continue;
                 }
-                finally
+
+                uint candidateRate = 48000;
+                if (AttrGetUINT32(nativeAudio, in MF_MT_AUDIO_SAMPLES_PER_SECOND, out uint sr) >= 0 && sr > 0)
                 {
-                    SafeRelease(ref pcmType);
+                    // Windows Inbox AAC Encoder supports 44100 and 48000 Hz cleanly.
+                    candidateRate = sr == 44100u ? 44100u : 48000u;
+                }
+
+                uint candidateChannels = 2;
+                if (AttrGetUINT32(nativeAudio, in MF_MT_AUDIO_NUM_CHANNELS, out uint ch) >= 0 && ch > 0)
+                {
+                    candidateChannels = Math.Min(ch, 2u);
+                }
+
+                if (MFCreateMediaType(out IntPtr pcmType) >= 0)
+                {
+                    try
+                    {
+                        AttrSetGUID(pcmType, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
+                        AttrSetGUID(pcmType, in MF_MT_SUBTYPE, in MFAudioFormat_PCM);
+                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_SAMPLES_PER_SECOND, candidateRate);
+                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_NUM_CHANNELS, candidateChannels);
+                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                        if (SourceReaderSetCurrentMediaType(reader, s, pcmType) >= 0)
+                        {
+                            SourceReaderSetStreamSelection(reader, s, true);
+                            selectedStreamIdx = s;
+                            sampleRate = candidateRate;
+                            channels = candidateChannels;
+                            return true;
+                        }
+                    }
+                    finally
+                    {
+                        SafeRelease(ref pcmType);
+                    }
                 }
             }
+            finally
+            {
+                SafeRelease(ref nativeAudio);
+            }
+        }
 
-            return true;
-        }
-        finally
-        {
-            SafeRelease(ref nativeAudio);
-        }
+        return false;
     }
 
     private static IntPtr BuildTargetVideoType(
@@ -587,18 +655,32 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         AttrSetUINT32(type, in MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
         AttrSetUINT64(type, in MF_MT_FRAME_SIZE, PackSizeOrRate(width, height));
         AttrSetUINT64(type, in MF_MT_FRAME_RATE, frameRatePacked);
+        AttrSetUINT64(type, in MF_MT_PIXEL_ASPECT_RATIO, PackSizeOrRate(1, 1));
         AttrSetUINT32(type, in MF_MT_MAX_KEYFRAME_SPACING, 60);
         return type;
     }
 
     private static IntPtr BuildTargetAudioType(Domain.Streaming.Models.AbrProfile profile, uint sampleRate, uint channels)
     {
+        // Microsoft Inbox AAC Encoder MFT strictly accepts { 12000, 16000, 20000, 24000 } bytes/sec.
+        uint targetBps = (uint)(profile.TargetAudioBps / 8);
+        uint snappedBytesPerSec = targetBps switch
+        {
+            >= 24000 => 24000u,
+            >= 20000 => 20000u,
+            >= 16000 => 16000u,
+            _ => 12000u
+        };
+
         ThrowIfFailed(MFCreateMediaType(out IntPtr type), "MFCreateMediaType(audio)");
         AttrSetGUID(type, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
         AttrSetGUID(type, in MF_MT_SUBTYPE, in MFAudioFormat_AAC);
-        AttrSetUINT32(type, in MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate);
+        AttrSetUINT32(type, in MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate == 44100u ? 44100u : 48000u);
         AttrSetUINT32(type, in MF_MT_AUDIO_NUM_CHANNELS, channels);
-        AttrSetUINT32(type, in MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (uint)(profile.TargetAudioBps / 8));
+        AttrSetUINT32(type, in MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        AttrSetUINT32(type, in MF_MT_AUDIO_AVG_BYTES_PER_SECOND, snappedBytesPerSec);
+        AttrSetUINT32(type, in MF_MT_AAC_PAYLOAD_TYPE, 0);
+        AttrSetUINT32(type, in MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
         return type;
     }
 
@@ -620,7 +702,8 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     {
         if (hr < 0)
         {
-            Marshal.ThrowExceptionForHR(hr);
+            string baseMsg = Marshal.GetExceptionForHR(hr)?.Message ?? $"HRESULT 0x{hr:X8}";
+            throw new COMException($"{call} failed (0x{hr:X8}): {baseMsg}", hr);
         }
     }
 

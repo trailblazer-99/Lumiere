@@ -341,6 +341,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
         pstatstg = new STATSTG
         {
             type = 2, // STGTY_STREAM
+            grfMode = 2, // STGM_READWRITE so MFCreateMFByteStreamOnStream reports MFBYTESTREAM_IS_WRITABLE
             cbSize = _logicalPosition
         };
     }

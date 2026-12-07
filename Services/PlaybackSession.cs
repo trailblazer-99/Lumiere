@@ -1,22 +1,14 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using System;
-
 using System.Collections.Generic;
-
 using System.IO;
-
 using System.Linq;
-
 using System.Threading;
-
 using System.Threading.Tasks;
-
 using Windows.Media.Core;
-
 using Windows.Media.Playback;
-
+using Windows.Media.Streaming.Adaptive;
 using LumiereMediaPlayer.Helpers;
-
 using LumiereMediaPlayer.Models;
 
 
@@ -1223,7 +1215,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 try { AccessibilityHelper.ApplyCaptionsPreference(_mediaPlayer); } catch (Exception ex) { Log($"ApplyCaptionsPreference error: {ex.Message}"); }
             }
 
-            if (saveLastPlayed)
+            if (saveLastPlayed && !string.Equals(track.Album, "Lumex P2P", StringComparison.Ordinal))
             {
                 _ = Task.Run(async () =>
                 {
@@ -1796,7 +1788,38 @@ public sealed class PlaybackSession : IPlaybackSession
             (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
         {
             Log($"CreatePlaybackSourceAsync: Treating as web URI: {uri}");
-            mediaSource = MediaSource.CreateFromUri(uri);
+            if (uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var amsResult = await AdaptiveMediaSource.CreateFromUriAsync(uri);
+                    if (amsResult.Status == AdaptiveMediaSourceCreationStatus.Success && amsResult.MediaSource != null)
+                    {
+                        var adaptiveSource = amsResult.MediaSource;
+                        adaptiveSource.DownloadFailed += (_, dfArgs) =>
+                        {
+                            Log($"AdaptiveMediaSource download failed ({dfArgs.ResourceType} {dfArgs.ResourceUri}): status={dfArgs.HttpResponseMessage?.StatusCode}, hr=0x{(dfArgs.ExtendedError?.HResult ?? 0):X}");
+                        };
+                        mediaSource = MediaSource.CreateFromAdaptiveMediaSource(adaptiveSource);
+                        mediaSource.CustomProperties["ActiveStreams"] = new List<IDisposable> { adaptiveSource };
+                        Log($"CreatePlaybackSourceAsync: Created AdaptiveMediaSource cleanly for HLS URI: {uri}");
+                    }
+                    else
+                    {
+                        Log($"CreatePlaybackSourceAsync: AdaptiveMediaSource failed ({amsResult.Status}, HResult=0x{(amsResult.ExtendedError?.HResult ?? 0):X}).");
+                        return null;
+                    }
+                }
+                catch (Exception amsEx)
+                {
+                    Log($"CreatePlaybackSourceAsync: AdaptiveMediaSource exception: {amsEx.Message}");
+                    return null;
+                }
+            }
+            else
+            {
+                mediaSource = MediaSource.CreateFromUri(uri);
+            }
             if (_peerSubtitlesByUri.TryGetValue(uri.ToString(), out var peerSubs))
             {
                 foreach (var (subUri, lang, title) in peerSubs)

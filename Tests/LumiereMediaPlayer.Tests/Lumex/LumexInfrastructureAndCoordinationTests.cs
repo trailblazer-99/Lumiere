@@ -867,4 +867,75 @@ public class LumexInfrastructureAndCoordinationTests
         Assert.AreEqual(0L, snap.TotalBytesServed);
         Assert.IsTrue(snap.IsSharingEnabled);
     }
+
+    [TestMethod]
+    public async Task VariablePlaylist_EndToEnd_TranscoderToLoopbackAdaptiveMediaSource_OpensInMediaPlayer()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_hls_e2e_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string sampleMp4 = Path.Combine(tempDir, "sample.mp4");
+
+        try
+        {
+            var clip = Windows.Media.Editing.MediaClip.CreateFromColor(
+                Windows.UI.Color.FromArgb(255, 24, 96, 180),
+                TimeSpan.FromSeconds(5));
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var storageFolder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(tempDir);
+            var outFile = await storageFolder.CreateFileAsync("sample.mp4", Windows.Storage.CreationCollisionOption.ReplaceExisting);
+            var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(
+                Windows.Media.MediaProperties.VideoEncodingQuality.HD720p);
+            await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+
+            var transcoder = new MediaFoundationHardwareTranscoder();
+            var req = new TranscodeRequest(
+                Guid.NewGuid(),
+                sampleMp4,
+                0.0,
+                AbrProfile.StandardLadder[3], // Exercise 1080p High (256 kbps ladder snapped cleanly for Inbox AAC)
+                VideoCopyOnly: false,
+                SegmentDurationSeconds: 2.0);
+
+            await using var session = await transcoder.OpenSessionAsync(req, CancellationToken.None);
+            var initSeg = await session.GetInitializationSegmentAsync(CancellationToken.None);
+            var firstSeg = await session.GetMediaSegmentAsync(0, CancellationToken.None);
+            Console.WriteLine($"Transcoder warn='{session.CompatibilityWarning}', initLen={initSeg.Length}, seg0Len={firstSeg.Length}");
+
+            await using var server = new LoopbackRangeHttpServer();
+
+            Uri uri = server.RegisterVariableStream(
+                req.SessionId,
+                "hls-e2e-token",
+                5.0,
+                2.0,
+                async ct => await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false),
+                async (seq, ct) => await session.GetMediaSegmentAsync(seq, ct).ConfigureAwait(false));
+
+            // 1. AdaptiveMediaSource handles HLS .m3u8 fMP4 playlists natively.
+            var amsResult = await Windows.Media.Streaming.Adaptive.AdaptiveMediaSource.CreateFromUriAsync(uri);
+            Assert.AreEqual(Windows.Media.Streaming.Adaptive.AdaptiveMediaSourceCreationStatus.Success, amsResult.Status,
+                $"AdaptiveMediaSource failed: {amsResult.Status} (hr=0x{(amsResult.ExtendedError?.HResult ?? 0):X8})");
+            using var ams = amsResult.MediaSource;
+            ams.DownloadFailed += (_, df) => Console.WriteLine($"AMS DownloadFailed: {df.ResourceType} {df.ResourceUri} status={df.HttpResponseMessage?.StatusCode} hr=0x{(df.ExtendedError?.HResult ?? 0):X8}");
+            ams.DownloadCompleted += (_, dc) => Console.WriteLine($"AMS DownloadCompleted: {dc.ResourceType} {dc.ResourceUri}");
+
+            using var mediaSource = Windows.Media.Core.MediaSource.CreateFromAdaptiveMediaSource(ams);
+            var playbackItem = new Windows.Media.Playback.MediaPlaybackItem(mediaSource);
+
+            var openedTcs = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var player = new Windows.Media.Playback.MediaPlayer();
+            player.MediaOpened += (mp, _) => openedTcs.TrySetResult(mp.PlaybackSession.NaturalDuration);
+            player.MediaFailed += (_, failArgs) =>
+                openedTcs.TrySetException(new InvalidOperationException($"MediaFailed {failArgs.Error}: 0x{failArgs.ExtendedErrorCode.HResult:X8} msg='{failArgs.ErrorMessage}' init={initSeg.Length} seg0={firstSeg.Length} warn='{session.CompatibilityWarning}'"));
+
+            player.Source = playbackItem;
+            TimeSpan naturalDur = await openedTcs.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.IsTrue(naturalDur.TotalSeconds >= 2.0, $"Expected duration >= 2s, got {naturalDur.TotalSeconds:F2}s");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

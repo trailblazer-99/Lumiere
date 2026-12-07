@@ -235,4 +235,21 @@ public class LumexDomainTests
         Assert.IsTrue(sustainedCongestion.ShouldSwitch);
         Assert.AreEqual(ActivePlaybackTier.VariableSegmented, sustainedCongestion.TargetTier);
     }
+
+    [TestMethod]
+    public void PlaybackTierSelector_RespectsExplicitFullQualityDirect_EvenWhenAudioRequiresFallback()
+    {
+        var item = new VirtualMediaItem(
+            Guid.NewGuid(), Guid.NewGuid(), "4K TrueHD Movie", null, null, null,
+            19_000_000_000L, TimeSpan.FromMinutes(120), ".mkv", "V_MPEGH/ISO/HEVC", "A_TRUEHD",
+            19_280_000, 3840, 2160, 23.976, "Dolby Vision / HDR10", null, [], [], DateTimeOffset.UtcNow);
+
+        var caps = new PeerCapabilities();
+        var result = PlaybackTierSelector.SelectInitialTier(
+            item, caps, StreamQualityPreference.FullQualityDirect, TransportLinkType.LanDirect,
+            probedThroughputBps: null, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+
+        Assert.IsTrue(result.CanStream);
+        Assert.AreEqual(ActivePlaybackTier.DirectByteRange, result.SelectedTier);
+    }
 }
