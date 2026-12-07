@@ -197,6 +197,71 @@ public class LumexArchitectureHygieneTests
         }
     }
 
+    [TestMethod]
+    public void PooledItemCardModel_ConstructsWithUrlsWithoutNullRef_AndSyncsDisplayMedia()
+    {
+        var item = new Lumiere.Domain.Streaming.Models.VirtualMediaItem(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Inception",
+            null,
+            null,
+            null,
+            2_500_000_000,
+            TimeSpan.FromMinutes(148),
+            ".mkv",
+            "hevc",
+            "aac",
+            12_000_000,
+            1920,
+            1080,
+            23.976,
+            "HDR10",
+            null,
+            [],
+            [],
+            DateTimeOffset.UtcNow,
+            BackdropUrl: "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+            LogoUrl: "https://image.tmdb.org/t/p/w500/logo.png",
+            ReleaseYear: "2010");
+
+        var source = new Lumiere.Domain.Streaming.Policies.PooledMediaSource(
+            new Lumiere.Domain.Streaming.Models.PeerId("aaaa"),
+            "HostPC",
+            IsLocal: true,
+            IsOnline: true,
+            Lumiere.Domain.Streaming.Models.TransportLinkType.LocalHost,
+            item);
+
+        var entry = new Lumiere.Domain.Streaming.Policies.PooledMediaEntry("inception-2010", item, [source]);
+
+        var card = new PooledItemCardModel(
+            entry,
+            item.Title,
+            "2010 • 1080p • 2.33 GB",
+            "Your Share",
+            "1080p",
+            "HDR10",
+            "Local",
+            "2.33 GB",
+            isOnline: true,
+            isLocalOnly: true,
+            canRemoveLocal: true,
+            item.VirtualMediaId,
+            posterUrl: "https://image.tmdb.org/t/p/w500/poster.jpg",
+            backdropUrl: item.BackdropUrl,
+            logoUrl: item.LogoUrl,
+            releaseYear: item.ReleaseYear);
+
+        Assert.IsNotNull(card.DisplayMedia);
+        Assert.AreEqual("https://image.tmdb.org/t/p/w500/poster.jpg", card.DisplayMedia.PosterUrl);
+        Assert.AreEqual("https://image.tmdb.org/t/p/w1280/backdrop.jpg", card.DisplayMedia.BackdropUrl);
+        Assert.AreEqual("https://image.tmdb.org/t/p/w500/logo.png", card.DisplayMedia.LogoUrl);
+
+        card.PosterUrl = "C:\\cache\\poster.jpg";
+        Assert.AreEqual("C:\\cache\\poster.jpg", card.DisplayMedia.PosterUrl);
+    }
+
     private static string GetProjectRoot()
     {
         var currentDir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

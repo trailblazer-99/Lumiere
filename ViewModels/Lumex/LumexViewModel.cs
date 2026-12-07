@@ -42,9 +42,29 @@ public partial class PooledItemCardModel : ObservableObject
     public MediaItem DisplayMedia { get; }
     public bool HasRemoteSource => Entry.Sources.Any(s => !s.IsLocal);
 
-    partial void OnPosterUrlChanged(string? value) => DisplayMedia.PosterUrl = value;
-    partial void OnBackdropUrlChanged(string? value) => DisplayMedia.BackdropUrl = value;
-    partial void OnLogoUrlChanged(string? value) => DisplayMedia.LogoUrl = value;
+    partial void OnPosterUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.PosterUrl = value;
+        }
+    }
+
+    partial void OnBackdropUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.BackdropUrl = value;
+        }
+    }
+
+    partial void OnLogoUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.LogoUrl = value;
+        }
+    }
 
     public PooledItemCardModel(
         PooledMediaEntry entry,
@@ -76,10 +96,9 @@ public partial class PooledItemCardModel : ObservableObject
         IsLocalOnly = isLocalOnly;
         CanRemoveLocal = canRemoveLocal;
         LocalVirtualMediaId = localVirtualMediaId;
-        PosterUrl = posterUrl;
-        BackdropUrl = backdropUrl;
-        LogoUrl = logoUrl;
         ReleaseYear = releaseYear;
+
+        // Construct DisplayMedia before assigning observable artwork properties whose OnChanged partial hooks sync into DisplayMedia.
         DisplayMedia = new MediaItem
         {
             Id = entry.PrimaryItem.VirtualMediaId.ToString("N"),
@@ -97,6 +116,10 @@ public partial class PooledItemCardModel : ObservableObject
             FileSize = entry.PrimaryItem.FileSizeBytes,
             Duration = entry.PrimaryItem.Duration
         };
+
+        PosterUrl = posterUrl;
+        BackdropUrl = backdropUrl;
+        LogoUrl = logoUrl;
     }
 }
 
