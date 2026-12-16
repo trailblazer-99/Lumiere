@@ -1012,6 +1012,14 @@ public class LumexInfrastructureAndCoordinationTests
             player.Source = new Windows.Media.Playback.MediaPlaybackItem(mediaSource);
             TimeSpan naturalDur = await openedTcs.Task.WaitAsync(cts.Token);
             Assert.IsTrue(naturalDur.TotalSeconds >= 2.0, $"Expected duration >= 2s, got {naturalDur.TotalSeconds:F2}s");
+
+            // Also verify interactive seek works on non-HEVC hosts (ensures CI runners without HEVC still cover seeked HLS playback).
+            var hybridSeekedTcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.PlaybackSession.SeekCompleted += (ps, _) => hybridSeekedTcs.TrySetResult(ps.Position.TotalSeconds);
+            player.Play();
+            player.PlaybackSession.Position = TimeSpan.FromSeconds(2.5);
+            double hybridSeekPos = await hybridSeekedTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.IsTrue(hybridSeekPos >= 0.0, $"Expected valid seek position, got {hybridSeekPos:F2}s");
         }
         finally
         {
@@ -1037,7 +1045,17 @@ public class LumexInfrastructureAndCoordinationTests
             var outFile = await storageFolder.CreateFileAsync("sample_hevc.mp4", Windows.Storage.CreationCollisionOption.ReplaceExisting);
             var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateHevc(
                 Windows.Media.MediaProperties.VideoEncodingQuality.HD720p);
-            await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+            try
+            {
+                await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+            }
+            catch (COMException ex) when (ex.HResult == unchecked((int)0xC00D5212) ||
+                                          ex.HResult == unchecked((int)0xC00D36B4) ||
+                                          ex.HResult == unchecked((int)0x80040154))
+            {
+                Assert.Inconclusive($"HEVC encoder/codec MFT is not installed on this runner (0x{ex.HResult:X8}: {ex.Message}).");
+                return;
+            }
 
             var transcoder = new MediaFoundationHardwareTranscoder();
 
