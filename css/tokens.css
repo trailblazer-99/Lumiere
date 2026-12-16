@@ -1,0 +1,239 @@
+/* Fluent Design 2 Web Design Tokens (Light & Dark themes) */
+:root {
+  color-scheme: light dark;
+
+  /* Typography — Fluent 2 Web Type Ramp */
+  --fontFamilyBase: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', sans-serif;
+  --fontFamilyMonospace: 'Cascadia Code', Consolas, 'Courier New', monospace;
+
+  --fontSizeBase100: 10px;
+  --lineHeightBase100: 14px;
+  --fontSizeBase200: 12px;
+  --lineHeightBase200: 16px;
+  --fontSizeBase300: 14px;
+  --lineHeightBase300: 20px;
+  --fontSizeBase400: 16px;
+  --lineHeightBase400: 22px;
+  --fontSizeBase500: 20px;
+  --lineHeightBase500: 26px;
+  --fontSizeBase600: 24px;
+  --lineHeightBase600: 32px;
+  --fontSizeHero700: 28px;
+  --lineHeightHero700: 36px;
+  --fontSizeHero800: 32px;
+  --lineHeightHero800: 40px;
+  --fontSizeHero900: 40px;
+  --lineHeightHero900: 52px;
+  --fontSizeHero1000: 56px;
+  --lineHeightHero1000: 68px;
+  --fontSizeDisplayXL: 64px;
+  --lineHeightDisplayXL: 72px;
+
+  /* Calibrated Obsidian Cinema Surface (Invariant across Light & Dark site themes) */
+  --cinemaSurfaceBackground: #0b0e14;
+  --cinemaSurfaceCard: rgba(255, 255, 255, 0.05);
+  --cinemaSurfaceStroke: rgba(255, 255, 255, 0.14);
+  --cinemaTextPrimary: #f8fafc;
+  --cinemaTextSecondary: rgba(248, 250, 252, 0.78);
+
+  --fontWeightRegular: 400;
+  --fontWeightMedium: 500;
+  --fontWeightSemibold: 600;
+  --fontWeightBold: 700;
+
+  /* 4px Base Spacing Grid */
+  --spacingHorizontalXXS: 2px;
+  --spacingHorizontalXS: 4px;
+  --spacingHorizontalSNudge: 6px;
+  --spacingHorizontalS: 8px;
+  --spacingHorizontalMNudge: 10px;
+  --spacingHorizontalM: 12px;
+  --spacingHorizontalL: 16px;
+  --spacingHorizontalXL: 20px;
+  --spacingHorizontalXXL: 24px;
+  --spacingHorizontalXXXL: 32px;
+
+  --spacingVerticalXXS: 2px;
+  --spacingVerticalXS: 4px;
+  --spacingVerticalS: 8px;
+  --spacingVerticalM: 12px;
+  --spacingVerticalL: 16px;
+  --spacingVerticalXL: 20px;
+  --spacingVerticalXXL: 24px;
+  --spacingVerticalXXXL: 32px;
+
+  /* Corner Radii */
+  --borderRadiusNone: 0px;
+  --borderRadiusSmall: 2px;
+  --borderRadiusMedium: 4px;
+  --borderRadiusLarge: 6px;
+  --borderRadiusXLarge: 8px;
+  --borderRadiusCard: 12px;
+  --borderRadiusCircular: 9999px;
+
+  /* Stroke Widths */
+  --strokeWidthThin: 1px;
+  --strokeWidthThick: 2px;
+
+  /* Motion */
+  --durationUltraFast: 50ms;
+  --durationFaster: 100ms;
+  --durationFast: 150ms;
+  --durationNormal: 200ms;
+  --durationGentle: 250ms;
+  --curveAccelerateMax: cubic-bezier(1, 0, 1, 1);
+  --curveDecelerateMid: cubic-bezier(0, 0, 0, 1);
+  --curveEasyEase: cubic-bezier(0.33, 0, 0.67, 1);
+  --curveSpring: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Light Theme Surface & Neutral Tokens (Default) */
+  --colorNeutralBackground1: #ffffff;
+  --colorNeutralBackground1Hover: #f5f5f5;
+  --colorNeutralBackground1Pressed: #e0e0e0;
+  --colorNeutralBackground2: #fafafa;
+  --colorNeutralBackground3: #f5f5f5;
+  --colorNeutralBackground4: #f0f0f0;
+  --colorNeutralBackgroundAcrylic: rgba(250, 250, 250, 0.82);
+  --colorNeutralBackgroundSubtle: #ffffff;
+
+  --colorNeutralForeground1: #242424;
+  --colorNeutralForeground2: #424242;
+  --colorNeutralForeground3: #616161;
+  --colorNeutralForegroundOnBrand: #ffffff;
+
+  --colorNeutralStroke1: #d1d1d1;
+  --colorNeutralStroke2: #e0e0e0;
+  --colorNeutralStrokeAccessible: #616161;
+  --colorStrokeFocusOuter: #ffffff;
+  --colorStrokeFocusInner: #000000;
+
+  /* Brand Tokens (Fluent 2 Brand Blue) */
+  --colorBrandBackground: #0f6cbd;
+  --colorBrandBackgroundHover: #115ea3;
+  --colorBrandBackgroundPressed: #0c3b5e;
+  --colorBrandBackground2: #ebf3fc;
+  --colorBrandStroke1: #0f6cbd;
+  --colorBrandForegroundLink: #115ea3;
+  --colorBrandForeground1: #0f6cbd;
+
+  /* Semantic Status Tokens */
+  --colorStatusSuccessBackground: #dff6dd;
+  --colorStatusSuccessBorder: #9fd89f;
+  --colorStatusSuccessForeground: #0e700e;
+  --colorStatusWarningBackground: #fff4ce;
+  --colorStatusWarningBorder: #f7d87c;
+  --colorStatusWarningForeground: #8a5300;
+  --colorStatusInfoBackground: #ebf3fc;
+  --colorStatusInfoForeground: #0f548c;
+
+  /* Shadows — Ambient + Key Elevation Ramp */
+  --shadow2: 0 0 2px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.14);
+  --shadow4: 0 0 2px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.14);
+  --shadow8: 0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14);
+  --shadow16: 0 0 2px rgba(0, 0, 0, 0.12), 0 8px 16px rgba(0, 0, 0, 0.14);
+  --shadow28: 0 0 8px rgba(0, 0, 0, 0.12), 0 14px 28px rgba(0, 0, 0, 0.16);
+
+  /* Lumiere Brand Signature Glow */
+  --lumiereWarmGlow: radial-gradient(circle at 18% 12%, rgba(255, 107, 44, 0.08) 0%, transparent 45%),
+                     radial-gradient(circle at 82% 8%, rgba(15, 108, 189, 0.09) 0%, transparent 42%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --colorNeutralBackground1: #292929;
+    --colorNeutralBackground1Hover: #383838;
+    --colorNeutralBackground1Pressed: #1f1f1f;
+    --colorNeutralBackground2: #1f1f1f;
+    --colorNeutralBackground3: #141414;
+    --colorNeutralBackground4: #0a0a0a;
+    --colorNeutralBackgroundAcrylic: rgba(31, 31, 31, 0.82);
+    --colorNeutralBackgroundSubtle: #242424;
+
+    --colorNeutralForeground1: #ffffff;
+    --colorNeutralForeground2: #d6d6d6;
+    --colorNeutralForeground3: #adadad;
+    --colorNeutralForegroundOnBrand: #ffffff;
+
+    --colorNeutralStroke1: #666666;
+    --colorNeutralStroke2: #3d3d3d;
+    --colorNeutralStrokeAccessible: #adadad;
+    --colorStrokeFocusOuter: #000000;
+    --colorStrokeFocusInner: #ffffff;
+
+    --colorBrandBackground: #115ea3;
+    --colorBrandBackgroundHover: #0f6cbd;
+    --colorBrandBackgroundPressed: #0c3b5e;
+    --colorBrandBackground2: #0f2942;
+    --colorBrandStroke1: #479ef5;
+    --colorBrandForegroundLink: #479ef5;
+    --colorBrandForeground1: #479ef5;
+
+    --colorStatusSuccessBackground: #092c09;
+    --colorStatusSuccessBorder: #1d5e1d;
+    --colorStatusSuccessForeground: #7ed97e;
+    --colorStatusWarningBackground: #3b2a00;
+    --colorStatusWarningBorder: #745500;
+    --colorStatusWarningForeground: #fce100;
+    --colorStatusInfoBackground: #102b46;
+    --colorStatusInfoForeground: #77b7f7;
+
+    --shadow2: 0 0 2px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow4: 0 0 2px rgba(0, 0, 0, 0.24), 0 2px 4px rgba(0, 0, 0, 0.28);
+    --shadow8: 0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28);
+    --shadow16: 0 0 2px rgba(0, 0, 0, 0.24), 0 8px 16px rgba(0, 0, 0, 0.28);
+    --shadow28: 0 0 8px rgba(0, 0, 0, 0.24), 0 14px 28px rgba(0, 0, 0, 0.36);
+
+    --lumiereWarmGlow: radial-gradient(circle at 18% 12%, rgba(255, 107, 44, 0.12) 0%, transparent 46%),
+                       radial-gradient(circle at 82% 8%, rgba(71, 158, 245, 0.13) 0%, transparent 42%);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --colorNeutralBackground1: #292929;
+  --colorNeutralBackground1Hover: #383838;
+  --colorNeutralBackground1Pressed: #1f1f1f;
+  --colorNeutralBackground2: #1f1f1f;
+  --colorNeutralBackground3: #141414;
+  --colorNeutralBackground4: #0a0a0a;
+  --colorNeutralBackgroundAcrylic: rgba(31, 31, 31, 0.82);
+  --colorNeutralBackgroundSubtle: #242424;
+
+  --colorNeutralForeground1: #ffffff;
+  --colorNeutralForeground2: #d6d6d6;
+  --colorNeutralForeground3: #adadad;
+  --colorNeutralForegroundOnBrand: #ffffff;
+
+  --colorNeutralStroke1: #666666;
+  --colorNeutralStroke2: #3d3d3d;
+  --colorNeutralStrokeAccessible: #adadad;
+  --colorStrokeFocusOuter: #000000;
+  --colorStrokeFocusInner: #ffffff;
+
+  --colorBrandBackground: #115ea3;
+  --colorBrandBackgroundHover: #0f6cbd;
+  --colorBrandBackgroundPressed: #0c3b5e;
+  --colorBrandBackground2: #0f2942;
+  --colorBrandStroke1: #479ef5;
+  --colorBrandForegroundLink: #479ef5;
+  --colorBrandForeground1: #479ef5;
+
+  --colorStatusSuccessBackground: #092c09;
+  --colorStatusSuccessBorder: #1d5e1d;
+  --colorStatusSuccessForeground: #7ed97e;
+  --colorStatusWarningBackground: #3b2a00;
+  --colorStatusWarningBorder: #745500;
+  --colorStatusWarningForeground: #fce100;
+  --colorStatusInfoBackground: #102b46;
+  --colorStatusInfoForeground: #77b7f7;
+
+  --shadow2: 0 0 2px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow4: 0 0 2px rgba(0, 0, 0, 0.24), 0 2px 4px rgba(0, 0, 0, 0.28);
+  --shadow8: 0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28);
+  --shadow16: 0 0 2px rgba(0, 0, 0, 0.24), 0 8px 16px rgba(0, 0, 0, 0.28);
+  --shadow28: 0 0 8px rgba(0, 0, 0, 0.24), 0 14px 28px rgba(0, 0, 0, 0.36);
+
+  --lumiereWarmGlow: radial-gradient(circle at 18% 12%, rgba(255, 107, 44, 0.12) 0%, transparent 46%),
+                     radial-gradient(circle at 82% 8%, rgba(71, 158, 245, 0.13) 0%, transparent 42%);
+}
