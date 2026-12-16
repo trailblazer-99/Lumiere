@@ -1,7 +1,7 @@
 {
     "repository":  "trailblazer-99/Lumiere",
-    "generatedAtUtc":  "2026-12-16T11:37:30.5201184Z",
-    "latestVersion":  "1.0.1.166",
+    "generatedAtUtc":  "2026-12-16T15:11:30.4857621Z",
+    "latestVersion":  "1.0.1.167",
     "changelog":  [
                       {
                           "version":  "Unreleased",
@@ -48,16 +48,16 @@
                   ],
     "releases":  [
                      {
-                         "tag":  "v1.0.1.166",
-                         "version":  "1.0.1.166",
-                         "name":  "Lumière Media Player v1.0.1.166",
+                         "tag":  "v1.0.1.167",
+                         "version":  "1.0.1.167",
+                         "name":  "Lumière Media Player v1.0.1.167",
                          "date":  "2026-12-16",
                          "prerelease":  false,
-                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.166",
-                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.166/LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
-                         "bundleName":  "LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
-                         "bundleSize":  "253.96 MB",
-                         "sha256":  "B12451864C84CB0D64061B47C1B7FE92B5574CD7DA2285794875A513AB7BA014",
+                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.167",
+                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.167/LumiereMediaPlayer_1.0.1.167_x64_arm64.msixbundle",
+                         "bundleName":  "LumiereMediaPlayer_1.0.1.167_x64_arm64.msixbundle",
+                         "bundleSize":  "254 MB",
+                         "sha256":  "E3F086CE93A1F22FED5B6D56B19EC669249A44160D172AB46459C25453CAE992",
                          "downloadCount":  0,
                          "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
                          "sections":  [
@@ -78,6 +78,23 @@
                                       ]
                      },
                      {
+                         "tag":  "v1.0.1.166",
+                         "version":  "1.0.1.166",
+                         "name":  "Lumière Media Player v1.0.1.166",
+                         "date":  "2026-12-16",
+                         "prerelease":  false,
+                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.166",
+                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.166/LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
+                         "bundleName":  "LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
+                         "bundleSize":  "254 MB",
+                         "downloadCount":  3,
+                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.166/LumiereMediaPlayer.cer",
+                         "sections":  {
+
+                                      },
+                         "body":  "Release of Lumière Media Player v1.0.1.166.\n\n### Installation Instructions\n\n**Option 1: One-Click Web Installer**\nOpen [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).\n\n**Option 2: Direct Sideloading (.msixbundle)**\n1. **Enable Developer Mode**: Windows **Settings** \u003e **Privacy \u0026 security** (or Update \u0026 Security) \u003e **For developers** \u003e Turn **Developer Mode** **ON**.\n2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. **Install Package**: Double-click the `.msixbundle` below to install!\n\nFor complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md).\n"
+                     },
+                     {
                          "tag":  "v1.0.1.156",
                          "version":  "1.0.1.156",
                          "name":  "Lumière Media Player v1.0.1.156",
@@ -87,7 +104,7 @@
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.156/LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle",
                          "bundleSize":  "220 MB",
-                         "downloadCount":  61,
+                         "downloadCount":  63,
                          "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.156/LumiereMediaPlayer.cer",
                          "sections":  [
                                           {
@@ -227,23 +244,6 @@
 
                                       },
                          "body":  "Test branch pre-release build of Lumière Media Player v1.0.1.158 (commit `43aae06`).\n\n\u003e **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.\n\n### Installation Instructions\n\n1. Download `LumiereMediaPlayer_1.0.1.158_x64_arm64.msixbundle` from **Assets** below.\n2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. Double-click the `.msixbundle` to install or upgrade cleanly in place.\n"
-                     },
-                     {
-                         "tag":  "v1.0.1.157-test",
-                         "version":  "1.0.1.157",
-                         "name":  "Lumière Media Player v1.0.1.157 (Test)",
-                         "date":  "2026-12-06",
-                         "prerelease":  true,
-                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.157-test",
-                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.157-test/LumiereMediaPlayer_1.0.1.157_x64_arm64.msixbundle",
-                         "bundleName":  "LumiereMediaPlayer_1.0.1.157_x64_arm64.msixbundle",
-                         "bundleSize":  "220.1 MB",
-                         "downloadCount":  2,
-                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.157-test/LumiereMediaPlayer.cer",
-                         "sections":  {
-
-                                      },
-                         "body":  "Test branch pre-release build of Lumière Media Player v1.0.1.157 (commit `e8bf482`).\n\n\u003e **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.\n\n### Installation Instructions\n\n1. Download `LumiereMediaPlayer_1.0.1.157_x64_arm64.msixbundle` from **Assets** below.\n2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. Double-click the `.msixbundle` to install or upgrade cleanly in place.\n"
                      }
                  ]
 }
