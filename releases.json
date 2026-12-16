@@ -1,7 +1,7 @@
 {
     "repository":  "trailblazer-99/Lumiere",
-    "generatedAtUtc":  "2026-12-16T11:26:41.9049603Z",
-    "latestVersion":  "1.0.1.156",
+    "generatedAtUtc":  "2026-12-16T11:37:30.5201184Z",
+    "latestVersion":  "1.0.1.166",
     "changelog":  [
                       {
                           "version":  "Unreleased",
@@ -48,18 +48,47 @@
                   ],
     "releases":  [
                      {
+                         "tag":  "v1.0.1.166",
+                         "version":  "1.0.1.166",
+                         "name":  "Lumière Media Player v1.0.1.166",
+                         "date":  "2026-12-16",
+                         "prerelease":  false,
+                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.166",
+                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.166/LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
+                         "bundleName":  "LumiereMediaPlayer_1.0.1.166_x64_arm64.msixbundle",
+                         "bundleSize":  "253.96 MB",
+                         "sha256":  "B12451864C84CB0D64061B47C1B7FE92B5574CD7DA2285794875A513AB7BA014",
+                         "downloadCount":  0,
+                         "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
+                         "sections":  [
+                                          {
+                                              "heading":  "Added",
+                                              "items":  [
+                                                            "Smart TMDB TV \u0026 Episode-Name Matching: Automatically resolves TV show posters, backdrops, logos, and exact episode metadata even for unnumbered files containing Show - Episode Name or show/season folders.",
+                                                            "Dual Fluent Design 2 Web Portals: Upgraded GitHub Pages installer portal (website/) and interactive Next.js + Fluent UI React 9 portal (web/)."
+                                                        ]
+                                          },
+                                          {
+                                              "heading":  "Improved \u0026 Fixed",
+                                              "items":  [
+                                                            "Lumex Cross-Device LAN Streaming: Stabilized Media Foundation DXGI handling, CMAF moof timestamp rebase, variable timeline seeking, TrueHD audio fallback, peer poster sync, and pooled Fluent cards.",
+                                                            "Settings \u0026 Theme Polish: Fixed horizontal ComboBox layout shifts across Settings controls, resolved Light-theme Fluent contrast/popup styling, and eliminated the FocusVisualPrimaryThickness startup exception."
+                                                        ]
+                                          }
+                                      ]
+                     },
+                     {
                          "tag":  "v1.0.1.156",
                          "version":  "1.0.1.156",
                          "name":  "Lumière Media Player v1.0.1.156",
-                         "date":  "2026-12-16",
+                         "date":  "2026-12-06",
                          "prerelease":  false,
                          "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.156",
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.156/LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle",
-                         "bundleSize":  "",
-                         "sha256":  "Available in GitHub Release",
+                         "bundleSize":  "220 MB",
                          "downloadCount":  61,
-                         "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
+                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.156/LumiereMediaPlayer.cer",
                          "sections":  [
                                           {
                                               "heading":  "Added",
@@ -77,7 +106,8 @@
                                                             "Multi-Provider AI \u0026 Privacy-First Cloud Proxy: Semantic search, smart EQ categorization, and synced lyrics translation powered by Google Gemini / local Ollama / offline heuristics behind LumiereProxy with zero client secret exposure and zero telemetry."
                                                         ]
                                           }
-                                      ]
+                                      ],
+                         "body":  "Release of Lumière Media Player v1.0.1.156.\n\n### Installation Instructions\n\n**Option 1: One-Click Web Installer**\nOpen [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).\n\n**Option 2: Direct Sideloading (.msixbundle)**\n1. **Enable Developer Mode**: Windows **Settings** \u003e **Privacy \u0026 security** (or Update \u0026 Security) \u003e **For developers** \u003e Turn **Developer Mode** **ON**.\n2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. **Install Package**: Double-click the `.msixbundle` below to install!\n\nFor complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md).\n"
                      },
                      {
                          "tag":  "v1.0.1.155",
@@ -140,7 +170,7 @@
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.164-test/LumiereMediaPlayer_1.0.1.164_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.164_x64_arm64.msixbundle",
                          "bundleSize":  "254 MB",
-                         "downloadCount":  0,
+                         "downloadCount":  1,
                          "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.164-test/LumiereMediaPlayer.cer",
                          "sections":  {
 
@@ -214,23 +244,6 @@
 
                                       },
                          "body":  "Test branch pre-release build of Lumière Media Player v1.0.1.157 (commit `e8bf482`).\n\n\u003e **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.\n\n### Installation Instructions\n\n1. Download `LumiereMediaPlayer_1.0.1.157_x64_arm64.msixbundle` from **Assets** below.\n2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. Double-click the `.msixbundle` to install or upgrade cleanly in place.\n"
-                     },
-                     {
-                         "tag":  "v1.0.1.152",
-                         "version":  "1.0.1.152",
-                         "name":  "Lumière Media Player v1.0.1.152",
-                         "date":  "2026-12-04",
-                         "prerelease":  false,
-                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.152",
-                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.152/LumiereMediaPlayer_1.0.1.152_x64_arm64.msixbundle",
-                         "bundleName":  "LumiereMediaPlayer_1.0.1.152_x64_arm64.msixbundle",
-                         "bundleSize":  "213.9 MB",
-                         "downloadCount":  11,
-                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.152/LumiereMediaPlayer.cer",
-                         "sections":  {
-
-                                      },
-                         "body":  "Release of Lumière Media Player v1.0.1.152.\n\n### Installation Instructions\n\n**Option 1: One-Click Web Installer**\nOpen [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).\n\n**Option 2: Direct Sideloading (.msixbundle)**\n1. **Enable Developer Mode**: Windows **Settings** \u003e **Privacy \u0026 security** (or Update \u0026 Security) \u003e **For developers** \u003e Turn **Developer Mode** **ON**.\n2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. **Install Package**: Double-click the `.msixbundle` below to install!\n\nFor complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md).\n"
                      }
                  ]
 }
