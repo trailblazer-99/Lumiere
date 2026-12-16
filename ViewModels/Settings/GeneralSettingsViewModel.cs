@@ -63,15 +63,21 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial ColorBlindMode SelectedColorBlindMode { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckForUpdates))]
+    [NotifyPropertyChangedFor(nameof(CanInstallUpdate))]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallUpdateCommand))]
     public partial bool IsCheckingForUpdates { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanInstallUpdate))]
     [NotifyCanExecuteChangedFor(nameof(InstallUpdateCommand))]
     public partial bool IsUpdateAvailable { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckForUpdates))]
+    [NotifyPropertyChangedFor(nameof(CanInstallUpdate))]
+    [NotifyPropertyChangedFor(nameof(CanCancelInstallUpdate))]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallUpdateCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelInstallUpdateCommand))]

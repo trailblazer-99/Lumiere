@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
+using LumiereMediaPlayer.ViewModels;
 using LumiereMediaPlayer.ViewModels.Settings;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
@@ -181,5 +183,83 @@ public class Wave5SettingsRemediationTests
 
         Assert.IsTrue(settingsCs.Contains("OnCopyVersionInfoClick", StringComparison.Ordinal));
         Assert.IsTrue(settingsCs.Contains("OnShowOpenSourceLicensesClick", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void SettingsViewModel_NotifiesCanInstallAndCheckProperties_WhenUpdateStateChanges()
+    {
+        var previousLastCheck = UpdateService.LastCheckResult;
+        try
+        {
+            UpdateService.LastCheckResult = null;
+            var mockSettings = new Mock<ISettingsService>();
+            mockSettings.Setup(s => s.Current).Returns(new AppSettings());
+            var mockDisplay = new Mock<IDisplayManager>();
+            mockDisplay.Setup(d => d.DisplayProfileSummary).Returns("Display (SDR)");
+
+            using var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
+            var changed = new List<string>();
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.PropertyName))
+                {
+                    changed.Add(e.PropertyName);
+                }
+            };
+
+            Assert.IsFalse(vm.CanInstallUpdate);
+            Assert.IsTrue(vm.CanCheckForUpdates);
+            Assert.IsFalse(vm.CanCancelInstallUpdate);
+
+            vm.IsCheckingForUpdates = true;
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCheckForUpdates)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanInstallUpdate)));
+            Assert.IsFalse(vm.CanCheckForUpdates);
+            Assert.IsFalse(vm.CanInstallUpdate);
+
+            changed.Clear();
+            vm.ApplyUpdateInfo(new AppUpdateInfo
+            {
+                CheckSucceeded = true,
+                IsUpdateAvailable = true,
+                IsDevelopmentDevice = false,
+                CurrentVersion = "1.0.1",
+                LatestVersion = "1.0.2",
+                ReleaseNotes = "Bug fixes",
+                DownloadUri = "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.2/Lumiere.msixbundle"
+            });
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.IsUpdateAvailable)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanInstallUpdate)));
+            Assert.IsFalse(vm.CanInstallUpdate, "Must remain disabled while check is still finalizing.");
+
+            changed.Clear();
+            vm.IsCheckingForUpdates = false;
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCheckForUpdates)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanInstallUpdate)));
+            Assert.IsTrue(vm.CanCheckForUpdates);
+            Assert.IsTrue(vm.CanInstallUpdate, "Update button must become enabled once check finishes with an update available.");
+
+            changed.Clear();
+            vm.IsInstallingUpdate = true;
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCheckForUpdates)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanInstallUpdate)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCancelInstallUpdate)));
+            Assert.IsFalse(vm.CanCheckForUpdates);
+            Assert.IsFalse(vm.CanInstallUpdate);
+            Assert.IsTrue(vm.CanCancelInstallUpdate);
+
+            changed.Clear();
+            vm.IsInstallingUpdate = false;
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCheckForUpdates)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanInstallUpdate)));
+            Assert.IsTrue(changed.Contains(nameof(SettingsViewModel.CanCancelInstallUpdate)));
+            Assert.IsTrue(vm.CanCheckForUpdates);
+            Assert.IsTrue(vm.CanInstallUpdate);
+            Assert.IsFalse(vm.CanCancelInstallUpdate);
+        }
+        finally
+        {
+            UpdateService.LastCheckResult = previousLastCheck;
+        }
     }
 }
