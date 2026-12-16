@@ -1,0 +1,106 @@
+name: Deploy GitHub Pages Website
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'website/**'
+      - 'CHANGELOG.md'
+      - 'scripts/Generate-ReleasesJson.ps1'
+      - '.github/workflows/deploy-website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy-pages:
+    name: Refresh GitHub Pages Portal
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    steps:
+    - name: Checkout Source Branch
+      uses: actions/checkout@v4
+
+    - name: Fetch Existing gh-pages Installer Artifacts
+      continue-on-error: true
+      uses: actions/checkout@v4
+      with:
+        ref: gh-pages
+        path: existing_pages
+
+    - name: Stage Fluent 2 Portal & Releases Metadata
+      shell: powershell
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        New-Item -ItemType Directory -Force -Path "deploy" | Out-Null
+
+        # Preserve active installer artifacts published by release builds
+        if (Test-Path "existing_pages\LumiereMediaPlayer.appinstaller") {
+          Copy-Item "existing_pages\LumiereMediaPlayer.appinstaller" "deploy\LumiereMediaPlayer.appinstaller" -Force
+        }
+        if (Test-Path "existing_pages\LumiereMediaPlayer.cer") {
+          Copy-Item "existing_pages\LumiereMediaPlayer.cer" "deploy\LumiereMediaPlayer.cer" -Force
+        } elseif (Test-Path "Signing\LumiereMediaPlayer.cer") {
+          Copy-Item "Signing\LumiereMediaPlayer.cer" "deploy\LumiereMediaPlayer.cer" -Force
+        }
+        Copy-Item "scripts\Install-Lumiere.ps1" "deploy\install.ps1" -Force
+
+        # Copy static website files
+        Copy-Item -Path "website\*" -Destination "deploy\" -Recurse -Force
+        [System.IO.File]::WriteAllText("$PWD\deploy\.nojekyll", "", $utf8NoBom)
+
+        $version = "1.0.1.156"
+        $bundleUrl = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/latest"
+        $sha256 = "Available in GitHub Release"
+        $relDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+
+        if (Test-Path "deploy\LumiereMediaPlayer.appinstaller") {
+          try {
+            [xml]$appXml = Get-Content "deploy\LumiereMediaPlayer.appinstaller" -Raw -Encoding utf8
+            if ($appXml.AppInstaller.Version) { $version = [string]$appXml.AppInstaller.Version }
+            if ($appXml.AppInstaller.MainBundle.Uri) { $bundleUrl = [string]$appXml.AppInstaller.MainBundle.Uri }
+          } catch { }
+        }
+
+        & ".\scripts\Generate-ReleasesJson.ps1" `
+          -ChangelogPath "CHANGELOG.md" `
+          -OutputPath "deploy\releases.json" `
+          -Version $version `
+          -ReleaseTag "v$version" `
+          -BundleUrl $bundleUrl `
+          -Sha256 $sha256 `
+          -ReleaseDate $relDate `
+          -Repository $env:GITHUB_REPOSITORY `
+          -IncludeGitHubApi
+
+        if (Test-Path "deploy\releases.json") {
+          try {
+            $feed = Get-Content "deploy\releases.json" -Raw -Encoding utf8 | ConvertFrom-Json
+            if ($feed.releases -and $feed.releases.Count -gt 0) {
+              $topRel = $feed.releases | Where-Object { -not $_.prerelease } | Select-Object -First 1
+              if (-not $topRel) { $topRel = $feed.releases[0] }
+              if ($topRel.version) { $version = [string]$topRel.version }
+              if ($topRel.bundleUrl) { $bundleUrl = [string]$topRel.bundleUrl }
+              if ($topRel.date) { $relDate = [string]$topRel.date }
+            }
+          } catch { }
+        }
+
+        $html = Get-Content "website\index.html" -Raw -Encoding utf8
+        $html = $html -replace "APP_INSTALLER_FILENAME", "LumiereMediaPlayer.appinstaller"
+        $html = $html -replace "MSIX_BUNDLE_FILENAME", $bundleUrl
+        $html = $html -replace "APP_VERSION", $version
+        $html = $html -replace "BUNDLE_SHA256", $sha256
+        $html = $html -replace "RELEASE_DATE", $relDate
+        [System.IO.File]::WriteAllText("$PWD\deploy\index.html", $html, $utf8NoBom)
+
+    - name: Deploy to GitHub Pages
+      uses: peaceiris/actions-gh-pages@v4
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        publish_dir: ./deploy
+        publish_branch: gh-pages

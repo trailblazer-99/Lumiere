@@ -115,6 +115,7 @@ namespace LumiereMediaPlayer.ViewModels
             var list = RegionHelper.GetAllRegions();
             foreach (var r in list) RegionOptions.Add(r);
             ApplyRegionPreferences(SelectedRegion);
+            LocationRegionService.Instance.RegionChanged += OnLocationRegionChanged;
         }
 
         partial void OnSelectedRatingChanged(string value)
@@ -562,8 +563,6 @@ namespace LumiereMediaPlayer.ViewModels
 
             if (AppServices.Settings?.Current?.UseLocationForRegion == true)
             {
-                LocationRegionService.Instance.RegionChanged -= OnLocationRegionChanged;
-                LocationRegionService.Instance.RegionChanged += OnLocationRegionChanged;
                 await LocationRegionService.Instance.StartMonitoringAsync();
             }
 
@@ -585,7 +584,11 @@ namespace LumiereMediaPlayer.ViewModels
 
         protected void OnLocationRegionChanged(string newRegion)
         {
-            if (string.IsNullOrEmpty(newRegion)) return;
+            if (string.IsNullOrEmpty(newRegion) ||
+                AppServices.Settings?.Current?.UseLocationForRegion != true)
+            {
+                return;
+            }
 
             void Apply()
             {

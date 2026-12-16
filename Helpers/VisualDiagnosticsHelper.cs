@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -17,6 +18,93 @@ namespace LumiereMediaPlayer.Helpers;
 public static class VisualDiagnosticsHelper
 {
     private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
+    private static readonly ConditionalWeakTable<UIElement, object> s_translationEnabledElements = new();
+
+    /// <summary>
+    /// Enables or disables DirectComposition <c>Translation</c> on <paramref name="element"/>
+    /// while tracking ownership so stopping <c>"Translation"</c> never raises a first-chance 0x80070057 exception.
+    /// </summary>
+    public static void SetTranslationEnabled(UIElement? element, Visual? visual, bool enabled)
+    {
+        if (element == null)
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            try
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+                s_translationEnabledElements.AddOrUpdate(element, new object());
+            }
+            catch { }
+            return;
+        }
+
+        SafeStopVisualAnimations(visual, element, "Translation");
+        try
+        {
+            element.Translation = Vector3.Zero;
+            s_translationEnabledElements.Remove(element);
+            ElementCompositionPreview.SetIsTranslationEnabled(element, false);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Marks <paramref name="element"/> as having DirectComposition <c>Translation</c> enabled.
+    /// </summary>
+    public static void EnableTranslation(UIElement? element)
+    {
+        SetTranslationEnabled(element, visual: null, enabled: true);
+    }
+
+    /// <summary>
+    /// Records that <paramref name="element"/> already has DirectComposition <c>Translation</c> enabled
+    /// via <see cref="ElementCompositionPreview.SetIsTranslationEnabled"/>.
+    /// </summary>
+    public static void MarkTranslationEnabled(UIElement? element)
+    {
+        if (element != null)
+        {
+            s_translationEnabledElements.AddOrUpdate(element, new object());
+        }
+    }
+
+    /// <summary>
+    /// Stops one or more Composition animations on <paramref name="visual"/> safely, skipping
+    /// <c>"Translation"</c> whenever it has not been attached to <paramref name="translationOwner"/>.
+    /// </summary>
+    public static void SafeStopVisualAnimations(Visual? visual, UIElement? translationOwner, params string[] propertyNames)
+    {
+        if (visual == null || propertyNames == null || propertyNames.Length == 0)
+        {
+            return;
+        }
+
+        foreach (string propertyName in propertyNames)
+        {
+            if (string.IsNullOrEmpty(propertyName))
+            {
+                continue;
+            }
+
+            if (string.Equals(propertyName, "Translation", StringComparison.Ordinal))
+            {
+                if (translationOwner == null || !s_translationEnabledElements.TryGetValue(translationOwner, out _))
+                {
+                    continue;
+                }
+            }
+
+            try
+            {
+                visual.StopAnimation(propertyName);
+            }
+            catch { }
+        }
+    }
 
     /// <summary>
     /// Audits the VideoPage host hierarchy and auto-heals any opaque background brushes

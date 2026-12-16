@@ -605,12 +605,7 @@ public static class FresnelPaletteGenerator
 
     public static void ApplyTextControlFocusedBrushes(AccentPalette palette)
     {
-        bool flag = ThemeHelper.GetEffectiveElementTheme() switch
-        {
-            ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-            ElementTheme.Light => true,
-            _ => false,
-        };
+        bool flag = Helpers.ThemeHelper.ResolveIsLight(ThemeHelper.GetEffectiveElementTheme());
         Color strokeColor = Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
         Color strokeColor2 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
         LinearGradientBrush darkBrush = CreateTextControlElevationBorderFocusedBrush(palette.Light2, strokeColor);

@@ -26,9 +26,13 @@ namespace LumiereMediaPlayer.Helpers;
 /// </summary>
 public static class ComboBoxHelper
 {
+    private sealed record BoxedDouble(double Value);
+
     private static readonly List<WeakReference<ComboBox>> _activeComboBoxes = new();
     private static readonly List<WeakReference<AutoSuggestBox>> _activeAutoSuggestBoxes = new();
     private static readonly ConditionalWeakTable<Border, WeakReference<FrameworkElement>> _popupAnchorMap = new();
+    private static readonly ConditionalWeakTable<ComboBox, BoxedDouble> _closedWidths = new();
+    private static readonly ConditionalWeakTable<ComboBox, BoxedDouble> _savedMinWidths = new();
     private static readonly object _comboBoxLock = new();
 
     private static bool TryTrackControl<T>(List<WeakReference<T>> list, T control) where T : class
@@ -83,6 +87,12 @@ public static class ComboBoxHelper
         {
             comboBox.DropDownOpened -= OnComboBoxDropDownOpened;
             comboBox.DropDownOpened += OnComboBoxDropDownOpened;
+
+            comboBox.DropDownClosed -= OnComboBoxDropDownClosed;
+            comboBox.DropDownClosed += OnComboBoxDropDownClosed;
+
+            comboBox.SizeChanged -= OnComboBoxSizeChanged;
+            comboBox.SizeChanged += OnComboBoxSizeChanged;
 
             comboBox.Loaded -= OnComboBoxLoaded;
             comboBox.Loaded += OnComboBoxLoaded;
@@ -230,8 +240,61 @@ public static class ComboBoxHelper
         if (sender is ComboBox cb)
         {
             RegisterComboBox(cb);
+            if (!cb.IsDropDownOpen && cb.ActualWidth > 0)
+            {
+                _closedWidths.AddOrUpdate(cb, new BoxedDouble(cb.ActualWidth));
+            }
             TryHookPopupOpened(cb);
             ApplyBackdropThemeToComboBox(cb);
+        }
+    }
+
+    private static void OnComboBoxSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is ComboBox cb && !cb.IsDropDownOpen && cb.ActualWidth > 0)
+        {
+            _closedWidths.AddOrUpdate(cb, new BoxedDouble(cb.ActualWidth));
+        }
+    }
+
+    private static void LockComboBoxWidthWhileOpen(ComboBox cb)
+    {
+        // Auto-sized ComboBoxes collapse to MinWidth in WinUI 3 once their selected item moves into the popup;
+        // pin MinWidth to the measured closed width while open so neither the row nor parent layout shifts.
+        if (!double.IsNaN(cb.Width) || cb.HorizontalAlignment == HorizontalAlignment.Stretch)
+        {
+            return;
+        }
+
+        double targetWidth = _closedWidths.TryGetValue(cb, out var cached) && cached.Value > 0
+            ? cached.Value
+            : cb.ActualWidth;
+        if (targetWidth <= 0)
+        {
+            return;
+        }
+
+        if (!_savedMinWidths.TryGetValue(cb, out _))
+        {
+            _savedMinWidths.AddOrUpdate(cb, new BoxedDouble(cb.MinWidth));
+        }
+        double lockedMinWidth = Math.Max(cb.MinWidth, targetWidth);
+        if (!double.IsNaN(cb.MaxWidth) && !double.IsInfinity(cb.MaxWidth))
+        {
+            lockedMinWidth = Math.Min(lockedMinWidth, cb.MaxWidth);
+        }
+        if (cb.MinWidth < lockedMinWidth)
+        {
+            cb.MinWidth = lockedMinWidth;
+        }
+    }
+
+    private static void RestoreComboBoxWidthOnClose(ComboBox cb)
+    {
+        if (_savedMinWidths.TryGetValue(cb, out var saved))
+        {
+            _savedMinWidths.Remove(cb);
+            cb.MinWidth = saved.Value;
         }
     }
 
@@ -318,6 +381,7 @@ public static class ComboBoxHelper
     {
         if (sender is ComboBox cb)
         {
+            LockComboBoxWidthWhileOpen(cb);
             if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
                 App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
@@ -352,6 +416,14 @@ public static class ComboBoxHelper
         }
     }
 
+    private static void OnComboBoxDropDownClosed(object? sender, object e)
+    {
+        if (sender is ComboBox cb)
+        {
+            RestoreComboBoxWidthOnClose(cb);
+        }
+    }
+
     /// <summary>
     /// Applies backdrop-specific theming to a ComboBox by setting its lightweight styling resources
     /// and styling any realized popup borders.
@@ -363,10 +435,15 @@ public static class ComboBoxHelper
         {
             var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
 
-            // Direct style any currently open or realized popup borders on the Border control directly.
+            // Inject Brush instances (not value-type structs) so frame-0 SplitOpenThemeAnimation already sees
+            // the active backdrop surface/border before realized PopupBorder styling runs.
             // Do NOT inject boxed structs (Thickness, CornerRadius) into comboBox.Resources, as C#/WinRT
             // boxes them into IReference<T>, which causes native WinUI 3 ThemeResource lookups to fail
             // with E_INVALIDARG (0x80070057) when the ComboBox template inflates.
+            comboBox.Resources["ComboBoxDropDownBackground"] = bgBrush;
+            comboBox.Resources["ComboBoxDropDownBorderBrush"] = borderBrush;
+
+            // Direct style any currently open or realized popup borders on the Border control directly.
             StyleAllPopupBordersForControl(comboBox, comboBox.XamlRoot, bgBrush, borderBrush, theme);
         }
         catch (Exception ex)

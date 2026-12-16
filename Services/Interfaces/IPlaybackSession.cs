@@ -28,6 +28,7 @@ public interface IPlaybackSession : IDisposable
     void TrimThumbnailCache(int targetCount = 0);
 
     event EventHandler? StateChanged;
+    event EventHandler<double>? VariableSeekRequested;
 
     void ToggleMute();
     int GetActiveSubtitleTrackIndex();
@@ -48,7 +49,11 @@ public interface IPlaybackSession : IDisposable
         long fileSizeBytes = 0,
         uint bitrate = 0,
         TimeSpan duration = default,
-        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null);
+        IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>? sidecarSubtitles = null,
+        string? posterUrl = null,
+        string? backdropUrl = null,
+        string? logoUrl = null,
+        string? releaseYear = null);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);
@@ -71,6 +76,7 @@ public interface IPlaybackSession : IDisposable
     void Stop();
 
     void ApplyAudioEffects();
+    void SetAudioDevice(Windows.Devices.Enumeration.DeviceInformation? device);
     void CancelThumbnailPrefetch();
     void CleanupActiveComposition();
     void ApplyVoiceClarity(bool enabled);

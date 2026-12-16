@@ -39,9 +39,16 @@ public class LumexInfrastructureAndCoordinationTests
         public int CurrentRttMs => 2;
         public bool IsConnected { get; private set; } = true;
 
+        public event EventHandler? Connected;
         public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
         public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
         public event EventHandler<string>? Disconnected;
+
+        public void RaiseConnected()
+        {
+            IsConnected = true;
+            Connected?.Invoke(this, EventArgs.Empty);
+        }
 
         public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
         {
@@ -423,6 +430,12 @@ public class LumexInfrastructureAndCoordinationTests
         var pooledB = meshB.BuildPooledCatalog();
         Assert.IsTrue(pooledA.Any(e => e.Sources.Any(s => !s.IsLocal && s.Item.VirtualMediaId == itemBob.VirtualMediaId)), "Alice must see Bob's shared movie in pooled catalog.");
         Assert.IsTrue(pooledB.Any(e => e.Sources.Any(s => !s.IsLocal && s.Item.VirtualMediaId == itemAlice.VirtualMediaId)), "Bob must see Alice's shared movie in pooled catalog.");
+
+        var alicePeerSummary = meshA.GetPeerSummaries().Single();
+        Assert.AreEqual(PeerLinkStatus.Connected, alicePeerSummary.Status);
+
+        await meshA.DisconnectPeerAsync(alicePeerSummary.Peer.Id);
+        Assert.AreEqual(PeerLinkStatus.Offline, meshA.GetPeerSummaries().Single().Status);
     }
 
     [TestMethod]
@@ -436,6 +449,183 @@ public class LumexInfrastructureAndCoordinationTests
         StringAssert.Contains(sdp, "v=0");
         StringAssert.Contains(sdp, "m=application");
         StringAssert.Contains(sdp, "webrtc-datachannel");
+    }
+
+    [TestMethod]
+    public async Task LibDataChannelPeerTransport_TwoLocalPeers_ConnectDataChannelsAndTransferFrames()
+    {
+        await using var transportA = new LibDataChannelPeerTransport();
+        await using var transportB = new LibDataChannelPeerTransport();
+        var peerA = new PeerId("aaaa1111");
+        var peerB = new PeerId("bbbb2222");
+        var endpoints = new PeerLinkEndpoints(string.Empty, [], null, null, null, null);
+
+        var (offerSdp, _) = await transportA.CreateOfferAsync(peerA, peerB, endpoints, CancellationToken.None);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(offerSdp));
+
+        // AcceptOfferAsync must return immediately with answerSdp (no ICE/DataChannel deadlock wait).
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var (connB, answerSdp) = await transportB.AcceptOfferAsync(peerB, peerA, offerSdp, endpoints, CancellationToken.None);
+        sw.Stop();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(answerSdp));
+        Assert.IsTrue(sw.Elapsed < TimeSpan.FromSeconds(5), $"AcceptOfferAsync took {sw.Elapsed.TotalSeconds:F1}s; should return immediately without waiting for peer answer.");
+
+        var connAConnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connBConnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.Connected += (_, _) => connBConnected.TrySetResult(true);
+
+        var connA = await transportA.CompleteOfferAsync(peerB, string.Empty, answerSdp, CancellationToken.None);
+        connA.Connected += (_, _) => connAConnected.TrySetResult(true);
+        if (connA.IsConnected) connAConnected.TrySetResult(true);
+        if (connB.IsConnected) connBConnected.TrySetResult(true);
+
+        var completed = await Task.WhenAll(
+            connAConnected.Task.WaitAsync(TimeSpan.FromSeconds(10)),
+            connBConnected.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.IsTrue(completed[0] && completed[1], "Both peers must establish live SCTP DataChannels over WebRTC.");
+        Assert.IsTrue(connA.IsConnected && connB.IsConnected);
+
+        var ctrlReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bulkReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.ControlMessageReceived += (_, payload) => ctrlReceived.TrySetResult(Encoding.UTF8.GetString(payload.Span));
+        connA.BulkFrameReceived += (_, payload) => bulkReceived.TrySetResult(payload.ToArray());
+
+        await connA.SendControlAsync("{\"type\":\"lumex-ping\"}"u8.ToArray(), CancellationToken.None);
+        byte[] sampleBulk = [10, 20, 30, 40, 50, 60];
+        await connB.SendBulkFrameAsync(sampleBulk, CancellationToken.None);
+
+        string ctrlText = await ctrlReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        byte[] bulkBytes = await bulkReceived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual("{\"type\":\"lumex-ping\"}", ctrlText);
+        CollectionAssert.AreEqual(sampleBulk, bulkBytes);
+
+        // Verify transparent SCTP fragmentation for > 256 KiB payloads (e.g. 2.5 MiB video range chunk).
+        const int largeSize = (2 * 1024 * 1024) + (512 * 1024);
+        byte[] largePayload = new byte[largeSize];
+        for (int i = 0; i < largeSize; i++) largePayload[i] = (byte)((i * 17) ^ (i >> 9));
+
+        var largeReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connA.BulkFrameReceived += (_, payload) => largeReceived.TrySetResult(payload.ToArray());
+        await connB.SendBulkFrameAsync(largePayload, CancellationToken.None);
+
+        byte[] reassembled = await largeReceived.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.AreEqual(largePayload.Length, reassembled.Length);
+        CollectionAssert.AreEqual(largePayload, reassembled);
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_TwoPeers_AuthorizedAutomatically_StreamsVideoAndFetchesPosterAndRespectsUnshare()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"lumex_mesh_play_{Guid.NewGuid():N}");
+        string storeDirA = Path.Combine(tempRoot, "alice_store");
+        string mediaDirA = Path.Combine(tempRoot, "alice_media");
+        Directory.CreateDirectory(storeDirA);
+        Directory.CreateDirectory(mediaDirA);
+
+        string moviePath = Path.Combine(mediaDirA, "shared_test_clip.mp4");
+        byte[] movieBytes = new byte[3 * 1024 * 1024];
+        for (int i = 0; i < movieBytes.Length; i++) movieBytes[i] = (byte)((i * 13) ^ (i >> 7));
+        await File.WriteAllBytesAsync(moviePath, movieBytes);
+
+        try
+        {
+            var guardA = new CanonicalShareGuard();
+            var guardB = new CanonicalShareGuard();
+            var shareProviderA = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guardA, storeDirA);
+            var shareProviderB = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guardB, Path.Combine(tempRoot, "bob_store"));
+            await shareProviderA.LoadAndIndexSharesAsync();
+            await shareProviderB.LoadAndIndexSharesAsync();
+            await shareProviderA.AddSharedFolderAsync(mediaDirA);
+
+            var sharedItem = shareProviderA.GetLocalPoolableLibraryItems().Single();
+
+            // Stage a deterministic cached poster JPEG on host A under thumbnails/{VirtualMediaId:N}.jpg
+            string thumbsDirA = Path.Combine(storeDirA, "thumbnails");
+            Directory.CreateDirectory(thumbsDirA);
+            byte[] fakeJpegPoster = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03, 0xFF, 0xD9];
+            await File.WriteAllBytesAsync(Path.Combine(thumbsDirA, $"{sharedItem.VirtualMediaId:N}.jpg"), fakeJpegPoster);
+
+            var signaling = new InMemorySignalingBus();
+            var storeA = new InMemoryPeerStore("AliceHost");
+            var storeB = new InMemoryPeerStore("BobViewer");
+            var signalHub = new ConcurrentDictionary<(PeerId A, PeerId B), (LoopbackPairConnection CA, LoopbackPairConnection CB)>();
+
+            await using var hostA = new HostShareManager(
+                new RandomAccess64FileReader(), guardA, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard(), shareProviderA);
+            await using var hostB = new HostShareManager(
+                new RandomAccess64FileReader(), guardB, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard(), shareProviderB);
+            await using var bridgeA = new LoopbackRangeHttpServer();
+            await using var bridgeB = new LoopbackRangeHttpServer();
+            await using var viewerA = new ViewerStreamCoordinator(bridgeA);
+            await using var viewerB = new ViewerStreamCoordinator(bridgeB);
+
+            // Notice: callers NEVER invoke guardA.UpdatePeerAcls directly — LumexMeshCoordinator must authorize peers automatically.
+            await using var meshA = new LumexMeshCoordinator(storeA, signaling, new InMemorySignalTransport(signalHub), hostA, viewerA, shareProviderA);
+            await using var meshB = new LumexMeshCoordinator(storeB, signaling, new InMemorySignalTransport(signalHub), hostB, viewerB, shareProviderB);
+
+            await meshA.InitializeAsync("AliceHost");
+            await meshB.InitializeAsync("BobViewer");
+
+            var invite = await meshA.CreatePairingInviteAsync();
+            var accepted = await meshB.AcceptPairingInviteAsync(invite.InviteCode);
+            Assert.IsNotNull(accepted);
+
+            var joined = await meshA.PollPairingCompletionAsync(invite.InviteCode);
+            Assert.IsNotNull(joined);
+
+            for (int i = 0; i < 80 && signaling.ObservedCiphertexts.Count == 0; i++)
+            {
+                await Task.Delay(25);
+            }
+            await meshA.PollSignalingOnceAsync();
+            await meshB.PollSignalingOnceAsync();
+
+            for (int i = 0; i < 30 && meshB.BuildPooledCatalog().Count == 0; i++)
+            {
+                await Task.Delay(25);
+            }
+
+            var bobSource = meshB.BuildPooledCatalog().Single().Sources.Single(s => !s.IsLocal);
+            Assert.IsTrue(bobSource.IsOnline);
+
+            // 1. Streaming must pass Preflight (no "Requested media is not shared with this peer") and transfer exact bytes.
+            var prepared = await meshB.StartPooledStreamAsync(
+                bobSource,
+                new PeerCapabilities { MaxDecodeWidth = 3840, MaxDecodeHeight = 2160 },
+                StreamQualityPreference.FullQualityDirect);
+
+            using var http = new HttpClient();
+            byte[] fetched = await http.GetByteArrayAsync(prepared.PlaybackUri);
+            Assert.AreEqual(movieBytes.Length, fetched.Length);
+            CollectionAssert.AreEqual(movieBytes, fetched);
+
+            // 2. Poster bytes must be downloadable on peer PC B.
+            byte[]? fetchedPoster = await meshB.FetchPeerPosterAsync(bobSource.OwnerPeerId, bobSource.Item.VirtualMediaId);
+            Assert.IsNotNull(fetchedPoster);
+            CollectionAssert.AreEqual(fakeJpegPoster, fetchedPoster);
+
+            // 3. Removing the video on host A immediately blocks access if peer still requests that ID.
+            Assert.IsTrue(await shareProviderA.RemoveLocalMediaAsync(sharedItem.VirtualMediaId));
+            await viewerB.StopAsync();
+
+            bool deniedAfterRemoval = false;
+            try
+            {
+                await meshB.StartPooledStreamAsync(
+                    bobSource,
+                    new PeerCapabilities { MaxDecodeWidth = 3840, MaxDecodeHeight = 2160 },
+                    StreamQualityPreference.FullQualityDirect);
+            }
+            catch (InvalidOperationException)
+            {
+                deniedAfterRemoval = true;
+            }
+            Assert.IsTrue(deniedAfterRemoval, "Removed video must be rejected by CanonicalShareGuard immediately.");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     [TestMethod]
@@ -624,4 +814,612 @@ public class LumexInfrastructureAndCoordinationTests
         uint nOutBufferSize,
         out uint lpBytesReturned,
         IntPtr lpOverlapped);
+
+    [TestMethod]
+    public async Task SegmentedFmp4BoxSinkStream_RetainsEarlySegmentsUntilConsumerAdvances()
+    {
+        using var sink = new SegmentedFmp4BoxSinkStream();
+        sink.WriteRawBytes(MakeBox("ftyp", new byte[12]));
+        sink.WriteRawBytes(MakeBox("moov", new byte[16]));
+
+        for (int i = 0; i < 60; i++)
+        {
+            sink.WriteRawBytes(MakeBox("moof", new byte[12]));
+            sink.WriteRawBytes(MakeBox("mdat", new byte[24]));
+        }
+
+        // Before viewer consumes segment 0, segment 0 must NOT have been pruned even when 60 segments were buffered.
+        byte[] seg0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
+        Assert.IsTrue(seg0.Length > 0);
+
+        // Once consumer reaches segment 25, trailing history up to 12 segments behind stays valid, while very old segments prune.
+        byte[] seg25 = await sink.WaitForSegmentAsync(25, CancellationToken.None);
+        Assert.IsTrue(seg25.Length > 0);
+        byte[] seg15 = await sink.WaitForSegmentAsync(15, CancellationToken.None);
+        Assert.IsTrue(seg15.Length > 0);
+    }
+
+    [TestMethod]
+    public async Task SeekAwareBufferController_UsesLowLatencyChunks_AndReportsHealthyBeforeAndDuringIdle()
+    {
+        Assert.AreEqual(512 * 1024, SeekAwareBufferController.ChunkSizeBytes);
+
+        var conn = new LoopbackPairConnection { RemotePeerId = new PeerId("beef") };
+        await using var buffer = new SeekAwareBufferController(Guid.NewGuid(), Guid.NewGuid(), 100_000_000, conn);
+        Assert.AreEqual(12.0, buffer.EstimateBufferHealthSeconds(25_000_000));
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_GetPerformanceSnapshot_ReturnsConsistentHostState()
+    {
+        var shareGuard = new CanonicalShareGuard();
+        await using var host = new HostShareManager(
+            new RandomAccess64FileReader(),
+            shareGuard,
+            new StubTranscoder(),
+            new TokenBucketRateLimiter(),
+            new NoopPowerGuard());
+
+        var snap = host.GetPerformanceSnapshot();
+        Assert.AreEqual(0, snap.ActiveViewerCount);
+        Assert.AreEqual(0, snap.ConnectedPeerCount);
+        Assert.AreEqual(0L, snap.TotalUploadBps);
+        Assert.AreEqual(0L, snap.TotalBytesServed);
+        Assert.IsTrue(snap.IsSharingEnabled);
+    }
+
+    [TestMethod]
+    public async Task VariablePlaylist_EndToEnd_TranscoderToLoopbackAdaptiveMediaSource_OpensInMediaPlayer()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_hls_e2e_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string sampleMp4 = Path.Combine(tempDir, "sample.mp4");
+
+        try
+        {
+            var clip = Windows.Media.Editing.MediaClip.CreateFromColor(
+                Windows.UI.Color.FromArgb(255, 24, 96, 180),
+                TimeSpan.FromSeconds(5));
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var storageFolder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(tempDir);
+            var outFile = await storageFolder.CreateFileAsync("sample.mp4", Windows.Storage.CreationCollisionOption.ReplaceExisting);
+            var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(
+                Windows.Media.MediaProperties.VideoEncodingQuality.HD720p);
+            await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+
+            var transcoder = new MediaFoundationHardwareTranscoder();
+            var req = new TranscodeRequest(
+                Guid.NewGuid(),
+                sampleMp4,
+                0.0,
+                AbrProfile.StandardLadder[3], // Exercise 1080p High (256 kbps ladder snapped cleanly for Inbox AAC)
+                VideoCopyOnly: false,
+                SegmentDurationSeconds: 2.0);
+
+            using var diagCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using var session = await transcoder.OpenSessionAsync(req, diagCts.Token);
+            byte[]? initBytes = null;
+            byte[]? seg0Bytes = null;
+            try
+            {
+                initBytes = (await session.GetInitializationSegmentAsync(diagCts.Token)).ToArray();
+                seg0Bytes = (await session.GetMediaSegmentAsync(0, diagCts.Token)).ToArray();
+            }
+            catch (OperationCanceledException)
+            {
+                Assert.Fail($"Timed out waiting for transcoder output! init={initBytes?.Length ?? -1}, seg0={seg0Bytes?.Length ?? -1}, diag=[{session}]");
+            }
+            Console.WriteLine($"Transcoder warn='{session.CompatibilityWarning}', initLen={initBytes.Length}, seg0Len={seg0Bytes.Length}, diag=[{session}]");
+
+            await using var server = new LoopbackRangeHttpServer();
+
+            Uri uri = server.RegisterVariableStream(
+                req.SessionId,
+                "hls-e2e-token",
+                5.0,
+                2.0,
+                async ct => await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false),
+                async (seq, ct) => await session.GetMediaSegmentAsync(seq, ct).ConfigureAwait(false));
+
+            // 1. AdaptiveMediaSource handles HLS .m3u8 fMP4 playlists natively.
+            var amsResult = await Windows.Media.Streaming.Adaptive.AdaptiveMediaSource.CreateFromUriAsync(uri);
+            Assert.AreEqual(Windows.Media.Streaming.Adaptive.AdaptiveMediaSourceCreationStatus.Success, amsResult.Status,
+                $"AdaptiveMediaSource failed: {amsResult.Status} (hr=0x{(amsResult.ExtendedError?.HResult ?? 0):X8})");
+            using var ams = amsResult.MediaSource;
+            ams.DownloadFailed += (_, df) => Console.WriteLine($"AMS DownloadFailed: {df.ResourceType} {df.ResourceUri} status={df.HttpResponseMessage?.StatusCode} hr=0x{(df.ExtendedError?.HResult ?? 0):X8}");
+            ams.DownloadCompleted += (_, dc) => Console.WriteLine($"AMS DownloadCompleted: {dc.ResourceType} {dc.ResourceUri}");
+
+            using var mediaSource = Windows.Media.Core.MediaSource.CreateFromAdaptiveMediaSource(ams);
+            var playbackItem = new Windows.Media.Playback.MediaPlaybackItem(mediaSource);
+
+            var openedTcs = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var player = new Windows.Media.Playback.MediaPlayer();
+            player.MediaOpened += (mp, _) => openedTcs.TrySetResult(mp.PlaybackSession.NaturalDuration);
+            player.MediaFailed += (_, failArgs) =>
+                openedTcs.TrySetException(new InvalidOperationException($"MediaFailed {failArgs.Error}: 0x{failArgs.ExtendedErrorCode.HResult:X8} msg='{failArgs.ErrorMessage}' init={initBytes?.Length ?? -1} seg0={seg0Bytes?.Length ?? -1} warn='{session.CompatibilityWarning}'"));
+
+            player.Source = playbackItem;
+            TimeSpan naturalDur = await openedTcs.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.IsTrue(naturalDur.TotalSeconds >= 2.0, $"Expected duration >= 2s, got {naturalDur.TotalSeconds:F2}s");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task VariablePlaylist_HybridVideoCopy_AndSeekOffset_OpenCleanlyInMediaPlayer()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_hybrid_e2e_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string sampleMp4 = Path.Combine(tempDir, "sample_hybrid.mp4");
+
+        try
+        {
+            var clip = Windows.Media.Editing.MediaClip.CreateFromColor(
+                Windows.UI.Color.FromArgb(255, 16, 120, 64),
+                TimeSpan.FromSeconds(8));
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var storageFolder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(tempDir);
+            var outFile = await storageFolder.CreateFileAsync("sample_hybrid.mp4", Windows.Storage.CreationCollisionOption.ReplaceExisting);
+            var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(
+                Windows.Media.MediaProperties.VideoEncodingQuality.HD720p);
+            await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+
+            var transcoder = new MediaFoundationHardwareTranscoder();
+            var hybridReq = new TranscodeRequest(
+                Guid.NewGuid(),
+                sampleMp4,
+                StartPositionSeconds: 0.0,
+                AbrProfile.StandardLadder[3],
+                VideoCopyOnly: true,
+                SegmentDurationSeconds: 2.0);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await using var session = await transcoder.OpenSessionAsync(hybridReq, cts.Token);
+            byte[] initBytes = (await session.GetInitializationSegmentAsync(cts.Token)).ToArray();
+            byte[] seg0Bytes = (await session.GetMediaSegmentAsync(0, cts.Token)).ToArray();
+            Console.WriteLine($"Hybrid+Seek diag: encoder='{session.EncoderName}', warn='{session.CompatibilityWarning}', initLen={initBytes.Length}, seg0Len={seg0Bytes.Length}, [{session}]");
+
+            Assert.IsTrue(initBytes.Length > 0);
+            Assert.IsTrue(seg0Bytes.Length > 0);
+
+            await using var server = new LoopbackRangeHttpServer();
+            Uri uri = server.RegisterVariableStream(
+                hybridReq.SessionId,
+                "hybrid-e2e-token",
+                5.5,
+                2.0,
+                async ct => await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false),
+                async (seq, ct) => await session.GetMediaSegmentAsync(seq, ct).ConfigureAwait(false));
+
+            var amsResult = await Windows.Media.Streaming.Adaptive.AdaptiveMediaSource.CreateFromUriAsync(uri);
+            Assert.AreEqual(Windows.Media.Streaming.Adaptive.AdaptiveMediaSourceCreationStatus.Success, amsResult.Status,
+                $"AdaptiveMediaSource failed for Hybrid+Seek: {amsResult.Status} (hr=0x{(amsResult.ExtendedError?.HResult ?? 0):X8})");
+            using var ams = amsResult.MediaSource;
+            ams.DownloadFailed += (_, df) => Console.WriteLine($"AMS DownloadFailed: {df.ResourceType} {df.ResourceUri} status={df.HttpResponseMessage?.StatusCode} hr=0x{(df.ExtendedError?.HResult ?? 0):X8}");
+            using var mediaSource = Windows.Media.Core.MediaSource.CreateFromAdaptiveMediaSource(ams);
+            using var player = new Windows.Media.Playback.MediaPlayer();
+
+            var openedTcs = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.MediaOpened += (mp, _) => openedTcs.TrySetResult(mp.PlaybackSession.NaturalDuration);
+            player.MediaFailed += (_, failArgs) =>
+                openedTcs.TrySetException(new InvalidOperationException($"MediaFailed {failArgs.Error}: 0x{failArgs.ExtendedErrorCode.HResult:X8} msg='{failArgs.ErrorMessage}'"));
+
+            player.Source = new Windows.Media.Playback.MediaPlaybackItem(mediaSource);
+            TimeSpan naturalDur = await openedTcs.Task.WaitAsync(cts.Token);
+            Assert.IsTrue(naturalDur.TotalSeconds >= 2.0, $"Expected duration >= 2s, got {naturalDur.TotalSeconds:F2}s");
+
+            // Also verify interactive seek works on non-HEVC hosts (ensures CI runners without HEVC still cover seeked HLS playback).
+            var hybridSeekedTcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.PlaybackSession.SeekCompleted += (ps, _) => hybridSeekedTcs.TrySetResult(ps.Position.TotalSeconds);
+            player.Play();
+            player.PlaybackSession.Position = TimeSpan.FromSeconds(2.5);
+            double hybridSeekPos = await hybridSeekedTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            Assert.IsTrue(hybridSeekPos >= 0.0, $"Expected valid seek position, got {hybridSeekPos:F2}s");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task VariablePlaylist_HevcTranscode_AndSeekedTranscoder_WorkEndToEnd()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_hevc_seek_e2e_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string sampleHevc = Path.Combine(tempDir, "sample_hevc.mp4");
+
+        try
+        {
+            var clip = Windows.Media.Editing.MediaClip.CreateFromColor(
+                Windows.UI.Color.FromArgb(255, 80, 32, 140),
+                TimeSpan.FromSeconds(8));
+            var comp = new Windows.Media.Editing.MediaComposition();
+            comp.Clips.Add(clip);
+            var storageFolder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(tempDir);
+            var outFile = await storageFolder.CreateFileAsync("sample_hevc.mp4", Windows.Storage.CreationCollisionOption.ReplaceExisting);
+            var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateHevc(
+                Windows.Media.MediaProperties.VideoEncodingQuality.HD720p);
+            try
+            {
+                await comp.RenderToFileAsync(outFile, Windows.Media.Editing.MediaTrimmingPreference.Fast, profile);
+            }
+            catch (COMException ex) when (ex.HResult == unchecked((int)0xC00D5212) ||
+                                          ex.HResult == unchecked((int)0xC00D36B4) ||
+                                          ex.HResult == unchecked((int)0x80040154))
+            {
+                Assert.Inconclusive($"HEVC encoder/codec MFT is not installed on this runner (0x{ex.HResult:X8}: {ex.Message}).");
+                return;
+            }
+
+            var transcoder = new MediaFoundationHardwareTranscoder();
+
+            // 1. Test HEVC VideoCopyOnly -> either muxes HEVC into fMP4 or automatically falls back to H.264 GPU transcode.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var hevcReq = new TranscodeRequest(Guid.NewGuid(), sampleHevc, 0.0, AbrProfile.StandardLadder[3], VideoCopyOnly: true, SegmentDurationSeconds: 2.0);
+            await using (var session = await transcoder.OpenSessionAsync(hevcReq, cts.Token))
+            {
+                byte[] initBytes = (await session.GetInitializationSegmentAsync(cts.Token)).ToArray();
+                byte[] seg0Bytes = (await session.GetMediaSegmentAsync(0, cts.Token)).ToArray();
+                Console.WriteLine($"HEVC Hybrid diag: encoder='{session.EncoderName}', warn='{session.CompatibilityWarning}', initLen={initBytes.Length}, seg0Len={seg0Bytes.Length}, [{session}]");
+
+                await using var server = new LoopbackRangeHttpServer();
+                Uri uri = server.RegisterVariableStream(
+                    hevcReq.SessionId, "hevc-token", 8.0, 2.0,
+                    async ct => await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false),
+                    async (seq, ct) => await session.GetMediaSegmentAsync(seq, ct).ConfigureAwait(false));
+
+                var amsRes = await Windows.Media.Streaming.Adaptive.AdaptiveMediaSource.CreateFromUriAsync(uri);
+                Assert.AreEqual(Windows.Media.Streaming.Adaptive.AdaptiveMediaSourceCreationStatus.Success, amsRes.Status);
+                using var ams = amsRes.MediaSource;
+                ams.DownloadFailed += (_, df) => Console.WriteLine($"HEVC AMS DownloadFailed: {df.ResourceType} {df.ResourceUri} status={df.HttpResponseMessage?.StatusCode} hr=0x{(df.ExtendedError?.HResult ?? 0):X8}");
+                using var ms = Windows.Media.Core.MediaSource.CreateFromAdaptiveMediaSource(ams);
+                using var player = new Windows.Media.Playback.MediaPlayer();
+                var opened = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+                player.MediaOpened += (mp, _) => opened.TrySetResult(mp.PlaybackSession.NaturalDuration);
+                player.MediaFailed += (_, f) => opened.TrySetException(new InvalidOperationException($"HEVC MediaFailed {f.Error}: 0x{f.ExtendedErrorCode.HResult:X8}"));
+                player.Source = new Windows.Media.Playback.MediaPlaybackItem(ms);
+                TimeSpan dur = await opened.Task.WaitAsync(cts.Token);
+                Assert.IsTrue(dur.TotalSeconds >= 2.0, $"Expected HEVC playback >= 2s, got {dur.TotalSeconds:F2}s");
+
+                // 2. Test interactive seek on active Variable HLS playback when segment source restarts at targetSeconds
+                var seekedTcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+                player.PlaybackSession.SeekCompleted += (ps, _) => seekedTcs.TrySetResult(ps.Position.TotalSeconds);
+                player.Play();
+                player.PlaybackSession.Position = TimeSpan.FromSeconds(4.2);
+                double seekPos = await seekedTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                Console.WriteLine($"Seeked position reported by MediaPlayer: {seekPos:F2}s");
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task SegmentedFmp4BoxSinkStream_SupportsComIStreamSeekStatPatchingAndDefaultBaseIsMoofRewrite()
+    {
+        using var sink = new SegmentedFmp4BoxSinkStream();
+        System.Runtime.InteropServices.ComTypes.IStream comStream = sink;
+
+        comStream.Stat(out var stg, 0);
+        Assert.AreEqual(2, stg.grfMode, "STATSTG.grfMode must indicate STGM_READWRITE (2) for MFCreateMFByteStreamOnStream.");
+
+        byte[] ftyp = MakeBox("ftyp", new byte[16]);
+        byte[] moov = MakeBox("moov", new byte[24]);
+        comStream.Write(ftyp, ftyp.Length, IntPtr.Zero);
+        comStream.Write(moov, moov.Length, IntPtr.Zero);
+
+        byte[] init = await sink.WaitForInitializationSegmentAsync(CancellationToken.None);
+        Assert.AreEqual(ftyp.Length + moov.Length, init.Length);
+
+        // Build a synthetic moof (mfhd + traf{tfhd flags=0x000001 with monolithic base_data_offset + trun flags=0x000F01}) + mdat
+        byte[] tfhd = new byte[28];
+        BinaryPrimitives.WriteUInt32BigEndian(tfhd.AsSpan(0, 4), 28);
+        Encoding.ASCII.GetBytes("tfhd", tfhd.AsSpan(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(tfhd.AsSpan(8, 4), 0x00000001u); // base-data-offset-present
+        BinaryPrimitives.WriteUInt32BigEndian(tfhd.AsSpan(12, 4), 1); // track 1
+        // Monolithic stream starts at init.Length (56); original moof=80 (8 + 16 mfhd + 56 traf), +8 mdat hdr => abs base_data_offset = 144
+        BinaryPrimitives.WriteUInt64BigEndian(tfhd.AsSpan(16, 8), 144);
+
+        byte[] trun = new byte[20];
+        BinaryPrimitives.WriteUInt32BigEndian(trun.AsSpan(0, 4), 20);
+        Encoding.ASCII.GetBytes("trun", trun.AsSpan(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(trun.AsSpan(8, 4), 0x01000001u); // data-offset-present
+        BinaryPrimitives.WriteUInt32BigEndian(trun.AsSpan(12, 4), 0); // sample count
+        BinaryPrimitives.WriteUInt32BigEndian(trun.AsSpan(16, 4), 0); // data_offset relative to base_data_offset
+
+        byte[] trafBody = [.. tfhd, .. trun];
+        byte[] traf = MakeBox("traf", trafBody);
+        byte[] mfhd = MakeBox("mfhd", new byte[8]);
+        byte[] moof = MakeBox("moof", [.. mfhd, .. traf]);
+        byte[] mdat = MakeBox("mdat", new byte[32]);
+
+        comStream.Write(moof, moof.Length, IntPtr.Zero);
+        comStream.Write(mdat, mdat.Length, IntPtr.Zero);
+
+        byte[] seg0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
+        uint rewrittenMoofSz = BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(0, 4));
+        Assert.AreEqual((uint)(moof.Length - 8), rewrittenMoofSz, "Rewritten moof should shrink by 8 bytes after stripping base_data_offset.");
+
+        // Locate tfhd + trun inside rewritten traf
+        int trafStart = 8 + mfhd.Length;
+        int tfhdStart = trafStart + 8;
+        uint tfhdFlags = BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(tfhdStart + 8, 4)) & 0x00FFFFFFu;
+        Assert.AreEqual(0x020000u, tfhdFlags, "tfhd must use default-base-is-moof (0x020000) without base-data-offset-present.");
+
+        int trunStart = tfhdStart + 20;
+        int trunDataOff = (int)BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(trunStart + 16, 4));
+        Assert.AreEqual((int)rewrittenMoofSz + 8, trunDataOff, "trun.data_offset must point to mdat payload right after rewritten moof.");
+    }
+
+    [TestMethod]
+    public async Task SegmentedFmp4BoxSinkStream_PrunedSegmentRequestReturnsEmptyImmediatelyInsteadOfTimingOut()
+    {
+        using var sink = new SegmentedFmp4BoxSinkStream();
+        sink.WriteRawBytes(MakeBox("ftyp", new byte[12]));
+        sink.WriteRawBytes(MakeBox("moov", new byte[16]));
+
+        for (int i = 0; i < 20; i++)
+        {
+            sink.WriteRawBytes(MakeBox("moof", new byte[12]));
+            sink.WriteRawBytes(MakeBox("mdat", new byte[16]));
+        }
+
+        // Advancing consumer to segment 19 updates highestRequestedSeq=19, and subsequent segment emission prunes < 7 (including 0).
+        byte[] seg19 = await sink.WaitForSegmentAsync(19, CancellationToken.None);
+        Assert.IsTrue(seg19.Length > 0);
+        sink.WriteRawBytes(MakeBox("moof", new byte[12]));
+        sink.WriteRawBytes(MakeBox("mdat", new byte[16]));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        byte[] prunedSeg0 = await sink.WaitForSegmentAsync(0, cts.Token);
+        Assert.AreEqual(0, prunedSeg0.Length, "Requesting an already-pruned historical segment must return empty immediately without hanging.");
+    }
+
+    [TestMethod]
+    public async Task SeekAwareBufferController_PrefetchAhead_DoesNotShiftIndicesWhenCachedGapExists()
+    {
+        const int chunkBytes = SeekAwareBufferController.ChunkSizeBytes;
+        long totalBytes = chunkBytes * 5L;
+        var sessionId = Guid.NewGuid();
+        var cViewer = new LoopbackPairConnection { RemotePeerId = new PeerId("beef0001") };
+        var cHost = new LoopbackPairConnection { RemotePeerId = new PeerId("beef0002") };
+        cViewer.Partner = cHost;
+        cHost.Partner = cViewer;
+
+        var requests = new List<RangeBatchRequestMessage>();
+        await using var buffer = new SeekAwareBufferController(sessionId, Guid.NewGuid(), totalBytes, cViewer);
+        cViewer.BulkFrameReceived += (_, raw) =>
+        {
+            if (BulkFrameHeader.TryRead(raw.Span, out var hdr))
+            {
+                buffer.OnBulkFrameArrived(in hdr, raw.Span.Slice(BulkFrameHeader.EncodedSize, hdr.PayloadLength));
+            }
+        };
+
+        cHost.ControlMessageReceived += (_, raw) =>
+        {
+            var env = WireControlEnvelope.Decode(raw.Span);
+            if (env?.Type == ControlMessageTypes.RangeBatchRequest)
+            {
+                var req = env.DeserializePayload<RangeBatchRequestMessage>()!;
+                lock (requests) requests.Add(req);
+                for (int i = 0; i < req.ChunkCount; i++)
+                {
+                    long offset = req.StartOffset + ((long)i * chunkBytes);
+                    byte[] frame = new byte[BulkFrameHeader.EncodedSize + chunkBytes];
+                    Array.Fill(frame, (byte)(offset / chunkBytes), BulkFrameHeader.EncodedSize, chunkBytes);
+                    var hdr = new BulkFrameHeader(BulkFrameKind.DirectRangeChunk, sessionId, req.FirstRequestId + (ulong)i, req.SeekEpoch, offset, totalBytes, chunkBytes, false);
+                    BulkFrameHeader.Write(frame.AsSpan(0, BulkFrameHeader.EncodedSize), in hdr);
+                    _ = cHost.SendBulkFrameAsync(frame, CancellationToken.None);
+                }
+            }
+        };
+
+        // Pre-populate chunk 2 in cache before requesting chunk 0 (which triggers prefetch across 1..4)
+        var slice2 = await buffer.ReadRangeAsync(chunkBytes * 2L, 16, CancellationToken.None);
+        Assert.AreEqual(16, slice2.Length);
+        lock (requests) requests.Clear();
+
+        // Reading chunk 0 only needs chunk 0 synchronously and prefetches contiguous missing run (chunk 1) stopping at cached chunk 2.
+        var slice0 = await buffer.ReadRangeAsync(0, 16, CancellationToken.None);
+        Assert.AreEqual(16, slice0.Length);
+        await Task.Delay(80);
+
+        lock (requests)
+        {
+            Assert.IsTrue(requests.Any(r => r.StartOffset == 0 && r.ChunkCount == 1), "Chunk 0 read must fetch chunk 0.");
+            Assert.IsFalse(requests.Any(r => r.StartOffset == chunkBytes && r.ChunkCount > 1),
+                "PrefetchAheadAsync must stop contiguous batching before cached chunk 2 instead of re-fetching already cached chunk 2.");
+        }
+    }
+
+    private sealed class EmptyInitTranscoder : IHardwareTranscoder
+    {
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "EmptyInitStub", false, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct) =>
+            Task.FromResult<ITranscodeSession>(new EmptyInitSession(request));
+
+        private sealed class EmptyInitSession(TranscodeRequest req) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => "EmptyInitStub";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => "Simulated empty init failure";
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) => Task.FromResult<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty);
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) => Task.FromResult<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty);
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_DeniesTranscodeOpenCleanlyWhenInitSegmentIsEmpty()
+    {
+        var viewerId = new PeerId("0123456789abcdef");
+        var shareGuard = new CanonicalShareGuard();
+        string tmpFile = Path.GetTempFileName();
+        try
+        {
+            Guid shareId = Guid.NewGuid();
+            Guid mediaId = Guid.NewGuid();
+            var media = new VirtualMediaItem(
+                mediaId, shareId, "Test Movie", null, null, null,
+                10_000_000, TimeSpan.FromMinutes(10), ".mkv", "hevc", "aac",
+                2_000_000, 1920, 1080, 23.976, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+            shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "TestShare", ShareKind.Files, 1, DateTimeOffset.UtcNow), null, [(media, tmpFile, [])])]);
+
+            var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "k", AllowLiveTranscode = true, Permissions = SharePermissions.All };
+            shareGuard.UpdatePeerAcls([trust]);
+
+            await using var host = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new EmptyInitTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+            host.SyncTrustedPeers([trust]);
+
+            var cHost = new LoopbackPairConnection { RemotePeerId = viewerId };
+            var cViewer = new LoopbackPairConnection { RemotePeerId = new PeerId("fedcba9876543210") };
+            cHost.Partner = cViewer;
+            cViewer.Partner = cHost;
+
+            var resTcs = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool sentInitBulk = false;
+            cViewer.ControlMessageReceived += (_, raw) =>
+            {
+                var env = WireControlEnvelope.Decode(raw.Span);
+                if (env?.Type == ControlMessageTypes.TranscodeOpenResponse)
+                {
+                    var decoded = env.DeserializePayload<TranscodeOpenResponseMessage>();
+                    if (decoded != null) resTcs.TrySetResult(decoded);
+                }
+            };
+            cViewer.BulkFrameReceived += (_, _) => sentInitBulk = true;
+
+            Guid sessionId = Guid.NewGuid();
+            var env = WireControlEnvelope.Decode(WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenRequest,
+                new TranscodeOpenRequestMessage(sessionId, mediaId, 0.0, "1080p", true)))!;
+            await host.HandleControlMessageAsync(viewerId, trust, cHost, env, CancellationToken.None);
+
+            var response = await resTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(response.Success, "HostShareManager must respond Success=false instead of broadcasting a 0-byte initialization segment.");
+            Assert.IsFalse(sentInitBulk, "HostShareManager must never send a 0-byte VariableInitSegment bulk frame.");
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
+    public async Task ViewerStreamCoordinator_SeekAndConsecutiveQualitySwitches_PreserveMovieOffset()
+    {
+        var viewerId = new PeerId("fedcba9876543210");
+        var hostId = new PeerId("0123456789abcdef");
+        var shareGuard = new CanonicalShareGuard();
+        string tmpFile = Path.GetTempFileName();
+        try
+        {
+            Guid shareId = Guid.NewGuid();
+            Guid mediaId = Guid.NewGuid();
+            var media = new VirtualMediaItem(
+                mediaId, shareId, "Long Movie", null, null, null,
+                500_000_000, TimeSpan.FromHours(2), ".mkv", "hevc", "truehd",
+                20_000_000, 3840, 2160, 23.976, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+            shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "TestShare", ShareKind.Files, 1, DateTimeOffset.UtcNow), null, [(media, tmpFile, [])])]);
+
+            var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "k", AllowLiveTranscode = true, Permissions = SharePermissions.All };
+            shareGuard.UpdatePeerAcls([trust]);
+
+            var openedStarts = new List<double>();
+            await using var host = new HostShareManager(
+                new RandomAccess64FileReader(),
+                shareGuard,
+                new RecordingTranscoder(openedStarts),
+                new TokenBucketRateLimiter(),
+                new NoopPowerGuard());
+            host.SyncTrustedPeers([trust]);
+
+            await using var http = new LoopbackRangeHttpServer();
+            await using var coordinator = new ViewerStreamCoordinator(http);
+
+            var cViewer = new LoopbackPairConnection { RemotePeerId = hostId };
+            var cHost = new LoopbackPairConnection { RemotePeerId = viewerId };
+            cViewer.Partner = cHost;
+            cHost.Partner = cViewer;
+
+            cHost.ControlMessageReceived += (_, raw) =>
+            {
+                var env = WireControlEnvelope.Decode(raw.Span);
+                if (env != null) _ = Task.Run(() => host.HandleControlMessageAsync(viewerId, trust, cHost, env, CancellationToken.None));
+            };
+            cViewer.ControlMessageReceived += (_, raw) =>
+            {
+                var env = WireControlEnvelope.Decode(raw.Span);
+                if (env != null) coordinator.HandleControlMessage(env);
+            };
+            cViewer.BulkFrameReceived += (_, raw) =>
+            {
+                if (BulkFrameHeader.TryRead(raw.Span, out var hdr))
+                    coordinator.HandleBulkFrame(in hdr, raw.Span.Slice(BulkFrameHeader.EncodedSize, hdr.PayloadLength));
+            };
+
+            double simulatedPlayerPos = 15.0;
+            coordinator.AttachPositionProvider(() => simulatedPlayerPos);
+
+            var prep1 = await coordinator.StartStreamAsync(cViewer, "Host", media, new PeerCapabilities(), StreamQualityPreference.Auto);
+            Assert.AreEqual(0.0, prep1.StartPositionSeconds);
+
+            PreparedPeerPlayback? reloaded = null;
+            coordinator.StreamReloadRequested += (_, p) => reloaded = p;
+
+            await coordinator.SeekVariableStreamAsync(1800.0);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(1800.0, reloaded.StartPositionSeconds, 0.1);
+            Assert.AreEqual(1800.0, coordinator.StreamStartOffsetSeconds, 0.1);
+
+            // Player plays 30s in the seeked stream, then user switches quality -> host must resume at 1830s, NOT 30s!
+            simulatedPlayerPos = 30.0;
+            reloaded = null;
+            await coordinator.SwitchQualityPreferenceAsync(StreamQualityPreference.Locked720p);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(1830.0, reloaded.StartPositionSeconds, 0.1);
+            CollectionAssert.AreEqual(new[] { 0.0, 1800.0, 1830.0 }, openedStarts);
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    private sealed class RecordingTranscoder(List<double> recordedStarts) : IHardwareTranscoder
+    {
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "RecordingStub", false, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct)
+        {
+            lock (recordedStarts) recordedStarts.Add(request.StartPositionSeconds);
+            return Task.FromResult<ITranscodeSession>(new RecordingSession(request));
+        }
+
+        private sealed class RecordingSession(TranscodeRequest req) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => "RecordingStub";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => null;
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) =>
+                Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) =>
+                Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
 }

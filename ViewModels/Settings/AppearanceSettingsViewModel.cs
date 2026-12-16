@@ -20,6 +20,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
     private readonly EventHandler _settingsChangedHandler;
     private readonly Action _batterySaverStatusChangedHandler;
     private readonly Microsoft.UI.Xaml.DispatcherTimer? _customAccentDebounceTimer;
+    private readonly Microsoft.UI.Xaml.DispatcherTimer? _liquidGlassSaveDebounceTimer;
+    private bool _hasPendingCustomAccentSave;
+    private bool _hasPendingLiquidGlassSave;
     private bool _isSyncing;
     private volatile bool _isDisposed;
 
@@ -138,8 +141,19 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             _customAccentDebounceTimer.Tick += (s, e) =>
             {
                 _customAccentDebounceTimer.Stop();
+                _hasPendingCustomAccentSave = false;
                 _settingsService.Save();
+                ThemeHelper.ApplyAccentColor(AccentColorOption.Custom);
                 AccessibilityHelper.Apply(_settingsService.Current);
+                App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+            };
+
+            _liquidGlassSaveDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            _liquidGlassSaveDebounceTimer.Tick += (s, e) =>
+            {
+                _liquidGlassSaveDebounceTimer.Stop();
+                _hasPendingLiquidGlassSave = false;
+                _settingsService.Save();
             };
         }
         catch
@@ -181,6 +195,13 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         _settingsService.SettingsChanged -= _settingsChangedHandler;
         ThemeHelper.BatterySaverStatusChanged -= _batterySaverStatusChangedHandler;
         _customAccentDebounceTimer?.Stop();
+        _liquidGlassSaveDebounceTimer?.Stop();
+        if (_hasPendingCustomAccentSave || _hasPendingLiquidGlassSave)
+        {
+            _hasPendingCustomAccentSave = false;
+            _hasPendingLiquidGlassSave = false;
+            _settingsService.Save();
+        }
     }
 
     public void SyncFromSettings()
@@ -196,26 +217,36 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         StudioTransportBar = c.StudioTransportBar;
         SelectedAccentColor = c.AccentColor;
 
-        if (c.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(c.CustomAccentColorHex))
+        if (c.AccentColor == AccentColorOption.Custom)
         {
-            try
+            IsCustomAccentExpanded = true;
+            if (!string.IsNullOrEmpty(c.CustomAccentColorHex))
             {
-                CurrentAccentColor = ColorHelper.FromHex(c.CustomAccentColorHex);
-                IsCustomAccentExpanded = true;
+                try
+                {
+                    CurrentAccentColor = ColorHelper.FromHex(c.CustomAccentColorHex);
+                }
+                catch
+                {
+                    CurrentAccentColor = ThemeHelper.GetAccentColor(c.AccentColor);
+                }
             }
-            catch
+            else
             {
                 CurrentAccentColor = ThemeHelper.GetAccentColor(c.AccentColor);
             }
         }
         else
         {
+            IsCustomAccentExpanded = false;
             CurrentAccentColor = ThemeHelper.GetAccentColor(c.AccentColor);
         }
 
         AlwaysShowTransportBar = c.AlwaysShowTransportBar;
         SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
-        LiquidGlassRefraction = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
+        bool isGlassyScheme = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
+        LiquidGlassRefraction = isGlassyScheme;
+        c.LiquidGlassRefraction = isGlassyScheme;
         LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
         LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
         LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
@@ -300,6 +331,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        bool wasLiquidGlass = _settingsService.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
         _isSyncing = true;
         try
         {
@@ -335,23 +367,24 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             _settingsService.Current.Theme = value.Theme;
             _settingsService.Current.BackdropType = value.BackdropType;
             _settingsService.Current.AccentColor = value.AccentColor;
-            _settingsService.Current.CustomAccentColorHex = value.CustomAccentColorHex;
 
             if (value.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(value.CustomAccentColorHex))
             {
+                _settingsService.Current.CustomAccentColorHex = value.CustomAccentColorHex;
                 try
                 {
                     CurrentAccentColor = ColorHelper.FromHex(value.CustomAccentColorHex);
-                    IsCustomAccentExpanded = true;
                 }
                 catch
                 {
                     CurrentAccentColor = ThemeHelper.GetAccentColor(value.AccentColor);
                 }
+                IsCustomAccentExpanded = true;
             }
             else
             {
                 CurrentAccentColor = ThemeHelper.GetAccentColor(value.AccentColor);
+                IsCustomAccentExpanded = (value.AccentColor == AccentColorOption.Custom);
             }
 
             _settingsService.Save();
@@ -359,10 +392,23 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SelectedThemeIndex));
             OnPropertyChanged(nameof(SelectedBackdropIndex));
             OnPropertyChanged(nameof(SelectedAccentColorIndex));
+            OnPropertyChanged(nameof(IsBackdropStudioSelected));
+            OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+            OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
+            OnPropertyChanged(nameof(SelectedStudioWindowBaseIndex));
+            OnPropertyChanged(nameof(SelectedStudioNavRailIndex));
+            OnPropertyChanged(nameof(SelectedStudioCanvasIndex));
+            OnPropertyChanged(nameof(SelectedStudioTransportBarIndex));
         }
         finally
         {
             _isSyncing = false;
+        }
+
+        if ((wasLiquidGlass || value.BackdropType == AppThemeBackdrop.LiquidGlass) &&
+            App.MainWindowInstance is MainWindow mainWindow)
+        {
+            _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
         }
     }
 
@@ -407,12 +453,52 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         if (string.IsNullOrWhiteSpace(presetName))
             return null;
 
+        string cleanName = presetName.Trim();
+        if (ThemePresets.Any(p => p.IsBuiltIn && string.Equals(p.Name, cleanName, StringComparison.OrdinalIgnoreCase)))
+        {
+            cleanName = $"{cleanName} (Custom)";
+        }
+
         var current = _settingsService.Current;
         bool isStudio = current.BackdropType == AppThemeBackdrop.BackdropStudio;
+        current.CustomThemePresets ??= [];
+
+        var existingCustom = ThemePresets.FirstOrDefault(p => !p.IsBuiltIn && string.Equals(p.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+        if (existingCustom != null)
+        {
+            int idx = ThemePresets.IndexOf(existingCustom);
+            var updated = new ThemePreset
+            {
+                Id = existingCustom.Id,
+                Name = cleanName,
+                Theme = current.Theme,
+                BackdropType = current.BackdropType,
+                AccentColor = current.AccentColor,
+                CustomAccentColorHex = current.CustomAccentColorHex,
+                IsBuiltIn = false,
+                StudioWindowBase = isStudio ? current.StudioWindowBase : null,
+                StudioNavRail = isStudio ? current.StudioNavRail : null,
+                StudioCanvas = isStudio ? current.StudioCanvas : null,
+                StudioTransportBar = isStudio ? current.StudioTransportBar : null
+            };
+            int listIdx = current.CustomThemePresets.FindIndex(p => p.Id == existingCustom.Id);
+            if (listIdx >= 0) current.CustomThemePresets[listIdx] = updated;
+            else current.CustomThemePresets.Add(updated);
+
+            if (idx >= 0) ThemePresets[idx] = updated;
+            current.ActiveThemePresetId = updated.Id;
+            _isSyncing = true;
+            SelectedThemePreset = updated;
+            _isSyncing = false;
+            _settingsService.Save();
+            OnPropertyChanged(nameof(IsSelectedPresetCustom));
+            return updated;
+        }
+
         var newPreset = new ThemePreset
         {
             Id = Guid.NewGuid().ToString(),
-            Name = presetName.Trim(),
+            Name = cleanName,
             Theme = current.Theme,
             BackdropType = current.BackdropType,
             AccentColor = current.AccentColor,
@@ -424,7 +510,6 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             StudioTransportBar = isStudio ? current.StudioTransportBar : null
         };
 
-        current.CustomThemePresets ??= [];
         current.CustomThemePresets.Add(newPreset);
         current.ActiveThemePresetId = newPreset.Id;
 
@@ -452,10 +537,13 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             return;
 
         var current = _settingsService.Current;
+        bool wasActive = SelectedThemePreset?.Id == preset.Id ||
+                         string.Equals(current.ActiveThemePresetId, preset.Id, StringComparison.Ordinal);
+
         current.CustomThemePresets?.RemoveAll(p => p.Id == preset.Id);
         ThemePresets.Remove(preset);
 
-        if (SelectedThemePreset?.Id == preset.Id || current.ActiveThemePresetId == preset.Id)
+        if (wasActive)
         {
             var defaultPreset = ThemePresets.FirstOrDefault(p => p.IsBuiltIn)
                              ?? ThemePreset.GetBuiltInPresets().FirstOrDefault();
@@ -568,6 +656,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             }
             else
             {
+                _settingsService.Current.CustomAccentColorHex = ColorHelper.ToHex(CurrentAccentColor);
                 ThemeHelper.ApplyAccentColor(CurrentAccentColor);
             }
         }
@@ -600,6 +689,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 
         ThemeHelper.ApplyAccentColor(value);
 
+        _hasPendingCustomAccentSave = true;
         _customAccentDebounceTimer?.Stop();
         _customAccentDebounceTimer?.Start();
 
@@ -614,7 +704,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.AlwaysShowTransportBar = value;
             _settingsService.Save();
-            App.MainWindowInstance?.ApplyTransportBarVisibility(value);
+            App.MainWindowInstance?.UpdateTransportBarVisibility();
         }
     }
 
@@ -683,6 +773,21 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         catch { }
     }
 
+    private void ScheduleLiquidGlassSave()
+    {
+        _hasPendingLiquidGlassSave = true;
+        if (_liquidGlassSaveDebounceTimer != null)
+        {
+            _liquidGlassSaveDebounceTimer.Stop();
+            _liquidGlassSaveDebounceTimer.Start();
+        }
+        else
+        {
+            _hasPendingLiquidGlassSave = false;
+            _settingsService.Save();
+        }
+    }
+
     partial void OnLiquidGlassBlurAmountChanged(double value)
     {
         double clamped = Math.Clamp(value, 0.0, 100.0);
@@ -695,8 +800,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.LiquidGlassBlurAmount = clamped;
-            _settingsService.Save();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+            ScheduleLiquidGlassSave();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LiquidGlassParameterChangeKind.Blur);
         }
     }
 
@@ -712,8 +818,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.LiquidGlassRefractionAmount = clamped;
-            _settingsService.Save();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+            ScheduleLiquidGlassSave();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LiquidGlassParameterChangeKind.Refraction);
         }
     }
 
@@ -729,8 +836,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.LiquidGlassPassThroughAmount = clamped;
-            _settingsService.Save();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+            ScheduleLiquidGlassSave();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LiquidGlassParameterChangeKind.PassThrough);
         }
     }
 
@@ -746,8 +854,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.LiquidGlassSheenAmount = clamped;
-            _settingsService.Save();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged();
+            ScheduleLiquidGlassSave();
+            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LiquidGlassParameterChangeKind.Sheen);
         }
     }
 
@@ -758,7 +867,8 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             var c = _settingsService.Current;
             SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
-            LiquidGlassRefraction = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
+            bool isGlassy = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
+            LiquidGlassRefraction = isGlassy;
             LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
             LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
             LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
@@ -783,7 +893,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.CardOrientation = value;
             _settingsService.Save();
-            App.MainWindowInstance?.TransportBarElement?.RefreshMiniArtDimensions();
+            App.MainWindowInstance?.TransportBarElement?.RefreshMiniArtworkAndDimensions();
         }
     }
 }

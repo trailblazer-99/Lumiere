@@ -14,10 +14,16 @@ namespace LumiereMediaPlayer.ViewModels.Settings;
 public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
+    private readonly IUiDispatcherQueue _dispatcher;
     private readonly EventHandler _settingsChangedHandler;
+    private readonly Microsoft.UI.Xaml.DispatcherTimer? _geminiKeyDebounceTimer;
+    private bool _hasPendingGeminiKeySave;
     private bool _isSyncing;
 
     [ObservableProperty] public partial bool UseLocationForRegion { get; set; }
+    [ObservableProperty] public partial string LocationRegionStatusText { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool IsLocationAccessDenied { get; set; }
+    [ObservableProperty] public partial bool HasLocationRegionStatus { get; set; }
     [ObservableProperty] public partial bool AutoHideTransportBarInStreaming { get; set; }
     [ObservableProperty] public partial bool AiLyricsTranslationEnabled { get; set; }
     [ObservableProperty] public partial string AiTranslationTargetLanguage { get; set; } = "Hindi";
@@ -27,7 +33,15 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string OllamaModelName { get; set; } = "llama3.2";
     [ObservableProperty] public partial string AiConnectionStatus { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsTestingAi { get; set; }
-    [ObservableProperty] public partial bool? IsAiConnected { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAiConnectionSuccess))]
+    [NotifyPropertyChangedFor(nameof(HasAiConnectionError))]
+    [NotifyPropertyChangedFor(nameof(HasAiConnectionPending))]
+    public partial bool? IsAiConnected { get; set; }
+
+    public bool HasAiConnectionSuccess => IsAiConnected == true;
+    public bool HasAiConnectionError => IsAiConnected == false;
+    public bool HasAiConnectionPending => IsAiConnected == null && !string.IsNullOrWhiteSpace(AiConnectionStatus);
     [ObservableProperty] public partial bool IsLocalAiSupported { get; set; }
     [ObservableProperty] public partial string LocalAiHardwareSuggestion { get; set; } = string.Empty;
 
@@ -43,6 +57,12 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
             "Chinese" => 5,
             "Russian" => 6,
             "Italian" => 7,
+            "English" => 8,
+            "Korean" => 9,
+            "Portuguese" => 10,
+            "Dutch" => 11,
+            "Turkish" => 12,
+            "Arabic" => 13,
             _ => 0,
         };
         set
@@ -59,6 +79,12 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
                     5 => "Chinese",
                     6 => "Russian",
                     7 => "Italian",
+                    8 => "English",
+                    9 => "Korean",
+                    10 => "Portuguese",
+                    11 => "Dutch",
+                    12 => "Turkish",
+                    13 => "Arabic",
                     _ => "Hindi",
                 };
             }
@@ -66,10 +92,40 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     }
 
     public StreamingSettingsViewModel(ISettingsService settingsService)
+        : this(settingsService, null)
+    {
+    }
+
+    public StreamingSettingsViewModel(ISettingsService settingsService, IUiDispatcherQueue? dispatcherQueue)
     {
         _settingsService = settingsService;
+        _dispatcher = dispatcherQueue ?? (App.Services != null ? AppServices.Dispatcher : new UiDispatcherQueue());
+        try
+        {
+            _geminiKeyDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _geminiKeyDebounceTimer.Tick += (s, e) =>
+            {
+                _geminiKeyDebounceTimer.Stop();
+                _hasPendingGeminiKeySave = false;
+                _settingsService.Save();
+            };
+        }
+        catch
+        {
+            // Headless / unit test environment without UI dispatcher
+        }
         SyncFromSettings();
-        _settingsChangedHandler = (_, _) => SyncFromSettings();
+        _settingsChangedHandler = (_, _) =>
+        {
+            if (_dispatcher.HasThreadAccess)
+            {
+                SyncFromSettings();
+            }
+            else
+            {
+                _dispatcher.TryEnqueue(SyncFromSettings);
+            }
+        };
         _settingsService.SettingsChanged += _settingsChangedHandler;
 
         _ = CheckHardwareStatusAsync();
@@ -83,14 +139,33 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _settingsService.SettingsChanged -= _settingsChangedHandler;
+        _geminiKeyDebounceTimer?.Stop();
+        if (_hasPendingGeminiKeySave)
+        {
+            _hasPendingGeminiKeySave = false;
+            _settingsService.Save();
+        }
     }
 
     public void SyncFromSettings()
     {
+        (_settingsService as Services.SettingsService)?.EnsureSecretsLoaded();
         _isSyncing = true;
         var c = _settingsService.Current;
 
         UseLocationForRegion = c.UseLocationForRegion;
+        if (!c.UseLocationForRegion)
+        {
+            LocationRegionStatusText = string.Empty;
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = false;
+        }
+        else if (!string.IsNullOrEmpty(LocationRegionService.Instance.CurrentRegion))
+        {
+            LocationRegionStatusText = $"Detected region: {LocationRegionService.Instance.CurrentRegion}";
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = true;
+        }
         AutoHideTransportBarInStreaming = c.AutoHideTransportBarInStreaming;
         AiLyricsTranslationEnabled = c.AiLyricsTranslationEnabled;
         AiTranslationTargetLanguage = c.AiTranslationTargetLanguage;
@@ -106,15 +181,23 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
 
     public async System.Threading.Tasks.Task CheckHardwareStatusAsync()
     {
-        var result = await HardwareDetectionService.AnalyzeHardwareAsync();
-        App.MainDispatcher?.TryEnqueue(() =>
+        try
         {
-            IsLocalAiSupported = result.SupportsLocalAi;
-            if (result.SupportsLocalAi)
+            var result = await HardwareDetectionService.AnalyzeHardwareAsync();
+            App.MainDispatcher?.TryEnqueue(() =>
             {
-                LocalAiHardwareSuggestion = $"Hardware analysis: Compatible {(string.IsNullOrWhiteSpace(result.GpuName) ? "System RAM" : result.GpuName)} detected. Local AI inference is recommended for privacy and offline usage.";
-            }
-        });
+                try
+                {
+                    IsLocalAiSupported = result.SupportsLocalAi;
+                    if (result.SupportsLocalAi)
+                    {
+                        LocalAiHardwareSuggestion = $"Hardware analysis: Compatible {(string.IsNullOrWhiteSpace(result.GpuName) ? "System RAM" : result.GpuName)} detected. Local AI inference is recommended for privacy and offline usage.";
+                    }
+                }
+                catch { }
+            });
+        }
+        catch { }
     }
 
     partial void OnUseLocationForRegionChanged(bool value)
@@ -125,12 +208,75 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
             _settingsService.Save();
             if (value)
             {
-                _ = LocationRegionService.Instance.StartMonitoringAsync();
+                _ = EnableLocationDetectionAndMonitorAsync();
             }
             else
             {
                 LocationRegionService.Instance.StopMonitoring();
+                LocationRegionService.Instance.ClearCache();
+                LocationRegionStatusText = string.Empty;
+                IsLocationAccessDenied = false;
+                HasLocationRegionStatus = false;
             }
+        }
+    }
+
+    private async System.Threading.Tasks.Task EnableLocationDetectionAndMonitorAsync()
+    {
+        try
+        {
+            LocationRegionStatusText = "Detecting region from Windows location...";
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = true;
+
+            string region = await LocationRegionService.Instance.RequestAndDetectRegionAsync(forceRefresh: true);
+            if (_dispatcher.HasThreadAccess)
+            {
+                ApplyLocationDetectionOutcome(region, LocationRegionService.Instance.LastAccessDenied);
+            }
+            else
+            {
+                _dispatcher.TryEnqueue(() => ApplyLocationDetectionOutcome(region, LocationRegionService.Instance.LastAccessDenied));
+            }
+
+            if (!LocationRegionService.Instance.LastAccessDenied)
+            {
+                await LocationRegionService.Instance.StartMonitoringAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[StreamingSettingsViewModel] EnableLocationDetectionAndMonitorAsync error: {ex.Message}");
+        }
+    }
+
+    private void ApplyLocationDetectionOutcome(string region, bool accessDenied)
+    {
+        if (!_settingsService.Current.UseLocationForRegion)
+        {
+            LocationRegionStatusText = string.Empty;
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = false;
+            return;
+        }
+
+        if (accessDenied)
+        {
+            LocationRegionStatusText = "Location permission denied. Enable location access in Windows Privacy Settings.";
+            IsLocationAccessDenied = true;
+            HasLocationRegionStatus = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(region))
+        {
+            LocationRegionStatusText = $"Detected region: {region}";
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = true;
+        }
+        else
+        {
+            LocationRegionStatusText = "Unable to detect location yet — using fallback region.";
+            IsLocationAccessDenied = false;
+            HasLocationRegionStatus = true;
         }
     }
 
@@ -177,7 +323,17 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.GeminiApiKey = value;
-            _settingsService.Save();
+            _hasPendingGeminiKeySave = true;
+            if (_geminiKeyDebounceTimer != null)
+            {
+                _geminiKeyDebounceTimer.Stop();
+                _geminiKeyDebounceTimer.Start();
+            }
+            else
+            {
+                _hasPendingGeminiKeySave = false;
+                _settingsService.Save();
+            }
         }
     }
 
@@ -202,9 +358,16 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async System.Threading.Tasks.Task TestAiConnection()
     {
+        if (_hasPendingGeminiKeySave)
+        {
+            _geminiKeyDebounceTimer?.Stop();
+            _hasPendingGeminiKeySave = false;
+            _settingsService.Save();
+        }
         IsTestingAi = true;
         AiConnectionStatus = "Pinging configured AI pipeline...";
         IsAiConnected = null;
+        OnPropertyChanged(nameof(HasAiConnectionPending));
 
         try
         {
@@ -223,6 +386,7 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
         finally
         {
             IsTestingAi = false;
+            OnPropertyChanged(nameof(HasAiConnectionPending));
         }
     }
 }

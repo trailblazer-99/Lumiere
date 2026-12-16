@@ -18,8 +18,14 @@ public sealed partial class MainWindow
 
     private bool _isMinimizedForLock;
 
+    public bool IsAppLocked => _isLocked;
+
     public void LockApp(bool autoPrompt = true)
     {
+        if (IsFullscreenVideoActive)
+        {
+            try { SetFullScreenMode(false); } catch { }
+        }
         AppWindow appWindow = AppWindow;
         if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
         {
@@ -29,6 +35,14 @@ public sealed partial class MainWindow
         if (_playback.IsPlaying)
         {
             _playback.Pause();
+        }
+        if (RootNavigationView != null)
+        {
+            RootNavigationView.IsEnabled = false;
+        }
+        if (TransportControls != null)
+        {
+            TransportControls.IsEnabled = false;
         }
         if (AppLockOverlay != null)
         {
@@ -42,6 +56,7 @@ public sealed partial class MainWindow
             if (AppLockUnlockButton != null)
             {
                 AppLockUnlockButton.IsEnabled = true;
+                try { AppLockUnlockButton.Focus(FocusState.Programmatic); } catch { }
             }
         }
         if (autoPrompt)
@@ -67,12 +82,36 @@ public sealed partial class MainWindow
             if (userConsentVerificationResult == UserConsentVerificationResult.Verified)
             {
                 _isLocked = false;
+                _isMinimizedForLock = false;
+                if (RootNavigationView != null)
+                {
+                    RootNavigationView.IsEnabled = true;
+                }
+                if (TransportControls != null)
+                {
+                    TransportControls.IsEnabled = true;
+                }
                 UnlockAppWithAnimation();
                 return;
             }
             if (AppLockStatusMessage != null)
             {
-                AppLockStatusMessage.Text = ((userConsentVerificationResult == UserConsentVerificationResult.Canceled) ? "Authentication canceled. Click 'Unlock with Windows Hello' to try again." : "Authentication not recognized. Click 'Unlock with Windows Hello' to try again.");
+                if (userConsentVerificationResult == UserConsentVerificationResult.Canceled)
+                {
+                    AppLockStatusMessage.Text = "Authentication canceled. Click 'Unlock with Windows Hello' to try again.";
+                }
+                else if (userConsentVerificationResult is UserConsentVerificationResult.DeviceNotPresent
+                         or UserConsentVerificationResult.NotConfiguredForUser
+                         or UserConsentVerificationResult.DisabledByPolicy
+                         or UserConsentVerificationResult.DeviceBusy)
+                {
+                    var avail = await WindowsHelloHelper.CheckAvailabilityAsync();
+                    AppLockStatusMessage.Text = $"{WindowsHelloHelper.GetAvailabilityDescription(avail)}. Click 'Unlock with Windows Hello' to try again.";
+                }
+                else
+                {
+                    AppLockStatusMessage.Text = "Authentication not recognized. Click 'Unlock with Windows Hello' to try again.";
+                }
                 AppLockStatusMessage.Visibility = Visibility.Visible;
             }
             if (AppLockUnlockButton != null)
@@ -102,7 +141,7 @@ public sealed partial class MainWindow
         }
         try
         {
-            if (AppServices.Settings.Current.ReduceMotion)
+            if (!Helpers.ThemeHelper.IsAnimationEnabled)
             {
                 AppLockOverlay.Visibility = Visibility.Collapsed;
                 ApplyAppLockCardGlassyChrome(false);
@@ -165,7 +204,10 @@ public sealed partial class MainWindow
                     out bool forceSmoked,
                     out double readabilityLift);
 
-                AppLockOverlay.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                AppLockOverlay.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    lockTheme == ElementTheme.Light
+                        ? Microsoft.UI.ColorHelper.FromArgb(245, 244, 246, 250)
+                        : Microsoft.UI.ColorHelper.FromArgb(245, 12, 14, 20));
                 AppLockCardBorder.RequestedTheme = lockTheme;
                 AppLockCardBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                     lockTheme == ElementTheme.Light,

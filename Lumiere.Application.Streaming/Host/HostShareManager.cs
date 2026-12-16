@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,21 @@ public sealed record ActiveViewerSessionInfo(
     ActivePlaybackTier Tier,
     TransportLinkType LinkType,
     long BytesServed,
-    DateTimeOffset StartedAtUtc);
+    DateTimeOffset StartedAtUtc,
+    string ProfileLabel = "Full Direct",
+    long CurrentUploadBps = 0,
+    int PeerRttMs = 0);
+
+public sealed record HostPerformanceSnapshot(
+    bool IsSharingEnabled,
+    bool AllowLiveTranscoding,
+    int ActiveViewerCount,
+    int ConnectedPeerCount,
+    long TotalUploadBps,
+    long TotalBytesServed,
+    long MaxUploadBitsPerSecond,
+    int MaxConcurrentPeers,
+    int AverageRttMs);
 
 /// <summary>
 /// Headless Host media catalog and streaming coordinator. Completely decoupled from Host's local PlaybackSession.
@@ -32,6 +47,7 @@ public sealed class HostShareManager : IAsyncDisposable
     private readonly IHardwareTranscoder _transcoder;
     private readonly IBandwidthLimiter _bandwidthLimiter;
     private readonly IHostPowerGuard _powerGuard;
+    private readonly IMediaPosterProvider? _posterProvider;
 
     private readonly ConcurrentDictionary<Guid, ActiveHostStream> _activeStreams = new();
     private readonly ConcurrentDictionary<PeerId, PeerRuntimeState> _connectedPeers = new();
@@ -56,17 +72,42 @@ public sealed class HostShareManager : IAsyncDisposable
         public required ActivePlaybackTier Tier { get; set; }
         public required TransportLinkType LinkType { get; init; }
         public required DateTimeOffset StartedAtUtc { get; init; }
+        public required IPeerConnection Connection { get; init; }
+        public string ProfileLabel { get; set; } = "Full Direct";
         public ITranscodeSession? TranscodeSession { get; set; }
 
         private long _latestSeekEpoch;
         private long _bytesServed;
+        private long _bytesWindow;
+        private long _lastSampleTicks = Stopwatch.GetTimestamp();
+        private long _lastSampledBps;
         private CancellationTokenSource _epochCts = new();
         private readonly object _epochLock = new();
 
         public uint LatestSeekEpoch => (uint)Interlocked.Read(ref _latestSeekEpoch);
         public long BytesServed => Interlocked.Read(ref _bytesServed);
 
-        public void AddBytesServed(long count) => Interlocked.Add(ref _bytesServed, count);
+        public void AddBytesServed(long count)
+        {
+            Interlocked.Add(ref _bytesServed, count);
+            Interlocked.Add(ref _bytesWindow, count);
+        }
+
+        public long SampleUploadBps()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long prev = Interlocked.Exchange(ref _lastSampleTicks, now);
+            double elapsedSec = (double)(now - prev) / Stopwatch.Frequency;
+            if (elapsedSec < 0.2)
+            {
+                return Interlocked.Read(ref _lastSampledBps);
+            }
+
+            long bytes = Interlocked.Exchange(ref _bytesWindow, 0);
+            long bps = bytes > 0 ? (long)((bytes * 8.0) / elapsedSec) : 0;
+            Interlocked.Exchange(ref _lastSampledBps, bps);
+            return bps;
+        }
 
         public CancellationToken GetTokenForEpoch(uint requestEpoch)
         {
@@ -119,13 +160,15 @@ public sealed class HostShareManager : IAsyncDisposable
         ICanonicalShareResolver shareResolver,
         IHardwareTranscoder transcoder,
         IBandwidthLimiter bandwidthLimiter,
-        IHostPowerGuard powerGuard)
+        IHostPowerGuard powerGuard,
+        IMediaPosterProvider? posterProvider = null)
     {
         _fileReader = fileReader;
         _shareResolver = shareResolver;
         _transcoder = transcoder;
         _bandwidthLimiter = bandwidthLimiter;
         _powerGuard = powerGuard;
+        _posterProvider = posterProvider;
     }
 
     public event EventHandler? ActiveViewersChanged;
@@ -159,9 +202,46 @@ public sealed class HostShareManager : IAsyncDisposable
                 s.Tier,
                 s.LinkType,
                 s.BytesServed,
-                s.StartedAtUtc))
+                s.StartedAtUtc,
+                s.ProfileLabel,
+                s.SampleUploadBps(),
+                s.Connection.CurrentRttMs))
             .OrderBy(s => s.StartedAtUtc)
             .ToList();
+    }
+
+    public HostPerformanceSnapshot GetPerformanceSnapshot()
+    {
+        var policy = Policy;
+        var viewers = GetActiveViewers();
+        long totalBps = viewers.Sum(v => v.CurrentUploadBps);
+        long totalServed = viewers.Sum(v => v.BytesServed);
+        var connected = _connectedPeers.Values.Where(p => p.Connection.IsConnected).ToList();
+        int avgRtt = connected.Count > 0 ? (int)Math.Round(connected.Average(p => p.Connection.CurrentRttMs)) : 0;
+
+        return new HostPerformanceSnapshot(
+            IsSharingEnabled,
+            policy.AllowLiveTranscoding,
+            viewers.Count,
+            connected.Count,
+            totalBps,
+            totalServed,
+            policy.GlobalMaxUploadBitsPerSecond,
+            policy.MaxConcurrentPeers,
+            avgRtt);
+    }
+
+    public void SyncTrustedPeers(IEnumerable<TrustedPeerRecord> trustedPeers)
+    {
+        var snapshot = trustedPeers.ToList();
+        _shareResolver.UpdatePeerAcls(snapshot);
+        foreach (var peer in snapshot)
+        {
+            if (_connectedPeers.TryGetValue(peer.Id, out var state))
+            {
+                state.Trust = peer;
+            }
+        }
     }
 
     public void RegisterPeerConnection(TrustedPeerRecord trust, IPeerConnection connection)
@@ -262,6 +342,14 @@ public sealed class HostShareManager : IAsyncDisposable
                 }
                 break;
 
+            case ControlMessageTypes.PosterRequest:
+                var posterReq = envelope.DeserializePayload<PosterRequestMessage>();
+                if (posterReq != null)
+                {
+                    await HandlePosterRequestAsync(fromPeerId, trust, connection, posterReq, ct).ConfigureAwait(false);
+                }
+                break;
+
             case ControlMessageTypes.StreamClose:
                 var closeMsg = envelope.DeserializePayload<StreamCloseMessage>();
                 if (closeMsg != null && _activeStreams.TryGetValue(closeMsg.SessionId, out var owned) && owned.ViewerPeerId == fromPeerId)
@@ -355,7 +443,7 @@ public sealed class HostShareManager : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
         var token = linked.Token;
 
-        int chunkCount = Math.Clamp(req.ChunkCount, 1, 8);
+        int chunkCount = Math.Clamp(req.ChunkCount, 1, 32);
         int chunkSize = Math.Clamp(req.ChunkSizeBytes, 64 * 1024, ByteRangeRequest.MaxChunkSizeBytes);
         long totalSize = stream.ResolvedFile.Metadata.FileSizeBytes;
 
@@ -483,7 +571,9 @@ public sealed class HostShareManager : IAsyncDisposable
             ResolvedFile = resolved,
             Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented,
             LinkType = connection.LinkType,
-            StartedAtUtc = DateTimeOffset.UtcNow
+            StartedAtUtc = DateTimeOffset.UtcNow,
+            Connection = connection,
+            ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label
         });
 
         if (stream.TranscodeSession != null)
@@ -494,6 +584,7 @@ public sealed class HostShareManager : IAsyncDisposable
 
         EnsureWakeLock();
         stream.Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented;
+        stream.ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label;
 
         var session = await _transcoder.OpenSessionAsync(
             new TranscodeRequest(req.SessionId, resolved.CanonicalPath, req.StartSeconds, profile, req.VideoCopyOnly),
@@ -503,6 +594,22 @@ public sealed class HostShareManager : IAsyncDisposable
         ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
 
         var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
+        if (initBytes.IsEmpty)
+        {
+            var failedInit = new TranscodeOpenResponseMessage(
+                req.SessionId,
+                Success: false,
+                EncoderName: session.EncoderName,
+                SegmentDurationSeconds: session.SegmentDurationSeconds,
+                WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.");
+
+            await connection.SendControlAsync(
+                WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, failedInit),
+                ct).ConfigureAwait(false);
+            await CloseStreamSessionAsync(req.SessionId).ConfigureAwait(false);
+            return;
+        }
+
         await SendBinaryFrameAsync(
             connection,
             BulkFrameKind.VariableInitSegment,
@@ -545,6 +652,17 @@ public sealed class HostShareManager : IAsyncDisposable
         var segBytes = await stream.TranscodeSession.GetMediaSegmentAsync(req.SequenceNumber, linked.Token).ConfigureAwait(false);
         if (segBytes.Length == 0)
         {
+            // Explicitly signal EOS/missing segment immediately so the viewer serves HTTP 404 instead of timing out for 25s.
+            await SendBinaryFrameAsync(
+                connection,
+                BulkFrameKind.VariableMediaSegment,
+                req.SessionId,
+                req.RequestId,
+                req.SeekEpoch,
+                req.SequenceNumber,
+                0,
+                ReadOnlyMemory<byte>.Empty,
+                linked.Token).ConfigureAwait(false);
             return;
         }
 
@@ -604,6 +722,48 @@ public sealed class HostShareManager : IAsyncDisposable
         }
     }
 
+    private async Task HandlePosterRequestAsync(
+        PeerId fromPeerId,
+        TrustedPeerRecord trust,
+        IPeerConnection connection,
+        PosterRequestMessage req,
+        CancellationToken ct)
+    {
+        ReadOnlyMemory<byte> payload = ReadOnlyMemory<byte>.Empty;
+
+        if (IsSharingEnabled &&
+            !trust.IsRevoked &&
+            trust.Permissions.HasFlag(SharePermissions.BrowseCatalog) &&
+            _posterProvider != null &&
+            _shareResolver.TryResolveMedia(req.VirtualMediaId, fromPeerId, out var resolved))
+        {
+            try
+            {
+                payload = await _posterProvider.GetPosterBytesAsync(req.VirtualMediaId, resolved.CanonicalPath, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                payload = ReadOnlyMemory<byte>.Empty;
+            }
+        }
+
+        if (payload.Length > 512 * 1024)
+        {
+            payload = ReadOnlyMemory<byte>.Empty;
+        }
+
+        await SendBinaryFrameAsync(
+            connection,
+            BulkFrameKind.PosterThumbnail,
+            req.RequestId,
+            requestId: 0,
+            seekEpoch: 0,
+            offsetOrSeq: 0,
+            totalSize: payload.Length,
+            payload: payload,
+            ct).ConfigureAwait(false);
+    }
+
     private ActiveHostStream? GetOrCreateDirectSession(
         Guid sessionId,
         PeerId fromPeerId,
@@ -629,7 +789,9 @@ public sealed class HostShareManager : IAsyncDisposable
             ResolvedFile = resolved,
             Tier = ActivePlaybackTier.DirectByteRange,
             LinkType = connection.LinkType,
-            StartedAtUtc = DateTimeOffset.UtcNow
+            StartedAtUtc = DateTimeOffset.UtcNow,
+            Connection = connection,
+            ProfileLabel = "Full Direct"
         };
 
         if (_activeStreams.TryAdd(sessionId, created))

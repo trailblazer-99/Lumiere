@@ -157,22 +157,25 @@ public sealed partial class MainWindow
                     _streamingOriginPage = null;
                 }
             }
-            NavigationTransitionInfo infoOverride = (AppServices.Settings.Current.ReduceMotion ? ((NavigationTransitionInfo)new SuppressNavigationTransitionInfo()) : ((NavigationTransitionInfo)new EntranceNavigationTransitionInfo()));
+            NavigationTransitionInfo infoOverride = Helpers.ThemeHelper.GetEntranceNavigationTransition();
             if (pageType == typeof(HomePage))
             {
                 ContentFrame.BackStack.Clear();
                 ContentFrame.ForwardStack.Clear();
                 _streamingHierarchy.ResetToRoot(0);
             }
-            if (pageType != typeof(VideoPage))
-            {
-                MediaItem? mediaItem = _playback?.CurrentTrack;
-                if ((mediaItem == null || !mediaItem.IsVideo || _playback?.IsVideoPlayerActive != true) && FloatingVideoContainer != null)
+                if (pageType != typeof(VideoPage))
                 {
-                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                    MediaItem? mediaItem = _playback?.CurrentTrack;
+                    if ((mediaItem == null || !mediaItem.IsVideo || _playback?.IsVideoPlayerActive != true) && FloatingVideoContainer != null)
+                    {
+                        FloatingVideoContainer.Visibility = Visibility.Collapsed;
+                    }
+                    if (!_isInitializingWindow)
+                    {
+                        MemoryTrimHelper.TrimWorkingSetAsync(300);
+                    }
                 }
-                MemoryTrimHelper.TrimWorkingSetAsync(300);
-            }
             AntiGravityLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
             bool navSuccess = ContentFrame.Navigate(pageType, parameter, infoOverride);
             if (!navSuccess)
@@ -835,7 +838,7 @@ public sealed partial class MainWindow
         Brush primeVideoBrandBrush = GetPrimeVideoBrandBrush();
         Color color = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault()).Default;
         ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
-        SolidColorBrush solidColorBrush = ((effectiveElementTheme == ElementTheme.Light || (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light)) ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(32, color.R, color.G, color.B)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(48, color.R, color.G, color.B)));
+        SolidColorBrush solidColorBrush = (ThemeHelper.ResolveIsLight(effectiveElementTheme) ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(32, color.R, color.G, color.B)) : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(48, color.R, color.G, color.B)));
         SolidColorBrush solidColorBrush2 = new SolidColorBrush(Colors.Transparent);
         if (FlyoutStreamMusicBtn != null)
         {
@@ -988,10 +991,6 @@ public sealed partial class MainWindow
             if (((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay) || _wasInPipMode)
             {
                 TogglePipMode();
-            }
-            if (_playback.IsVideoPlayerActive)
-            {
-                _playback.IsVideoPlayerActive = false;
             }
             ClearUpdateNotification();
             SafeSetSelectedItem(SettingsNavItem);
@@ -1189,7 +1188,7 @@ public sealed partial class MainWindow
         if (content is PlaylistsPage || pageType == typeof(PlaylistsPage)) return FindNavItem("playlists");
         if (content is NowPlayingPage || pageType == typeof(NowPlayingPage)) return NowPlayingNavItem;
         if (content is SettingsPage || pageType == typeof(SettingsPage)) return SettingsNavItem;
-        if (content is LumexPage || pageType == typeof(LumexPage)) return FindNavItem("lumex");
+        if (content is LumexPage || content is LumexSettingsPage || pageType == typeof(LumexPage) || pageType == typeof(LumexSettingsPage)) return FindNavItem("lumex");
         if (NavigationService.IsStreamingSection(pageType, content)) return StreamingNavItem;
         return null;
     }
@@ -1647,6 +1646,7 @@ public sealed partial class MainWindow
     {
         AntiGravityLogger.Log($"[OnContentFrameNavigated] Successfully navigated to {e.SourcePageType?.Name}");
         if (ContentFrame == null) return;
+        Helpers.StartupProfiler.Mark("Navigated.Start");
         bool isHistoryStep = e.NavigationMode == NavigationMode.Back || e.NavigationMode == NavigationMode.Forward;
         _streamingHierarchy.OnNavigated(isHistoryStep, ContentFrame.BackStackDepth);
         VideoHoverPreview?.ClosePreview();
@@ -1745,7 +1745,7 @@ public sealed partial class MainWindow
                 SafeSetSelectedItem(StreamingNavItem);
                 UpdateStreamingFlyoutSelection();
             }
-            else if (ContentFrame.Content is LumexPage)
+            else if (ContentFrame.Content is LumexPage || ContentFrame.Content is LumexSettingsPage)
             {
                 activeNavTag = "lumex";
                 SafeSetSelectedItem(FindNavItem("lumex"));
@@ -1789,17 +1789,21 @@ public sealed partial class MainWindow
             {
                 _isStreamingUserExpandedPane = false;
             }
-            if (_activeVideoPage != null)
+            if (_activeVideoStagePage != null)
             {
-                _activeVideoPage.VideoPlayerHostLayoutChanged -= OnVideoPlayerHostLayoutChanged;
-                _activeVideoPage = null;
+                _activeVideoStagePage.VideoPlayerHostLayoutChanged -= OnVideoPlayerHostLayoutChanged;
+                _activeVideoStagePage = null;
             }
-            if (ContentFrame.Content is VideoPage activeVideoPage)
+            if (ContentFrame.Content is Models.IVideoStagePage activeStagePage)
             {
-                _activeVideoPage = activeVideoPage;
-                _activeVideoPage.VideoPlayerHostLayoutChanged += OnVideoPlayerHostLayoutChanged;
+                _activeVideoStagePage = activeStagePage;
+                _activeVideoStagePage.VideoPlayerHostLayoutChanged += OnVideoPlayerHostLayoutChanged;
             }
             bool videoPageActive = ContentFrame.Content is VideoPage;
+            if (videoPageActive)
+            {
+                EnsureFullscreenMetadataOverlayLoaded();
+            }
             try
             {
                 AppServices.HdrPipeline.SetVideoPageActive(videoPageActive);
@@ -1837,61 +1841,70 @@ public sealed partial class MainWindow
             {
                 UpdateNavigationViewLayoutDeferred();
             }
-            UpdateLayoutForVideoMode();
             UpdateTransportBarVisibility();
-            AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
-            ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
-            if (_lastAppliedNavBackdrop != backdropType || _lastAppliedNavTheme != effectiveElementTheme)
+            UpdateLayoutForVideoMode();
+            if (!_isInitializingWindow)
             {
-                _lastAppliedNavBackdrop = backdropType;
-                _lastAppliedNavTheme = effectiveElementTheme;
-                ThemeHelper.ApplyBackdropTheme(backdropType, effectiveElementTheme);
-            }
-            if (backdropType == AppThemeBackdrop.CinematicAdaptive)
-            {
-                SyncCinematicAdaptiveTransition(fromNavigation: true);
-                backdropType = AppServices.Settings.Current.BackdropType;
-                effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
+                AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
+                ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
+                if (_lastAppliedNavBackdrop != backdropType || _lastAppliedNavTheme != effectiveElementTheme)
+                {
+                    _lastAppliedNavBackdrop = backdropType;
+                    _lastAppliedNavTheme = effectiveElementTheme;
+                    ThemeHelper.ApplyBackdropTheme(backdropType, effectiveElementTheme);
+                }
+                if (backdropType == AppThemeBackdrop.CinematicAdaptive)
+                {
+                    SyncCinematicAdaptiveTransition(fromNavigation: true);
+                    backdropType = AppServices.Settings.Current.BackdropType;
+                    effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
+                }
+                else
+                {
+                    UpdateNavigationPaneTheming();
+                }
+                UpdateTransportBarHeightSpacing();
+                object content = ContentFrame.Content;
+                FrameworkElement page = content as FrameworkElement;
+                if ((object)page != null)
+                {
+                    bool isLiquidGlass = backdropType == AppThemeBackdrop.LiquidGlass;
+                    ThemeHelper.ApplyTextControlFocusedBrushes(ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor));
+                    Helpers.StartupProfiler.Mark("Navigated.PreSurface");
+                    Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(page, backdropType, effectiveElementTheme);
+                    Helpers.StartupProfiler.Mark("Navigated.PostSurface");
+                    Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(page);
+                    if (isLiquidGlass)
+                    {
+                        Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
+                            Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                    }
+                    page.DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            AccessibilityHelper.ApplyToPage(page, AppServices.Settings.Current);
+                            AppThemeBackdrop activeBackdrop = AppServices.Settings.Current.BackdropType;
+                            if (activeBackdrop == AppThemeBackdrop.LiquidGlass)
+                            {
+                                Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
+                                    Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                            }
+                            UpdateTransportBarHeightSpacing();
+                        }
+                        catch
+                        {
+                        }
+                        if (Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
+                        {
+                            Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 24);
+                        }
+                    });
+                }
             }
             else
             {
-                UpdateNavigationPaneTheming();
-            }
-            UpdateTransportBarHeightSpacing();
-            object content = ContentFrame.Content;
-            FrameworkElement page = content as FrameworkElement;
-            if ((object)page != null)
-            {
-                bool isLiquidGlass = backdropType == AppThemeBackdrop.LiquidGlass;
-                ThemeHelper.ApplyTextControlFocusedBrushes(ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor));
-                Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(page, backdropType, effectiveElementTheme);
-                Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(page);
-                if (isLiquidGlass)
-                {
-                    Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
-                        Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
-                }
-                page.DispatcherQueue?.TryEnqueue(() =>
-                {
-                    try
-                    {
-                        AccessibilityHelper.ApplyToPage(page, AppServices.Settings.Current);
-                        AppThemeBackdrop activeBackdrop = AppServices.Settings.Current.BackdropType;
-                        if (activeBackdrop == AppThemeBackdrop.LiquidGlass)
-                        {
-                            Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
-                                Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
-                        }
-                        UpdateTransportBarHeightSpacing();
-                    }
-                    catch
-                    {
-                    }
-                    if (Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
-                    {
-                        Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 24);
-                    }
-                });
+                Helpers.StartupProfiler.Mark("Navigated.DeferredAppearance");
             }
         }
         catch (Exception)
@@ -1916,7 +1929,7 @@ public sealed partial class MainWindow
             string? target = targetId ?? CurrentStreamingTargetId;
             if (string.IsNullOrWhiteSpace(target))
             {
-                var cur = AppServices.PlaybackViewModel.CurrentTrack ?? (_activeVideoPage ?? ContentFrame?.Content as VideoPage)?.ViewModel.CurrentVideo;
+                var cur = AppServices.PlaybackViewModel.CurrentTrack ?? (_activeVideoStagePage as VideoPage ?? ContentFrame?.Content as VideoPage)?.ViewModel.CurrentVideo;
                 if (cur != null)
                 {
                     var (cleanTitle, _, _) = Helpers.VideoMetadataHelper.CleanTitleAndExtractYear(cur.Title, cur.SourcePath);
@@ -1928,7 +1941,10 @@ public sealed partial class MainWindow
                 }
             }
 
-            string region = AppServices.Settings.Current.PreferredStreamingRegion ?? "US";
+            var prefRegion = AppServices.Settings.Current.PreferredStreamingRegion;
+            string region = !string.IsNullOrWhiteSpace(prefRegion)
+                ? Services.Streaming.RegionHelper.NormalizeIsoRegion(prefRegion)
+                : await Services.Streaming.RegionHelper.GetCurrentRegionAsync();
             object? navParam = !string.IsNullOrWhiteSpace(target)
                 ? (target, region)
                 : null;

@@ -45,6 +45,20 @@ public sealed class MediaItem : INotifyPropertyChanged, IEquatable<MediaItem>
 
     public string DisplayTitle => HasLocationRep ? $"{Title} ({LocationRep})" : Title;
 
+    private string? _officialTitle;
+    public string? OfficialTitle
+    {
+        get => _officialTitle;
+        set
+        {
+            if (_officialTitle != value)
+            {
+                _officialTitle = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
     private string _artist = string.Empty;
     public string Artist
     {

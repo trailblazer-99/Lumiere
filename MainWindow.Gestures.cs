@@ -27,24 +27,25 @@ namespace LumiereMediaPlayer;
 public sealed partial class MainWindow
 {
     private double _swipeStartX;
+    private double _swipeStartY;
 
     private bool _isSwiping;
 
     public async Task OpenFilePickerAndPlay()
     {
+        if (_isLocked) return;
         _ = 1;
         try
         {
             FileOpenPicker fileOpenPicker = new FileOpenPicker
             {
                 SuggestedStartLocation = PickerLocationId.MusicLibrary,
-                ViewMode = PickerViewMode.List,
-                FileTypeFilter =
-                {
-                    ".mp3", ".mp4", ".wav", ".wma", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".alac",
-                    ".mkv", ".avi", ".mov", ".wmv", ".webm"
-                }
+                ViewMode = PickerViewMode.List
             };
+            foreach (string ext in MediaFormatRegistry.AllMediaExtensions)
+            {
+                fileOpenPicker.FileTypeFilter.Add(ext);
+            }
             InitializeWithWindow.Initialize(fileOpenPicker, WindowHelper.GetWindowHandle(this));
             StorageFile storageFile = await fileOpenPicker.PickSingleFileAsync();
             if ((object)storageFile != null)
@@ -59,27 +60,13 @@ public sealed partial class MainWindow
 
     private async Task PlayLocalFileAsync(StorageFile file)
     {
+        if (_isLocked) return;
         string title = file.DisplayName;
         string artist = string.Empty;
         string album = string.Empty;
         TimeSpan duration = TimeSpan.Zero;
         MediaKind kind = MediaKind.Audio;
-        bool flag;
-        switch (file.FileType.ToLowerInvariant())
-        {
-            case ".mp4":
-            case ".mkv":
-            case ".avi":
-            case ".mov":
-            case ".wmv":
-            case ".webm":
-                flag = true;
-                break;
-            default:
-                flag = false;
-                break;
-        }
-        if (flag)
+        if (MediaFormatRegistry.IsVideoExtension(file.FileType))
         {
             kind = MediaKind.Video;
             try
@@ -160,6 +147,11 @@ public sealed partial class MainWindow
 
     private void OnRootGridDragOver(object sender, DragEventArgs e)
     {
+        if (_isLocked)
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
         if (e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
@@ -175,6 +167,7 @@ public sealed partial class MainWindow
 
     private async void OnRootGridDrop(object sender, DragEventArgs e)
     {
+        if (_isLocked) return;
         DragOperationDeferral deferral = null;
         try
         {
@@ -255,124 +248,7 @@ public sealed partial class MainWindow
     }
 
     private static bool IsSupportedMediaFile(string? ext)
-    {
-        if (string.IsNullOrEmpty(ext))
-        {
-            return false;
-        }
-        string text = ext.ToLowerInvariant();
-        if (text != null)
-        {
-            int length = text.Length;
-            if (length != 4)
-            {
-                if (length == 5)
-                {
-                    char c = text[1];
-                    if ((uint)c <= 102u)
-                    {
-                        if (c != 'a')
-                        {
-                            if (c == 'f' && text == ".flac")
-                            {
-                                goto IL_01ae;
-                            }
-                        }
-                        else if (text == ".alac")
-                        {
-                            goto IL_01ae;
-                        }
-                    }
-                    else if (c != 'o')
-                    {
-                        if (c == 'w' && text == ".webm")
-                        {
-                            goto IL_01ae;
-                        }
-                    }
-                    else if (text == ".opus")
-                    {
-                        goto IL_01ae;
-                    }
-                }
-            }
-            else
-            {
-                switch (text[2])
-                {
-                    case 'p':
-                        break;
-                    case 'k':
-                        goto IL_00dc;
-                    case 'v':
-                        goto IL_00f1;
-                    case 'o':
-                        goto IL_0106;
-                    case 'm':
-                        goto IL_011b;
-                    case 'a':
-                        goto IL_013a;
-                    case '4':
-                        goto IL_0156;
-                    case 'g':
-                        goto IL_0165;
-                    default:
-                        goto IL_01b2;
-                }
-                if (text == ".mp4" || text == ".mp3")
-                {
-                    goto IL_01ae;
-                }
-            }
-        }
-        goto IL_01b2;
-    IL_00f1:
-        if (text == ".avi")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_0156:
-        if (text == ".m4a")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_01b2:
-        return false;
-    IL_0165:
-        if (text == ".ogg")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_00dc:
-        if (text == ".mkv")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_011b:
-        if (text == ".wmv" || text == ".wma")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_01ae:
-        return true;
-    IL_0106:
-        if (text == ".mov")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    IL_013a:
-        if (text == ".wav" || text == ".aac")
-        {
-            goto IL_01ae;
-        }
-        goto IL_01b2;
-    }
+        => MediaFormatRegistry.IsSupportedMediaExtension(ext);
 
     private async Task<MediaItem?> CreateMediaItemFromFileAsync(StorageFile file)
     {
@@ -384,22 +260,7 @@ public sealed partial class MainWindow
             string album = string.Empty;
             TimeSpan duration = TimeSpan.Zero;
             MediaKind kind = MediaKind.Audio;
-            bool flag;
-            switch (file.FileType.ToLowerInvariant())
-            {
-                case ".mp4":
-                case ".mkv":
-                case ".avi":
-                case ".mov":
-                case ".wmv":
-                case ".webm":
-                    flag = true;
-                    break;
-                default:
-                    flag = false;
-                    break;
-            }
-            if (flag)
+            if (MediaFormatRegistry.IsVideoExtension(file.FileType))
             {
                 kind = MediaKind.Video;
                 try
@@ -779,11 +640,6 @@ public sealed partial class MainWindow
         {
             var content = ContentFrame?.Content;
             if (IsFullscreenVideoActive || _isStreamingFullScreen ||
-                content is StreamingMoviesPage ||
-                content is StreamingTvShowsPage ||
-                content is StreamingDetailsPage ||
-                content is StreamingMusicPage ||
-                content is StreamingSportsPage ||
                 content is IStreamingWebViewPage ||
                 !AppServices.Settings.Current.EnableSwipeNavigation ||
                 currentPoint.Position.Y < 48.0)
@@ -795,22 +651,23 @@ public sealed partial class MainWindow
                 DependencyObject? dependencyObject2 = dependencyObject;
                 while (dependencyObject2 != null && dependencyObject2 != RootGrid)
                 {
-                    if (dependencyObject2 is Control ||
-                        dependencyObject2 is ButtonBase ||
+                    if (dependencyObject2 is ButtonBase ||
                         dependencyObject2 is Slider ||
+                        dependencyObject2 is TextBox ||
+                        dependencyObject2 is PasswordBox ||
+                        dependencyObject2 is RichEditBox ||
+                        dependencyObject2 is ToggleSwitch ||
+                        dependencyObject2 is ComboBox ||
                         dependencyObject2 is MenuFlyoutItemBase ||
                         dependencyObject2 is TransportBar ||
                         dependencyObject2 is FlyoutPresenter ||
                         dependencyObject2 is MenuFlyoutPresenter ||
-                        dependencyObject2 is ScrollViewer ||
                         dependencyObject2 is SelectorBar ||
                         dependencyObject2 is Pivot ||
-                        dependencyObject2 is TextBlock ||
-                        dependencyObject2 is Image ||
-                        dependencyObject2 is Shape ||
-                        dependencyObject2 is Panel ||
-                        dependencyObject2 is Frame ||
-                        dependencyObject2 is Page)
+                        (dependencyObject2 is TextBlock tb && tb.IsTextSelectionEnabled) ||
+                        (dependencyObject2 is ScrollViewer sv &&
+                         sv.HorizontalScrollMode != ScrollMode.Disabled &&
+                         sv.ScrollableWidth > 1.0))
                     {
                         return;
                     }
@@ -820,6 +677,7 @@ public sealed partial class MainWindow
             if (currentPoint.Properties.IsLeftButtonPressed)
             {
                 _swipeStartX = currentPoint.Position.X;
+                _swipeStartY = currentPoint.Position.Y;
                 _isSwiping = true;
             }
         }
@@ -840,34 +698,90 @@ public sealed partial class MainWindow
         {
             return;
         }
-        double num = e.GetCurrentPoint(RootGrid).Position.X - _swipeStartX;
-        if (!(Math.Abs(num) > 100.0))
+        var pt = e.GetCurrentPoint(RootGrid).Position;
+        double dx = pt.X - _swipeStartX;
+        double dy = pt.Y - _swipeStartY;
+        if (!(Math.Abs(dx) > 100.0 && Math.Abs(dx) > Math.Abs(dy) * 1.5))
         {
             return;
         }
-        if (num > 0.0)
+        if (dx > 0.0)
         {
-            if (ContentFrame.CanGoBack)
+            NavigateBack();
+        }
+        else if (dx < 0.0)
+        {
+            NavigateForward();
+        }
+    }
+
+    private int _horizontalWheelAccum;
+    private long _lastHorizontalWheelTickMs;
+    private long _lastHorizontalSwipeNavTickMs;
+
+    internal void HandleHorizontalWheelSwipe(PointerRoutedEventArgs e)
+    {
+        if (e.Handled ||
+            IsFullscreenVideoActive ||
+            _isStreamingFullScreen ||
+            !AppServices.Settings.Current.EnableSwipeNavigation ||
+            ContentFrame?.Content is IStreamingWebViewPage)
+        {
+            return;
+        }
+
+        if (e.OriginalSource is DependencyObject src)
+        {
+            var cur = src;
+            while (cur != null && cur != RootGrid)
             {
-                try
+                if (cur is Slider ||
+                    cur is FlyoutPresenter ||
+                    cur is MenuFlyoutPresenter ||
+                    (cur is ScrollViewer sv &&
+                     sv.HorizontalScrollMode != ScrollMode.Disabled &&
+                     sv.ScrollableWidth > 1.0))
                 {
-                    ContentFrame.GoBack();
+                    return;
                 }
-                catch (Exception)
-                {
-                }
+                cur = VisualTreeHelper.GetParent(cur);
             }
         }
-        else if (num < 0.0 && ContentFrame.CanGoForward)
+
+        var point = e.GetCurrentPoint(RootGrid);
+        int delta = point.Properties.MouseWheelDelta;
+        if (delta == 0)
         {
-            try
-            {
-                ContentFrame.GoForward();
-            }
-            catch (Exception)
-            {
-            }
+            return;
         }
+
+        long now = Environment.TickCount64;
+        if (now - _lastHorizontalWheelTickMs > 300 || Math.Sign(delta) != Math.Sign(_horizontalWheelAccum))
+        {
+            _horizontalWheelAccum = 0;
+        }
+        _lastHorizontalWheelTickMs = now;
+        _horizontalWheelAccum += delta;
+
+        if (now - _lastHorizontalSwipeNavTickMs < 450 || Math.Abs(_horizontalWheelAccum) < 140)
+        {
+            return;
+        }
+
+        // Precision Touchpad horizontal wheel: pushing left-to-right produces negative delta to scroll back
+        int accumulated = _horizontalWheelAccum;
+        _horizontalWheelAccum = 0;
+        _lastHorizontalSwipeNavTickMs = now;
+
+        if (accumulated < 0)
+        {
+            NavigateBack();
+        }
+        else
+        {
+            NavigateForward();
+        }
+        e.Handled = true;
     }
 
     private void OnRootGridPointerCanceled(object sender, PointerRoutedEventArgs e)

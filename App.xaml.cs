@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Services;
@@ -38,26 +39,37 @@ public partial class App : Application
 
     public App()
     {
+        StartupProfiler.Mark("App.ctor.Start");
         InitializeComponent();
+        StartupProfiler.Mark("App.InitComp");
 
         // ── Build the DI container ──────────────────────────────────
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddLumiereServices();
         Services = serviceCollection.BuildServiceProvider();
+        StartupProfiler.Mark("App.DI");
 
         _logger = Services.GetService<ILogger<App>>();
 
         // First-chance diagnostic logger for COM and native argument exceptions
         int firstChanceComCount = 0;
         int firstChanceArgCount = 0;
+        var seenFirstChanceArgSignatures = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
         AppDomain.CurrentDomain.FirstChanceException += (s, e) =>
         {
             if (e.Exception is ArgumentException argEx && argEx.HResult == unchecked((int)0x80070057))
             {
-                int count = System.Threading.Interlocked.Increment(ref firstChanceArgCount);
-                if (count <= 10)
+                var threadStack = new System.Diagnostics.StackTrace(true);
+                string sig = $"{argEx.Message}|{argEx.TargetSite}|{threadStack.GetFrame(1)?.GetMethod()?.Name}|{threadStack.GetFrame(2)?.GetMethod()?.Name}|{threadStack.GetFrame(3)?.GetMethod()?.Name}";
+                bool isNewSignature;
+                lock (seenFirstChanceArgSignatures)
                 {
-                    var threadStack = new System.Diagnostics.StackTrace(true);
+                    isNewSignature = seenFirstChanceArgSignatures.Add(sig);
+                }
+
+                int count = System.Threading.Interlocked.Increment(ref firstChanceArgCount);
+                if ((isNewSignature && seenFirstChanceArgSignatures.Count <= 20) || count <= 10)
+                {
                     var details = $"[FIRST-CHANCE ArgumentException #{count}] HResult: 0x{argEx.HResult:X8}, Message: {argEx.Message}\nSource: {argEx.Source}\nTargetSite: {argEx.TargetSite}\nThreadStack:\n{threadStack}\n";
                     System.Diagnostics.Debug.WriteLine(details);
                     LogCrash("FirstChance_ArgumentException", argEx.Message, details);
@@ -178,9 +190,10 @@ public partial class App : Application
     /// </summary>
     public static void TerminateProcessCleanly()
     {
+        LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log("[App.TerminateProcessCleanly] Initiating deferred graceful shutdown.");
         try
         {
-            if (MainDispatcher != null && !MainDispatcher.HasThreadAccess)
+            if (MainDispatcher != null)
             {
                 MainDispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
@@ -199,6 +212,12 @@ public partial class App : Application
             try
             {
                 await Task.Delay(850).ConfigureAwait(false);
+            }
+            catch { }
+
+            try
+            {
+                await RollingFileLogger.FlushAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
             }
             catch { }
 
@@ -240,19 +259,31 @@ public partial class App : Application
     {
         try
         {
+            StartupProfiler.Mark("OnLaunched.Start");
             MainDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             MainUiThreadId = Environment.CurrentManagedThreadId;
 
             // Kick off history load immediately in parallel so it's ready when HomePage renders
             var historyLoadTask = AppServices.History.LoadHistoryAsync();
+            StartupProfiler.Mark("OnLaunched.History");
 
+            StartupProfiler.Mark("OnLaunched.PreMainWin");
             var mainWindow = new MainWindow();
+            StartupProfiler.Mark("MainWin.Total");
             _window = mainWindow;
             MainWindowInstance = mainWindow;
             MainWindowContent = (FrameworkElement)_window.Content;
 
             // Activate window immediately so UI renders without synchronous delays on the critical path
             _window.Activate();
+            StartupProfiler.Mark("Window.Activate");
+
+            void OnFirstCompositionRender(object? _, object __)
+            {
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstCompositionRender;
+                StartupProfiler.MarkFirstFrameAndFlushAsync();
+            }
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFirstCompositionRender;
 
             // Apply accessibility settings lazily after first window activation to avoid blocking first frame
             MainDispatcher?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -273,12 +304,23 @@ public partial class App : Application
                 {
                     if (token.IsCancellationRequested) return;
 
+                    // Load encrypted vault credentials asynchronously off launch critical path
+                    AppServices.Settings.EnsureSecretsLoaded();
+
                     // Fast local disk operations
                     await historyLoadTask;
                     if (token.IsCancellationRequested) return;
 
                     await LumiereMediaPlayer.Services.MediaLibraryService.LoadLibraryAsync();
                     if (token.IsCancellationRequested) return;
+
+                    MainDispatcher?.TryEnqueue(() =>
+                    {
+                        if (!token.IsCancellationRequested)
+                        {
+                            _ = (AppServices.PlaybackViewModel?.Session as LumiereMediaPlayer.Services.PlaybackSession)?.RestoreStartupPlaybackAsync();
+                        }
+                    });
 
                     _ = AppServices.LumexViewModel.EnsureInitializedAsync();
 
@@ -311,26 +353,9 @@ public partial class App : Application
                         await LumiereMediaPlayer.Services.MediaLibraryService.ScanAllLibraryFoldersAsync(token);
                     }
 
-                    // User-controlled background update check: only runs if explicitly toggled on by user and not on authoring device
-                    if (AppServices.Settings.Current.AutoCheckForUpdates && !UpdateService.IsDevelopmentDevice)
-                    {
-                        await Task.Delay(4000);
-                        if (!token.IsCancellationRequested)
-                        {
-                            var updateInfo = await UpdateService.CheckForUpdatesAsync();
-                            if (updateInfo.IsUpdateAvailable && !updateInfo.IsDevelopmentDevice)
-                            {
-                                MainDispatcher?.TryEnqueue(() =>
-                                {
-                                    mainWindow.ShowUpdateNotification(updateInfo);
-                                    mainWindow.ShowBottomToast(
-                                        "Update available",
-                                        $"v{updateInfo.LatestVersion} is available to install",
-                                        "\uE896");
-                                });
-                            }
-                        }
-                    }
+                    // User-controlled background update check: startup check (with 12h cooldown + metered-network skip) + 12h periodic check
+                    await TryRunBackgroundUpdateCheckAsync(mainWindow, token);
+                    _ = RunPeriodicUpdateChecksAsync(mainWindow, token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -347,6 +372,64 @@ public partial class App : Application
             _logger?.LogCritical(ex, "OnLaunched failed");
             LogCrash("OnLaunched", ex.Message, ex.ToString());
             // Do not call Activate() on a corrupt/failed window instance
+        }
+    }
+
+    private string? _lastToastNotifiedUpdateVersion;
+
+    private async Task TryRunBackgroundUpdateCheckAsync(MainWindow mainWindow, CancellationToken token)
+    {
+        if (!AppServices.Settings.Current.AutoCheckForUpdates ||
+            UpdateService.IsDevelopmentDevice ||
+            UpdateService.IsMeteredConnection() ||
+            !UpdateService.ShouldRunScheduledAutoCheck())
+        {
+            return;
+        }
+
+        await Task.Delay(4000, token);
+        if (token.IsCancellationRequested) return;
+
+        var updateInfo = await UpdateService.CheckForUpdatesAsync(token);
+        if (updateInfo.CheckSucceeded)
+        {
+            UpdateService.RecordAutoCheckUtc();
+        }
+
+        if (updateInfo.IsUpdateAvailable && !updateInfo.IsDevelopmentDevice)
+        {
+            MainDispatcher?.TryEnqueue(() =>
+            {
+                mainWindow.ShowUpdateNotification(updateInfo);
+                if (!string.Equals(_lastToastNotifiedUpdateVersion, updateInfo.LatestVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    _lastToastNotifiedUpdateVersion = updateInfo.LatestVersion;
+                    mainWindow.ShowBottomToast(
+                        "Update available",
+                        $"v{updateInfo.LatestVersion} is available to install",
+                        "\uE896");
+                }
+            });
+        }
+    }
+
+    private async Task RunPeriodicUpdateChecksAsync(MainWindow mainWindow, CancellationToken token)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromHours(12));
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                await TryRunBackgroundUpdateCheckAsync(mainWindow, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean exit on shutdown
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Periodic background update loop terminated unexpectedly");
         }
     }
 }

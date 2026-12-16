@@ -80,6 +80,20 @@ public static class PlaybackTierSelector
                 DenialReason: null);
         }
 
+        // 2b. Explicit user Full Quality (Direct) preference bypasses automatic transcoding tiers.
+        if (preference == StreamQualityPreference.FullQualityDirect)
+        {
+            return new TierSelectionResult(
+                CanStream: true,
+                SelectedTier: ActivePlaybackTier.DirectByteRange,
+                InitialVariableProfile: null,
+                IsRelayDowngradeWarning: linkType == TransportLinkType.TurnRelayed,
+                WarningMessage: linkType == TransportLinkType.TurnRelayed
+                    ? "Streaming Full Quality Direct over TURN relay."
+                    : null,
+                DenialReason: null);
+        }
+
         // 3. Check native video decoder compatibility.
         bool videoSupported = viewerCaps.SupportsVideoCodec(media.VideoCodec) &&
                               (viewerCaps.MaxDecodeWidth <= 0 || media.Width <= viewerCaps.MaxDecodeWidth);

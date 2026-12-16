@@ -158,6 +158,8 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     // ── Audio ──────────────────────────────────────────────────────
     public EqualizerPreset SelectedEqualizer { get => Audio.SelectedEqualizer; set => Audio.SelectedEqualizer = value; }
     public int SelectedEqualizerIndex { get => Audio.SelectedEqualizerIndex; set => Audio.SelectedEqualizerIndex = value; }
+    public string SelectedReverbPreset { get => Audio.SelectedReverbPreset; set => Audio.SelectedReverbPreset = value; }
+    public int SelectedReverbPresetIndex { get => Audio.SelectedReverbPresetIndex; set => Audio.SelectedReverbPresetIndex = value; }
     public double DefaultVolume { get => Audio.DefaultVolume; set => Audio.DefaultVolume = value; }
     public string DefaultVolumeText => Audio.DefaultVolumeText;
     public bool EnableSoundEffects { get => Audio.EnableSoundEffects; set => Audio.EnableSoundEffects = value; }
@@ -177,6 +179,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public GpuPreference SelectedGpuPreference { get => VideoHdr.SelectedGpuPreference; set => VideoHdr.SelectedGpuPreference = value; }
     public int SelectedGpuPreferenceIndex { get => VideoHdr.SelectedGpuPreferenceIndex; set => VideoHdr.SelectedGpuPreferenceIndex = value; }
     public string GpuSummaryText { get => VideoHdr.GpuSummaryText; set => VideoHdr.GpuSummaryText = value; }
+    public bool IsGpuRestartNoticeVisible => VideoHdr.IsGpuRestartNoticeVisible;
     public string IntegratedGpuOptionText { get => VideoHdr.IntegratedGpuOptionText; set => VideoHdr.IntegratedGpuOptionText = value; }
     public string DiscreteGpuOptionText { get => VideoHdr.DiscreteGpuOptionText; set => VideoHdr.DiscreteGpuOptionText = value; }
     public bool IsDualGpuDetected { get => VideoHdr.IsDualGpuDetected; set => VideoHdr.IsDualGpuDetected = value; }
@@ -184,14 +187,16 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public int SelectedHdrModeIndex { get => VideoHdr.SelectedHdrModeIndex; set => VideoHdr.SelectedHdrModeIndex = value; }
     public ToneMappingMode SelectedToneMappingMode { get => VideoHdr.SelectedToneMappingMode; set => VideoHdr.SelectedToneMappingMode = value; }
     public int SelectedToneMappingModeIndex { get => VideoHdr.SelectedToneMappingModeIndex; set => VideoHdr.SelectedToneMappingModeIndex = value; }
-    public int PeakBrightnessNits { get => VideoHdr.PeakBrightnessNits; set => VideoHdr.PeakBrightnessNits = value; }
-    public string PeakBrightnessText => VideoHdr.PeakBrightnessText;
     public bool AutoBoostHdrBrightness { get => VideoHdr.AutoBoostHdrBrightness; set => VideoHdr.AutoBoostHdrBrightness = value; }
     public bool ShowHdrBadge { get => VideoHdr.ShowHdrBadge; set => VideoHdr.ShowHdrBadge = value; }
     public string ActiveDisplayProfileSummary => VideoHdr.ActiveDisplayProfileSummary;
+    public string ActiveVideoPipelineSummary => VideoHdr.ActiveVideoPipelineSummary;
 
     // ── Streaming & AI ─────────────────────────────────────────────
     public bool UseLocationForRegion { get => Streaming.UseLocationForRegion; set => Streaming.UseLocationForRegion = value; }
+    public string LocationRegionStatusText => Streaming.LocationRegionStatusText;
+    public bool IsLocationAccessDenied => Streaming.IsLocationAccessDenied;
+    public bool HasLocationRegionStatus => Streaming.HasLocationRegionStatus;
     public bool AutoHideTransportBarInStreaming { get => Streaming.AutoHideTransportBarInStreaming; set => Streaming.AutoHideTransportBarInStreaming = value; }
     public bool AiLyricsTranslationEnabled { get => Streaming.AiLyricsTranslationEnabled; set => Streaming.AiLyricsTranslationEnabled = value; }
     public string AiTranslationTargetLanguage { get => Streaming.AiTranslationTargetLanguage; set => Streaming.AiTranslationTargetLanguage = value; }
@@ -203,6 +208,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public string AiConnectionStatus { get => Streaming.AiConnectionStatus; set => Streaming.AiConnectionStatus = value; }
     public bool IsTestingAi { get => Streaming.IsTestingAi; set => Streaming.IsTestingAi = value; }
     public bool? IsAiConnected { get => Streaming.IsAiConnected; set => Streaming.IsAiConnected = value; }
+    public bool HasAiConnectionSuccess => Streaming.HasAiConnectionSuccess;
+    public bool HasAiConnectionError => Streaming.HasAiConnectionError;
+    public bool HasAiConnectionPending => Streaming.HasAiConnectionPending;
     public bool IsLocalAiSupported { get => Streaming.IsLocalAiSupported; set => Streaming.IsLocalAiSupported = value; }
     public string LocalAiHardwareSuggestion { get => Streaming.LocalAiHardwareSuggestion; set => Streaming.LocalAiHardwareSuggestion = value; }
     public IAsyncRelayCommand TestAiConnectionCommand => Streaming.TestAiConnectionCommand;
@@ -230,6 +238,8 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public string WindowsHelloStatusText { get => General.WindowsHelloStatusText; set => General.WindowsHelloStatusText = value; }
     public bool HighContrastMode { get => General.HighContrastMode; set => General.HighContrastMode = value; }
     public double TextScale { get => General.TextScale; set => General.TextScale = value; }
+    public string TextScaleText => General.TextScaleText;
+    public string AppVersionDisplay => General.AppVersionDisplay;
     public bool ReduceMotion { get => General.ReduceMotion; set => General.ReduceMotion = value; }
     public bool ScreenReaderOptimization { get => General.ScreenReaderOptimization; set => General.ScreenReaderOptimization = value; }
     public bool CaptionsAlwaysOn { get => General.CaptionsAlwaysOn; set => General.CaptionsAlwaysOn = value; }
@@ -247,9 +257,17 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public string InstallButtonText { get => General.InstallButtonText; set => General.InstallButtonText = value; }
     public string UpdateStatusText { get => General.UpdateStatusText; set => General.UpdateStatusText = value; }
     public string LatestVersion { get => General.LatestVersion; set => General.LatestVersion = value; }
+    public string ReleaseNotes { get => General.ReleaseNotes; set => General.ReleaseNotes = value; }
+    public bool HasReleaseNotes => General.HasReleaseNotes;
     public bool IsNoUpdatesAvailable { get => General.IsNoUpdatesAvailable; set => General.IsNoUpdatesAvailable = value; }
     public IReadOnlyList<string> LibraryFolders { get => General.LibraryFolders; set => General.LibraryFolders = value; }
+    public bool HasNoLibraryFolders => General.HasNoLibraryFolders;
+    public string SupportedAudioFormatsDisplay => MediaFormatRegistry.AudioDisplaySummary;
+    public string SupportedVideoFormatsDisplay => MediaFormatRegistry.VideoDisplaySummary;
+    public string SupportedSubtitleFormatsDisplay => MediaFormatRegistry.SubtitleDisplaySummary;
+    public bool CanCheckForUpdates => General.CanCheckForUpdates;
     public bool CanInstallUpdate => General.CanInstallUpdate;
+    public bool CanCancelInstallUpdate => General.CanCancelInstallUpdate;
 
     public event Action<string?>? NoUpdatesDetected
     {
@@ -259,6 +277,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
 
     public IAsyncRelayCommand CheckForUpdatesCommand => General.CheckForUpdatesCommand;
     public IAsyncRelayCommand InstallUpdateCommand => General.InstallUpdateCommand;
+    public IRelayCommand CancelInstallUpdateCommand => General.CancelInstallUpdateCommand;
     public void ApplyUpdateInfo(AppUpdateInfo info) => General.ApplyUpdateInfo(info);
     public IRelayCommand<string?> RemoveFolderCommand => General.RemoveFolderCommand;
     public void AddFolder(string path) => General.AddFolder(path);

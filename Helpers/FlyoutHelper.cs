@@ -675,14 +675,15 @@ public static class FlyoutHelper
 
             }
 
-            if (presenter != null && GetEnableSmoothAnimation(flyout))
-
+            if (presenter != null)
             {
+                AccessibilityHelper.ApplyToPopupContent(presenter, AppServices.Settings.Current);
+                if (GetEnableSmoothAnimation(flyout))
+                {
+                    FlyoutPlacementMode? placement = flyout is Flyout fl ? fl.Placement : (flyout is MenuFlyout mf ? mf.Placement : null);
 
-                FlyoutPlacementMode? placement = flyout is Flyout fl ? fl.Placement : (flyout is MenuFlyout mf ? mf.Placement : null);
-
-                AnimateFlyoutEntrance(presenter, placement);
-
+                    AnimateFlyoutEntrance(presenter, placement);
+                }
             }
 
         }

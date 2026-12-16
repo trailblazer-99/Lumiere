@@ -18,18 +18,22 @@ namespace LumiereMediaPlayer.Services
 
         private static string GetHistoryFilePath()
         {
-            try
+            if (PackageIdentityHelper.IsPackaged)
             {
-                return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "playback_history.json");
+                try
+                {
+                    return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "playback_history.json");
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[HistoryService] LocalFolder access failed, using fallback: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[HistoryService] LocalFolder access failed, using fallback: {ex.Message}");
-                var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                var dir = Path.Combine(appData, "LumiereMediaPlayer");
-                try { Directory.CreateDirectory(dir); } catch (Exception dirEx) { System.Diagnostics.Debug.WriteLine($"[HistoryService] CreateDirectory failed: {dirEx.Message}"); }
-                return Path.Combine(dir, "playback_history.json");
-            }
+
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var dir = Path.Combine(appData, "LumiereMediaPlayer");
+            try { Directory.CreateDirectory(dir); } catch (Exception dirEx) { System.Diagnostics.Debug.WriteLine($"[HistoryService] CreateDirectory failed: {dirEx.Message}"); }
+            return Path.Combine(dir, "playback_history.json");
         }
 
         public ObservableCollection<MediaItem> RecentlyPlayed { get; } = new();

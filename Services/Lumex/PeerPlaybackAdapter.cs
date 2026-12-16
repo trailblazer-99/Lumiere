@@ -28,19 +28,23 @@ public interface IPeerPlaybackAdapter : IDisposable
 public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 {
     private readonly LumexMeshCoordinator _mesh;
+    private readonly LumexLocalShareProvider _localShares;
     private readonly IPlaybackSession _playbackSession;
     private readonly IDisplayManager _displayManager;
     private readonly IUiDispatcherQueue _dispatcher;
 
+    private CancellationTokenSource? _variableSeekCts;
     private bool _disposed;
 
     public PeerPlaybackAdapter(
         LumexMeshCoordinator mesh,
+        LumexLocalShareProvider localShares,
         IPlaybackSession playbackSession,
         IDisplayManager displayManager,
         IUiDispatcherQueue dispatcher)
     {
         _mesh = mesh;
+        _localShares = localShares;
         _playbackSession = playbackSession;
         _displayManager = displayManager;
         _dispatcher = dispatcher;
@@ -48,6 +52,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         _mesh.Viewer.AttachPositionProvider(() => _playbackSession.PositionSeconds);
         _mesh.Viewer.StreamReloadRequested += OnStreamReloadRequested;
         _playbackSession.StateChanged += OnPlaybackSessionStateChanged;
+        _playbackSession.VariableSeekRequested += OnVariableSeekRequested;
     }
 
     private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
@@ -73,12 +78,20 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             var localMatch = FindLocalMediaItem(source.Item);
             if (localMatch != null)
             {
-                await _dispatcher.EnqueueAsync(() => _playbackSession.PlayTrack(localMatch)).ConfigureAwait(false);
+                await _dispatcher.EnqueueAsync(() =>
+                {
+                    _playbackSession.PlayTrack(localMatch);
+                    if (localMatch.IsVideo && App.MainWindowInstance != null)
+                    {
+                        App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                    }
+                }).ConfigureAwait(false);
             }
             return;
         }
 
         var caps = DetectLocalViewerCapabilities();
+        AppServices.LumexTelemetryViewModel.SyncRequestedPreference(preference);
         var prepared = await _mesh.StartPooledStreamAsync(
             source,
             caps,
@@ -97,8 +110,36 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
     private void OnStreamReloadRequested(object? sender, PreparedPeerPlayback prepared)
     {
-        double targetSeconds = _playbackSession.PositionSeconds;
+        // Variable/Hybrid streams already begin at prepared.StartPositionSeconds on the host transcoder;
+        // only Direct byte-range streams start at byte 0 and need an explicit player seek.
+        double targetSeconds = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
+            ? (prepared.StartPositionSeconds > 0 ? prepared.StartPositionSeconds : _playbackSession.PositionSeconds)
+            : 0.0;
         _ = DispatchPlayPreparedAsync(prepared, targetSeconds);
+    }
+
+    private void OnVariableSeekRequested(object? sender, double targetStreamSeconds)
+    {
+        if (_disposed) return;
+
+        CancellationTokenSource nextCts = new();
+        CancellationTokenSource? prevCts = Interlocked.Exchange(ref _variableSeekCts, nextCts);
+        try { prevCts?.Cancel(); } catch { }
+        try { prevCts?.Dispose(); } catch { }
+
+        double movieTargetSeconds = _mesh.Viewer.StreamStartOffsetSeconds + targetStreamSeconds;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _mesh.Viewer.SeekVariableStreamAsync(movieTargetSeconds, nextCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Lumex] Variable stream seek failed: {ex.Message}");
+            }
+        });
     }
 
     private async Task DispatchPlayPreparedAsync(PreparedPeerPlayback prepared, double seekSeconds)
@@ -112,6 +153,14 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 _ => prepared.InitialProfile?.Label ?? "Variable Quality"
             };
 
+            AppServices.LumexTelemetryViewModel.NotifyStreamStarted(prepared, _mesh);
+
+            string? resolvedPoster = ResolvePosterForPlayback(prepared.Media);
+            string? resolvedBackdrop = ResolveBackdropForPlayback(prepared.Media, resolvedPoster);
+            string? resolvedLogo = !string.IsNullOrWhiteSpace(prepared.Media.LogoUrl) && prepared.Media.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? prepared.Media.LogoUrl
+                : _localShares.TryGetLocalLogoUrl(prepared.Media.VirtualMediaId);
+
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
                 prepared.Media.Title,
@@ -122,7 +171,11 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 fileSizeBytes: prepared.Media.FileSizeBytes,
                 bitrate: (uint)Math.Clamp(prepared.Media.AverageBitrateBps, 0, uint.MaxValue),
                 duration: prepared.Media.Duration,
-                sidecarSubtitles: prepared.SubtitleUris);
+                sidecarSubtitles: prepared.SubtitleUris,
+                posterUrl: resolvedPoster,
+                backdropUrl: resolvedBackdrop,
+                logoUrl: resolvedLogo,
+                releaseYear: prepared.Media.ReleaseYear);
 
             if (seekSeconds > 1.0)
             {
@@ -148,16 +201,65 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         };
     }
 
-    private static MediaItem? FindLocalMediaItem(VirtualMediaItem item)
+    private string? ResolvePosterForPlayback(VirtualMediaItem media)
     {
+        if (!string.IsNullOrWhiteSpace(media.PosterUrl) && media.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return media.PosterUrl;
+        }
+
+        string cachedPeerPoster = System.IO.Path.Combine(_localShares.PeerPostersCacheDirectory, $"{media.VirtualMediaId:N}.jpg");
+        return System.IO.File.Exists(cachedPeerPoster) ? cachedPeerPoster : _localShares.TryGetLocalPosterPathOrUrl(media.VirtualMediaId);
+    }
+
+    private string? ResolveBackdropForPlayback(VirtualMediaItem media, string? fallbackPoster)
+    {
+        if (!string.IsNullOrWhiteSpace(media.BackdropUrl) && media.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return media.BackdropUrl;
+        }
+
+        return _localShares.TryGetLocalBackdropUrl(media.VirtualMediaId) ?? fallbackPoster;
+    }
+
+    private MediaItem? FindLocalMediaItem(VirtualMediaItem item)
+    {
+        string? directPath = _localShares.TryGetLocalFilePath(item.VirtualMediaId);
         foreach (var track in MediaLibraryService.AllTracks)
         {
-            if (string.Equals(track.Title, item.Title, StringComparison.OrdinalIgnoreCase) &&
-                track.FileSize == item.FileSizeBytes)
+            if ((!string.IsNullOrWhiteSpace(directPath) && string.Equals(track.SourcePath, directPath, StringComparison.OrdinalIgnoreCase)) ||
+                (string.Equals(track.Title, item.Title, StringComparison.OrdinalIgnoreCase) && track.FileSize == item.FileSizeBytes))
             {
                 return track;
             }
         }
+
+        if (!string.IsNullOrWhiteSpace(directPath))
+        {
+            string? poster = _localShares.TryGetLocalPosterPathOrUrl(item.VirtualMediaId);
+            string? backdrop = _localShares.TryGetLocalBackdropUrl(item.VirtualMediaId) ?? poster;
+            string? logo = _localShares.TryGetLocalLogoUrl(item.VirtualMediaId);
+            return new MediaItem
+            {
+                Id = item.VirtualMediaId.ToString("N"),
+                Title = item.Title,
+                Artist = "Local Video",
+                Album = "Lumex Local Share",
+                SourcePath = directPath,
+                Kind = MediaKind.Video,
+                Codec = item.VideoCodec,
+                Resolution = item.ResolutionLabel,
+                HdrFormat = item.HdrFormat,
+                FileSize = item.FileSizeBytes,
+                Bitrate = (uint)Math.Clamp(item.AverageBitrateBps, 0, uint.MaxValue),
+                Duration = item.Duration,
+                PosterUrl = poster,
+                BackdropUrl = backdrop,
+                LogoUrl = logo,
+                ReleaseYear = item.ReleaseYear
+            };
+        }
+
         return null;
     }
 
@@ -165,7 +267,10 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         if (_disposed) return;
         _disposed = true;
+        try { _variableSeekCts?.Cancel(); } catch { }
+        try { _variableSeekCts?.Dispose(); } catch { }
         _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
         _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;
+        _playbackSession.VariableSeekRequested -= OnVariableSeekRequested;
     }
 }

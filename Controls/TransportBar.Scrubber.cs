@@ -423,8 +423,9 @@ public sealed partial class TransportBar : UserControl
             {
                 var session = playback.Session;
                 bool isPrecisionEnabled = AppServices.Settings?.Current?.PreciseSeekThumbnails ?? true;
+                bool isLocalSeekEligible = !string.IsNullOrEmpty(track.SourcePath) && System.IO.File.Exists(track.SourcePath);
 
-                if (isPrecisionEnabled)
+                if (isPrecisionEnabled && isLocalSeekEligible)
                 {
                     // 1. Look for a cached thumbnail near this scene (within 45s)
                     var cachedImg = session.GetCachedThumbnail(seconds, 45.0);
@@ -436,7 +437,7 @@ public sealed partial class TransportBar : UserControl
                     }
 
                     // 3. Fallback: if cache unexpectedly empty, ensure 0:00 Shell thumbnail is prefetched
-                    if (cachedImg == null && session.VideoThumbnailCache.Count == 0 && !string.IsNullOrEmpty(track.SourcePath))
+                    if (cachedImg == null && session.VideoThumbnailCache.Count == 0)
                     {
                         session.PrefetchVideoThumbnails(track);
                     }
@@ -449,15 +450,14 @@ public sealed partial class TransportBar : UserControl
                     }
                     else if (HoverThumbnailImage.Source != null)
                     {
-                        // Keep current displayed thumbnail visible while next frame is actively decoding
                         HoverThumbnailBorder.Visibility = Visibility.Visible;
                         showThumbnail = true;
                     }
                     else
                     {
-                        // Show thumbnail container so layout doesn't jump, and let worker decode
-                        HoverThumbnailBorder.Visibility = Visibility.Visible;
-                        showThumbnail = true;
+                        // Keep collapsed compact time capsule until a valid bitmap decodes
+                        HoverThumbnailBorder.Visibility = Visibility.Collapsed;
+                        showThumbnail = false;
                     }
 
                     // Queue exact thumbnail decoding for this position (both for hover and dragging)
@@ -465,7 +465,7 @@ public sealed partial class TransportBar : UserControl
                 }
                 else
                 {
-                    // Precise seek thumbnails disabled: show sleek time capsule only
+                    // Precise seek thumbnails disabled or stream unavailable: show sleek time capsule only
                     HoverThumbnailImage.Source = null;
                     HoverThumbnailBorder.Visibility = Visibility.Collapsed;
                     showThumbnail = false;
@@ -511,7 +511,9 @@ public sealed partial class TransportBar : UserControl
                 var playback = AppServices.PlaybackViewModel;
                 if (playback == null) break;
                 var track = playback.CurrentTrack;
-                if (track == null || !track.IsVideo || string.IsNullOrEmpty(track.SourcePath))
+                if (track == null || !track.IsVideo || string.IsNullOrEmpty(track.SourcePath) ||
+                    AppServices.Settings?.Current?.PreciseSeekThumbnails != true ||
+                    !System.IO.File.Exists(track.SourcePath))
                     break;
 
                 var session = playback.Session;
@@ -524,7 +526,9 @@ public sealed partial class TransportBar : UserControl
                 int minDecodeIntervalMs = isHeavyVideo ? 180 : 50;
 
                 await Task.Delay(debounceMs);
-                if (_pendingThumbnailSeconds.HasValue)
+                if (_pendingThumbnailSeconds.HasValue ||
+                    AppServices.Settings?.Current?.PreciseSeekThumbnails != true ||
+                    !ReferenceEquals(playback.CurrentTrack, track))
                 {
                     continue;
                 }
@@ -544,7 +548,9 @@ public sealed partial class TransportBar : UserControl
                 if (elapsed < minDecodeIntervalMs)
                 {
                     await Task.Delay((int)(minDecodeIntervalMs - elapsed));
-                    if (_pendingThumbnailSeconds.HasValue)
+                    if (_pendingThumbnailSeconds.HasValue ||
+                        AppServices.Settings?.Current?.PreciseSeekThumbnails != true ||
+                        !ReferenceEquals(playback.CurrentTrack, track))
                     {
                         continue;
                     }
@@ -554,6 +560,14 @@ public sealed partial class TransportBar : UserControl
 
                 // High-speed Hardware MediaFoundation extraction with graceful fallback
                 var image = await session.GetExactThumbnailImageAsync(targetSeconds);
+                if (AppServices.Settings?.Current?.PreciseSeekThumbnails != true ||
+                    !ReferenceEquals(playback.CurrentTrack, track))
+                {
+                    if (HoverThumbnailImage != null) HoverThumbnailImage.Source = null;
+                    if (HoverThumbnailBorder != null) HoverThumbnailBorder.Visibility = Visibility.Collapsed;
+                    break;
+                }
+
                 if (image != null)
                 {
                     // If user is still seeking/hovering near this scene, update the preview display

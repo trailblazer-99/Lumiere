@@ -92,11 +92,11 @@
                     <SolidColorBrush x:Key="WindowCaptionBackgroundDisabled" Color="Transparent" />
 
                     <!-- Flyout, MenuFlyout, ComboBox & AutoSuggestBox Surface Brushes (Light) -->
-                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#F8F8FC" />
-                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F8F8FC" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#F5F6FA" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F5F6FA" />
                     <SolidColorBrush x:Key="FlyoutPresenterWindowBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FAF8F8FC" />
-                    <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#FAF8F8FC" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FAF7F8FB" />
+                    <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#FAF7F8FB" />
 
                     <!-- Selection Ribbon Elevated Background (Light) -->
                     <SolidColorBrush x:Key="SelectionRibbonBackground" Color="#F6F5F5FA" />

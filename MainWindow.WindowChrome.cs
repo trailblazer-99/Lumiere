@@ -165,6 +165,14 @@ public sealed partial class MainWindow
 
     private const uint WM_DPICHANGED = 736u;
 
+    private const uint WM_DISPLAYCHANGE = 126u;
+
+    private const uint WM_POWERBROADCAST = 536u;
+
+    private const nuint PBT_APMPOWERSTATUSCHANGE = 10u;
+
+    private const nuint PBT_POWERSETTINGCHANGE = 32787u;
+
     private const nuint ICON_SMALL = 0u;
 
     private const nuint ICON_BIG = 1u;
@@ -717,7 +725,35 @@ public sealed partial class MainWindow
                     {
                         UpdateTitleBarInsets();
                         AppIconHelper.UpdateAppIcon(this);
+                        try
+                        {
+                            (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
+                        }
+                        catch { }
                     });
+                    break;
+                case 126u: // WM_DISPLAYCHANGE
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        try
+                        {
+                            (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
+                        }
+                        catch { }
+                    });
+                    break;
+                case 536u: // WM_POWERBROADCAST
+                    if (wParam == PBT_APMPOWERSTATUSCHANGE || wParam == PBT_POWERSETTINGCHANGE)
+                    {
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            try
+                            {
+                                (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
+                            }
+                            catch { }
+                        });
+                    }
                     break;
                 case 26u:
                 case 800u:
@@ -874,7 +910,7 @@ public sealed partial class MainWindow
             titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         }
         ApplyTitleBarDragRegion();
-        UpdateTitleBarInsets();
+        StartupProfiler.Mark("Cfg.TitleBar");
         try
         {
             ElementSoundPlayer.State = ((!AppServices.Settings.Current.EnableSoundEffects) ? ElementSoundPlayerState.Off : ElementSoundPlayerState.On);
@@ -902,6 +938,7 @@ public sealed partial class MainWindow
         {
         }
         InitializeSubclassing();
+        StartupProfiler.Mark("Cfg.Subclass");
         Activated += OnWindowActivated;
         try
         {
@@ -918,6 +955,7 @@ public sealed partial class MainWindow
         catch
         {
         }
+        StartupProfiler.Mark("Cfg.AppIcon");
         if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
         {
             overlappedPresenter.IsResizable = true;
@@ -925,6 +963,7 @@ public sealed partial class MainWindow
             overlappedPresenter.IsMinimizable = true;
         }
         RestoreWindowBounds();
+        StartupProfiler.Mark("Cfg.Bounds");
         if (!(AppWindow == null))
         {
             AppWindow.Closing += OnWindowClosing;
@@ -946,20 +985,32 @@ public sealed partial class MainWindow
             catch
             {
             }
-            if (flag || (args.DidVisibilityChange && !sender.IsVisible))
+            if ((flag || (args.DidVisibilityChange && !sender.IsVisible)) &&
+                !_isCloseFinalized && !_isClosingAnimated && !_isCleanedUp)
             {
                 MemoryTrimHelper.TrimWorkingSetAsync(150, deep: true);
                 if (AppServices.Settings.Current.EnableAppLock && AppServices.Settings.Current.AppLockWhenMinimized)
                 {
                     _isMinimizedForLock = true;
+                    if (!_isLocked)
+                    {
+                        LockApp(autoPrompt: false);
+                    }
                 }
             }
             else if (_isMinimizedForLock)
             {
                 _isMinimizedForLock = false;
-                if (AppServices.Settings.Current.EnableAppLock && !_isLocked)
+                if (AppServices.Settings.Current.EnableAppLock && AppServices.Settings.Current.AppLockWhenMinimized)
                 {
-                    LockApp();
+                    if (!_isLocked)
+                    {
+                        LockApp(autoPrompt: true);
+                    }
+                    else
+                    {
+                        DispatcherQueue?.TryEnqueue(() => _ = RequestAppUnlockAsync());
+                    }
                 }
             }
             if (flag)
@@ -974,6 +1025,14 @@ public sealed partial class MainWindow
                     LiquidGlassUiBackdropService.Instance.NotifyInteractionMoving(ContentFrameHost);
                 }
                 LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: false);
+                if (args.DidPositionChange)
+                {
+                    try
+                    {
+                        (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: false);
+                    }
+                    catch { }
+                }
                 try
                 {
                     UpdateTitleBarInsets();
@@ -1018,7 +1077,7 @@ public sealed partial class MainWindow
             bool isPip = (object)sender != null && sender.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay;
             if (!_isPipTransitioning && !_isFullscreenTransitioning && isPip != _wasInPipMode)
             {
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                 {
                     try
                     {
@@ -1104,5 +1163,139 @@ public sealed partial class MainWindow
         catch (Exception)
         {
         }
+    }
+
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _accessibleSoundCueStoryboard;
+    private System.Threading.CancellationTokenSource? _accessibleSoundCueCts;
+
+    public void TriggerAccessibleVisualSoundCue(
+        string? label = null,
+        Helpers.SoundCueKind kind = Helpers.SoundCueKind.Info)
+    {
+        try
+        {
+            if (AccessibleSoundCueBanner == null)
+            {
+                return;
+            }
+
+            _accessibleSoundCueCts?.Cancel();
+            _accessibleSoundCueCts?.Dispose();
+            var cts = new System.Threading.CancellationTokenSource();
+            _accessibleSoundCueCts = cts;
+
+            _accessibleSoundCueStoryboard?.Stop();
+            _accessibleSoundCueStoryboard = null;
+
+            Microsoft.UI.Xaml.Media.Brush cueBrush = kind switch
+            {
+                Helpers.SoundCueKind.Error => new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 213, 94, 0)),
+                Helpers.SoundCueKind.Muted => new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 224, 159, 62)),
+                Helpers.SoundCueKind.SleepTimer => new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 138, 107, 255)),
+                _ => Helpers.ThemeResourceHelper.TryGetThemeBrush("AccentFillColorDefaultBrush", out var themeAccentBrush) && themeAccentBrush != null
+                    ? themeAccentBrush
+                    : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0, 120, 212))
+            };
+
+            if (AccessibleSoundCueBar != null)
+            {
+                AccessibleSoundCueBar.Background = cueBrush;
+            }
+
+            if (AccessibleSoundCuePill != null && AccessibleSoundCueText != null && AccessibleSoundCueIcon != null)
+            {
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    AccessibleSoundCueText.Text = label;
+                    AccessibleSoundCueIcon.Glyph = kind switch
+                    {
+                        Helpers.SoundCueKind.Error => "\uE783",
+                        Helpers.SoundCueKind.Muted => "\uE74F",
+                        Helpers.SoundCueKind.Playback => "\uE768",
+                        Helpers.SoundCueKind.SleepTimer => "\uE823",
+                        _ => "\uE767"
+                    };
+                    AccessibleSoundCuePill.BorderBrush = cueBrush;
+                    AccessibleSoundCueIcon.Foreground = cueBrush;
+                    AccessibleSoundCuePill.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    AccessibleSoundCuePill.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            AccessibleSoundCueBanner.Visibility = Visibility.Visible;
+
+            if (!Helpers.ThemeHelper.IsAnimationEnabled)
+            {
+                AccessibleSoundCueBanner.Opacity = 0.96;
+                _ = DismissAccessibleVisualSoundCueAfterDelayAsync(
+                    string.IsNullOrWhiteSpace(label) ? 500 : 1200,
+                    cts.Token);
+                return;
+            }
+
+            var holdEndMs = string.IsNullOrWhiteSpace(label) ? 450 : 1200;
+            var fadeEndMs = holdEndMs + 220;
+
+            var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimationUsingKeyFrames();
+            anim.KeyFrames.Add(new Microsoft.UI.Xaml.Media.Animation.EasingDoubleKeyFrame
+            {
+                KeyTime = Microsoft.UI.Xaml.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0)),
+                Value = 0.0
+            });
+            anim.KeyFrames.Add(new Microsoft.UI.Xaml.Media.Animation.EasingDoubleKeyFrame
+            {
+                KeyTime = Microsoft.UI.Xaml.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(90)),
+                Value = 0.98
+            });
+            anim.KeyFrames.Add(new Microsoft.UI.Xaml.Media.Animation.EasingDoubleKeyFrame
+            {
+                KeyTime = Microsoft.UI.Xaml.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(holdEndMs)),
+                Value = 0.98
+            });
+            anim.KeyFrames.Add(new Microsoft.UI.Xaml.Media.Animation.EasingDoubleKeyFrame
+            {
+                KeyTime = Microsoft.UI.Xaml.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(fadeEndMs)),
+                Value = 0.0
+            });
+
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, AccessibleSoundCueBanner);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, nameof(UIElement.Opacity));
+
+            var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            sb.Children.Add(anim);
+            sb.Completed += (_, _) =>
+            {
+                if (!cts.IsCancellationRequested && AccessibleSoundCueBanner != null)
+                {
+                    AccessibleSoundCueBanner.Opacity = 0.0;
+                    AccessibleSoundCueBanner.Visibility = Visibility.Collapsed;
+                }
+            };
+            _accessibleSoundCueStoryboard = sb;
+            sb.Begin();
+        }
+        catch { }
+    }
+
+    private async System.Threading.Tasks.Task DismissAccessibleVisualSoundCueAfterDelayAsync(
+        int delayMs,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        try
+        {
+            await System.Threading.Tasks.Task.Delay(delayMs, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested && AccessibleSoundCueBanner != null)
+            {
+                AccessibleSoundCueBanner.Opacity = 0.0;
+                AccessibleSoundCueBanner.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch { }
     }
 }

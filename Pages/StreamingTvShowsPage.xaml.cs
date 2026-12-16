@@ -94,11 +94,11 @@ namespace LumiereMediaPlayer.Pages
 
             if (tvShow.TmdbId.HasValue && (tvShow.Id == 0 || tvShow.Id == tvShow.TmdbId.Value))
             {
-                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tvShow.TmdbId.Value}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tvShow.TmdbId.Value}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
             }
             else
             {
-                Frame.Navigate(typeof(StreamingDetailsPage), (tvShow.Id, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                Frame.Navigate(typeof(StreamingDetailsPage), (tvShow.Id, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
             }
         }
 
@@ -391,11 +391,11 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (tvShow.TmdbId.HasValue && (tvShow.Id == 0 || tvShow.Id == tvShow.TmdbId.Value))
                 {
-                    Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tvShow.TmdbId.Value}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                    Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tvShow.TmdbId.Value}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 }
                 else
                 {
-                    Frame.Navigate(typeof(StreamingDetailsPage), (tvShow.Id, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                    Frame.Navigate(typeof(StreamingDetailsPage), (tvShow.Id, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 }
             }
         }
@@ -612,7 +612,7 @@ namespace LumiereMediaPlayer.Pages
             }
             if (sender is FrameworkElement fe && fe.DataContext is TmdbMedia tmdbItem)
             {
-                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
             }
         }
 
@@ -620,7 +620,7 @@ namespace LumiereMediaPlayer.Pages
         {
             if (sender is FrameworkElement fe && fe.DataContext is TmdbMedia tmdbItem)
             {
-                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
             }
         }
 
@@ -649,21 +649,21 @@ namespace LumiereMediaPlayer.Pages
                 {
                     if (wm.TmdbId.HasValue && (wm.Id == 0 || wm.Id == wm.TmdbId.Value))
                     {
-                        Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{wm.TmdbId.Value}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                        Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{wm.TmdbId.Value}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                     }
                     else
                     {
-                        Frame.Navigate(typeof(StreamingDetailsPage), (wm.Id, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                        Frame.Navigate(typeof(StreamingDetailsPage), (wm.Id, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                     }
                 }
                 else if (fe.DataContext is TmdbMedia tm)
-                    Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tm.Id}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                    Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tm.Id}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 else if (fe.DataContext is SavedStreamingItem saved)
                 {
                     if (saved.Id.StartsWith("tmdb_"))
-                        Frame.Navigate(typeof(StreamingDetailsPage), (saved.Id, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                        Frame.Navigate(typeof(StreamingDetailsPage), (saved.Id, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                     else if (int.TryParse(saved.Id, out int wid))
-                        Frame.Navigate(typeof(StreamingDetailsPage), (wid, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                        Frame.Navigate(typeof(StreamingDetailsPage), (wid, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 }
             }
         }
@@ -750,7 +750,7 @@ namespace LumiereMediaPlayer.Pages
 
             if (e.ClickedItem is TmdbMedia tmdbItem)
             {
-                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                Frame.Navigate(typeof(StreamingDetailsPage), ($"tmdb_tv-{tmdbItem.Id}", ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
             }
         }
 
@@ -763,11 +763,11 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (item.Id.StartsWith("tmdb_"))
                 {
-                    Frame.Navigate(typeof(StreamingDetailsPage), (item.Id, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                    Frame.Navigate(typeof(StreamingDetailsPage), (item.Id, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 }
                 else if (int.TryParse(item.Id, out int watchmodeId))
                 {
-                    Frame.Navigate(typeof(StreamingDetailsPage), (watchmodeId, ViewModel.SelectedRegion), new DrillInNavigationTransitionInfo());
+                    Frame.Navigate(typeof(StreamingDetailsPage), (watchmodeId, ViewModel.SelectedRegion), Helpers.ThemeHelper.GetDetailNavigationTransition());
                 }
             }
         }
@@ -777,6 +777,15 @@ namespace LumiereMediaPlayer.Pages
             {
                 try
                 {
+                    if (!Helpers.ThemeHelper.IsAnimationEnabled)
+                    {
+                        if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var disabledAnimAccent))
+                        {
+                            border.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)disabledAnimAccent;
+                        }
+                        return;
+                    }
+
                     var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(border);
                     if (visual == null) return;
                     var compositor = visual.Compositor;
@@ -845,6 +854,15 @@ namespace LumiereMediaPlayer.Pages
             {
                 try
                 {
+                    if (!Helpers.ThemeHelper.IsAnimationEnabled)
+                    {
+                        if (Application.Current.Resources.TryGetValue("CardStrokeColorDefaultBrush", out var disabledAnimDefault))
+                        {
+                            border.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)disabledAnimDefault;
+                        }
+                        return;
+                    }
+
                     var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(border);
                     if (visual == null) return;
                     var compositor = visual.Compositor;

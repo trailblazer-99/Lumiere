@@ -77,6 +77,7 @@
             Translation="0,0,0"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             PointerEntered="OnCardPointerEntered"
+            PointerMoved="OnCardPointerMoved"
             PointerExited="OnCardPointerExited"
             PointerPressed="OnCardPointerPressed"
             RightTapped="OnCardRightTapped">
@@ -226,7 +227,7 @@
                     x:Name="MetadataContainerBorder"
                     Grid.Row="1"
                     Background="Transparent"
-                    MinHeight="104"
+                    MinHeight="96"
                     CornerRadius="0">
                     <Grid Padding="12,8,12,8">
                         <Grid.RowDefinitions>

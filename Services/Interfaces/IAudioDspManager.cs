@@ -10,6 +10,7 @@ namespace LumiereMediaPlayer.Services;
 /// </summary>
 public interface IAudioDspManager
 {
+    AudioDspProfile ResolveProfile(AppSettings settings);
     void ApplyEffects(MediaPlayer mediaPlayer, AppSettings settings);
     Task<EqualizerPreset> DetermineEqualizerPresetAsync(MediaItem track, AppSettings settings);
 }

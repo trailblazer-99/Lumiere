@@ -48,9 +48,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IHistoryService>(sp => sp.GetRequiredService<HistoryService>());
 
         services.AddSingleton<PlaybackSession>(sp =>
-            new PlaybackSession(MediaLibraryService.AudioTracks.Count > 0
-                ? MediaLibraryService.AudioTracks
-                : Array.Empty<Models.MediaItem>()));
+            new PlaybackSession(Array.Empty<Models.MediaItem>()));
         services.AddSingleton<IPlaybackSession>(sp => sp.GetRequiredService<PlaybackSession>());
 
         services.AddSingleton<HdrPipelineService>();
@@ -136,6 +134,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddSingleton<LumexLocalShareProvider>();
         services.AddSingleton<ILocalShareCatalogProvider>(sp => sp.GetRequiredService<LumexLocalShareProvider>());
+        services.AddSingleton<IMediaPosterProvider>(sp => sp.GetRequiredService<LumexLocalShareProvider>());
         services.AddSingleton<HostShareManager>();
         services.AddSingleton<ViewerStreamCoordinator>();
         services.AddSingleton<LumexMeshCoordinator>();

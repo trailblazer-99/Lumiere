@@ -164,6 +164,7 @@ public static class SliderHelper
 
     private static void ApplyThumbVisibility(Thumb thumb, bool isVisible, bool animate)
     {
+        animate = animate && ThemeHelper.IsAnimationEnabled;
         try
         {
             if (_activeThumbAnimations.TryGetValue(thumb, out var runningSb))

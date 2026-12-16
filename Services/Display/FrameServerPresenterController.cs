@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using LumiereMediaPlayer.Services.Display;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
@@ -29,6 +30,13 @@ internal sealed class FrameServerPresenterController : IDisposable
     private CanvasSwapChainPanel? _frameServerSwapChainPanel;
     internal CanvasSwapChainPanel? SwapChainPanel => _frameServerSwapChainPanel;
     private CanvasSwapChain? _frameServerVideoSwapChain;
+    private PixelShaderEffect? _hdrToneMapEffect;
+    private CanvasDevice? _hdrToneMapDevice;
+    private HdrToneMappingShaderParams? _lastToneMapParams;
+    private PixelShaderEffect? _lastToneMapEffect;
+    private ColorMatrixEffect? _colorBlindVideoEffect;
+    private Models.ColorBlindMode _colorBlindEffectMode = Models.ColorBlindMode.Off;
+    private bool _hdrStateSubscribed;
     private readonly object _frameServerSwapChainLock = new();
     private readonly object _frameServerMetricsLock = new();
     private DirectXPixelFormat _frameServerSwapChainFormat;
@@ -37,6 +45,7 @@ internal sealed class FrameServerPresenterController : IDisposable
     private int _frameServerSwapChainPixelH;
     private float _frameServerSwapChainDpi = 96f;
     private bool _frameServerSwapChainHdrScRgb;
+    private string _frameServerSwapChainMonitorName = string.Empty;
     private bool _frameServerCanvasSubscribed;
     private Panel? _lastFrameServerHostPanel;
     private double _frameServerHostDipW;
@@ -50,6 +59,15 @@ internal sealed class FrameServerPresenterController : IDisposable
     private int _frameServerRedrawRequested;
     private int _frameServerConfigureQueued;
     private int _frameServerResetQueued;
+    private int _frameServerPostLayoutSyncQueued;
+    private string? _lastLoggedPresenterState;
+    private bool? _lastLoggedSurfaceActive;
+
+    private static void LogFrameServer(string message)
+    {
+        System.Diagnostics.Debug.WriteLine(message);
+        Streaming.AntiGravityLogger.Log(message);
+    }
 
     public FrameServerPresenterController(
         Func<DispatcherQueue?> getDispatcher,
@@ -67,11 +85,27 @@ internal sealed class FrameServerPresenterController : IDisposable
         _refreshFullscreenStateCaches = refreshFullscreenStateCaches ?? throw new ArgumentNullException(nameof(refreshFullscreenStateCaches));
     }
 
-    internal void SnapshotFrameServerHostMetrics(CanvasSwapChainPanel panel)
+    internal void SnapshotFrameServerHostMetrics(CanvasSwapChainPanel panel) =>
+        SnapshotFrameServerHostMetricsCore(panel, parentFallback: null, preferParentMetrics: false);
+
+    private void SnapshotFrameServerHostMetricsCore(
+        CanvasSwapChainPanel panel,
+        Panel? parentFallback,
+        bool preferParentMetrics)
     {
         double dipW = panel.ActualWidth;
         double dipH = panel.ActualHeight;
-        float rasterScale = (float)Math.Clamp(panel.XamlRoot?.RasterizationScale ?? 1.0, 0.5, 4.0);
+        if (parentFallback != null &&
+            parentFallback.ActualWidth > 1 &&
+            parentFallback.ActualHeight > 1 &&
+            double.IsFinite(parentFallback.ActualWidth) &&
+            double.IsFinite(parentFallback.ActualHeight) &&
+            (preferParentMetrics || dipW <= 1 || dipH <= 1 || !double.IsFinite(dipW) || !double.IsFinite(dipH)))
+        {
+            dipW = parentFallback.ActualWidth;
+            dipH = parentFallback.ActualHeight;
+        }
+        float rasterScale = (float)Math.Clamp(panel.XamlRoot?.RasterizationScale ?? parentFallback?.XamlRoot?.RasterizationScale ?? 1.0, 0.5, 4.0);
         Stretch stretch = _getVideoStretch();
 
         lock (_frameServerMetricsLock)
@@ -88,7 +122,11 @@ internal sealed class FrameServerPresenterController : IDisposable
         if (dipW > 1 && dipH > 1 && double.IsFinite(dipW) && double.IsFinite(dipH))
         {
             int pixelW = Math.Max(4, (int)Math.Round(dipW * rasterScale));
-            LiquidGlassVideoFrameService.Instance.UpdateHostDisplayPixelWidth(pixelW);
+            int monPixelW = App.Services != null && AppServices.DisplayManager is AdvancedColorDisplayManager acdm && acdm.MonitorPixelWidth > 0
+                ? acdm.MonitorPixelWidth
+                : pixelW;
+            LiquidGlassVideoFrameService.Instance.UpdateHostDisplayPixelWidth(Math.Max(pixelW, monPixelW));
+            LiquidGlassVideoFrameService.Instance.UpdateActiveSwapChainPixelWidth(pixelW);
         }
     }
 
@@ -165,6 +203,7 @@ internal sealed class FrameServerPresenterController : IDisposable
                     var dev = CanvasDevice.GetSharedDevice();
                     LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(dev);
                     bool wantHdr = _frameServerDesiredFormatOnUi == DirectXPixelFormat.R16G16B16A16Float &&
+                                   LiquidGlassVideoFrameService.ShouldSwapChainUseHdrScRgb() &&
                                    LiquidGlassVideoFrameService.IsHdrFloatSupported(dev);
                     EnsureOrResizeFrameServerSwapChainOnUiThreadLocked(panel, dev, wantHdr);
                 }
@@ -207,16 +246,28 @@ internal sealed class FrameServerPresenterController : IDisposable
     private void EnsureOrResizeFrameServerSwapChainOnUiThreadLocked(
         CanvasSwapChainPanel panel,
         CanvasDevice device,
-        bool wantHdrScRgb)
+        bool wantHdrScRgb,
+        Panel? parentFallback = null,
+        bool preferParentMetrics = false)
     {
         double dipW = panel.ActualWidth;
         double dipH = panel.ActualHeight;
+        if (parentFallback != null &&
+            parentFallback.ActualWidth > 1 &&
+            parentFallback.ActualHeight > 1 &&
+            double.IsFinite(parentFallback.ActualWidth) &&
+            double.IsFinite(parentFallback.ActualHeight) &&
+            (preferParentMetrics || dipW <= 1 || dipH <= 1 || !double.IsFinite(dipW) || !double.IsFinite(dipH)))
+        {
+            dipW = parentFallback.ActualWidth;
+            dipH = parentFallback.ActualHeight;
+        }
         if (dipW <= 1 || dipH <= 1 || !double.IsFinite(dipW) || !double.IsFinite(dipH))
         {
             return;
         }
 
-        float rasterScale = (float)Math.Clamp(panel.XamlRoot?.RasterizationScale ?? 1.0, 0.5, 4.0);
+        float rasterScale = (float)Math.Clamp(panel.XamlRoot?.RasterizationScale ?? parentFallback?.XamlRoot?.RasterizationScale ?? 1.0, 0.5, 4.0);
         float dpi = 96f * rasterScale;
         int targetPixelW = Math.Max(4, (int)Math.Round(dipW * rasterScale));
         int targetPixelH = Math.Max(4, (int)Math.Round(dipH * rasterScale));
@@ -224,6 +275,7 @@ internal sealed class FrameServerPresenterController : IDisposable
         DirectXPixelFormat desiredFormat = wantHdrScRgb
             ? DirectXPixelFormat.R16G16B16A16Float
             : DirectXPixelFormat.B8G8R8A8UIntNormalized;
+        string monitorName = (App.Services != null ? AppServices.DisplayManager?.MonitorDeviceName : null) ?? string.Empty;
 
         if (_frameServerVideoSwapChain == null ||
             _frameServerSwapChainFormat != desiredFormat ||
@@ -242,6 +294,7 @@ internal sealed class FrameServerPresenterController : IDisposable
             _frameServerSwapChainPixelW = targetPixelW;
             _frameServerSwapChainPixelH = targetPixelH;
             _frameServerSwapChainDpi = dpi;
+            _frameServerSwapChainMonitorName = monitorName;
             _frameServerSwapChainHdrScRgb = LiquidGlassVideoFrameService.TryConfigureSwapChainColorSpace(
                 _frameServerVideoSwapChain, wantHdrScRgb);
             panel.SwapChain = _frameServerVideoSwapChain;
@@ -254,6 +307,18 @@ internal sealed class FrameServerPresenterController : IDisposable
             _frameServerSwapChainPixelW = targetPixelW;
             _frameServerSwapChainPixelH = targetPixelH;
             _frameServerSwapChainDpi = dpi;
+            if (!string.Equals(_frameServerSwapChainMonitorName, monitorName, StringComparison.Ordinal))
+            {
+                _frameServerSwapChainMonitorName = monitorName;
+                _frameServerSwapChainHdrScRgb = LiquidGlassVideoFrameService.TryConfigureSwapChainColorSpace(
+                    _frameServerVideoSwapChain, wantHdrScRgb);
+            }
+        }
+        else if (!string.Equals(_frameServerSwapChainMonitorName, monitorName, StringComparison.Ordinal))
+        {
+            _frameServerSwapChainMonitorName = monitorName;
+            _frameServerSwapChainHdrScRgb = LiquidGlassVideoFrameService.TryConfigureSwapChainColorSpace(
+                _frameServerVideoSwapChain, wantHdrScRgb);
         }
     }
 
@@ -309,7 +374,7 @@ internal sealed class FrameServerPresenterController : IDisposable
                         var frameDevice = frame.Device;
                         if (frameDevice == null) return false;
 
-                        bool wantHdrScRgb = frame.Format == DirectXPixelFormat.R16G16B16A16Float &&
+                        bool wantHdrScRgb = LiquidGlassVideoFrameService.ShouldSwapChainUseHdrScRgb() &&
                                             LiquidGlassVideoFrameService.IsHdrFloatSupported(frameDevice);
                         DirectXPixelFormat desiredFormat = wantHdrScRgb
                             ? DirectXPixelFormat.R16G16B16A16Float
@@ -342,13 +407,128 @@ internal sealed class FrameServerPresenterController : IDisposable
                             frame.Size.Height,
                             stretch);
 
+                        var appSettings = App.Services != null ? AppServices.Settings?.Current : null;
+                        var cbMode = appSettings?.ColorBlindMode ?? Models.ColorBlindMode.Off;
+                        var hdrSvc = App.Services != null ? AppServices.HdrPipeline as HdrPipelineService : null;
+                        var dispMgr = App.Services != null ? AppServices.DisplayManager : null;
+                        bool isContentHdr = hdrSvc?.IsContentHdr == true || (hdrSvc?.IsHdrActive == true);
+                        bool inputIsLinearFp16 = frame.Format == DirectXPixelFormat.R16G16B16A16Float;
+                        bool runToneMapShader = HdrToneMappingCoordinator.ShouldRunShaderInPresenter(
+                            appSettings,
+                            isContentHdr,
+                            inputIsLinearFp16,
+                            dispMgr?.IsHdrActive == true,
+                            dispMgr?.CanStreamHdr == true);
+
+                        bool usedToneMapShader = false;
+                        bool usedFallbackColorBlind = false;
+
                         using (var ds = sc.CreateDrawingSession(Colors.Black))
                         {
                             if (destRect.Width > 0 && destRect.Height > 0 &&
                                 double.IsFinite(destRect.Width) && double.IsFinite(destRect.Height))
                             {
-                                ds.DrawImage(frame, destRect);
+                                var srcRect = new Rect(0, 0, frame.Size.Width, frame.Size.Height);
+                                double scaledW = destRect.Width * rasterScale;
+                                double scaledH = destRect.Height * rasterScale;
+                                bool isScaled = Math.Abs(scaledW - frame.SizeInPixels.Width) > 2.0 ||
+                                                Math.Abs(scaledH - frame.SizeInPixels.Height) > 2.0;
+                                bool isEfficiency = LiquidGlassVideoFrameService.Instance.ActiveGpuProfile.Tier ==
+                                                    LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Efficiency;
+                                var interpolation = (isScaled && !isEfficiency)
+                                    ? CanvasImageInterpolation.HighQualityCubic
+                                    : CanvasImageInterpolation.Linear;
+
+                                if (runToneMapShader &&
+                                    Controls.LiquidGlassRefractionLens.EnsureShaderEffectInstance(
+                                        frameDevice,
+                                        HdrToneMappingCoordinator.ShaderBytes,
+                                        ref _hdrToneMapEffect,
+                                        ref _hdrToneMapDevice))
+                                {
+                                    var shader = _hdrToneMapEffect!;
+                                    shader.Source1 = frame;
+                                    shader.Source1Mapping = SamplerCoordinateMapping.OneToOne;
+                                    shader.MaxSamplerOffset = 0;
+
+                                    var shaderParams = HdrToneMappingCoordinator.ResolveShaderParams(
+                                        appSettings?.ToneMappingMode ?? Models.ToneMappingMode.DisplayAdaptive,
+                                        appSettings?.HdrMode ?? Models.HdrMode.Auto,
+                                        hdrSvc?.ContentFormat ?? Models.HdrContentFormat.None,
+                                        hdrSvc?.SourceMaxLuminanceNits ?? 1000f,
+                                        dispMgr,
+                                        cbMode,
+                                        inputIsLinearFp16,
+                                        wantHdrScRgb && _frameServerSwapChainHdrScRgb,
+                                        hdrSvc?.SourceMinLuminanceNits ?? 0.001f,
+                                        hdrSvc?.SourceMaxFallNits ?? 0f);
+
+                                    HdrToneMappingCoordinator.ApplyParams(shader, in shaderParams, ref _lastToneMapParams, ref _lastToneMapEffect);
+                                    ds.DrawImage(shader, destRect, srcRect, 1.0f, interpolation);
+                                    usedToneMapShader = true;
+
+                                    string renderState = $"Shader|{desiredFormat}|{_frameServerSwapChainHdrScRgb}|{frame.Format}|{appSettings?.HdrMode}|{appSettings?.ToneMappingMode}|{shaderParams.ToneOperator:F0}|{shaderParams.SourcePeakNits:F0}|{shaderParams.TargetPeakNits:F0}|{shaderParams.EdrBoostAmount:F2}|{shaderParams.OutputIsHdrScRgb:F0}|{cbMode}|{targetPixelW}x{targetPixelH}";
+                                    if (!string.Equals(renderState, _lastLoggedPresenterState, StringComparison.Ordinal))
+                                    {
+                                        _lastLoggedPresenterState = renderState;
+                                        LogFrameServer($"[FrameServerPresenter] Active HdrToneMapping.cso shader — SwapChain={desiredFormat} (scRGB={_frameServerSwapChainHdrScRgb}, outHdr={shaderParams.OutputIsHdrScRgb:F0}), Input={frame.Format}, HdrMode={appSettings?.HdrMode}, ToneMap={appSettings?.ToneMappingMode} (op={shaderParams.ToneOperator:F0}), SrcPeak={shaderParams.SourcePeakNits:F0} -> TgtPeak={shaderParams.TargetPeakNits:F0} nits (EdrBoost={shaderParams.EdrBoostAmount:F2}), ColorBlind={cbMode}, Size={targetPixelW}x{targetPixelH}");
+                                    }
+                                }
+                                else if (cbMode != Models.ColorBlindMode.Off)
+                                {
+                                    if (_colorBlindVideoEffect == null || _colorBlindEffectMode != cbMode)
+                                    {
+                                        var m = Helpers.AccessibilityHelper.GetColorBlindCompensationMatrixValues(cbMode);
+                                        _colorBlindVideoEffect ??= new ColorMatrixEffect();
+                                        _colorBlindVideoEffect.ColorMatrix = new Matrix5x4
+                                        {
+                                            M11 = m[0],  M12 = m[1],  M13 = m[2],  M14 = m[3],
+                                            M21 = m[4],  M22 = m[5],  M23 = m[6],  M24 = m[7],
+                                            M31 = m[8],  M32 = m[9],  M33 = m[10], M34 = m[11],
+                                            M41 = m[12], M42 = m[13], M43 = m[14], M44 = m[15],
+                                            M51 = m[16], M52 = m[17], M53 = m[18], M54 = m[19]
+                                        };
+                                        _colorBlindEffectMode = cbMode;
+                                    }
+                                    _colorBlindVideoEffect.Source = frame;
+                                    ds.DrawImage(_colorBlindVideoEffect, destRect, srcRect, 1.0f, interpolation);
+                                    usedFallbackColorBlind = true;
+
+                                    string renderState = $"CbFallback|{desiredFormat}|{frame.Format}|{runToneMapShader}|{cbMode}|{targetPixelW}x{targetPixelH}";
+                                    if (!string.Equals(renderState, _lastLoggedPresenterState, StringComparison.Ordinal))
+                                    {
+                                        _lastLoggedPresenterState = renderState;
+                                        LogFrameServer($"[FrameServerPresenter] ColorBlind fallback draw — SwapChain={desiredFormat}, Input={frame.Format}, RunToneMap={runToneMapShader}, ColorBlind={cbMode}, Size={targetPixelW}x{targetPixelH}");
+                                    }
+                                }
+                                else
+                                {
+                                    ds.DrawImage(frame, destRect, srcRect, 1.0f, interpolation);
+
+                                    string renderState = $"Passthrough|{desiredFormat}|{frame.Format}|{runToneMapShader}|{appSettings?.HdrMode}|{appSettings?.ToneMappingMode}|{targetPixelW}x{targetPixelH}";
+                                    if (!string.Equals(renderState, _lastLoggedPresenterState, StringComparison.Ordinal))
+                                    {
+                                        _lastLoggedPresenterState = renderState;
+                                        LogFrameServer($"[FrameServerPresenter] Direct passthrough draw — SwapChain={desiredFormat}, Input={frame.Format}, RunToneMap={runToneMapShader}, HdrMode={appSettings?.HdrMode}, ToneMap={appSettings?.ToneMappingMode}, Size={targetPixelW}x{targetPixelH}");
+                                    }
+                                }
                             }
+                        }
+
+                        // Clear source bindings AFTER ds.Dispose() flushes the D2D graph cleanly.
+                        if (usedToneMapShader && _hdrToneMapEffect != null)
+                        {
+                            _hdrToneMapEffect.Source1 = null;
+                        }
+                        if (usedFallbackColorBlind && _colorBlindVideoEffect != null)
+                        {
+                            _colorBlindVideoEffect.Source = null;
+                        }
+                        else if (!usedFallbackColorBlind && _colorBlindVideoEffect != null)
+                        {
+                            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch { }
+                            _colorBlindVideoEffect = null;
+                            _colorBlindEffectMode = Models.ColorBlindMode.Off;
                         }
 
                         swapChainToPresent = sc;
@@ -361,8 +541,9 @@ internal sealed class FrameServerPresenterController : IDisposable
                         swapChainToPresent.Present(1);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    LogFrameServer($"[FrameServerPresenter] Render/Present reset triggered: {ex.Message}");
                     QueueResetFrameServerSwapChainOnUiThread();
                 }
             }
@@ -375,6 +556,16 @@ internal sealed class FrameServerPresenterController : IDisposable
         bool shouldShow = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo
             && _isVideoPlaybackActive();
 
+        if (_lastLoggedSurfaceActive != shouldShow)
+        {
+            _lastLoggedSurfaceActive = shouldShow;
+            LogFrameServer($"[FrameServerPresenter] SyncFrameServerVideoSurface shouldShow={shouldShow} (Fullscreen={Helpers.ThemeHelper.IsFullscreenPresentationActive}, Scheme={LiquidGlassVideoFrameService.EffectiveFullscreenScheme}, Backdrop={AppServices.Settings?.Current?.BackdropType})");
+            if (!shouldShow)
+            {
+                _lastLoggedPresenterState = null;
+            }
+        }
+
         if (!shouldShow)
         {
             _frameServerPanelVisible = false;
@@ -382,6 +573,11 @@ internal sealed class FrameServerPresenterController : IDisposable
             {
                 LiquidGlassVideoFrameService.Instance.VideoPresenterFrameReady -= OnFrameServerVideoFrameUpdated;
                 _frameServerCanvasSubscribed = false;
+            }
+            if (_hdrStateSubscribed && App.Services != null)
+            {
+                try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch { }
+                _hdrStateSubscribed = false;
             }
 
             if (_frameServerSwapChainPanel != null)
@@ -408,10 +604,12 @@ internal sealed class FrameServerPresenterController : IDisposable
 
         var globalPlayer = _getGlobalVideoPlayer();
         Panel? targetPanel = globalPlayer?.Parent as Panel;
+        bool wasReparented = false;
         if (targetPanel != null)
         {
             if (!ReferenceEquals(_frameServerSwapChainPanel.Parent, targetPanel))
             {
+                wasReparented = true;
                 if (_frameServerSwapChainPanel.Parent is Panel prevPanel)
                 {
                     prevPanel.Children.Remove(_frameServerSwapChainPanel);
@@ -426,8 +624,9 @@ internal sealed class FrameServerPresenterController : IDisposable
 
         _frameServerSwapChainPanel.Visibility = Visibility.Visible;
         var stretch = _getVideoStretch();
-        double hostW = _frameServerSwapChainPanel.ActualWidth > 1 ? _frameServerSwapChainPanel.ActualWidth : (targetPanel?.ActualWidth ?? 0);
-        double hostH = _frameServerSwapChainPanel.ActualHeight > 1 ? _frameServerSwapChainPanel.ActualHeight : (targetPanel?.ActualHeight ?? 0);
+        bool preferParentSize = wasReparented && targetPanel != null && targetPanel.ActualWidth > 1 && targetPanel.ActualHeight > 1;
+        double hostW = (!preferParentSize && _frameServerSwapChainPanel.ActualWidth > 1) ? _frameServerSwapChainPanel.ActualWidth : (targetPanel?.ActualWidth ?? _frameServerSwapChainPanel.ActualWidth);
+        double hostH = (!preferParentSize && _frameServerSwapChainPanel.ActualHeight > 1) ? _frameServerSwapChainPanel.ActualHeight : (targetPanel?.ActualHeight ?? _frameServerSwapChainPanel.ActualHeight);
         var (existingFrame, _) = LiquidGlassVideoFrameService.Instance.AcquireUiFrameAndVideoRect();
         Rect eagerRect = (hostW > 1 && hostH > 1 && existingFrame != null)
             ? LiquidGlassVideoFrameService.ComputeVideoRenderRect(hostW, hostH, existingFrame.Size.Width, existingFrame.Size.Height, stretch)
@@ -440,12 +639,21 @@ internal sealed class FrameServerPresenterController : IDisposable
             LiquidGlassVideoFrameService.Instance.VideoPresenterFrameReady += OnFrameServerVideoFrameUpdated;
             _frameServerCanvasSubscribed = true;
         }
+        if (!_hdrStateSubscribed && App.Services != null)
+        {
+            try
+            {
+                AppServices.HdrPipeline.HdrStateChanged += OnHdrStateChangedForPresenter;
+                _hdrStateSubscribed = true;
+            }
+            catch { }
+        }
 
         _frameServerPanelVisible = true;
-        SnapshotFrameServerHostMetrics(_frameServerSwapChainPanel);
+        SnapshotFrameServerHostMetricsCore(_frameServerSwapChainPanel, targetPanel, preferParentSize);
         var dev = CanvasDevice.GetSharedDevice();
         LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(dev);
-        bool wantHdr = LiquidGlassVideoFrameService.Instance.WillUseHdrFloatPipeline() &&
+        bool wantHdr = LiquidGlassVideoFrameService.ShouldSwapChainUseHdrScRgb() &&
                        LiquidGlassVideoFrameService.IsHdrFloatSupported(dev);
         _frameServerDesiredFormatOnUi = wantHdr
             ? DirectXPixelFormat.R16G16B16A16Float
@@ -455,7 +663,8 @@ internal sealed class FrameServerPresenterController : IDisposable
         {
             try
             {
-                EnsureOrResizeFrameServerSwapChainOnUiThreadLocked(_frameServerSwapChainPanel, dev, wantHdr);
+                EnsureOrResizeFrameServerSwapChainOnUiThreadLocked(
+                    _frameServerSwapChainPanel, dev, wantHdr, targetPanel, preferParentSize);
             }
             finally
             {
@@ -467,6 +676,14 @@ internal sealed class FrameServerPresenterController : IDisposable
             QueueConfigureFrameServerSwapChainOnUiThread();
         }
         SignalFrameServerRedraw(force: true);
+        if (wasReparented ||
+            !_frameServerSwapChainPanel.IsLoaded ||
+            (targetPanel != null && targetPanel.ActualWidth > 1 &&
+             (Math.Abs(_frameServerSwapChainPanel.ActualWidth - targetPanel.ActualWidth) > 1.0 ||
+              Math.Abs(_frameServerSwapChainPanel.ActualHeight - targetPanel.ActualHeight) > 1.0)))
+        {
+            QueuePostLayoutRenderFrameServerSwapChain();
+        }
     }
 
     internal void SyncFrameServerVideoSurfaceFast()
@@ -474,6 +691,16 @@ internal sealed class FrameServerPresenterController : IDisposable
         _refreshFullscreenStateCaches();
         bool shouldShow = LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo
             && _isVideoPlaybackActive();
+
+        if (_lastLoggedSurfaceActive != shouldShow)
+        {
+            _lastLoggedSurfaceActive = shouldShow;
+            LogFrameServer($"[FrameServerPresenter] SyncFrameServerVideoSurface shouldShow={shouldShow} (Fullscreen={Helpers.ThemeHelper.IsFullscreenPresentationActive}, Scheme={LiquidGlassVideoFrameService.EffectiveFullscreenScheme}, Backdrop={AppServices.Settings?.Current?.BackdropType})");
+            if (!shouldShow)
+            {
+                _lastLoggedPresenterState = null;
+            }
+        }
         Panel? currentTarget = _getGlobalVideoPlayer()?.Parent as Panel;
 
         if (shouldShow &&
@@ -484,6 +711,7 @@ internal sealed class FrameServerPresenterController : IDisposable
         {
             var currentStretch = _getVideoStretch();
             bool stretchChanged;
+            bool sizeMismatch;
             lock (_frameServerMetricsLock)
             {
                 stretchChanged = currentStretch != _frameServerHostStretch;
@@ -491,8 +719,25 @@ internal sealed class FrameServerPresenterController : IDisposable
                 {
                     _frameServerHostStretch = currentStretch;
                 }
+                double measuredW = _frameServerSwapChainPanel.ActualWidth;
+                double measuredH = _frameServerSwapChainPanel.ActualHeight;
+                sizeMismatch = !_frameServerSwapChainPanel.IsLoaded ||
+                               measuredW <= 1 ||
+                               measuredH <= 1 ||
+                               Math.Abs(measuredW - _frameServerHostDipW) > 1.0 ||
+                               Math.Abs(measuredH - _frameServerHostDipH) > 1.0;
             }
-            if (stretchChanged)
+            if (sizeMismatch)
+            {
+                RenderFrameServerSwapChain();
+                if (!_frameServerSwapChainPanel.IsLoaded ||
+                    _frameServerSwapChainPanel.ActualWidth <= 1 ||
+                    _frameServerSwapChainPanel.ActualHeight <= 1)
+                {
+                    QueuePostLayoutRenderFrameServerSwapChain();
+                }
+            }
+            else if (stretchChanged)
             {
                 SignalFrameServerRedraw(force: true);
             }
@@ -507,6 +752,24 @@ internal sealed class FrameServerPresenterController : IDisposable
         SyncFrameServerVideoSurface();
     }
 
+    private void QueuePostLayoutRenderFrameServerSwapChain()
+    {
+        if (_isCleanedUp() || Interlocked.CompareExchange(ref _frameServerPostLayoutSyncQueued, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _getDispatcher()?.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+        {
+            Interlocked.Exchange(ref _frameServerPostLayoutSyncQueued, 0);
+            if (_isCleanedUp() || !_frameServerPanelVisible)
+            {
+                return;
+            }
+            RenderFrameServerSwapChain();
+        });
+    }
+
     internal void RenderFrameServerSwapChain()
     {
         var panel = _frameServerSwapChainPanel;
@@ -516,6 +779,44 @@ internal sealed class FrameServerPresenterController : IDisposable
         }
 
         SnapshotFrameServerHostMetrics(panel);
+        var (existingFrame, _) = LiquidGlassVideoFrameService.Instance.AcquireUiFrameAndVideoRect();
+        var stretch = _getVideoStretch();
+        if (existingFrame != null)
+        {
+            var rect = LiquidGlassVideoFrameService.ComputeVideoRenderRect(
+                panel.ActualWidth, panel.ActualHeight, existingFrame.Size.Width, existingFrame.Size.Height, stretch);
+            LiquidGlassVideoFrameService.Instance.SetVideoHost(panel, rect, stretch);
+        }
+
+        // Ensure SwapChain buffers match settled panel size immediately even when paused with no incoming video frames.
+        float rasterScale = (float)Math.Clamp(panel.XamlRoot?.RasterizationScale ?? 1.0, 0.5, 4.0);
+        int targetPixelW = Math.Max(4, (int)Math.Round(panel.ActualWidth * rasterScale));
+        int targetPixelH = Math.Max(4, (int)Math.Round(panel.ActualHeight * rasterScale));
+        if (Monitor.TryEnter(_frameServerSwapChainLock, 0))
+        {
+            try
+            {
+                if (_frameServerVideoSwapChain == null ||
+                    Math.Abs(_frameServerSwapChainPixelW - targetPixelW) > 1 ||
+                    Math.Abs(_frameServerSwapChainPixelH - targetPixelH) > 1)
+                {
+                    var dev = CanvasDevice.GetSharedDevice();
+                    LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(dev);
+                    bool wantHdr = LiquidGlassVideoFrameService.ShouldSwapChainUseHdrScRgb() &&
+                                   LiquidGlassVideoFrameService.IsHdrFloatSupported(dev);
+                    EnsureOrResizeFrameServerSwapChainOnUiThreadLocked(panel, dev, wantHdr);
+                }
+            }
+            finally
+            {
+                Monitor.Exit(_frameServerSwapChainLock);
+            }
+        }
+        else
+        {
+            QueueConfigureFrameServerSwapChainOnUiThread();
+        }
+
         SignalFrameServerRedraw(force: true);
     }
 
@@ -530,6 +831,7 @@ internal sealed class FrameServerPresenterController : IDisposable
             Visibility = Visibility.Collapsed
         };
         _frameServerSwapChainPanel.SizeChanged += (_, _) => RenderFrameServerSwapChain();
+        _frameServerSwapChainPanel.Loaded += (_, _) => RenderFrameServerSwapChain();
     }
 
     private void OnFrameServerVideoFrameUpdated()
@@ -537,6 +839,16 @@ internal sealed class FrameServerPresenterController : IDisposable
         if (_frameServerPanelVisible)
         {
             try { _frameServerRenderWakeEvent?.Set(); } catch { }
+        }
+    }
+
+    private void OnHdrStateChangedForPresenter(object? sender, HdrStateChangedEventArgs e)
+    {
+        LiquidGlassVideoFrameService.Instance.InvalidateFrostedVideoCache();
+        if (_frameServerPanelVisible)
+        {
+            QueueConfigureFrameServerSwapChainOnUiThread();
+            SignalFrameServerRedraw(force: true);
         }
     }
 
@@ -550,6 +862,20 @@ internal sealed class FrameServerPresenterController : IDisposable
 
     private void DisposeFrameServerSwapChainLocked()
     {
+        if (_hdrToneMapEffect != null)
+        {
+            try { _hdrToneMapEffect.Source1 = null; _hdrToneMapEffect.Dispose(); } catch { }
+            _hdrToneMapEffect = null;
+            _hdrToneMapDevice = null;
+            _lastToneMapParams = null;
+            _lastToneMapEffect = null;
+        }
+        if (_colorBlindVideoEffect != null)
+        {
+            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch { }
+            _colorBlindVideoEffect = null;
+            _colorBlindEffectMode = Models.ColorBlindMode.Off;
+        }
         if (_frameServerVideoSwapChain != null)
         {
             try { _frameServerVideoSwapChain.Dispose(); } catch { }
@@ -567,6 +893,11 @@ internal sealed class FrameServerPresenterController : IDisposable
         {
             LiquidGlassVideoFrameService.Instance.VideoPresenterFrameReady -= OnFrameServerVideoFrameUpdated;
             _frameServerCanvasSubscribed = false;
+        }
+        if (_hdrStateSubscribed && App.Services != null)
+        {
+            try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch { }
+            _hdrStateSubscribed = false;
         }
         StopFrameServerRenderThread();
         if (_frameServerSwapChainPanel != null)

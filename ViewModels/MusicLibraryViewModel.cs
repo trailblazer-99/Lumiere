@@ -303,7 +303,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         var files = await _filePickers.PickMultipleMediaFilesAsync(
             Windows.Storage.Pickers.PickerLocationId.MusicLibrary,
             Windows.Storage.Pickers.PickerViewMode.Thumbnail,
-            ".mp3", ".flac", ".wav", ".ogg", ".m4a");
+            [.. Helpers.MediaFormatRegistry.AudioExtensions]);
 
         if (files.Count > 0)
         {
@@ -342,8 +342,15 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         var folderPath = await _filePickers.PickSingleFolderPathAsync(Windows.Storage.Pickers.PickerLocationId.MusicLibrary);
         if (!string.IsNullOrEmpty(folderPath))
         {
-            AppServices.Settings.AddLibraryFolder(folderPath);
-            MediaLibraryService.StartWatchingDirectory(folderPath);
+            if (AppServices.Settings is SettingsService settingsSvc)
+            {
+                settingsSvc.AddLibraryFolder(folderPath, skipBackgroundScan: true);
+            }
+            else
+            {
+                AppServices.Settings.AddLibraryFolder(folderPath);
+                MediaLibraryService.StartWatchingDirectory(folderPath);
+            }
 
             List<string> files;
             try
@@ -359,11 +366,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
                             ReturnSpecialDirectories = false
                         };
                         return Directory.EnumerateFiles(folderPath, "*.*", options)
-                            .Where(f => f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
-                                        f.EndsWith(".flac", StringComparison.OrdinalIgnoreCase) ||
-                                        f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ||
-                                        f.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) ||
-                                        f.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase))
+                            .Where(Helpers.MediaFormatRegistry.IsAudioExtension)
                             .ToList();
                     }
                     catch (UnauthorizedAccessException ex)

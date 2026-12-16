@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
 using System.Management;
@@ -22,6 +23,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
     private static readonly SemaphoreSlim s_ddcGate = new(1, 1);
     private static long s_lastDdcTimestamp;
     private const int MinDdcInterCommandDelayMs = 50;
+    private static readonly ConcurrentDictionary<string, uint> s_ddcBaselinesByDevice = new(StringComparer.OrdinalIgnoreCase);
     private static byte? s_persistentBaselineWmi;
     private static uint? s_persistentBaselineDdc;
     private static bool s_isWmiOverrideActive;
@@ -36,6 +38,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
     private uint _activeMonitorsCount;
     private IntPtr _physicalMonitorHandle;
     private IntPtr _lastHwnd;
+    private string _activeDdcDeviceKey = string.Empty;
     private uint? _savedDdcBrightness;
     private byte? _savedWmiBrightness;
     private bool _ddcOverrideActive;
@@ -139,6 +142,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
             // Only attempt Tier 1 (WMI) and Tier 2 (DDC/CI) if Tier 0 was not applied.
             var token = cts.Token;
+            bool windowOnInternalPanel = IsWindowOnInternalPanel(hwnd);
             _lastWmiTask = Task.Run(async () =>
             {
                 try
@@ -147,8 +151,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
                     bool tier1Applied = false;
 
-                    // 1. Try WMI (Tier 1 for laptop internal displays). Only attempt if Tier 0 was not applied.
-                    if (!s_wmiUnsupported)
+                    // 1. Try WMI (Tier 1) ONLY when the Lumière window is on the internal laptop panel.
+                    // Never blast the laptop built-in panel when watching on an external monitor.
+                    if (windowOnInternalPanel && !s_wmiUnsupported)
                     {
                         try
                         {
@@ -300,6 +305,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
 
             var hMonitor = MonitorFromWindow(targetHwnd, MONITOR_DEFAULTTONEAREST);
             if (hMonitor == IntPtr.Zero) return;
+            string monitorDeviceKey = GetMonitorDeviceNameFromHandle(hMonitor);
 
             if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out uint count) && count > 0)
             {
@@ -331,6 +337,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                         _activeMonitors = monitors;
                         _activeMonitorsCount = count;
                         _physicalMonitorHandle = hPhysical;
+                        _activeDdcDeviceKey = monitorDeviceKey;
                     }
 
                     // Query brightness via safe DDC gate with rate limiting
@@ -342,16 +349,20 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                         {
                             lock (_stateLock)
                             {
+                                uint baselineForDevice = !string.IsNullOrEmpty(monitorDeviceKey)
+                                    ? s_ddcBaselinesByDevice.GetOrAdd(monitorDeviceKey, current)
+                                    : (s_persistentBaselineDdc ?? current);
+
                                 if (!s_isDdcOverrideActive && !_ddcOverrideActive
                                     && !s_isWmiOverrideActive && !_wmiOverrideActive
                                     && _winRtOverride == null)
                                 {
-                                    s_persistentBaselineDdc = current;
-                                    SaveEmergencyBaseline((int)current);
-                                    Debug.WriteLine($"[HDR Brightness] Captured persistent baseline DDC/CI brightness: {s_persistentBaselineDdc.Value} (range {min}-{max})");
+                                    s_persistentBaselineDdc = baselineForDevice;
+                                    SaveEmergencyBaseline((int)baselineForDevice);
+                                    Debug.WriteLine($"[HDR Brightness] Captured persistent baseline DDC/CI brightness ({monitorDeviceKey}): {baselineForDevice} (range {min}-{max})");
                                 }
 
-                                _savedDdcBrightness = s_persistentBaselineDdc ?? current;
+                                _savedDdcBrightness = baselineForDevice;
                             }
                         }
 
@@ -475,7 +486,11 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                     shouldRestoreWmi = true;
                 }
                 targetWmi = s_persistentBaselineWmi ?? _savedWmiBrightness ?? (byte)70;
-                targetDdc = s_persistentBaselineDdc ?? _savedDdcBrightness ?? 100u;
+                uint? deviceDdcBaseline = !string.IsNullOrEmpty(_activeDdcDeviceKey) &&
+                                          s_ddcBaselinesByDevice.TryGetValue(_activeDdcDeviceKey, out uint devBase)
+                    ? devBase
+                    : null;
+                targetDdc = _savedDdcBrightness ?? deviceDdcBaseline ?? s_persistentBaselineDdc ?? 100u;
             }
         }
 
@@ -611,6 +626,11 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                     {
                         s_isDdcOverrideActive = false;
                         s_persistentBaselineDdc = null; // Clear so subsequent media samples fresh monitor level
+                        if (!string.IsNullOrEmpty(_activeDdcDeviceKey))
+                        {
+                            s_ddcBaselinesByDevice.TryRemove(_activeDdcDeviceKey, out _);
+                            _activeDdcDeviceKey = string.Empty;
+                        }
                     }
                     ClearEmergencyBaseline();
                 }
@@ -926,6 +946,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
     {
         lock (s_globalSyncLock)
         {
+            s_ddcBaselinesByDevice.Clear();
             s_persistentBaselineWmi = null;
             s_persistentBaselineDdc = null;
             s_isWmiOverrideActive = false;
@@ -1244,15 +1265,182 @@ internal sealed class BrightnessOverrideHelper : IDisposable
         }
     }
 
-    // ── DDC/CI P/Invoke ──────────────────────────────────────────────
+    internal static bool ClassifyOutputTechnologyIsInternal(uint outputTechnology)
+    {
+        // DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL = 0x80000000 (-2147483648),
+        // DISPLAYPORT_EMBEDDED = 11, UDI_EMBEDDED = 13, LVDS = 6
+        return outputTechnology == 0x80000000u ||
+               outputTechnology == 11u ||
+               outputTechnology == 13u ||
+               outputTechnology == 6u;
+    }
+
+    private static unsafe bool IsWindowOnInternalPanel(IntPtr hwnd)
+    {
+        try
+        {
+            IntPtr hMonitor = hwnd != IntPtr.Zero ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : IntPtr.Zero;
+            if (hMonitor == IntPtr.Zero)
+            {
+                return true;
+            }
+
+            string targetDevice = GetMonitorDeviceNameFromHandle(hMonitor);
+            if (string.IsNullOrWhiteSpace(targetDevice))
+            {
+                return true;
+            }
+
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint pathCount, out uint modeCount) != 0 || pathCount == 0)
+            {
+                return true;
+            }
+
+            var paths = new DISPLAYCONFIG_PATH_INFO[pathCount];
+            var modes = new DISPLAYCONFIG_MODE_INFO[modeCount];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero) != 0)
+            {
+                return true;
+            }
+
+            for (uint i = 0; i < pathCount; i++)
+            {
+                var srcName = new DISPLAYCONFIG_SOURCE_DEVICE_NAME
+                {
+                    header = new DISPLAYCONFIG_DEVICE_INFO_HEADER
+                    {
+                        type = 1, // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+                        size = (uint)Marshal.SizeOf<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                        adapterId = paths[i].sourceInfo.adapterId,
+                        id = paths[i].sourceInfo.id
+                    }
+                };
+                if (DisplayConfigGetDeviceInfo(ref srcName) == 0)
+                {
+                    string gdiName = srcName.viewGdiDeviceName ?? string.Empty;
+                    if (string.Equals(gdiName, targetDevice, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return ClassifyOutputTechnologyIsInternal(paths[i].targetInfo.outputTechnology);
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return true;
+    }
+
+    private static string GetMonitorDeviceNameFromHandle(IntPtr hMonitor)
+    {
+        try
+        {
+            var mi = new MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>() };
+            if (GetMonitorInfoW(hMonitor, ref mi))
+            {
+                return mi.szDevice?.TrimEnd('\0') ?? string.Empty;
+            }
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    // ── DDC/CI & DisplayConfig P/Invoke ──────────────────────────────
 
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const uint QDC_ONLY_ACTIVE_PATHS = 2;
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetDesktopWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPathArrayElements, out uint numModeInfoArrayElements);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(
+        uint flags,
+        ref uint numPathArrayElements,
+        [Out] DISPLAYCONFIG_PATH_INFO[] pathArray,
+        ref uint numModeInfoArrayElements,
+        [Out] DISPLAYCONFIG_MODE_INFO[] modeInfoArray,
+        IntPtr currentTopologyId);
+
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_SOURCE_DEVICE_NAME requestPacket);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEXW
+    {
+        public uint cbSize;
+        public int rcLeft, rcTop, rcRight, rcBottom;
+        public int rcWorkLeft, rcWorkTop, rcWorkRight, rcWorkBottom;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_RATIONAL { public uint Numerator; public uint Denominator; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_SOURCE_INFO
+    {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_TARGET_INFO
+    {
+        public LUID adapterId;
+        public uint id;
+        public uint modeInfoIdx;
+        public uint outputTechnology;
+        public uint rotation;
+        public uint scaling;
+        public DISPLAYCONFIG_RATIONAL refreshRate;
+        public uint scanLineOrdering;
+        public int targetAvailable;
+        public uint statusFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_PATH_INFO
+    {
+        public DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+        public DISPLAYCONFIG_PATH_TARGET_INFO targetInfo;
+        public uint flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 64)]
+    private struct DISPLAYCONFIG_MODE_INFO { }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DISPLAYCONFIG_DEVICE_INFO_HEADER
+    {
+        public int type;
+        public uint size;
+        public LUID adapterId;
+        public uint id;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAYCONFIG_SOURCE_DEVICE_NAME
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string viewGdiDeviceName;
+    }
 
     [DllImport("dxva2.dll")]
     private static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(

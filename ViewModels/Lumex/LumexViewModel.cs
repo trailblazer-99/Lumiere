@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,22 +13,115 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Lumex;
 using Windows.Storage.Pickers;
 
 namespace LumiereMediaPlayer.ViewModels.Lumex;
 
-public sealed record PooledItemCardModel(
-    PooledMediaEntry Entry,
-    string Title,
-    string Subtitle,
-    string ResolutionBadge,
-    string HdrBadge,
-    string LinkBadge,
-    string FileSizeText,
-    bool IsOnline,
-    bool IsLocalOnly);
+public partial class PooledItemCardModel : ObservableObject
+{
+    public PooledMediaEntry Entry { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public string PeerSourceLabel { get; }
+    public string ResolutionBadge { get; }
+    public string HdrBadge { get; }
+    public string LinkBadge { get; }
+    public string FileSizeText { get; }
+    public bool IsOnline { get; }
+    public bool IsLocalOnly { get; }
+    public bool CanRemoveLocal { get; }
+    public Guid LocalVirtualMediaId { get; }
+
+    [ObservableProperty] public partial string? PosterUrl { get; set; }
+    [ObservableProperty] public partial string? BackdropUrl { get; set; }
+    [ObservableProperty] public partial string? LogoUrl { get; set; }
+    public string? ReleaseYear { get; }
+    public MediaItem DisplayMedia { get; }
+    public bool HasRemoteSource => Entry.Sources.Any(s => !s.IsLocal);
+
+    partial void OnPosterUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.PosterUrl = value;
+        }
+    }
+
+    partial void OnBackdropUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.BackdropUrl = value;
+        }
+    }
+
+    partial void OnLogoUrlChanged(string? value)
+    {
+        if (DisplayMedia != null)
+        {
+            DisplayMedia.LogoUrl = value;
+        }
+    }
+
+    public PooledItemCardModel(
+        PooledMediaEntry entry,
+        string title,
+        string subtitle,
+        string peerSourceLabel,
+        string resolutionBadge,
+        string hdrBadge,
+        string linkBadge,
+        string fileSizeText,
+        bool isOnline,
+        bool isLocalOnly,
+        bool canRemoveLocal,
+        Guid localVirtualMediaId,
+        string? posterUrl,
+        string? backdropUrl = null,
+        string? logoUrl = null,
+        string? releaseYear = null)
+    {
+        Entry = entry;
+        Title = title;
+        Subtitle = subtitle;
+        PeerSourceLabel = peerSourceLabel;
+        ResolutionBadge = resolutionBadge;
+        HdrBadge = hdrBadge;
+        LinkBadge = linkBadge;
+        FileSizeText = fileSizeText;
+        IsOnline = isOnline;
+        IsLocalOnly = isLocalOnly;
+        CanRemoveLocal = canRemoveLocal;
+        LocalVirtualMediaId = localVirtualMediaId;
+        ReleaseYear = releaseYear;
+
+        // Construct DisplayMedia before assigning observable artwork properties whose OnChanged partial hooks sync into DisplayMedia.
+        DisplayMedia = new MediaItem
+        {
+            Id = entry.PrimaryItem.VirtualMediaId.ToString("N"),
+            Kind = MediaKind.Video,
+            Title = title,
+            Artist = subtitle,
+            LocationRep = peerSourceLabel,
+            PosterUrl = posterUrl,
+            BackdropUrl = backdropUrl,
+            LogoUrl = logoUrl,
+            ReleaseYear = releaseYear,
+            Resolution = string.IsNullOrWhiteSpace(resolutionBadge) ? "Video" : resolutionBadge,
+            HdrFormat = string.IsNullOrWhiteSpace(hdrBadge) ? "SDR" : hdrBadge,
+            Codec = string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec) ? "Unknown" : entry.PrimaryItem.VideoCodec.ToUpperInvariant(),
+            FileSize = entry.PrimaryItem.FileSizeBytes,
+            Duration = entry.PrimaryItem.Duration
+        };
+
+        PosterUrl = posterUrl;
+        BackdropUrl = backdropUrl;
+        LogoUrl = logoUrl;
+    }
+}
 
 public sealed record ShareRootDisplayModel(
     Guid ShareId,
@@ -38,8 +133,11 @@ public sealed record TrustedPeerDisplayModel(
     PeerId PeerId,
     string DisplayName,
     string ShortId,
+    PeerLinkStatus LinkStatus,
     bool IsOnline,
-    string LinkBadge,
+    bool IsConnecting,
+    string StatusText,
+    string ActionLabel,
     int SharedItemCount,
     bool AllowLiveTranscode,
     TrustedPeerRecord RawRecord);
@@ -51,7 +149,10 @@ public sealed record ActiveViewerDisplayModel(
     string MediaTitle,
     string TierLabel,
     string LinkBadge,
-    string ServedText);
+    string ServedText,
+    string ProfileLabel = "Full Direct",
+    string UploadRateText = "0.0 Mbps",
+    string RttText = "-- ms");
 
 public partial class LumexViewModel : ObservableObject, IDisposable
 {
@@ -68,6 +169,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private readonly EventHandler _viewersChangedHandler;
 
     private List<PooledMediaEntry> _allPooled = new();
+    private readonly ConcurrentDictionary<Guid, byte> _inFlightPosterFetches = new();
+    private readonly SemaphoreSlim _posterFetchGate = new(3, 3);
     private CancellationTokenSource? _pairPollCts;
     private bool _isInitializing;
     private bool _disposed;
@@ -77,23 +180,32 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     public ObservableCollection<TrustedPeerDisplayModel> TrustedPeers { get; } = new();
     public ObservableCollection<ActiveViewerDisplayModel> ActiveViewers { get; } = new();
 
-    [ObservableProperty] public partial int SelectedSectionIndex { get; set; }
     [ObservableProperty] public partial string SearchQuery { get; set; } = string.Empty;
     partial void OnSearchQueryChanged(string value) => ApplyPoolFilters();
 
-    [ObservableProperty] public partial bool ShowOnlineOnly { get; set; }
-    partial void OnShowOnlineOnlyChanged(bool value) => ApplyPoolFilters();
-
-    [ObservableProperty] public partial bool ShowHdrOnly { get; set; }
-    partial void OnShowHdrOnlyChanged(bool value) => ApplyPoolFilters();
-
     [ObservableProperty] public partial string LocalDeviceName { get; set; } = Environment.MachineName;
     [ObservableProperty] public partial string LocalPeerShortId { get; set; } = "Initializing...";
-    [ObservableProperty] public partial string HardwareEncoderLabel { get; set; } = "Probing Windows Media Foundation...";
+    [ObservableProperty] public partial string MeshStatusSummary { get; set; } = "Ready to pair or connect";
+    [ObservableProperty] public partial bool HasConnectedPeers { get; set; }
+    [ObservableProperty] public partial bool HasTrustedPeers { get; set; }
+    [ObservableProperty] public partial bool IsPoolEmpty { get; set; } = true;
+    [ObservableProperty] public partial string HardwareEncoderLabel { get; set; } = "Hardware MFT Ready";
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
-    // Host guardrails
+    // Live host performance telemetry (surfaced on LumexPage Host Stream Health flyout)
+    [ObservableProperty] public partial bool HasActiveViewers { get; set; }
+    [ObservableProperty] public partial int ActiveViewerCount { get; set; }
+    [ObservableProperty] public partial string HostPerfButtonLabel { get; set; } = "Stream Health";
+    [ObservableProperty] public partial string HostUploadSpeedText { get; set; } = "0.0 Mbps";
+    [ObservableProperty] public partial string HostTotalServedText { get; set; } = "0 B";
+    [ObservableProperty] public partial string HostSharingStateText { get; set; } = "Sharing On";
+    [ObservableProperty] public partial string HostUploadCapText { get; set; } = "Unlimited";
+    [ObservableProperty] public partial string HostAverageRttText { get; set; } = "-- ms";
+    [ObservableProperty] public partial string HostConnectedPeersCountText { get; set; } = "0 / 3";
+    [ObservableProperty] public partial string HostStreamSummaryText { get; set; } = "No peers are actively streaming from this PC.";
+
+    // Host guardrails (managed inside +1 LumexSettingsPage)
     [ObservableProperty] public partial bool IsSharingEnabled { get; set; } = true;
     partial void OnIsSharingEnabledChanged(bool value) => PersistAndApplyHostPolicy();
 
@@ -109,15 +221,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     // Pairing
     [ObservableProperty] public partial string ActiveInviteCode { get; set; } = string.Empty;
     [ObservableProperty] public partial string JoinInviteCode { get; set; } = string.Empty;
-    [ObservableProperty] public partial string PairingStatusText { get; set; } = "Generate a one-time pairing code or enter a friend's code to link libraries.";
+    [ObservableProperty] public partial string PairingStatusText { get; set; } = "Pair two computers once — they stay paired until either side unpairs.";
 
-    // Zero-cost network settings
+    // Network settings (managed inside +1 LumexSettingsPage)
     [ObservableProperty] public partial string StunServersText { get; set; } = "stun.l.google.com:19302, stun.cloudflare.com:3478";
     [ObservableProperty] public partial string CustomTurnUrl { get; set; } = string.Empty;
     [ObservableProperty] public partial string CustomTurnUsername { get; set; } = string.Empty;
     [ObservableProperty] public partial string CustomTurnCredential { get; set; } = string.Empty;
-
-    [ObservableProperty] public partial int SelectedQualityIndex { get; set; }
 
     public LumexViewModel(
         LumexMeshCoordinator mesh,
@@ -167,8 +277,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 }
 
                 HardwareEncoderLabel = caps.HasHardwareEncoder
-                    ? $"Native MF Hardware: {caps.PreferredEncoderName}"
-                    : $"Native MF: {caps.PreferredEncoderName}";
+                    ? $"Hardware GPU Encoder: {caps.PreferredEncoderName}"
+                    : $"Software Encoder: {caps.PreferredEncoderName}";
 
                 RefreshCollectionsOnUiThread();
             }).ConfigureAwait(false);
@@ -197,7 +307,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         try
         {
             await _localShares.AddSharedFilesAsync(files);
-            StatusMessage = $"Added {files.Count} file(s) to Lumex shares.";
+            StatusMessage = $"Added {files.Count} video(s) to Lumex shares.";
         }
         finally
         {
@@ -215,7 +325,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         try
         {
             await _localShares.AddSharedFolderAsync(folder);
-            StatusMessage = $"Shared folder added to Lumex pool.";
+            StatusMessage = "Shared video folder added to Lumex pool.";
         }
         finally
         {
@@ -227,6 +337,21 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private async Task RemoveShareAsync(Guid shareId)
     {
         await _localShares.RemoveShareAsync(shareId);
+    }
+
+    [RelayCommand]
+    private async Task RemovePooledCardAsync(PooledItemCardModel card)
+    {
+        if (card.LocalVirtualMediaId == Guid.Empty)
+        {
+            return;
+        }
+
+        bool removed = await _localShares.RemoveLocalMediaAsync(card.LocalVirtualMediaId);
+        if (removed)
+        {
+            StatusMessage = $"Removed '{card.Title}' from Lumex shares.";
+        }
     }
 
     [RelayCommand]
@@ -273,7 +398,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            PairingStatusText = $"Paired with {result.Value.Peer.DisplayName} (Verify code: {result.Value.ShortAuthString}). Connecting...";
+            PairingStatusText = $"Paired with {result.Value.Peer.DisplayName} (Verify: {result.Value.ShortAuthString}). Connecting...";
             JoinInviteCode = string.Empty;
         }
         catch (Exception ex)
@@ -283,18 +408,31 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task ConnectPeerAsync(PeerId peerId)
+    private async Task TogglePeerConnectionAsync(PeerId peerId)
     {
         try
         {
-            await _mesh.ConnectToPeerAsync(peerId);
-            StatusMessage = $"Sent encrypted P2P connection offer to peer {peerId.ShortLabel}.";
+            if (_mesh.TryGetActiveConnection(peerId) != null)
+            {
+                await _mesh.DisconnectPeerAsync(peerId);
+                StatusMessage = $"Disconnected peer {peerId.ShortLabel} (pairing stays saved).";
+                return;
+            }
+
+            bool sent = await _mesh.ConnectToPeerAsync(peerId);
+            if (!sent)
+            {
+                StatusMessage = $"Could not start connection to peer {peerId.ShortLabel}. Check signaling proxy settings.";
+            }
         }
         catch (Exception ex)
         {
             StatusMessage = $"Connection attempt failed: {ex.Message}";
         }
     }
+
+    [RelayCommand]
+    private async Task ConnectPeerAsync(PeerId peerId) => await TogglePeerConnectionAsync(peerId);
 
     [RelayCommand]
     private async Task RevokePeerAsync(PeerId peerId)
@@ -341,23 +479,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             null));
 
         StatusMessage = "Saved Lumex network & zero-cost NAT settings.";
-        await Task.CompletedTask.ConfigureAwait(false);
+        await Task.CompletedTask;
     }
 
     [RelayCommand]
     private async Task PlayPooledCardAsync(PooledItemCardModel card)
     {
-        var pref = SelectedQualityIndex switch
-        {
-            1 => StreamQualityPreference.FullQualityDirect,
-            2 => StreamQualityPreference.Locked1080pHigh,
-            3 => StreamQualityPreference.Locked1080pBalanced,
-            4 => StreamQualityPreference.Locked720p,
-            5 => StreamQualityPreference.Locked480p,
-            _ => StreamQualityPreference.Auto
-        };
-
-        await PlayEntryWithPreferenceAsync(card.Entry, pref).ConfigureAwait(false);
+        // Always start cleanly with Auto; user picks or locks resolution directly inside the VideoPlayer.
+        await PlayEntryWithPreferenceAsync(card.Entry, StreamQualityPreference.Auto);
     }
 
     public async Task PlayEntryWithPreferenceAsync(PooledMediaEntry entry, StreamQualityPreference preference, bool overrideRelay = false)
@@ -365,7 +494,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         var source = entry.BestSource;
         if (!source.IsOnline)
         {
-            StatusMessage = $"'{entry.PrimaryItem.Title}' is offline ({source.OwnerDisplayName} is not connected).";
+            StatusMessage = $"'{entry.PrimaryItem.Title}' is offline ({source.OwnerDisplayName} is not connected). Click Connect on {source.OwnerDisplayName} first.";
             return;
         }
 
@@ -387,14 +516,15 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task RefreshPoolAsync()
     {
-        await _localShares.LoadAndIndexSharesAsync().ConfigureAwait(false);
-        await _mesh.BroadcastCatalogToOnlinePeersAsync().ConfigureAwait(false);
+        _inFlightPosterFetches.Clear();
+        await _localShares.LoadAndIndexSharesAsync();
+        await _mesh.BroadcastCatalogToOnlinePeersAsync();
         DispatchRefresh();
     }
 
     private async Task PollPairingWaitAsync(string inviteCode, CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         var deadline = DateTimeOffset.UtcNow.AddMinutes(10);
 
         while (!ct.IsCancellationRequested && DateTimeOffset.UtcNow < deadline)
@@ -407,7 +537,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 {
                     await _dispatcher.EnqueueAsync(() =>
                     {
-                        PairingStatusText = $"Connected trust established with {paired.DisplayName}!";
+                        PairingStatusText = $"Paired permanently with {paired.DisplayName}! Connecting peer link...";
                         ActiveInviteCode = string.Empty;
                     }).ConfigureAwait(false);
                     break;
@@ -429,6 +559,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
     private void LoadSettingsIntoFields()
     {
+        (_settings as Services.SettingsService)?.EnsureSecretsLoaded();
         var cur = _settings.Current;
         LocalDeviceName = string.IsNullOrWhiteSpace(cur.LumexDisplayName) ? Environment.MachineName : cur.LumexDisplayName;
         IsSharingEnabled = cur.LumexSharingEnabled;
@@ -486,26 +617,70 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             ShareRoots.Add(new ShareRootDisplayModel(
                 root.ShareId,
                 root.DisplayName,
-                root.Kind == ShareKind.FolderLibrary ? "Shared Folder" : "Selected Files",
+                root.Kind == ShareKind.FolderLibrary ? "Shared Folder" : "Selected Videos",
                 root.ItemCount));
         }
 
         TrustedPeers.Clear();
-        foreach (var (peer, isOnline, linkType, count) in _mesh.GetPeerSummaries())
+        int connectedCount = 0;
+        int connectingCount = 0;
+
+        foreach (var (peer, status, linkType, count, detail) in _mesh.GetPeerSummaries())
         {
+            bool isOnline = status == PeerLinkStatus.Connected;
+            bool isConnecting = status == PeerLinkStatus.Connecting;
+            if (isOnline) connectedCount++;
+            else if (isConnecting) connectingCount++;
+
+            string statusText = status switch
+            {
+                PeerLinkStatus.Connected => $"Connected · {FormatLinkBadge(linkType)} ({count} shared)",
+                PeerLinkStatus.Connecting => string.IsNullOrWhiteSpace(detail) ? "Connecting..." : detail,
+                PeerLinkStatus.Failed => string.IsNullOrWhiteSpace(detail) ? "Connection failed · Click Connect" : $"Failed: {detail}",
+                _ => count > 0 ? $"Offline · {count} cached" : "Offline · Click Connect to stream"
+            };
+
+            string actionLabel = status switch
+            {
+                PeerLinkStatus.Connected => "Connected",
+                PeerLinkStatus.Connecting => "Connecting...",
+                _ => "Connect"
+            };
+
             TrustedPeers.Add(new TrustedPeerDisplayModel(
                 peer.Id,
                 peer.DisplayName,
                 peer.Id.ShortLabel,
+                status,
                 isOnline,
-                isOnline ? FormatLinkBadge(linkType) : "Offline",
+                isConnecting,
+                statusText,
+                actionLabel,
                 count,
                 peer.AllowLiveTranscode,
                 peer));
         }
 
+        HasTrustedPeers = TrustedPeers.Count > 0;
+        HasConnectedPeers = connectedCount > 0;
+        MeshStatusSummary = connectedCount > 0
+            ? $"{connectedCount} peer{(connectedCount == 1 ? string.Empty : "s")} connected"
+            : connectingCount > 0
+                ? "Connecting to peer..."
+                : HasTrustedPeers
+                    ? "Peers offline · Click Connect"
+                    : "Pair a PC to begin";
+
+        RefreshHostTelemetry();
+    }
+
+    public void RefreshHostTelemetry()
+    {
+        var snapshot = _mesh.Host.GetPerformanceSnapshot();
+        var viewers = _mesh.Host.GetActiveViewers();
+
         ActiveViewers.Clear();
-        foreach (var v in _mesh.Host.GetActiveViewers())
+        foreach (var v in viewers)
         {
             ActiveViewers.Add(new ActiveViewerDisplayModel(
                 v.SessionId,
@@ -514,7 +689,36 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 v.MediaTitle,
                 v.Tier.ToString(),
                 FormatLinkBadge(v.LinkType),
-                FormatBytes(v.BytesServed)));
+                FormatBytes(v.BytesServed),
+                v.ProfileLabel,
+                FormatBitrate(v.CurrentUploadBps),
+                v.PeerRttMs > 0 ? $"{v.PeerRttMs} ms" : "-- ms"));
+        }
+
+        ActiveViewerCount = snapshot.ActiveViewerCount;
+        HasActiveViewers = snapshot.ActiveViewerCount > 0;
+        HostUploadSpeedText = FormatBitrate(snapshot.TotalUploadBps);
+        HostTotalServedText = FormatBytes(snapshot.TotalBytesServed);
+        HostSharingStateText = !snapshot.IsSharingEnabled
+            ? "Paused"
+            : snapshot.AllowLiveTranscoding ? "Sharing • Direct + GPU" : "Sharing • Direct Only";
+        HostUploadCapText = snapshot.MaxUploadBitsPerSecond > 0
+            ? FormatBitrate(snapshot.MaxUploadBitsPerSecond)
+            : "Unlimited (LAN Max)";
+        HostAverageRttText = snapshot.AverageRttMs > 0 ? $"{snapshot.AverageRttMs} ms" : "-- ms";
+        HostConnectedPeersCountText = $"{snapshot.ConnectedPeerCount} online · max {snapshot.MaxConcurrentPeers}";
+
+        if (snapshot.ActiveViewerCount > 0)
+        {
+            HostPerfButtonLabel = $"Live · {HostUploadSpeedText}";
+            HostStreamSummaryText = $"Serving {snapshot.ActiveViewerCount} stream{(snapshot.ActiveViewerCount == 1 ? string.Empty : "s")} at {HostUploadSpeedText} ({HostTotalServedText} sent)";
+        }
+        else
+        {
+            HostPerfButtonLabel = "Stream Health";
+            HostStreamSummaryText = snapshot.ConnectedPeerCount > 0
+                ? $"Ready · {snapshot.ConnectedPeerCount} peer{(snapshot.ConnectedPeerCount == 1 ? string.Empty : "s")} connected, waiting for playback"
+                : "No peers are actively streaming from this PC.";
         }
     }
 
@@ -525,8 +729,6 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
         foreach (var entry in _allPooled)
         {
-            if (ShowOnlineOnly && !entry.IsAnySourceOnline) continue;
-            if (ShowHdrOnly && string.Equals(entry.PrimaryItem.HdrFormat, "SDR", StringComparison.OrdinalIgnoreCase)) continue;
             if (!string.IsNullOrEmpty(q) &&
                 !entry.PrimaryItem.Title.Contains(q, StringComparison.OrdinalIgnoreCase) &&
                 !entry.Sources.Any(s => s.OwnerDisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)))
@@ -535,20 +737,211 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             }
 
             var best = entry.BestSource;
-            string sourceSummary = best.IsLocal
-                ? (entry.Sources.Count > 1 ? $"Local + {entry.Sources.Count - 1} peer(s)" : "Local Library")
-                : $"From {best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
+            var localSource = entry.Sources.FirstOrDefault(s => s.IsLocal);
+            bool canRemoveLocal = localSource != null;
+            Guid localMediaId = localSource?.Item.VirtualMediaId ?? Guid.Empty;
+            string? posterUrl = ResolvePosterUrlAndTriggerFetch(entry);
+            string? backdropUrl = ResolveBackdropUrl(entry, localSource);
+            string? logoUrl = ResolveLogoUrl(entry, localSource);
+            string? releaseYear = ResolveReleaseYear(entry, localSource);
+
+            string peerSourceLabel = best.IsLocal
+                ? (entry.Sources.Count > 1 ? $"Your Share + {entry.Sources.Count - 1}" : "Your Share")
+                : $"{best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
+
+            var subtitleParts = new List<string>(3);
+            if (!entry.IsAnySourceOnline) subtitleParts.Add("Offline");
+            if (!string.IsNullOrWhiteSpace(releaseYear)) subtitleParts.Add(releaseYear);
+            if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.ResolutionLabel)) subtitleParts.Add(entry.PrimaryItem.ResolutionLabel);
+            else if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)) subtitleParts.Add(entry.PrimaryItem.VideoCodec.ToUpperInvariant());
+            if (entry.PrimaryItem.FileSizeBytes > 0) subtitleParts.Add(FormatBytes(entry.PrimaryItem.FileSizeBytes));
+            string subtitle = string.Join(" • ", subtitleParts);
 
             FilteredPooledItems.Add(new PooledItemCardModel(
                 entry,
                 entry.PrimaryItem.Title,
-                $"{sourceSummary} • {entry.PrimaryItem.VideoCodec.ToUpperInvariant()}",
+                subtitle,
+                peerSourceLabel,
                 entry.PrimaryItem.ResolutionLabel,
                 entry.PrimaryItem.HdrFormat,
                 FormatLinkBadge(best.LinkType),
                 FormatBytes(entry.PrimaryItem.FileSizeBytes),
                 entry.IsAnySourceOnline,
-                best.IsLocal && entry.Sources.Count == 1));
+                best.IsLocal && entry.Sources.Count == 1,
+                canRemoveLocal,
+                localMediaId,
+                posterUrl,
+                backdropUrl,
+                logoUrl,
+                releaseYear));
+        }
+
+        IsPoolEmpty = FilteredPooledItems.Count == 0;
+    }
+
+    private string? ResolveBackdropUrl(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localBackdrop = _localShares.TryGetLocalBackdropUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localBackdrop))
+            {
+                return localBackdrop;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.BackdropUrl) &&
+                src.Item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.BackdropUrl;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveLogoUrl(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localLogo = _localShares.TryGetLocalLogoUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localLogo))
+            {
+                return localLogo;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.LogoUrl) &&
+                src.Item.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.LogoUrl;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveReleaseYear(PooledMediaEntry entry, PooledMediaSource? localSource)
+    {
+        if (localSource != null)
+        {
+            string? localYear = _localShares.TryGetLocalReleaseYear(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localYear))
+            {
+                return localYear;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.ReleaseYear))
+            {
+                return src.Item.ReleaseYear;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolvePosterUrlAndTriggerFetch(PooledMediaEntry entry)
+    {
+        var localSource = entry.Sources.FirstOrDefault(s => s.IsLocal);
+        if (localSource != null)
+        {
+            string? localPoster = _localShares.TryGetLocalPosterPathOrUrl(localSource.Item.VirtualMediaId);
+            if (!string.IsNullOrWhiteSpace(localPoster))
+            {
+                return localPoster;
+            }
+        }
+
+        foreach (var src in entry.Sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.Item.PosterUrl) &&
+                src.Item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                return src.Item.PosterUrl;
+            }
+        }
+
+        string postersDir = _localShares.PeerPostersCacheDirectory;
+        foreach (var src in entry.Sources)
+        {
+            if (!src.IsLocal)
+            {
+                string cached = Path.Combine(postersDir, $"{src.Item.VirtualMediaId:N}.jpg");
+                if (File.Exists(cached))
+                {
+                    return cached;
+                }
+            }
+        }
+
+        var onlineRemote = entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline);
+        if (onlineRemote != null && _inFlightPosterFetches.TryAdd(onlineRemote.Item.VirtualMediaId, 1))
+        {
+            _ = FetchAndApplyRemotePosterAsync(onlineRemote.OwnerPeerId, onlineRemote.Item.VirtualMediaId);
+        }
+
+        return null;
+    }
+
+    private async Task FetchAndApplyRemotePosterAsync(PeerId peerId, Guid virtualMediaId)
+    {
+        bool gateAcquired = false;
+        try
+        {
+            await _posterFetchGate.WaitAsync().ConfigureAwait(false);
+            gateAcquired = true;
+            if (_disposed) return;
+
+            byte[]? bytes = await _mesh.FetchPeerPosterAsync(peerId, virtualMediaId).ConfigureAwait(false);
+            if (bytes == null || bytes.Length == 0 || _disposed)
+            {
+                _inFlightPosterFetches.TryRemove(virtualMediaId, out _);
+                return;
+            }
+
+            string dir = _localShares.PeerPostersCacheDirectory;
+            Directory.CreateDirectory(dir);
+            string filePath = Path.Combine(dir, $"{virtualMediaId:N}.jpg");
+            await File.WriteAllBytesAsync(filePath, bytes).ConfigureAwait(false);
+
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                if (_disposed) return;
+                foreach (var card in FilteredPooledItems)
+                {
+                    if (card.Entry.Sources.Any(s => s.Item.VirtualMediaId == virtualMediaId))
+                    {
+                        card.PosterUrl = filePath;
+                    }
+                }
+
+                try
+                {
+                    if (App.Services != null && AppServices.LumexTelemetryViewModel.IsStreamingRemote)
+                    {
+                        AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                    }
+                }
+                catch { }
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            _inFlightPosterFetches.TryRemove(virtualMediaId, out _);
+        }
+        finally
+        {
+            if (gateAcquired)
+            {
+                _posterFetchGate.Release();
+            }
         }
     }
 
@@ -563,12 +956,20 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         _ => "Offline"
     };
 
-    private static string FormatBytes(long bytes)
+    public static string FormatBytes(long bytes)
     {
         if (bytes >= 1_073_741_824L) return $"{bytes / 1_073_741_824.0:F2} GB";
         if (bytes >= 1_048_576L) return $"{bytes / 1_048_576.0:F1} MB";
         if (bytes >= 1024L) return $"{bytes / 1024.0:F0} KB";
         return $"{bytes} B";
+    }
+
+    public static string FormatBitrate(long bitsPerSecond)
+    {
+        if (bitsPerSecond >= 1_000_000_000L) return $"{bitsPerSecond / 1_000_000_000.0:F2} Gbps";
+        if (bitsPerSecond >= 1_000_000L) return $"{bitsPerSecond / 1_000_000.0:F1} Mbps";
+        if (bitsPerSecond >= 1_000L) return $"{bitsPerSecond / 1_000.0:F0} Kbps";
+        return "0.0 Mbps";
     }
 
     public void Dispose()

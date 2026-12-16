@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
@@ -16,10 +17,19 @@ public static class VideoMetadataHelper
 {
     private static readonly ITmdbService _sharedTmdbService = new TmdbService();
 
-    private static readonly HashSet<string> KnownVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> GenericMediaFolders = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".m4v", ".flv", ".ts", ".m2ts", ".vob", ".iso", ".mpg", ".mpeg"
+        "videos", "my videos", "movies", "my movies", "films", "cinema",
+        "tv", "tv shows", "tv series", "shows", "series", "anime",
+        "downloads", "desktop", "documents", "onedrive", "media",
+        "library", "libraries", "users", "public", "shared", "temp", "tmp",
+        "new folder", "other", "misc", "watch", "streams", "vod",
+        "ripped", "rips", "torrents", "completed", "incoming",
+        "4k", "uhd", "hdr", "1080p", "2160p"
     };
+
+    private sealed record SeriesFolderContext(string SeriesTitle, int? SeasonNumber, bool HasExplicitSeasonFolder);
+    private sealed record ShowEpisodeCandidate(string ShowCandidate, string EpisodeCandidate, int? EpisodeNumberHint, bool IsExplicitSeparator);
 
     public static string CleanVideoTitle(string rawTitle, bool stripYear = true)
     {
@@ -29,7 +39,7 @@ public static class VideoMetadataHelper
         try
         {
             string ext = Path.GetExtension(rawTitle);
-            if (!string.IsNullOrEmpty(ext) && KnownVideoExtensions.Contains(ext))
+            if (!string.IsNullOrEmpty(ext) && MediaFormatRegistry.IsKnownVideoMetadataExtension(ext))
             {
                 title = Path.GetFileNameWithoutExtension(rawTitle);
             }
@@ -523,22 +533,183 @@ public static class VideoMetadataHelper
                 @"\bEpisode\s*(?<episode>\d{1,3})\b(?:\s*[-:]\s*(?<episodeTitle>.+))?",
                 RegexOptions.IgnoreCase);
 
-            if (!match.Success) return null;
-
-            season = TryInferSeasonFromPath(item.SourcePath) ?? 1;
-            int.TryParse(match.Groups["episode"].Value, out episode);
+            if (match.Success)
+            {
+                season = TryInferSeasonFromPath(item.SourcePath) ?? 1;
+                int.TryParse(match.Groups["episode"].Value, out episode);
+            }
         }
 
-        if (season <= 0 || episode <= 0) return null;
+        if (season <= 0 || episode <= 0)
+        {
+            if (!string.IsNullOrWhiteSpace(item.SeriesTitle) && item.SeasonNumber > 0 && item.EpisodeNumber > 0)
+            {
+                return new EpisodeLookup(item.SeriesTitle.Trim(), item.SeasonNumber, item.EpisodeNumber);
+            }
+            return null;
+        }
 
         if (string.IsNullOrWhiteSpace(seriesTitle))
         {
             seriesTitle = InferSeriesTitleFromPath(item.SourcePath);
         }
 
+        if (string.IsNullOrWhiteSpace(seriesTitle))
+        {
+            seriesTitle = item.SeriesTitle ?? string.Empty;
+        }
+
         if (string.IsNullOrWhiteSpace(seriesTitle)) return null;
 
         return new EpisodeLookup(seriesTitle, season, episode);
+    }
+
+    public static bool IsPlaceholderDirector(string? director)
+    {
+        if (string.IsNullOrWhiteSpace(director)) return false;
+        string trimmed = director.Trim();
+        return trimmed.Equals("Movie", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("TV Episode", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsFilmOrSeries(MediaItem? item)
+    {
+        if (item == null || item.Kind != MediaKind.Video || item.IsFolder) return false;
+        if (IsLikelyPersonalOrScreenRecording(item.Title, item.SourcePath)) return false;
+
+        if (!string.IsNullOrWhiteSpace(item.SeriesTitle) ||
+            item.SeasonNumber > 0 ||
+            item.EpisodeNumber > 0 ||
+            TryCreateEpisodeLookup(item) != null)
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.PosterUrl) &&
+            item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.BackdropUrl) &&
+            item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.LogoUrl) ||
+            !string.IsNullOrWhiteSpace(item.OfficialTitle) ||
+            !string.IsNullOrWhiteSpace(item.Genre) ||
+            !string.IsNullOrWhiteSpace(item.Description) ||
+            (!string.IsNullOrWhiteSpace(item.Director) && !IsPlaceholderDirector(item.Director)))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.ReleaseYear) &&
+            item.ReleaseYear.Trim().Length == 4 &&
+            int.TryParse(item.ReleaseYear.Trim(), out int parsedYear) &&
+            parsedYear >= 1900 && parsedYear <= DateTime.UtcNow.Year + 2)
+        {
+            return true;
+        }
+
+        var (_, detectedYear, isTvShow) = CleanTitleAndExtractYear(item.Title, item.SourcePath);
+        return isTvShow || detectedYear.HasValue;
+    }
+
+    private static void ApplyPropertyUpdate(Action applyAction)
+    {
+        var dispatcher = App.MainWindowInstance?.DispatcherQueue;
+        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        {
+            dispatcher.TryEnqueue(() => applyAction());
+        }
+        else
+        {
+            applyAction();
+        }
+    }
+
+    private static string? ResolveDirectorsFromCrew(IEnumerable<TmdbCrewMember>? crew, bool allowCreatorFallback)
+    {
+        if (crew == null) return null;
+        var list = crew.Where(c => !string.IsNullOrWhiteSpace(c?.Name)).ToList();
+        if (list.Count == 0) return null;
+
+        var directors = list
+            .Where(c => string.Equals(c.Job, "Director", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Name!.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .ToList();
+
+        if (directors.Count == 0 && allowCreatorFallback)
+        {
+            directors = list
+                .Where(c => string.Equals(c.Job, "Creator", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(c.Job, "Executive Producer", StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Name!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .ToList();
+        }
+
+        return directors.Count > 0 ? string.Join(", ", directors) : null;
+    }
+
+    private static string? ResolveTvCreatorsOrDirectors(TmdbEpisode? episode, TmdbTvDetails? tvDetails, TmdbCreditsResponse? tvCredits)
+    {
+        string? epDirectors = ResolveDirectorsFromCrew(episode?.Crew, allowCreatorFallback: false);
+        if (!string.IsNullOrWhiteSpace(epDirectors)) return epDirectors;
+
+        if (tvDetails?.CreatedBy != null && tvDetails.CreatedBy.Count > 0)
+        {
+            var creators = tvDetails.CreatedBy
+                .Where(c => !string.IsNullOrWhiteSpace(c.Name))
+                .Select(c => c.Name!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(3)
+                .ToList();
+            if (creators.Count > 0) return string.Join(", ", creators);
+        }
+
+        if (tvDetails?.AggregateCredits?.Crew != null && tvDetails.AggregateCredits.Crew.Count > 0)
+        {
+            static int JobPriority(TmdbAggregateCrewMember member)
+            {
+                var jobs = member.Jobs;
+                if (jobs == null || jobs.Count == 0) return 99;
+                if (jobs.Any(j => string.Equals(j.Job, "Creator", StringComparison.OrdinalIgnoreCase))) return 0;
+                if (jobs.Any(j => string.Equals(j.Job, "Director", StringComparison.OrdinalIgnoreCase))) return 1;
+                if (jobs.Any(j => string.Equals(j.Job, "Executive Producer", StringComparison.OrdinalIgnoreCase))) return 2;
+                return 99;
+            }
+
+            var ranked = tvDetails.AggregateCredits.Crew
+                .Where(c => !string.IsNullOrWhiteSpace(c.Name) && JobPriority(c) < 99)
+                .OrderBy(JobPriority)
+                .ThenByDescending(c => c.TotalEpisodeCount)
+                .Select(c => c.Name!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .ToList();
+
+            if (ranked.Count > 0) return string.Join(", ", ranked);
+        }
+
+        return ResolveDirectorsFromCrew(tvCredits?.Crew, allowCreatorFallback: true);
+    }
+
+    private static string? FormatExplicitGenres(IEnumerable<TmdbGenre>? genres)
+    {
+        if (genres == null) return null;
+        var names = genres
+            .Where(g => !string.IsNullOrWhiteSpace(g?.Name))
+            .Select(g => g.Name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return names.Count > 0 ? string.Join(", ", names) : null;
     }
 
     public static TmdbMedia? SelectBestMatch(IEnumerable<TmdbMedia> results, string query, string? year = null)
@@ -567,21 +738,7 @@ public static class VideoMetadataHelper
 
             if (hasBogusData)
             {
-                if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    item.PosterUrl = null;
-                }
-                if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    item.BackdropUrl = null;
-                }
-                item.LogoUrl = null;
-                item.Director = null;
-                item.Description = null;
-                item.Genre = null;
-                item.ReleaseYear = fallbackYear;
-
-                App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                ApplyPropertyUpdate(() =>
                 {
                     if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
@@ -592,6 +749,7 @@ public static class VideoMetadataHelper
                         item.BackdropUrl = null;
                     }
                     item.LogoUrl = null;
+                    item.OfficialTitle = null;
                     item.Director = null;
                     item.Description = null;
                     item.Genre = null;
@@ -656,7 +814,16 @@ public static class VideoMetadataHelper
         bool hasOnlineMetadata = !string.IsNullOrEmpty(item.PosterUrl) &&
                                  item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
                                  !string.IsNullOrEmpty(item.LogoUrl);
-        if (hasOnlineMetadata && episodeLookup == null)
+        bool needsDetailsRefresh = IsPlaceholderDirector(item.Director) ||
+                                   string.IsNullOrWhiteSpace(item.OfficialTitle) ||
+                                   string.IsNullOrWhiteSpace(item.Description);
+        bool exactOfficialTitleMatch = !string.IsNullOrWhiteSpace(item.OfficialTitle) &&
+                                       string.Equals(
+                                           LocalMediaMatcher.CleanTitleForComparison(CleanVideoTitle(Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title))),
+                                           LocalMediaMatcher.CleanTitleForComparison(item.OfficialTitle),
+                                           StringComparison.OrdinalIgnoreCase);
+
+        if (hasOnlineMetadata && !needsDetailsRefresh && episodeLookup == null)
         {
             var fn = Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title);
             var ct = CleanVideoTitle(fn);
@@ -664,7 +831,8 @@ public static class VideoMetadataHelper
             {
                 // Bypassed early return to correct incorrect metadata match
             }
-            else if (!string.IsNullOrEmpty(ct) && !string.IsNullOrEmpty(item.Description) &&
+            else if (!exactOfficialTitleMatch &&
+                     !string.IsNullOrEmpty(ct) && !string.IsNullOrEmpty(item.Description) &&
                      !item.Description.Contains(ct, StringComparison.OrdinalIgnoreCase) &&
                      !LocalMediaMatcher.IsTitleMatch(ct, item.Description))
             {
@@ -674,6 +842,10 @@ public static class VideoMetadataHelper
             {
                 return false;
             }
+        }
+        else if (hasOnlineMetadata && !needsDetailsRefresh && episodeLookup != null && !string.IsNullOrWhiteSpace(item.Director))
+        {
+            return false;
         }
 
         // Default fallback to show file format
@@ -691,118 +863,66 @@ public static class VideoMetadataHelper
                 if (show == null) return false;
 
                 var episode = await tmdb.GetTvEpisodeAsync(show.Id, episodeLookup.SeasonNumber, episodeLookup.EpisodeNumber);
-                var (cleanBackdrop, showLogo) = await tmdb.GetTvShowBackdropAndLogoAsync(show.Id);
-
-                string? newPosterUrl = null;
-                if (!string.IsNullOrEmpty(show.PosterPath))
-                {
-                    newPosterUrl = $"https://image.tmdb.org/t/p/w500{show.PosterPath}";
-                }
-
-                string? newBackdropUrl = cleanBackdrop;
-                if (string.IsNullOrEmpty(newBackdropUrl))
-                {
-                    if (!string.IsNullOrEmpty(show.BackdropPath))
-                    {
-                        newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{show.BackdropPath}";
-                    }
-                    else if (!string.IsNullOrEmpty(episode?.StillPath))
-                    {
-                        newBackdropUrl = $"https://image.tmdb.org/t/p/w780{episode.StillPath}";
-                    }
-                }
-                string? newLogoUrl = showLogo;
-
-                string newDirector = $"TV Episode S{episodeLookup.SeasonNumber:00}E{episodeLookup.EpisodeNumber:00}";
-                string? newReleaseYear = null;
-
-                var airDate = episode?.AirDate;
-                if (!string.IsNullOrEmpty(airDate) && airDate.Length >= 4)
-                {
-                    newReleaseYear = airDate.Substring(0, 4);
-                }
-                else if (!string.IsNullOrEmpty(show.FirstAirDate) && show.FirstAirDate.Length >= 4)
-                {
-                    newReleaseYear = show.FirstAirDate.Substring(0, 4);
-                }
-
-                string? newOverview = !string.IsNullOrWhiteSpace(episode?.Overview) ? episode.Overview : show.Overview;
-                string? newGenre = await ResolveGenresAsync(show.GenreIds, tmdb, isTv: true);
-
-                App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
-                    if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
-                    if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
-                    item.Director = newDirector;
-                    if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
-                    if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
-                    if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
-                });
-
-                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl);
-                return true;
+                return await ApplyTvMetadataAsync(
+                    item, tmdb, show, episode,
+                    preloadedDetails: null,
+                    resolvedSeasonNumber: episodeLookup.SeasonNumber,
+                    resolvedEpisodeNumber: episodeLookup.EpisodeNumber,
+                    fallbackSeriesTitle: episodeLookup.SeriesTitle,
+                    markAsEpisode: true);
             }
 
-            var filename = Path.GetFileNameWithoutExtension(item.Title);
-            var cleanTitle = CleanVideoTitle(filename);
+            string rawName = Path.GetFileNameWithoutExtension(!string.IsNullOrWhiteSpace(item.SourcePath) ? item.SourcePath : item.Title);
+            var cleanTitle = CleanVideoTitle(!string.IsNullOrWhiteSpace(item.SourcePath) ? item.SourcePath : item.Title);
             if (string.IsNullOrWhiteSpace(cleanTitle)) return false;
 
+            var folderContext = TryInferSeriesFolderContext(item.SourcePath, rawName);
+            var tvSearchCache = new Dictionary<string, List<TmdbMedia>>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Inside a non-generic show/season folder without an explicit movie year, check Show + Episode Name first
+            // so titles shared with unrelated movies (e.g. "The Duel") match the series episode instead.
+            if (folderContext != null && (folderContext.HasExplicitSeasonFolder || string.IsNullOrEmpty(year)))
+            {
+                var folderMatch = await TryResolveEpisodeByShowAndNameAsync(
+                    tmdb, tvSearchCache, folderContext.SeriesTitle, folderContext.SeasonNumber, rawName, null);
+                if (folderMatch != null)
+                {
+                    return await ApplyTvMetadataAsync(
+                        item, tmdb, folderMatch.Value.Show, folderMatch.Value.Episode,
+                        folderMatch.Value.Details, folderMatch.Value.SeasonNumber, folderMatch.Value.EpisodeNumber,
+                        folderMatch.Value.Show.Name ?? folderContext.SeriesTitle, markAsEpisode: true);
+                }
+            }
+
+            // 2. Standard TMDB movie lookup
             var results = await tmdb.SearchMoviesAsync(cleanTitle);
             var bestMatch = SelectBestMatch(results, cleanTitle, year);
             if (bestMatch != null)
             {
-                var (cleanBackdrop, movieLogo) = await tmdb.GetMovieBackdropAndLogoAsync(bestMatch.Id);
-                string? newLogoUrl = movieLogo;
-                string? newPosterUrl = null;
-                if (!string.IsNullOrEmpty(bestMatch.PosterPath))
-                {
-                    newPosterUrl = $"https://image.tmdb.org/t/p/w500{bestMatch.PosterPath}";
-                }
-
-                string? newBackdropUrl = cleanBackdrop;
-                if (string.IsNullOrEmpty(newBackdropUrl) && !string.IsNullOrEmpty(bestMatch.BackdropPath))
-                {
-                    newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{bestMatch.BackdropPath}";
-                }
-
-                string? newReleaseYear = null;
-                if (!string.IsNullOrEmpty(bestMatch.ReleaseDate) && bestMatch.ReleaseDate.Length >= 4)
-                {
-                    newReleaseYear = bestMatch.ReleaseDate.Substring(0, 4);
-                }
-                else if (!string.IsNullOrEmpty(bestMatch.FirstAirDate) && bestMatch.FirstAirDate.Length >= 4)
-                {
-                    newReleaseYear = bestMatch.FirstAirDate.Substring(0, 4);
-                }
-
-                string? newOverview = bestMatch.Overview;
-                string? newGenre = await ResolveGenresAsync(bestMatch.GenreIds, tmdb, isTv: false);
-
-                App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
-                    if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
-                    if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
-                    item.Director = "Movie";
-                    if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
-                    if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
-                    if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
-                });
-
-                SyncWithRecentlyPlayed(item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl);
-                return true;
+                return await ApplyMovieMetadataAsync(item, tmdb, bestMatch);
             }
-            else
-            {
-                // No high-confidence movie match on TMDB!
-                string fallbackYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
-                bool hasBogusData = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
-                                    (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
-                                    !string.IsNullOrEmpty(item.LogoUrl) ||
-                                    (!string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && (string.IsNullOrEmpty(year) || item.ReleaseYear != year));
 
-                if (hasBogusData)
+            // 3. Fallback to TV Show + Episode Name splits (or Show-only) when movie search finds no confident match
+            var resolvedTv = await TryResolveUnnumberedTvAsync(tmdb, tvSearchCache, rawName, cleanTitle, folderContext);
+            if (resolvedTv != null)
+            {
+                return await ApplyTvMetadataAsync(
+                    item, tmdb, resolvedTv.Value.Show, resolvedTv.Value.Episode,
+                    resolvedTv.Value.Details, resolvedTv.Value.SeasonNumber, resolvedTv.Value.EpisodeNumber,
+                    resolvedTv.Value.FallbackSeriesTitle, resolvedTv.Value.MarkAsEpisode);
+            }
+
+            // No high-confidence movie or TV match on TMDB!
+            string fallbackYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
+            bool hasBogusData = (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) ||
+                                !string.IsNullOrEmpty(item.LogoUrl) ||
+                                IsPlaceholderDirector(item.Director) ||
+                                (!string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && (string.IsNullOrEmpty(year) || item.ReleaseYear != year));
+
+            if (hasBogusData)
+            {
+                ApplyPropertyUpdate(() =>
                 {
                     if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
@@ -813,72 +933,682 @@ public static class VideoMetadataHelper
                         item.BackdropUrl = null;
                     }
                     item.LogoUrl = null;
+                    item.OfficialTitle = null;
                     item.Director = null;
                     item.Description = null;
                     item.Genre = null;
                     item.ReleaseYear = fallbackYear;
+                });
+                SyncWithRecentlyPlayed(item, null, fallbackYear, null, null, clearIfEmpty: true);
+
+                var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item, force: true);
+                if (!string.IsNullOrEmpty(localThumb))
+                {
+                    item.PosterUrl = localThumb;
+                    if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.BackdropUrl = localThumb;
+                    }
 
                     App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!string.IsNullOrEmpty(item.PosterUrl) && item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                        {
-                            item.PosterUrl = null;
-                        }
-                        if (!string.IsNullOrEmpty(item.BackdropUrl) && item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                        {
-                            item.BackdropUrl = null;
-                        }
-                        item.LogoUrl = null;
-                        item.Director = null;
-                        item.Description = null;
-                        item.Genre = null;
-                        item.ReleaseYear = fallbackYear;
-                    });
-                    SyncWithRecentlyPlayed(item, null, fallbackYear, null, null, clearIfEmpty: true);
-
-                    var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item, force: true);
-                    if (!string.IsNullOrEmpty(localThumb))
                     {
                         item.PosterUrl = localThumb;
                         if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                         {
                             item.BackdropUrl = localThumb;
                         }
-
-                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
-                        {
-                            item.PosterUrl = localThumb;
-                            if (string.IsNullOrEmpty(item.BackdropUrl) || item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                            {
-                                item.BackdropUrl = localThumb;
-                            }
-                        });
-                        SyncWithRecentlyPlayed(item, localThumb, fallbackYear, localThumb, null, clearIfEmpty: true);
-                    }
-                    return true;
+                    });
+                    SyncWithRecentlyPlayed(item, localThumb, fallbackYear, localThumb, null, clearIfEmpty: true);
                 }
-                // 2. If it is a personal video/screen recording missing a static preview (e.g. Sprint Attack), extract it now!
-                else if (string.IsNullOrEmpty(item.PosterUrl) || !File.Exists(item.PosterUrl) || string.IsNullOrEmpty(item.BackdropUrl))
+                return true;
+            }
+            // 2. If it is a personal video/screen recording missing a static preview (e.g. Sprint Attack), extract it now!
+            else if (string.IsNullOrEmpty(item.PosterUrl) || !File.Exists(item.PosterUrl) || string.IsNullOrEmpty(item.BackdropUrl))
+            {
+                var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
+                if (!string.IsNullOrEmpty(localThumb))
                 {
-                    var localThumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
-                    if (!string.IsNullOrEmpty(localThumb))
+                    item.PosterUrl = localThumb;
+                    if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = localThumb;
+
+                    App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
                     {
                         item.PosterUrl = localThumb;
                         if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = localThumb;
-
-                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
-                        {
-                            item.PosterUrl = localThumb;
-                            if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = localThumb;
-                        });
-                        SyncWithRecentlyPlayed(item, localThumb, item.ReleaseYear, localThumb, null);
-                        return true;
-                    }
+                    });
+                    SyncWithRecentlyPlayed(item, localThumb, item.ReleaseYear, localThumb, null);
+                    return true;
                 }
             }
         }
         catch { }
         return false;
+    }
+
+    public static async Task<(TmdbMedia? BestMatch, bool IsTvShow, string CleanTitle)> ResolveInternetMetadataMatchAsync(
+        MediaItem video,
+        ITmdbService? tmdbService = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (video == null || string.IsNullOrWhiteSpace(video.Title))
+        {
+            return (null, false, string.Empty);
+        }
+
+        var tmdb = tmdbService ?? _sharedTmdbService;
+        if (!string.IsNullOrWhiteSpace(video.SeriesTitle))
+        {
+            var knownTv = await tmdb.SearchTvShowsAsync(video.SeriesTitle.Trim());
+            var knownMatch = PickBestTmdbMatch(knownTv, video.SeriesTitle.Trim(), null);
+            if (knownMatch != null)
+            {
+                return (knownMatch, true, video.SeriesTitle.Trim());
+            }
+        }
+
+        var (cleanTitle, year, isTvShow) = CleanTitleAndExtractYear(video.Title, video.SourcePath);
+        if (string.IsNullOrWhiteSpace(cleanTitle) || cancellationToken.IsCancellationRequested)
+        {
+            return (null, isTvShow, cleanTitle);
+        }
+
+        string? yearStr = year?.ToString();
+        var tvSearchCache = new Dictionary<string, List<TmdbMedia>>(StringComparer.OrdinalIgnoreCase);
+
+        if (isTvShow)
+        {
+            var tvResults = await SearchTvShowsCachedAsync(tmdb, tvSearchCache, cleanTitle);
+            var tvMatch = SelectBestMatch(tvResults, cleanTitle, yearStr);
+            if (tvMatch != null) return (tvMatch, true, cleanTitle);
+
+            var movieFallback = await tmdb.SearchMoviesAsync(cleanTitle, year);
+            var movieFallbackMatch = PickBestTmdbMatch(movieFallback, cleanTitle, year);
+            if (movieFallbackMatch != null) return (movieFallbackMatch, false, cleanTitle);
+
+            return (null, true, cleanTitle);
+        }
+
+        string rawName = Path.GetFileNameWithoutExtension(!string.IsNullOrWhiteSpace(video.SourcePath) ? video.SourcePath : video.Title);
+        var folderContext = TryInferSeriesFolderContext(video.SourcePath, rawName);
+
+        if (folderContext != null && (folderContext.HasExplicitSeasonFolder || !year.HasValue))
+        {
+            var folderMatch = await TryResolveEpisodeByShowAndNameAsync(
+                tmdb, tvSearchCache, folderContext.SeriesTitle, folderContext.SeasonNumber, rawName, null, cancellationToken);
+            if (folderMatch != null)
+            {
+                return (folderMatch.Value.Show, true, folderMatch.Value.Show.DisplayTitle);
+            }
+        }
+
+        if (year.HasValue)
+        {
+            var datedMovies = await tmdb.SearchMoviesAsync(cleanTitle, year);
+            var datedMatch = PickBestTmdbMatch(datedMovies, cleanTitle, year);
+            if (datedMatch != null) return (datedMatch, false, cleanTitle);
+        }
+
+        var movies = await tmdb.SearchMoviesAsync(cleanTitle, null);
+        var movieMatch = PickBestTmdbMatch(movies, cleanTitle, year);
+        if (movieMatch != null) return (movieMatch, false, cleanTitle);
+
+        var tvFallback = await TryResolveUnnumberedTvAsync(tmdb, tvSearchCache, rawName, cleanTitle, folderContext, cancellationToken);
+        if (tvFallback != null)
+        {
+            return (tvFallback.Value.Show, true, tvFallback.Value.Show.DisplayTitle);
+        }
+
+        return (null, false, cleanTitle);
+    }
+
+    private static async Task<bool> ApplyTvMetadataAsync(
+        MediaItem item,
+        ITmdbService tmdb,
+        TmdbMedia show,
+        TmdbEpisode? episode,
+        TmdbTvDetails? preloadedDetails,
+        int? resolvedSeasonNumber,
+        int? resolvedEpisodeNumber,
+        string? fallbackSeriesTitle,
+        bool markAsEpisode)
+    {
+        var tvDetails = preloadedDetails ?? await tmdb.GetTvFullDetailsAsync(show.Id);
+        TmdbCreditsResponse? tvCredits = null;
+        if ((episode?.Crew == null || episode.Crew.Count == 0) &&
+            (tvDetails?.CreatedBy == null || tvDetails.CreatedBy.Count == 0) &&
+            (tvDetails?.AggregateCredits?.Crew == null || tvDetails.AggregateCredits.Crew.Count == 0))
+        {
+            tvCredits = await tmdb.GetCreditsAsync(show.Id, "tv");
+        }
+        var (cleanBackdrop, showLogo) = await tmdb.GetTvShowBackdropAndLogoAsync(show.Id);
+
+        string? posterPath = !string.IsNullOrEmpty(show.PosterPath) ? show.PosterPath : tvDetails?.PosterPath;
+        string? newPosterUrl = !string.IsNullOrEmpty(posterPath)
+            ? $"https://image.tmdb.org/t/p/w500{posterPath}"
+            : null;
+
+        string? episodeStillUrl = markAsEpisode && !string.IsNullOrEmpty(episode?.StillPath)
+            ? $"https://image.tmdb.org/t/p/w780{episode.StillPath}"
+            : null;
+
+        string? newBackdropUrl = cleanBackdrop;
+        if (string.IsNullOrEmpty(newBackdropUrl))
+        {
+            string? rawBackdrop = !string.IsNullOrEmpty(show.BackdropPath) ? show.BackdropPath : tvDetails?.BackdropPath;
+            if (!string.IsNullOrEmpty(rawBackdrop))
+            {
+                newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{rawBackdrop}";
+            }
+            else if (!string.IsNullOrEmpty(episodeStillUrl))
+            {
+                newBackdropUrl = episodeStillUrl;
+            }
+        }
+        string? newLogoUrl = showLogo;
+
+        string? showName = !string.IsNullOrWhiteSpace(tvDetails?.Name)
+            ? tvDetails.Name.Trim()
+            : (!string.IsNullOrWhiteSpace(show.Name) ? show.Name.Trim() : fallbackSeriesTitle);
+        string? newEpisodeTitle = markAsEpisode && !string.IsNullOrWhiteSpace(episode?.Name) ? episode.Name.Trim() : null;
+        string? newOfficialTitle = markAsEpisode ? (newEpisodeTitle ?? showName) : showName;
+        string? newDirector = ResolveTvCreatorsOrDirectors(episode, tvDetails, tvCredits);
+        string? newReleaseYear = null;
+
+        var airDate = markAsEpisode ? episode?.AirDate : null;
+        if (!string.IsNullOrEmpty(airDate) && airDate.Length >= 4)
+        {
+            newReleaseYear = airDate.Substring(0, 4);
+        }
+        else
+        {
+            var showAirDate = !string.IsNullOrEmpty(show.FirstAirDate) ? show.FirstAirDate : tvDetails?.FirstAirDate;
+            if (!string.IsNullOrEmpty(showAirDate) && showAirDate.Length >= 4)
+            {
+                newReleaseYear = showAirDate.Substring(0, 4);
+            }
+        }
+
+        string? newOverview = markAsEpisode && !string.IsNullOrWhiteSpace(episode?.Overview)
+            ? episode.Overview
+            : (!string.IsNullOrWhiteSpace(tvDetails?.Overview) ? tvDetails.Overview : show.Overview);
+        string? newGenre = FormatExplicitGenres(tvDetails?.Genres)
+            ?? await ResolveGenresAsync(show.GenreIds, tmdb, isTv: true);
+
+        ApplyPropertyUpdate(() =>
+        {
+            if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
+            if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
+            if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
+            if (!string.IsNullOrEmpty(episodeStillUrl) && string.IsNullOrEmpty(item.EpisodeStillUrl))
+                item.EpisodeStillUrl = episodeStillUrl;
+            if (markAsEpisode)
+            {
+                if (!string.IsNullOrEmpty(showName)) item.SeriesTitle = showName;
+                if (resolvedSeasonNumber.HasValue && resolvedSeasonNumber.Value > 0) item.SeasonNumber = resolvedSeasonNumber.Value;
+                if (resolvedEpisodeNumber.HasValue && resolvedEpisodeNumber.Value > 0) item.EpisodeNumber = resolvedEpisodeNumber.Value;
+                if (!string.IsNullOrEmpty(newEpisodeTitle)) item.EpisodeTitle = newEpisodeTitle;
+            }
+            if (!string.IsNullOrEmpty(newOfficialTitle)) item.OfficialTitle = newOfficialTitle;
+            if (!string.IsNullOrEmpty(newDirector))
+                item.Director = newDirector;
+            else if (IsPlaceholderDirector(item.Director))
+                item.Director = null;
+            if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
+            if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
+            if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
+        });
+
+        SyncWithRecentlyPlayed(
+            item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl,
+            clearIfEmpty: false,
+            director: newDirector,
+            description: newOverview,
+            genre: newGenre,
+            officialTitle: newOfficialTitle,
+            seriesTitle: markAsEpisode ? showName : null,
+            episodeTitle: newEpisodeTitle,
+            seasonNumber: markAsEpisode ? resolvedSeasonNumber : null,
+            episodeNumber: markAsEpisode ? resolvedEpisodeNumber : null);
+        return true;
+    }
+
+    private static async Task<bool> ApplyMovieMetadataAsync(MediaItem item, ITmdbService tmdb, TmdbMedia bestMatch)
+    {
+        var movieDetails = await tmdb.GetMovieFullDetailsAsync(bestMatch.Id);
+        var credits = movieDetails?.Credits;
+        if (credits?.Crew == null || credits.Crew.Count == 0)
+        {
+            credits = await tmdb.GetCreditsAsync(bestMatch.Id, "movie");
+        }
+        var (cleanBackdrop, movieLogo) = await tmdb.GetMovieBackdropAndLogoAsync(bestMatch.Id);
+
+        string? posterPath = !string.IsNullOrEmpty(movieDetails?.PosterPath) ? movieDetails.PosterPath : bestMatch.PosterPath;
+        string? newPosterUrl = !string.IsNullOrEmpty(posterPath)
+            ? $"https://image.tmdb.org/t/p/w500{posterPath}"
+            : null;
+
+        string? newBackdropUrl = cleanBackdrop;
+        if (string.IsNullOrEmpty(newBackdropUrl))
+        {
+            string? rawBackdrop = !string.IsNullOrEmpty(movieDetails?.BackdropPath) ? movieDetails.BackdropPath : bestMatch.BackdropPath;
+            if (!string.IsNullOrEmpty(rawBackdrop))
+            {
+                newBackdropUrl = $"https://image.tmdb.org/t/p/w1280{rawBackdrop}";
+            }
+        }
+
+        string? newLogoUrl = movieLogo;
+        string? newReleaseYear = null;
+        string? relDate = !string.IsNullOrEmpty(movieDetails?.ReleaseDate)
+            ? movieDetails.ReleaseDate
+            : (!string.IsNullOrEmpty(bestMatch.ReleaseDate) ? bestMatch.ReleaseDate : bestMatch.FirstAirDate);
+        if (!string.IsNullOrEmpty(relDate) && relDate.Length >= 4)
+        {
+            newReleaseYear = relDate.Substring(0, 4);
+        }
+
+        string? newOfficialTitle = !string.IsNullOrWhiteSpace(movieDetails?.Title)
+            ? movieDetails.Title.Trim()
+            : (!string.IsNullOrWhiteSpace(bestMatch.Title) ? bestMatch.Title.Trim() : null);
+        string? newDirector = ResolveDirectorsFromCrew(credits?.Crew, allowCreatorFallback: false);
+        string? newOverview = !string.IsNullOrWhiteSpace(movieDetails?.Overview) ? movieDetails.Overview : bestMatch.Overview;
+        string? newGenre = FormatExplicitGenres(movieDetails?.Genres)
+            ?? await ResolveGenresAsync(bestMatch.GenreIds, tmdb, isTv: false);
+
+        ApplyPropertyUpdate(() =>
+        {
+            if (!string.IsNullOrEmpty(newPosterUrl)) item.PosterUrl = newPosterUrl;
+            if (!string.IsNullOrEmpty(newBackdropUrl)) item.BackdropUrl = newBackdropUrl;
+            if (!string.IsNullOrEmpty(newLogoUrl)) item.LogoUrl = newLogoUrl;
+            if (!string.IsNullOrEmpty(newOfficialTitle)) item.OfficialTitle = newOfficialTitle;
+            if (!string.IsNullOrEmpty(newDirector))
+                item.Director = newDirector;
+            else if (IsPlaceholderDirector(item.Director))
+                item.Director = null;
+            if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
+            if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
+            if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
+        });
+
+        SyncWithRecentlyPlayed(
+            item, newPosterUrl, newReleaseYear, newBackdropUrl, newLogoUrl,
+            clearIfEmpty: false,
+            director: newDirector,
+            description: newOverview,
+            genre: newGenre,
+            officialTitle: newOfficialTitle);
+        return true;
+    }
+
+    private static SeriesFolderContext? TryInferSeriesFolderContext(string? sourcePath, string rawFilenameWithoutExt)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath)) return null;
+
+        try
+        {
+            int? seasonHint = TryInferSeasonFromPath(sourcePath);
+            bool hasSeasonFolder = seasonHint.HasValue;
+            string seriesFolder = InferSeriesTitleFromPath(sourcePath);
+            if (string.IsNullOrWhiteSpace(seriesFolder)) return null;
+
+            string normSeries = LocalMediaMatcher.CleanTitleForComparison(seriesFolder);
+            if (string.IsNullOrWhiteSpace(normSeries) ||
+                GenericMediaFolders.Contains(normSeries) ||
+                Regex.IsMatch(normSeries, @"^\d{4}$"))
+            {
+                return null;
+            }
+
+            string cleanFile = CleanVideoTitle(rawFilenameWithoutExt, stripYear: true);
+            string normFile = LocalMediaMatcher.CleanTitleForComparison(cleanFile);
+            if (!hasSeasonFolder && string.Equals(normSeries, normFile, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return new SeriesFolderContext(seriesFolder, seasonHint, hasSeasonFolder);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<List<TmdbMedia>> SearchTvShowsCachedAsync(
+        ITmdbService tmdb,
+        Dictionary<string, List<TmdbMedia>> cache,
+        string query)
+    {
+        string trimmed = query.Trim();
+        if (cache.TryGetValue(trimmed, out var cached)) return cached;
+
+        var results = await tmdb.SearchTvShowsAsync(trimmed);
+        cache[trimmed] = results ?? new List<TmdbMedia>();
+        return cache[trimmed];
+    }
+
+    private static async Task<(TmdbMedia Show, TmdbTvDetails? Details, TmdbEpisode? Episode, int SeasonNumber, int EpisodeNumber)?> TryResolveEpisodeByShowAndNameAsync(
+        ITmdbService tmdb,
+        Dictionary<string, List<TmdbMedia>> tvSearchCache,
+        string showCandidate,
+        int? seasonHint,
+        string rawEpisodeText,
+        int? explicitEpHint,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(showCandidate) || string.IsNullOrWhiteSpace(rawEpisodeText)) return null;
+
+        var (epHintFromText, epClean) = CleanEpisodeSegment(rawEpisodeText);
+        if (string.IsNullOrWhiteSpace(epClean)) return null;
+
+        var tvResults = await SearchTvShowsCachedAsync(tmdb, tvSearchCache, showCandidate);
+        var show = PickBestTmdbMatch(tvResults, showCandidate, null);
+        if (show == null || cancellationToken.IsCancellationRequested) return null;
+
+        var (details, matchedEp) = await FindBestEpisodeByNameAsync(
+            tmdb, show.Id, seasonHint, epClean, explicitEpHint ?? epHintFromText, cancellationToken);
+        if (matchedEp == null || cancellationToken.IsCancellationRequested) return null;
+
+        var fullEpisode = await tmdb.GetTvEpisodeAsync(show.Id, matchedEp.SeasonNumber, matchedEp.EpisodeNumber)
+            ?? new TmdbEpisode
+            {
+                Id = matchedEp.Episode.Id,
+                Name = matchedEp.Episode.Name,
+                Overview = matchedEp.Episode.Overview ?? string.Empty,
+                AirDate = matchedEp.Episode.AirDate,
+                StillPath = matchedEp.Episode.StillPath,
+                SeasonNumber = matchedEp.SeasonNumber,
+                EpisodeNumber = matchedEp.EpisodeNumber
+            };
+        return (show, details, fullEpisode, matchedEp.SeasonNumber, matchedEp.EpisodeNumber);
+    }
+
+    private static async Task<(TmdbMedia Show, TmdbTvDetails? Details, TmdbEpisode? Episode, int? SeasonNumber, int? EpisodeNumber, string? FallbackSeriesTitle, bool MarkAsEpisode)?> TryResolveUnnumberedTvAsync(
+        ITmdbService tmdb,
+        Dictionary<string, List<TmdbMedia>> tvSearchCache,
+        string rawFilenameWithoutExt,
+        string cleanFullTitle,
+        SeriesFolderContext? folderContext,
+        CancellationToken cancellationToken = default)
+    {
+        var splits = BuildShowEpisodeCandidates(rawFilenameWithoutExt);
+
+        // 1. Explicit delimiter splits first (e.g. "Star Wars - Visions - Lop & Ocho", "A Knight of the Seven Kingdoms - Seven")
+        foreach (var split in splits.Where(s => s.IsExplicitSeparator))
+        {
+            if (cancellationToken.IsCancellationRequested) return null;
+            var match = await TryResolveEpisodeByShowAndNameAsync(
+                tmdb, tvSearchCache, split.ShowCandidate, folderContext?.SeasonNumber, split.EpisodeCandidate, split.EpisodeNumberHint, cancellationToken);
+            if (match != null)
+            {
+                return (match.Value.Show, match.Value.Details, match.Value.Episode,
+                    match.Value.SeasonNumber, match.Value.EpisodeNumber,
+                    match.Value.Show.Name ?? split.ShowCandidate, true);
+            }
+        }
+
+        // 2. Full filename as a TV show title (e.g. "Star Wars - Visions.mkv")
+        var fullShowResults = await SearchTvShowsCachedAsync(tmdb, tvSearchCache, cleanFullTitle);
+        var fullShow = PickBestTmdbMatch(fullShowResults, cleanFullTitle, null);
+        if (fullShow != null)
+        {
+            return (fullShow, null, null, null, null, fullShow.Name ?? cleanFullTitle, false);
+        }
+
+        // 3. Progressive word splits for space/dot-separated files (e.g. "Star.Wars.Visions.Lop.and.Ocho.mkv")
+        foreach (var split in splits.Where(s => !s.IsExplicitSeparator))
+        {
+            if (cancellationToken.IsCancellationRequested) return null;
+            var match = await TryResolveEpisodeByShowAndNameAsync(
+                tmdb, tvSearchCache, split.ShowCandidate, folderContext?.SeasonNumber, split.EpisodeCandidate, split.EpisodeNumberHint, cancellationToken);
+            if (match != null)
+            {
+                return (match.Value.Show, match.Value.Details, match.Value.Episode,
+                    match.Value.SeasonNumber, match.Value.EpisodeNumber,
+                    match.Value.Show.Name ?? split.ShowCandidate, true);
+            }
+        }
+
+        // 4. Explicit Season folder fallback (e.g. "Star Wars Visions/Season 1/CustomName.mkv")
+        if (folderContext?.HasExplicitSeasonFolder == true)
+        {
+            var folderShowResults = await SearchTvShowsCachedAsync(tmdb, tvSearchCache, folderContext.SeriesTitle);
+            var folderShow = PickBestTmdbMatch(folderShowResults, folderContext.SeriesTitle, null);
+            if (folderShow != null)
+            {
+                return (folderShow, null, null, null, null, folderShow.Name ?? folderContext.SeriesTitle, false);
+            }
+        }
+
+        return null;
+    }
+
+    private static List<ShowEpisodeCandidate> BuildShowEpisodeCandidates(string rawTitleWithoutExt)
+    {
+        var results = new List<ShowEpisodeCandidate>();
+        if (string.IsNullOrWhiteSpace(rawTitleWithoutExt)) return results;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddCandidate(string showRaw, string epRaw, int? epNumHint, bool isExplicit)
+        {
+            string showClean = CleanTvShowSegment(showRaw);
+            var (hintFromEp, epClean) = CleanEpisodeSegment(epRaw);
+            int? finalHint = epNumHint ?? hintFromEp;
+            if (string.IsNullOrWhiteSpace(showClean) || string.IsNullOrWhiteSpace(epClean)) return;
+
+            string key = $"{showClean}|{epClean}|{isExplicit}";
+            if (seen.Add(key))
+            {
+                results.Add(new ShowEpisodeCandidate(showClean, epClean, finalHint, isExplicit));
+            }
+        }
+
+        string withoutBrackets = Regex.Replace(rawTitleWithoutExt, @"\[[^\]]*\]", " ").Trim();
+        var segments = Regex.Split(withoutBrackets, @"\s+[-–—:]\s+|_+[-–—]+_+")
+            .Select(s => s.Trim())
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .ToArray();
+
+        if (segments.Length >= 2)
+        {
+            for (int split = segments.Length - 1; split >= 1; split--)
+            {
+                string showRaw = string.Join(" ", segments.Take(split));
+                string epRaw = string.Join(" ", segments.Skip(split));
+                AddCandidate(showRaw, epRaw, null, isExplicit: true);
+            }
+        }
+
+        string cleanNoYear = CleanVideoTitle(rawTitleWithoutExt, stripYear: false);
+        var words = cleanNoYear.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length is >= 2 and <= 10)
+        {
+            int maxShowWords = Math.Min(words.Length - 1, 5);
+            for (int k = maxShowWords; k >= 1; k--)
+            {
+                string showRaw = string.Join(" ", words.Take(k));
+                string epRaw = string.Join(" ", words.Skip(k));
+                AddCandidate(showRaw, epRaw, null, isExplicit: false);
+            }
+        }
+
+        return results;
+    }
+
+    private static string CleanTvShowSegment(string rawShowSegment)
+    {
+        if (string.IsNullOrWhiteSpace(rawShowSegment)) return string.Empty;
+        string stripped = Regex.Replace(rawShowSegment, @"[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]", " ");
+        return CleanVideoTitle(stripped, stripYear: true);
+    }
+
+    private static (int? EpisodeNumberHint, string CleanEpisode) CleanEpisodeSegment(string rawEpisodeSegment)
+    {
+        if (string.IsNullOrWhiteSpace(rawEpisodeSegment)) return (null, string.Empty);
+
+        string s = Regex.Replace(rawEpisodeSegment, @"\[[^\]]*\]|\(\s*(?:19|20)\d{2}\s*\)", " ").Trim();
+        int? epHint = null;
+
+        var delimitedNum = Regex.Match(s, @"^(?<ep>\d{1,3})\s*[-._)]\s*(?<rest>.+)$");
+        if (delimitedNum.Success && int.TryParse(delimitedNum.Groups["ep"].Value, out int parsedDelim) && parsedDelim > 0 && parsedDelim < 300)
+        {
+            epHint = parsedDelim;
+            s = delimitedNum.Groups["rest"].Value;
+        }
+        else
+        {
+            var zeroPaddedNum = Regex.Match(s, @"^(?<ep>0\d{1,2})\s+(?<rest>[A-Za-z].+)$");
+            if (zeroPaddedNum.Success && int.TryParse(zeroPaddedNum.Groups["ep"].Value, out int parsedPad) && parsedPad > 0)
+            {
+                epHint = parsedPad;
+                s = zeroPaddedNum.Groups["rest"].Value;
+            }
+        }
+
+        return (epHint, CleanVideoTitle(s, stripYear: false));
+    }
+
+    private sealed record MatchedEpisodeCandidate(int SeasonNumber, int EpisodeNumber, TmdbEpisodeSummary Episode, double Score);
+
+    private static async Task<(TmdbTvDetails? Details, MatchedEpisodeCandidate? Match)> FindBestEpisodeByNameAsync(
+        ITmdbService tmdb,
+        int showId,
+        int? seasonHint,
+        string episodeCandidate,
+        int? episodeNumberHint,
+        CancellationToken cancellationToken = default)
+    {
+        string normTarget = LocalMediaMatcher.CleanTitleForComparison(episodeCandidate);
+        if (string.IsNullOrWhiteSpace(normTarget)) return (null, null);
+
+        var tvDetails = await tmdb.GetTvFullDetailsAsync(showId, cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return (tvDetails, null);
+
+        var regularSeasons = (tvDetails?.Seasons ?? new List<TmdbTvSeasonSummary>())
+            .Where(s => s.SeasonNumber > 0)
+            .Select(s => s.SeasonNumber)
+            .Distinct()
+            .OrderBy(n => n)
+            .ToList();
+
+        bool hasSpecials = tvDetails?.Seasons?.Any(s => s.SeasonNumber == 0) == true;
+        if (regularSeasons.Count == 0)
+        {
+            regularSeasons.Add(seasonHint is > 0 ? seasonHint.Value : 1);
+        }
+
+        var orderedSeasons = new List<int>();
+        if (seasonHint.HasValue && seasonHint.Value >= 0)
+        {
+            orderedSeasons.Add(seasonHint.Value);
+        }
+        foreach (int sNum in regularSeasons)
+        {
+            if (!orderedSeasons.Contains(sNum)) orderedSeasons.Add(sNum);
+        }
+
+        const int MaxSeasonsToScan = 25;
+        const double MinimumEpisodeMatchScore = 72.0;
+
+        MatchedEpisodeCandidate? best = null;
+        foreach (int sNum in orderedSeasons.Take(MaxSeasonsToScan))
+        {
+            if (cancellationToken.IsCancellationRequested) break;
+            var seasonData = await tmdb.GetTvSeasonAsync(showId, sNum, cancellationToken);
+            if (seasonData?.Episodes == null || seasonData.Episodes.Count == 0) continue;
+
+            foreach (var ep in seasonData.Episodes)
+            {
+                double score = ScoreEpisodeNameMatch(normTarget, episodeNumberHint, ep);
+                if (score >= MinimumEpisodeMatchScore && (best == null || score > best.Score))
+                {
+                    int resolvedEpNum = ep.EpisodeNumber > 0 ? ep.EpisodeNumber : (episodeNumberHint ?? 1);
+                    best = new MatchedEpisodeCandidate(sNum, resolvedEpNum, ep, score);
+                }
+            }
+
+            if (best != null && best.Score >= 95.0)
+            {
+                return (tvDetails, best);
+            }
+        }
+
+        if (best == null && hasSpecials && !orderedSeasons.Contains(0) && !cancellationToken.IsCancellationRequested)
+        {
+            var specials = await tmdb.GetTvSeasonAsync(showId, 0, cancellationToken);
+            if (specials?.Episodes != null)
+            {
+                foreach (var ep in specials.Episodes)
+                {
+                    double score = ScoreEpisodeNameMatch(normTarget, episodeNumberHint, ep);
+                    if (score >= MinimumEpisodeMatchScore && (best == null || score > best.Score))
+                    {
+                        int resolvedEpNum = ep.EpisodeNumber > 0 ? ep.EpisodeNumber : (episodeNumberHint ?? 1);
+                        best = new MatchedEpisodeCandidate(0, resolvedEpNum, ep, score);
+                    }
+                }
+            }
+        }
+
+        return (tvDetails, best);
+    }
+
+    private static double ScoreEpisodeNameMatch(string normTarget, int? episodeNumberHint, TmdbEpisodeSummary? episode)
+    {
+        if (episode == null || string.IsNullOrWhiteSpace(episode.Name)) return 0;
+
+        string normEp = LocalMediaMatcher.CleanTitleForComparison(episode.Name);
+        if (string.IsNullOrWhiteSpace(normEp)) return 0;
+
+        static string StripArticle(string s)
+        {
+            if (s.StartsWith("the ", StringComparison.OrdinalIgnoreCase)) return s.Substring(4);
+            if (s.StartsWith("a ", StringComparison.OrdinalIgnoreCase)) return s.Substring(2);
+            if (s.StartsWith("an ", StringComparison.OrdinalIgnoreCase)) return s.Substring(3);
+            return s;
+        }
+
+        double score = 0;
+        if (string.Equals(normTarget, normEp, StringComparison.OrdinalIgnoreCase))
+        {
+            score = 100.0;
+        }
+        else
+        {
+            string compactTarget = normTarget.Replace(" ", "");
+            string compactEp = normEp.Replace(" ", "");
+            if (compactTarget.Length >= 4 && string.Equals(compactTarget, compactEp, StringComparison.OrdinalIgnoreCase))
+            {
+                score = 95.0;
+            }
+            else
+            {
+                string stripTarget = StripArticle(normTarget);
+                string stripEp = StripArticle(normEp);
+                if (stripTarget.Length >= 3 && stripEp.Length >= 3 &&
+                    string.Equals(stripTarget, stripEp, StringComparison.OrdinalIgnoreCase))
+                {
+                    score = 92.0;
+                }
+                else if (normTarget.Length >= 4 && normEp.Length >= 4)
+                {
+                    int maxLen = Math.Max(normTarget.Length, normEp.Length);
+                    int levDist = ComputeLevenshteinDistance(normTarget, normEp);
+                    double levSim = maxLen > 0 ? 1.0 - ((double)levDist / maxLen) : 0.0;
+                    if (levSim >= 0.85)
+                    {
+                        score = 85.0 * levSim;
+                    }
+                }
+            }
+        }
+
+        if (score > 0 && episodeNumberHint.HasValue && episode.EpisodeNumber == episodeNumberHint.Value)
+        {
+            score += 10.0;
+        }
+
+        return score;
     }
 
     private static readonly Dictionary<int, string> TmdbGenreNames = new()
@@ -962,7 +1692,21 @@ public static class VideoMetadataHelper
         return names.Count > 0 ? string.Join(", ", names) : null;
     }
 
-    public static void SyncWithRecentlyPlayed(MediaItem sourceItem, string? posterUrl, string? releaseYear, string? backdropUrl = null, string? logoUrl = null, bool clearIfEmpty = false)
+    public static void SyncWithRecentlyPlayed(
+        MediaItem sourceItem,
+        string? posterUrl,
+        string? releaseYear,
+        string? backdropUrl = null,
+        string? logoUrl = null,
+        bool clearIfEmpty = false,
+        string? director = null,
+        string? description = null,
+        string? genre = null,
+        string? officialTitle = null,
+        string? seriesTitle = null,
+        string? episodeTitle = null,
+        int? seasonNumber = null,
+        int? episodeNumber = null)
     {
         if (sourceItem == null) return;
         try
@@ -985,6 +1729,7 @@ public static class VideoMetadataHelper
                         recentMatch.BackdropUrl = backdropUrl;
                         recentMatch.LogoUrl = logoUrl;
                         recentMatch.ReleaseYear = releaseYear;
+                        recentMatch.OfficialTitle = null;
                         recentMatch.Director = null;
                         recentMatch.Description = null;
                         recentMatch.Genre = null;
@@ -995,6 +1740,17 @@ public static class VideoMetadataHelper
                         if (!string.IsNullOrEmpty(backdropUrl)) recentMatch.BackdropUrl = backdropUrl;
                         if (!string.IsNullOrEmpty(logoUrl)) recentMatch.LogoUrl = logoUrl;
                         if (!string.IsNullOrEmpty(releaseYear)) recentMatch.ReleaseYear = releaseYear;
+                        if (!string.IsNullOrEmpty(officialTitle)) recentMatch.OfficialTitle = officialTitle;
+                        if (!string.IsNullOrEmpty(seriesTitle)) recentMatch.SeriesTitle = seriesTitle;
+                        if (!string.IsNullOrEmpty(episodeTitle)) recentMatch.EpisodeTitle = episodeTitle;
+                        if (seasonNumber.HasValue && seasonNumber.Value > 0) recentMatch.SeasonNumber = seasonNumber.Value;
+                        if (episodeNumber.HasValue && episodeNumber.Value > 0) recentMatch.EpisodeNumber = episodeNumber.Value;
+                        if (!string.IsNullOrEmpty(director))
+                            recentMatch.Director = director;
+                        else if (IsPlaceholderDirector(recentMatch.Director))
+                            recentMatch.Director = null;
+                        if (!string.IsNullOrEmpty(description)) recentMatch.Description = description;
+                        if (!string.IsNullOrEmpty(genre)) recentMatch.Genre = genre;
                     }
                     _ = AppServices.History.SaveHistoryAsync();
                 }

@@ -1,37 +1,22 @@
 using System;
 using System.IO;
+using LumiereMediaPlayer.Helpers;
 
 namespace LumiereMediaPlayer.Services.Streaming
 {
     public static class AntiGravityLogger
     {
         private const long MaxLogBytes = 2 * 1024 * 1024;
-        private static readonly object _logLock = new();
-        private static readonly string LogPath;
-
-        static AntiGravityLogger()
-        {
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var logDir = Path.Combine(appData, "LumiereMediaPlayer");
-            Directory.CreateDirectory(logDir);
-            LogPath = Path.Combine(logDir, "debug.log");
-        }
+        private static readonly string LogDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "LumiereMediaPlayer");
 
         public static void Log(string message)
         {
             try
             {
                 var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
-                lock (_logLock)
-                {
-                    if (File.Exists(LogPath) && new FileInfo(LogPath).Length >= MaxLogBytes)
-                    {
-                        var archivePath = LogPath + ".old";
-                        File.Move(LogPath, archivePath, overwrite: true);
-                    }
-
-                    File.AppendAllText(LogPath, $"[{timestamp}] {message}\n");
-                }
+                RollingFileLogger.Enqueue(LogDir, "debug.log", "debug.log.old", $"[{timestamp}] {message}\n", MaxLogBytes);
             }
             catch { }
         }
@@ -40,12 +25,10 @@ namespace LumiereMediaPlayer.Services.Streaming
         {
             try
             {
-                lock (_logLock)
+                var logPath = Path.Combine(LogDir, "debug.log");
+                if (File.Exists(logPath))
                 {
-                    if (File.Exists(LogPath))
-                    {
-                        File.Delete(LogPath);
-                    }
+                    File.Delete(logPath);
                 }
             }
             catch { }

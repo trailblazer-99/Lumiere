@@ -492,13 +492,13 @@ namespace LumiereMediaPlayer.Helpers
                 """;
         }
 
-        public static bool IsDarkTheme() =>
+        public static bool IsDarkTheme() => !ThemeHelper.ResolveIsLight(
             (AppServices.Settings?.Current?.Theme ?? AppThemeOption.Default) switch
             {
-                AppThemeOption.Light => false,
-                AppThemeOption.Dark => true,
-                _ => Application.Current.RequestedTheme == ApplicationTheme.Dark
-            };
+                AppThemeOption.Light => ElementTheme.Light,
+                AppThemeOption.Dark => ElementTheme.Dark,
+                _ => ElementTheme.Default
+            });
 
         public static Task<CoreWebView2Environment> GetOrCreateEnvironmentAsync()
         {

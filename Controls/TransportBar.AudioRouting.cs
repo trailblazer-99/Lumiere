@@ -641,8 +641,8 @@ public sealed partial class TransportBar : UserControl
                 reverbPanel.Children.Add(new TextBlock { Text = "Reverb Environment", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 });
                 var reverbCombo = new ComboBox
                 {
-                    ItemsSource = new string[] { "None", "Small Room", "Medium Room", "Large Room", "Concert Hall", "Cave", "Auditorium" },
-                    SelectedItem = settings.SelectedReverbPreset,
+                    ItemsSource = Services.AudioDspManager.ReverbPresets,
+                    SelectedItem = Services.AudioDspManager.NormalizeReverbPreset(settings.SelectedReverbPreset),
                     HorizontalAlignment = HorizontalAlignment.Stretch
                 };
                 reverbPanel.Children.Add(reverbCombo);
@@ -660,17 +660,11 @@ public sealed partial class TransportBar : UserControl
                 string[] freqLabels = { "32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k" };
                 var sliders = new Slider[10];
                 var valueTexts = new TextBlock[10];
+                bool isApplyingPreset = false;
 
-                float[] gains = new float[10];
-                try
-                {
-                    var parts = settings.CustomEqualizerGains.Split(',');
-                    for (int i = 0; i < 10; i++)
-                    {
-                        if (i < parts.Length && float.TryParse(parts[i], out float g)) gains[i] = g;
-                    }
-                }
-                catch { }
+                float[] gains = settings.Equalizer == EqualizerPreset.Custom
+                    ? Services.AudioDspManager.ParseCustomGainsDb(settings.SavedCustomEqualizerGains)
+                    : Services.AudioDspManager.GetPresetGainsDb(settings.Equalizer);
 
                 for (int i = 0; i < 10; i++)
                 {
@@ -702,7 +696,7 @@ public sealed partial class TransportBar : UserControl
                     sliders[i].ValueChanged += (s, ev) =>
                     {
                         valueTexts[index].Text = $"{(int)ev.NewValue}dB";
-                        if (presetCombo.SelectedItem?.ToString() != "Custom")
+                        if (!isApplyingPreset && presetCombo.SelectedItem?.ToString() != "Custom")
                         {
                             presetCombo.SelectedItem = EqualizerPreset.Custom;
                         }
@@ -726,25 +720,24 @@ public sealed partial class TransportBar : UserControl
 
                 presetCombo.SelectionChanged += (s, ev) =>
                 {
-                    if (presetCombo.SelectedItem is EqualizerPreset p && p != EqualizerPreset.Custom)
+                    if (presetCombo.SelectedItem is EqualizerPreset p)
                     {
-                        float[] presetGains = p switch
-                        {
-                            EqualizerPreset.Pop => new float[] { -2, -1, 0, 2, 4, 4, 2, 0, -1, -2 },
-                            EqualizerPreset.Rock => new float[] { 4, 3, -1, -2, -1, 1, 3, 4, 4, 4 },
-                            EqualizerPreset.Classical => new float[] { 3, 2, 2, 2, -1, -1, -2, 0, 2, 3 },
-                            EqualizerPreset.BassBoost => new float[] { 6, 5, 4, 2, 0, 0, 0, 0, 0, 0 },
-                            EqualizerPreset.Jazz => new float[] { 3, 2, 1, 2, -1, -1, 0, 1, 2, 3 },
-                            EqualizerPreset.HipHop => new float[] { 5, 4, 2, 3, -1, -1, 1, 0, 2, 3 },
-                            EqualizerPreset.Electronic => new float[] { 4, 4, 2, 0, -2, 2, 1, 2, 4, 5 },
-                            EqualizerPreset.Vocal => new float[] { -2, -3, -3, 1, 4, 4, 4, 2, 1, -1 },
-                            _ => new float[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
-                        };
+                        float[] presetGains = p == EqualizerPreset.Custom
+                            ? Services.AudioDspManager.ParseCustomGainsDb(settings.SavedCustomEqualizerGains)
+                            : Services.AudioDspManager.GetPresetGainsDb(p);
 
-                        for (int i = 0; i < 10; i++)
+                        isApplyingPreset = true;
+                        try
                         {
-                            sliders[i].Value = presetGains[i];
-                            valueTexts[i].Text = $"{(int)presetGains[i]}dB";
+                            for (int i = 0; i < 10; i++)
+                            {
+                                sliders[i].Value = presetGains[i];
+                                valueTexts[i].Text = $"{(int)presetGains[i]}dB";
+                            }
+                        }
+                        finally
+                        {
+                            isApplyingPreset = false;
                         }
                     }
                 };
@@ -755,7 +748,7 @@ public sealed partial class TransportBar : UserControl
                     Content = stack,
                     PrimaryButtonText = "Save",
                     CloseButtonText = "Cancel",
-                    XamlRoot = this.XamlRoot,
+                    XamlRoot = this.XamlRoot ?? App.MainWindowContent?.XamlRoot,
                     RequestedTheme = ThemeHelper.GetEffectiveElementTheme(),
                     CornerRadius = new CornerRadius(8)
                 };
@@ -766,15 +759,20 @@ public sealed partial class TransportBar : UserControl
                     if (presetCombo.SelectedItem is EqualizerPreset preset)
                     {
                         settings.Equalizer = preset;
-                        settings.SelectedReverbPreset = reverbCombo.SelectedItem?.ToString() ?? "None";
+                        settings.SelectedReverbPreset = Services.AudioDspManager.NormalizeReverbPreset(reverbCombo.SelectedItem?.ToString());
 
-                        var newGains = string.Join(",", sliders.Select(sl => ((int)sl.Value).ToString()));
+                        var newGains = Services.AudioDspManager.FormatGainsCsv(sliders.Select(sl => (float)sl.Value).ToArray());
                         settings.CustomEqualizerGains = newGains;
+                        if (preset == EqualizerPreset.Custom)
+                        {
+                            settings.SavedCustomEqualizerGains = newGains;
+                        }
 
                         AppServices.Settings.Save();
                         if (AppServices.SettingsViewModel != null)
                         {
                             AppServices.SettingsViewModel.SelectedEqualizer = preset;
+                            AppServices.SettingsViewModel.Audio.SelectedReverbPreset = settings.SelectedReverbPreset;
                         }
 
                         AppServices.PlaybackViewModel.Session.ApplyAudioEffects();
@@ -947,7 +945,7 @@ public sealed partial class TransportBar : UserControl
             {
                 try
                 {
-                    playback.MediaPlayer.AudioDevice = null;
+                    playback.SetAudioDevice(null);
                     if (AudioDevicesSubItem is { } currentSub)
                     {
                         foreach (var itm in currentSub.Items)
@@ -1023,7 +1021,7 @@ public sealed partial class TransportBar : UserControl
                 {
                     try
                     {
-                        playback.MediaPlayer.AudioDevice = device;
+                        playback.SetAudioDevice(device);
                         if (AudioDevicesSubItem is { } currentSub)
                         {
                             foreach (var itm in currentSub.Items)
@@ -1203,11 +1201,13 @@ public sealed partial class TransportBar : UserControl
 
     public void TriggerEqualiser()
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         OnEqualiserClick(this, new RoutedEventArgs());
     }
 
     public void TriggerCastToDevice()
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         OnCastToDeviceClick(this, new RoutedEventArgs());
     }
 }

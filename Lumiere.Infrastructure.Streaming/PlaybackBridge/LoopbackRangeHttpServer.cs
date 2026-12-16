@@ -182,7 +182,7 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
                                 return;
                             }
 
-                            await ServeVariableAsync(stream, parts[2], variable, socketCts.Token).ConfigureAwait(false);
+                            await ServeVariableAsync(stream, method, parts[2], variable, socketCts.Token).ConfigureAwait(false);
                             return;
                         }
                     }
@@ -286,10 +286,12 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
 
     private static async Task ServeVariableAsync(
         NetworkStream stream,
+        string method,
         string leaf,
         VariableRoute variable,
         CancellationToken ct)
     {
+        bool isHead = string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase);
         string tokenParam = Uri.EscapeDataString(variable.Token);
 
         if (string.Equals(leaf, "playlist.m3u8", StringComparison.OrdinalIgnoreCase))
@@ -301,6 +303,7 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
             sb.AppendLine($"#EXT-X-TARGETDURATION:{(int)Math.Ceiling(variable.SegmentDurationSeconds)}");
             sb.AppendLine("#EXT-X-MEDIA-SEQUENCE:0");
             sb.AppendLine("#EXT-X-PLAYLIST-TYPE:VOD");
+            sb.AppendLine("#EXT-X-INDEPENDENT-SEGMENTS");
             sb.AppendLine($"#EXT-X-MAP:URI=\"init.mp4?token={tokenParam}\"");
 
             for (int i = 0; i < segCount; i++)
@@ -313,14 +316,19 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
 
             sb.AppendLine("#EXT-X-ENDLIST");
             byte[] m3u8 = Encoding.UTF8.GetBytes(sb.ToString());
-            await WriteBytesResponseAsync(stream, "200 OK", "application/vnd.apple.mpegurl", m3u8, ct).ConfigureAwait(false);
+            await WriteBytesResponseAsync(stream, "200 OK", "application/vnd.apple.mpegurl", isHead ? ReadOnlyMemory<byte>.Empty : m3u8, m3u8.Length, ct).ConfigureAwait(false);
             return;
         }
 
         if (string.Equals(leaf, "init.mp4", StringComparison.OrdinalIgnoreCase))
         {
+            if (isHead)
+            {
+                await WriteBytesResponseAsync(stream, "200 OK", "video/mp4", ReadOnlyMemory<byte>.Empty, 0, ct).ConfigureAwait(false);
+                return;
+            }
             var init = await variable.GetInitAsync(ct).ConfigureAwait(false);
-            await WriteBytesResponseAsync(stream, "200 OK", "video/mp4", init, ct).ConfigureAwait(false);
+            await WriteBytesResponseAsync(stream, "200 OK", "video/mp4", init, init.Length, ct).ConfigureAwait(false);
             return;
         }
 
@@ -328,13 +336,18 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
             leaf.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase) &&
             int.TryParse(leaf[4..^4], out int seq))
         {
+            if (isHead)
+            {
+                await WriteBytesResponseAsync(stream, "200 OK", "video/mp4", ReadOnlyMemory<byte>.Empty, 0, ct).ConfigureAwait(false);
+                return;
+            }
             var seg = await variable.GetSegmentAsync(seq, ct).ConfigureAwait(false);
             if (seg.IsEmpty)
             {
                 await WriteStatusAsync(stream, "404 Not Found", ct).ConfigureAwait(false);
                 return;
             }
-            await WriteBytesResponseAsync(stream, "200 OK", "video/iso.segment", seg, ct).ConfigureAwait(false);
+            await WriteBytesResponseAsync(stream, "200 OK", "video/mp4", seg, seg.Length, ct).ConfigureAwait(false);
             return;
         }
 
@@ -412,9 +425,12 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
             Encoding.UTF8.GetBytes(actual));
     }
 
-    private static Task WriteBytesResponseAsync(NetworkStream stream, string status, string contentType, ReadOnlyMemory<byte> payload, CancellationToken ct)
+    private static Task WriteBytesResponseAsync(NetworkStream stream, string status, string contentType, ReadOnlyMemory<byte> payload, CancellationToken ct) =>
+        WriteBytesResponseAsync(stream, status, contentType, payload, payload.Length, ct);
+
+    private static Task WriteBytesResponseAsync(NetworkStream stream, string status, string contentType, ReadOnlyMemory<byte> payload, int contentLength, CancellationToken ct)
     {
-        string headers = $"HTTP/1.1 {status}\r\nContent-Type: {contentType}\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
+        string headers = $"HTTP/1.1 {status}\r\nContent-Type: {contentType}\r\nAccept-Ranges: bytes\r\nContent-Length: {contentLength}\r\nConnection: close\r\n\r\n";
         return WriteHeaderAndBodyAsync(stream, Encoding.ASCII.GetBytes(headers), payload, ct);
     }
 

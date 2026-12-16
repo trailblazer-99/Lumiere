@@ -17,11 +17,17 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly EventHandler _settingsChangedHandler;
+    private readonly Action<AppUpdateInfo> _updateCheckedHandler;
     private readonly Microsoft.UI.Xaml.DispatcherTimer? _textScaleDebounceTimer;
+    private readonly Microsoft.UI.Xaml.DispatcherTimer? _focusThicknessDebounceTimer;
+    private bool _hasPendingTextScaleSave;
+    private bool _hasPendingFocusThicknessSave;
     private bool _isSyncing;
     private volatile bool _isDisposed;
     private string _downloadUri = string.Empty;
     private bool _isApplyingUpdateInfo;
+    private bool _suppressNextNoUpdateToast;
+    private System.Threading.CancellationTokenSource? _installCts;
 
     public bool IsDevelopmentDevice => UpdateService.IsDevelopmentDevice;
 
@@ -57,6 +63,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial ColorBlindMode SelectedColorBlindMode { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallUpdateCommand))]
     public partial bool IsCheckingForUpdates { get; set; }
 
@@ -65,7 +72,9 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     public partial bool IsUpdateAvailable { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallUpdateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelInstallUpdateCommand))]
     public partial bool IsInstallingUpdate { get; set; }
 
     [ObservableProperty]
@@ -75,10 +84,20 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial string UpdateStatusText { get; set; } = string.Empty;
     [ObservableProperty] public partial string LatestVersion { get; set; } = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReleaseNotes))]
+    public partial string ReleaseNotes { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsNoUpdatesAvailable { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<string> LibraryFolders { get; set; } = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoLibraryFolders))]
+    public partial IReadOnlyList<string> LibraryFolders { get; set; } = [];
 
+    public bool HasNoLibraryFolders => LibraryFolders == null || LibraryFolders.Count == 0;
+    public bool HasReleaseNotes => !string.IsNullOrWhiteSpace(ReleaseNotes);
+
+    public bool CanCheckForUpdates => !IsCheckingForUpdates && !IsInstallingUpdate;
     public bool CanInstallUpdate => IsUpdateAvailable && !IsCheckingForUpdates && !IsInstallingUpdate;
+    public bool CanCancelInstallUpdate => IsInstallingUpdate;
 
     private static readonly int[] SkipIntervals = [5, 10, 15, 30, 45, 60];
 
@@ -95,6 +114,8 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     }
 
     public string FocusIndicatorThicknessText => $"{FocusIndicatorThickness}px";
+    public string TextScaleText => $"{(int)Math.Round(TextScale * 100)}%";
+    public string AppVersionDisplay => $"Version {UpdateService.GetCurrentPackageDisplayVersion()}  •  Built with WinUI 3 & .NET 10";
 
     public int SelectedOpenFilePositionCornerIndex
     {
@@ -114,10 +135,19 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
         try
         {
-            _textScaleDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+            _textScaleDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _textScaleDebounceTimer.Tick += (s, e) =>
             {
                 _textScaleDebounceTimer.Stop();
+                _hasPendingTextScaleSave = false;
+                SaveAndApplyAccessibility();
+            };
+
+            _focusThicknessDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _focusThicknessDebounceTimer.Tick += (s, e) =>
+            {
+                _focusThicknessDebounceTimer.Stop();
+                _hasPendingFocusThicknessSave = false;
                 SaveAndApplyAccessibility();
             };
         }
@@ -136,6 +166,16 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _ = CheckWindowsHelloStatusAsync();
 
         UpdateStatusText = $"Current version: v{UpdateService.GetCurrentPackageDisplayVersion()}";
+        if (UpdateService.LastCheckResult != null)
+        {
+            ApplyUpdateInfo(UpdateService.LastCheckResult);
+        }
+
+        _updateCheckedHandler = info => App.DispatchToMainUiThread(() =>
+        {
+            if (!_isDisposed) ApplyUpdateInfo(info);
+        });
+        UpdateService.UpdateChecked += _updateCheckedHandler;
     }
 
     public GeneralSettingsViewModel()
@@ -147,7 +187,18 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         _isDisposed = true;
         _settingsService.SettingsChanged -= _settingsChangedHandler;
+        UpdateService.UpdateChecked -= _updateCheckedHandler;
+        _installCts?.Cancel();
+        _installCts?.Dispose();
+        _installCts = null;
         _textScaleDebounceTimer?.Stop();
+        _focusThicknessDebounceTimer?.Stop();
+        if (_hasPendingTextScaleSave || _hasPendingFocusThicknessSave)
+        {
+            _hasPendingTextScaleSave = false;
+            _hasPendingFocusThicknessSave = false;
+            SaveAndApplyAccessibility();
+        }
     }
 
     public void SyncFromSettings()
@@ -194,6 +245,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedOpenFilePositionCornerIndex));
         OnPropertyChanged(nameof(SelectedColorBlindModeIndex));
         OnPropertyChanged(nameof(FocusIndicatorThicknessText));
+        OnPropertyChanged(nameof(TextScaleText));
 
         try
         {
@@ -211,11 +263,35 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _isApplyingUpdateInfo = true;
         try
         {
+            ReleaseNotes = info.ReleaseNotes ?? string.Empty;
+
             if (info.IsDevelopmentDevice)
             {
                 IsUpdateAvailable = false;
-                IsNoUpdatesAvailable = true;
-                UpdateStatusText = $"Authoring device build (v{info.CurrentVersion}). Latest release is v{info.LatestVersion}.";
+                if (info.CheckSucceeded && !string.IsNullOrWhiteSpace(info.LatestVersion))
+                {
+                    IsNoUpdatesAvailable = true;
+                    UpdateStatusText = $"Authoring device build (v{info.CurrentVersion}). Latest release is v{info.LatestVersion}.";
+                }
+                else
+                {
+                    IsNoUpdatesAvailable = false;
+                    UpdateStatusText = !string.IsNullOrWhiteSpace(info.StatusMessage)
+                        ? info.StatusMessage
+                        : $"Authoring device build (v{info.CurrentVersion}). Unable to reach update servers.";
+                }
+                return;
+            }
+
+            if (!info.CheckSucceeded && string.IsNullOrWhiteSpace(info.LatestVersion))
+            {
+                IsUpdateAvailable = false;
+                IsNoUpdatesAvailable = false;
+                UpdateStatusText = !string.IsNullOrWhiteSpace(info.StatusMessage)
+                    ? info.StatusMessage
+                    : (string.IsNullOrWhiteSpace(info.CurrentVersion)
+                        ? "Unable to reach update servers. Please try again later."
+                        : $"Unable to reach update servers (Current version: v{info.CurrentVersion}).");
                 return;
             }
 
@@ -229,7 +305,9 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 {
                     version = $"v{version}";
                 }
-                UpdateStatusText = version;
+                UpdateStatusText = !string.IsNullOrWhiteSpace(info.ReleaseTitle)
+                    ? $"{version} — {info.ReleaseTitle}"
+                    : version;
                 LatestVersion = info.LatestVersion ?? string.Empty;
                 _downloadUri = info.DownloadUri ?? string.Empty;
                 App.MainWindowInstance?.ShowUpdateNotification(info);
@@ -239,6 +317,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 IsUpdateAvailable = false;
                 IsNoUpdatesAvailable = true;
                 UpdateStatusText = $"No Updates: You're on the latest version (v{info.CurrentVersion}).";
+                App.MainWindowInstance?.ClearUpdateNotification();
             }
         }
         finally
@@ -265,6 +344,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             _settingsService.Save();
             if (value && !_isDisposed && !IsDevelopmentDevice && App.MainDispatcher != null)
             {
+                _suppressNextNoUpdateToast = true;
                 _ = CheckForUpdatesAsync();
             }
         }
@@ -312,6 +392,16 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.RememberLastPlayedTrack = value;
             _settingsService.Save();
+            if (!value)
+            {
+                try
+                {
+                    var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
+                    localSettings.Values.Remove("LastPlayedTrackId");
+                    localSettings.Values.Remove("LastPlayedTrackFallback");
+                }
+                catch { }
+            }
         }
     }
 
@@ -331,7 +421,11 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Save();
         if (value)
         {
-            AppIconHelper.UpdateAppIcon();
+            AppIconHelper.UpdateAppIcon(forceShortcutSync: true);
+        }
+        else
+        {
+            AppIconHelper.RemoveShellShortcuts();
         }
     }
 
@@ -374,55 +468,101 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         if (_isSyncing) return;
 
+        var hwnd = App.MainWindowInstance != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero;
         if (value)
         {
-            _ = System.Threading.Tasks.Task.Run(async () =>
-            {
-                try
-                {
-                    var hwnd = App.MainWindowInstance != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero;
-                    var result = await WindowsHelloHelper.RequestVerificationAsync(hwnd, "Verify your identity to enable Lumière App Lock");
-
-                    App.MainDispatcher?.TryEnqueue(() =>
-                    {
-                        if (result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Verified)
-                        {
-                            _settingsService.Current.EnableAppLock = true;
-                            _settingsService.Save();
-                            WindowsHelloStatusText = "App Lock is active. Authentication is required to unlock Lumière.";
-                        }
-                        else
-                        {
-                            _isSyncing = true;
-                            EnableAppLock = false;
-                            _isSyncing = false;
-                            _settingsService.Current.EnableAppLock = false;
-                            _settingsService.Save();
-                            WindowsHelloStatusText = result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Canceled
-                                ? "Authentication canceled. App Lock remains off."
-                                : "Authentication failed. App Lock could not be enabled.";
-                        }
-                    });
-                }
-                catch (Exception ex)
-                {
-                    App.MainDispatcher?.TryEnqueue(() =>
-                    {
-                        _isSyncing = true;
-                        EnableAppLock = false;
-                        _isSyncing = false;
-                        _settingsService.Current.EnableAppLock = false;
-                        _settingsService.Save();
-                        WindowsHelloStatusText = $"Authentication error: {ex.Message}";
-                    });
-                }
-            });
+            _ = VerifyAndEnableAppLockAsync(hwnd);
+        }
+        else if (App.MainWindowInstance != null)
+        {
+            _ = VerifyAndDisableAppLockAsync(hwnd);
         }
         else
         {
             _settingsService.Current.EnableAppLock = false;
             _settingsService.Save();
             WindowsHelloStatusText = "App Lock is disabled.";
+        }
+    }
+
+    private async System.Threading.Tasks.Task VerifyAndEnableAppLockAsync(IntPtr hwnd)
+    {
+        try
+        {
+            var result = await WindowsHelloHelper.RequestVerificationAsync(hwnd, "Verify your identity to enable Lumière App Lock");
+            if (result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Verified)
+            {
+                _settingsService.Current.EnableAppLock = true;
+                _settingsService.Save();
+                WindowsHelloStatusText = "App Lock is active. Authentication is required to unlock Lumière.";
+            }
+            else
+            {
+                _isSyncing = true;
+                EnableAppLock = false;
+                _isSyncing = false;
+                _settingsService.Current.EnableAppLock = false;
+                _settingsService.Save();
+                if (result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Canceled)
+                {
+                    WindowsHelloStatusText = "Authentication canceled. App Lock remains off.";
+                }
+                else
+                {
+                    var avail = await WindowsHelloHelper.CheckAvailabilityAsync();
+                    WindowsHelloStatusText = $"{WindowsHelloHelper.GetAvailabilityDescription(avail)}. App Lock remains off.";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _isSyncing = true;
+            EnableAppLock = false;
+            _isSyncing = false;
+            _settingsService.Current.EnableAppLock = false;
+            _settingsService.Save();
+            WindowsHelloStatusText = $"Authentication error: {ex.Message}";
+        }
+    }
+
+    private async System.Threading.Tasks.Task VerifyAndDisableAppLockAsync(IntPtr hwnd)
+    {
+        try
+        {
+            var availability = await WindowsHelloHelper.CheckAvailabilityAsync();
+            if (availability != Windows.Security.Credentials.UI.UserConsentVerifierAvailability.Available)
+            {
+                _settingsService.Current.EnableAppLock = false;
+                _settingsService.Save();
+                WindowsHelloStatusText = $"{WindowsHelloHelper.GetAvailabilityDescription(availability)}. App Lock disabled.";
+                return;
+            }
+
+            var result = await WindowsHelloHelper.RequestVerificationAsync(hwnd, "Verify your identity to disable Lumière App Lock");
+            if (result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Verified)
+            {
+                _settingsService.Current.EnableAppLock = false;
+                _settingsService.Save();
+                WindowsHelloStatusText = "App Lock is disabled.";
+            }
+            else
+            {
+                _isSyncing = true;
+                EnableAppLock = true;
+                _isSyncing = false;
+                _settingsService.Current.EnableAppLock = true;
+                _settingsService.Save();
+                WindowsHelloStatusText = result == Windows.Security.Credentials.UI.UserConsentVerificationResult.Canceled
+                    ? "Authentication canceled. App Lock remains active."
+                    : "Authentication failed. App Lock remains active.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _isSyncing = true;
+            EnableAppLock = true;
+            _isSyncing = false;
+            WindowsHelloStatusText = $"Authentication error: {ex.Message}";
         }
     }
 
@@ -449,8 +589,18 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.TextScale = value;
-            _textScaleDebounceTimer?.Stop();
-            _textScaleDebounceTimer?.Start();
+            OnPropertyChanged(nameof(TextScaleText));
+            _hasPendingTextScaleSave = true;
+            if (_textScaleDebounceTimer != null)
+            {
+                _textScaleDebounceTimer.Stop();
+                _textScaleDebounceTimer.Start();
+            }
+            else
+            {
+                _hasPendingTextScaleSave = false;
+                SaveAndApplyAccessibility();
+            }
         }
     }
 
@@ -477,7 +627,17 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.CaptionsAlwaysOn = value;
-            SaveAndApplyAccessibility();
+            _settingsService.Save();
+            if (App.MainWindowContent != null)
+            {
+                try
+                {
+                    var session = AppServices.PlaybackViewModel?.Session;
+                    (session as Services.PlaybackSession)?.ClearManualSubtitleOverride();
+                    AccessibilityHelper.ApplyCaptionsPreference(session?.MediaPlayer);
+                }
+                catch { }
+            }
         }
     }
 
@@ -486,7 +646,11 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         if (!_isSyncing)
         {
             _settingsService.Current.VisualNotificationsForSound = value;
-            SaveAndApplyAccessibility();
+            _settingsService.Save();
+            if (value)
+            {
+                AccessibilityHelper.NotifySoundCue("Visual sound alerts enabled", SoundCueKind.Info);
+            }
         }
     }
 
@@ -503,8 +667,19 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         if (_isSyncing) return;
         _settingsService.Current.FocusIndicatorThickness = value;
-        SaveAndApplyAccessibility();
         OnPropertyChanged(nameof(FocusIndicatorThicknessText));
+        AccessibilityHelper.ApplyFocusResourcesOnly(_settingsService.Current);
+        _hasPendingFocusThicknessSave = true;
+        if (_focusThicknessDebounceTimer != null)
+        {
+            _focusThicknessDebounceTimer.Stop();
+            _focusThicknessDebounceTimer.Start();
+        }
+        else
+        {
+            _hasPendingFocusThicknessSave = false;
+            SaveAndApplyAccessibility();
+        }
     }
 
     partial void OnAutoReadControlsChanged(bool value)
@@ -546,10 +721,12 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
     public async System.Threading.Tasks.Task CheckForUpdatesAsync()
     {
-        if (IsCheckingForUpdates) return;
+        if (!CanCheckForUpdates) return;
+        bool suppressNoUpdateToast = _suppressNextNoUpdateToast;
+        _suppressNextNoUpdateToast = false;
         IsCheckingForUpdates = true;
         IsNoUpdatesAvailable = false;
         UpdateStatusText = "Checking for updates...";
@@ -558,11 +735,24 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         try
         {
             var info = await UpdateService.CheckForUpdatesAsync();
+            if (info.CheckSucceeded && _settingsService.Current.AutoCheckForUpdates)
+            {
+                UpdateService.RecordAutoCheckUtc();
+            }
+
+            if (!info.CheckSucceeded && !info.IsDevelopmentDevice && string.IsNullOrEmpty(info.LatestVersion))
+            {
+                ApplyUpdateInfo(info);
+                return;
+            }
 
             if (info.IsDevelopmentDevice)
             {
                 ApplyUpdateInfo(info);
-                NotifyDevelopmentDevice(info.CurrentVersion, info.LatestVersion);
+                if (!suppressNoUpdateToast)
+                {
+                    NotifyDevelopmentDevice(info.CurrentVersion, info.LatestVersion);
+                }
             }
             else if (info.IsUpdateAvailable)
             {
@@ -571,10 +761,11 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             }
             else if (info.CheckSucceeded || !string.IsNullOrEmpty(info.LatestVersion))
             {
-                IsUpdateAvailable = false;
-                IsNoUpdatesAvailable = true;
-                UpdateStatusText = $"No Updates: You're on the latest version (v{info.CurrentVersion}).";
-                NotifyNoUpdatesAvailable(info.CurrentVersion);
+                ApplyUpdateInfo(info);
+                if (!suppressNoUpdateToast)
+                {
+                    NotifyNoUpdatesAvailable(info.CurrentVersion);
+                }
             }
             else if (!string.IsNullOrEmpty(info.CurrentVersion))
             {
@@ -611,7 +802,6 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         App.MainDispatcher?.TryEnqueue(() =>
         {
-            App.MainWindowInstance?.ShowUpdateNotification(info);
             App.MainWindowInstance?.ShowBottomToast("Update available", $"v{info.LatestVersion} is available to install", "\uE896");
         });
     }
@@ -620,7 +810,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         App.MainDispatcher?.TryEnqueue(() =>
         {
-            App.MainWindowInstance?.ShowBottomToast("Authoring Device", $"Local dev build active (Remote: v{latestVersion})", "\uE7BE");
+            App.MainWindowInstance?.ShowBottomToast("Authoring Device", string.IsNullOrWhiteSpace(latestVersion) ? $"Local dev build v{currentVersion} active" : $"Local dev build active (Remote: v{latestVersion})", "\uE7BE");
         });
     }
 
@@ -633,6 +823,10 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         UpdateStatusText = string.IsNullOrEmpty(LatestVersion)
             ? "Downloading update package..."
             : $"Downloading v{LatestVersion}...";
+
+        _installCts?.Dispose();
+        _installCts = new System.Threading.CancellationTokenSource();
+        var ct = _installCts.Token;
 
         try
         {
@@ -654,8 +848,16 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 }
             });
 
-            var result = await UpdateService.InstallUpdateDetailedAsync(_downloadUri, progress);
+            var result = await UpdateService.InstallUpdateDetailedAsync(_downloadUri, progress, ct);
             ApplyInstallResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplyInstallResult(new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Cancelled
+            });
         }
         catch (Exception ex)
         {
@@ -664,8 +866,22 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            _installCts?.Dispose();
+            _installCts = null;
             IsInstallingUpdate = false;
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCancelInstallUpdate))]
+    public void CancelInstallUpdate()
+    {
+        if (!IsInstallingUpdate) return;
+        InstallButtonText = "Cancelling...";
+        try
+        {
+            _installCts?.Cancel();
+        }
+        catch { }
     }
 
     internal void ApplyInstallResult(UpdateInstallResult result)
@@ -733,17 +949,36 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         _settingsService.ResetSettings();
         SyncFromSettings();
-        if (App.MainWindowContent != null)
+        if (App.MainWindowContent != null && App.MainWindowInstance is MainWindow mainWindow)
         {
             try
             {
+                AppIconHelper.RemoveShellShortcuts();
                 ThemeHelper.ApplyTheme(App.MainWindowContent, _settingsService.Current.Theme);
                 ThemeHelper.ApplyAccentColor(_settingsService.Current.AccentColor);
                 AccessibilityHelper.Apply(_settingsService.Current);
+                mainWindow.ApplyBackdrop(_settingsService.Current.BackdropType);
+                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+                mainWindow.UpdateTheme();
+                mainWindow.UpdateTransportBarVisibility();
+                AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects();
+                try
+                {
+                    var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
+                    if (player != null)
+                    {
+                        Windows.Media.Playback.MediaPlaybackItem? item = player.Source as Windows.Media.Playback.MediaPlaybackItem
+                            ?? (player.Source as Windows.Media.Playback.MediaPlaybackList)?.CurrentItem;
+                        AppServices.HdrPipeline?.ConfigurePipeline(player, item);
+                    }
+                }
+                catch { }
+                Microsoft.UI.Xaml.ElementSoundPlayer.State = _settingsService.Current.EnableSoundEffects
+                    ? Microsoft.UI.Xaml.ElementSoundPlayerState.On
+                    : Microsoft.UI.Xaml.ElementSoundPlayerState.Off;
             }
             catch { }
         }
-        App.MainWindowInstance?.UpdateTheme();
     }
 
     [RelayCommand]
@@ -756,19 +991,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void ClearSearchHistory()
     {
-        try
-        {
-            var s = Windows.Storage.ApplicationData.Current.LocalSettings;
-            var keysToRemove = new List<string>();
-            foreach (var pair in s.Values)
-            {
-                if (pair.Key.StartsWith("Search_"))
-                    keysToRemove.Add(pair.Key);
-            }
-            foreach (var key in keysToRemove)
-                s.Values.Remove(key);
-        }
-        catch { }
+        Services.Search.SearchHistoryService.ClearHistory();
     }
 
     [RelayCommand]
@@ -795,8 +1018,13 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             var keysToRemove = new List<string>();
             foreach (var pair in s.Values)
             {
-                if (pair.Key.StartsWith("Recent_"))
+                if (pair.Key.StartsWith("Recent_", StringComparison.Ordinal) ||
+                    pair.Key.StartsWith("TrackPos_", StringComparison.Ordinal) ||
+                    string.Equals(pair.Key, "LastPlayedTrackId", StringComparison.Ordinal) ||
+                    string.Equals(pair.Key, "LastPlayedTrackFallback", StringComparison.Ordinal))
+                {
                     keysToRemove.Add(pair.Key);
+                }
             }
             foreach (var key in keysToRemove)
                 s.Values.Remove(key);

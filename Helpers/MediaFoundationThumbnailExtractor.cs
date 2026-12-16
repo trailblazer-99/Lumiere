@@ -378,6 +378,174 @@ public static class MediaFoundationThumbnailExtractor
         return _activeReader;
     }
 
+    public static (int Width, int Height) ComputeAspectFitThumbnailSize(uint srcW, uint srcH, int maxWidth, int maxHeight)
+    {
+        if (srcW == 0 || srcH == 0 || maxWidth <= 0 || maxHeight <= 0)
+        {
+            return (Math.Max(2, maxWidth), Math.Max(2, maxHeight));
+        }
+        double scale = Math.Min((double)maxWidth / srcW, (double)maxHeight / srcH);
+        int width = Math.Max(2, (int)Math.Round(srcW * scale));
+        int height = Math.Max(2, (int)Math.Round(srcH * scale));
+        return (width, height);
+    }
+
+    /// <summary>
+    /// Extracts a high-speed aspect-preserving video frame scaled to fit within <paramref name="maxWidth"/> x <paramref name="maxHeight"/>.
+    /// </summary>
+    public static (byte[] Pixels, int Width, int Height)? ExtractThumbnailAspectFitBgra(
+        string filePath,
+        double seconds,
+        int maxWidth = 160,
+        int maxHeight = 90)
+    {
+        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+            return null;
+
+        EnsureInitialized();
+
+        lock (_readerLock)
+        {
+            ResetIdleTimer();
+
+            try
+            {
+                var activeReader = EnsureActiveReaderLocked(filePath);
+                if (activeReader == null) return null;
+
+                Guid timeFormat = Guid.Empty;
+                PropVariant pv = new PropVariant
+                {
+                    vt = 20, // VT_I8
+                    hVal = (long)(Math.Max(0.0, seconds) * 10_000_000.0)
+                };
+
+                activeReader.SetCurrentPosition(ref timeFormat, ref pv);
+
+                IMFSample? sample = null;
+                uint flags = 0;
+
+                for (int i = 0; i < 15; i++)
+                {
+                    int hrRead = activeReader.ReadSample(_videoStreamIndex, 0, out _, out flags, out _, out sample);
+                    if ((flags & (MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED | MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) != 0)
+                    {
+                        RefreshMediaTypeMetricsLocked(activeReader);
+                    }
+                    if (hrRead != 0 || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) != 0)
+                    {
+                        if (sample != null) { Marshal.ReleaseComObject(sample); sample = null; }
+                        break;
+                    }
+                    if (sample != null)
+                    {
+                        int hrCount = sample.GetBufferCount(out uint count);
+                        if (hrCount == 0 && count > 0) break;
+                        Marshal.ReleaseComObject(sample);
+                        sample = null;
+                    }
+                }
+
+                if (sample == null) return null;
+
+                RefreshMediaTypeMetricsLocked(activeReader);
+
+                try
+                {
+                    uint srcW = _nativeWidth > 0 ? _nativeWidth : 1920;
+                    uint srcH = _nativeHeight > 0 ? _nativeHeight : 1080;
+                    var (fitW, fitH) = ComputeAspectFitThumbnailSize(srcW, srcH, maxWidth, maxHeight);
+
+                    if (sample.GetBufferCount(out uint bufCount) == 0 && bufCount == 1 &&
+                        sample.GetBufferByIndex(0, out var firstBuf) == 0 && firstBuf != null)
+                    {
+                        try
+                        {
+                            if (firstBuf is IMF2DBuffer buf2D &&
+                                buf2D.Lock2D(out IntPtr scanline0, out int pitch2D) == 0 &&
+                                scanline0 != IntPtr.Zero &&
+                                pitch2D != 0 &&
+                                Math.Abs((long)pitch2D) >= (long)srcW * 4)
+                            {
+                                try
+                                {
+                                    return (DownsampleScanlinesToBgra(scanline0, pitch2D, srcW, srcH, fitW, fitH), fitW, fitH);
+                                }
+                                finally
+                                {
+                                    buf2D.Unlock2D();
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            try { Marshal.ReleaseComObject(firstBuf); } catch { }
+                        }
+                    }
+
+                    int hrBuf = sample.ConvertToContiguousBuffer(out var buffer);
+                    if (hrBuf != 0 || buffer == null) return null;
+
+                    try
+                    {
+                        int hrLock = buffer.Lock(out IntPtr pData, out _, out uint curLen);
+                        if (hrLock != 0 || pData == IntPtr.Zero || curLen == 0) return null;
+
+                        try
+                        {
+                            int rowMinBytes = (int)(srcW * 4);
+                            int strideBytes = _defaultStride;
+                            if (strideBytes == 0 || Math.Abs((long)strideBytes) < rowMinBytes)
+                            {
+                                long minBytes = (long)srcW * srcH * 4;
+                                if (curLen >= (ulong)minBytes && (curLen % srcH) == 0)
+                                {
+                                    strideBytes = (int)(curLen / srcH);
+                                }
+                                else
+                                {
+                                    strideBytes = rowMinBytes;
+                                }
+                            }
+
+                            int absStride = Math.Abs(strideBytes);
+                            if ((long)absStride * srcH > curLen)
+                            {
+                                uint maxRows = (uint)(curLen / (ulong)Math.Max(1, absStride));
+                                if (maxRows == 0) return null;
+                                srcH = Math.Min(srcH, maxRows);
+                            }
+
+                            IntPtr scanline0 = strideBytes >= 0
+                                ? pData
+                                : IntPtr.Add(pData, checked((int)((long)(srcH - 1) * absStride)));
+
+                            return (DownsampleScanlinesToBgra(scanline0, strideBytes, srcW, srcH, fitW, fitH), fitW, fitH);
+                        }
+                        finally
+                        {
+                            buffer.Unlock();
+                        }
+                    }
+                    finally
+                    {
+                        try { Marshal.ReleaseComObject(buffer); } catch { }
+                    }
+                }
+                finally
+                {
+                    try { Marshal.ReleaseComObject(sample); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"MediaFoundationThumbnailExtractor.ExtractThumbnailAspectFitBgra error: {ex.Message}");
+                CloseActiveReaderLocked();
+                return null;
+            }
+        }
+    }
+
     /// <summary>
     /// Extracts a high-speed video frame at the specified timestamp in seconds,
     /// downsampling it directly into a compact 160x90 BGRA byte array (57,600 bytes).
@@ -625,9 +793,13 @@ public static class MediaFoundationThumbnailExtractor
         }
         catch { }
 
-        // Let .NET RCW garbage collection manage COM reader release naturally to avoid invalidating wrappers across worker threads
+        var reader = _activeReader;
         _activeReader = null;
         _activeFilePath = null;
+        if (reader != null)
+        {
+            try { Marshal.FinalReleaseComObject(reader); } catch { }
+        }
     }
 
     private static void ResetIdleTimer()

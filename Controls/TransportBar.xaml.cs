@@ -53,6 +53,8 @@ public sealed partial class TransportBar : UserControl
     private bool _isFullscreenPresentation;
     private bool _isMiniVideoActive;
     private MediaItem? _observedTrack;
+    private EventHandler? _settingsChangedHandler;
+    private string? _artTrackId;
 
 
     public event EventHandler? PlayPauseRequested;
@@ -92,9 +94,10 @@ public sealed partial class TransportBar : UserControl
 
     public TransportBar()
     {
+        StartupProfiler.Mark("TBar.Start");
         InitializeComponent();
+        StartupProfiler.Mark("TBar.InitComp");
         InitializeFlyoutRootBoundsOnce();
-        try { if (Player != null) Player.Source = new LottieLogo1(); } catch { }
         ActualThemeChanged += (_, _) =>
         {
             UpdateAcrylicBackground();
@@ -105,15 +108,13 @@ public sealed partial class TransportBar : UserControl
             UpdateRepeatVisual();
             RefreshTransportButtonsEnabledForeground();
         };
-        UpdateAcrylicBackground();
         UpdatePlayPauseIcon();
-        ApplyAllFlyoutsTheming();
-        SyncVolumeUi();
         UpdateShuffleVisual();
         UpdateReplayVisual();
         UpdateRepeatVisual();
         UpdateThumbVisibility(animate: false);
         InitializeTransportIconTheming();
+        StartupProfiler.Mark("TBar.End");
         Loaded += (_, _) =>
         {
             try
@@ -121,10 +122,7 @@ public sealed partial class TransportBar : UserControl
                 var lumexVm = AppServices.LumexTelemetryViewModel;
                 lumexVm.PropertyChanged -= OnLumexTelemetryPropertyChanged;
                 lumexVm.PropertyChanged += OnLumexTelemetryPropertyChanged;
-                if (LumexStreamButton != null)
-                {
-                    LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
-                }
+                SyncLumexQualityPillUi(lumexVm);
             }
             catch { }
             UpdateAcrylicBackground();
@@ -132,10 +130,15 @@ public sealed partial class TransportBar : UserControl
             SyncLiquidGlassSlidersUi();
             Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
             Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged += OnLiquidGlassServiceParametersChanged;
+            if (_settingsChangedHandler == null && AppServices.Settings != null)
+            {
+                _settingsChangedHandler = OnAppSettingsChanged;
+                AppServices.Settings.SettingsChanged += _settingsChangedHandler;
+            }
             UpdateShuffleVisual();
             UpdateReplayVisual();
             UpdateRepeatVisual();
-            ApplyAllFlyoutsTheming();
+            RefreshSkipIntervalVisuals();
             if (HoverPreviewPopup != null && HoverPreviewPopup.XamlRoot == null)
             {
                 HoverPreviewPopup.XamlRoot = this.XamlRoot ?? App.MainWindowInstance?.Content?.XamlRoot;
@@ -149,6 +152,17 @@ public sealed partial class TransportBar : UserControl
             {
                 ObserveCurrentTrack(null, CurrentTrack);
             }
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                try
+                {
+                    if (Player != null && Player.Source == null)
+                    {
+                        Player.Source = new LottieLogo1();
+                    }
+                }
+                catch { }
+            });
             RefreshAudioDevicesCacheInBackground();
         };
         Unloaded += OnUnloaded;
@@ -174,11 +188,33 @@ public sealed partial class TransportBar : UserControl
         }
     }
 
+    private void OnAppSettingsChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                RefreshMiniArtworkAndDimensions();
+                RefreshSkipIntervalVisuals();
+            });
+        }
+        else
+        {
+            RefreshMiniArtworkAndDimensions();
+            RefreshSkipIntervalVisuals();
+        }
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _iconDecayTimer?.Stop();
         _iconDecayStates.Clear();
         Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
+        if (_settingsChangedHandler != null && AppServices.Settings != null)
+        {
+            AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
+            _settingsChangedHandler = null;
+        }
         try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch { }
         FlushLiquidGlassSettingsSave();
         UpdateLiquidGlassBarHost(false);
@@ -302,13 +338,22 @@ public sealed partial class TransportBar : UserControl
             UpdateThumbVisibility(animate: true);
 
             SetMiniVideoPlayer(null);
+            _artTrackId = null;
             if (ArtImage != null)
             {
                 ArtImage.Source = null;
                 ArtImage.Visibility = Visibility.Collapsed;
             }
-            if (FallbackIcon != null) FallbackIcon.Visibility = Visibility.Visible;
-            if (MiniAlbumArt != null) MiniAlbumArt.Visibility = Visibility.Visible;
+            if (FallbackIcon != null)
+            {
+                FallbackIcon.Glyph = "\uE8D6";
+                FallbackIcon.Visibility = Visibility.Visible;
+            }
+            if (MiniAlbumArt != null)
+            {
+                MiniAlbumArt.Visibility = Visibility.Visible;
+                RefreshMiniArtDimensions();
+            }
             if (TrackArtistText != null) TrackArtistText.Visibility = Visibility.Visible;
 
             // Disable playback controls when nothing is playing
@@ -381,25 +426,12 @@ public sealed partial class TransportBar : UserControl
         }
         UpdateThumbVisibility(animate: true);
 
-        // Preserve thumbnail art and populate poster image across both fullscreen and windowed modes
+        // Preserve thumbnail art and populate poster/backdrop image matching selected CardOrientation
         if (MiniAlbumArt != null)
         {
             MiniAlbumArt.Visibility = Visibility.Visible;
-            RefreshMiniArtDimensions();
         }
-        if (ArtImage != null)
-        {
-            var imgSource = Helpers.ImageBindHelper.SafeImageFromUrl(CurrentTrack.PosterUrl, 128);
-            ArtImage.Source = imgSource;
-            if (!_isMiniVideoActive)
-            {
-                ArtImage.Visibility = imgSource != null ? Visibility.Visible : Visibility.Collapsed;
-                if (FallbackIcon != null)
-                {
-                    FallbackIcon.Visibility = imgSource != null ? Visibility.Collapsed : Visibility.Visible;
-                }
-            }
-        }
+        RefreshMiniArtworkAndDimensions();
 
         if (_isFullscreenPresentation)
         {
@@ -534,17 +566,20 @@ public sealed partial class TransportBar : UserControl
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (PlayPauseIcon != null) TriggerIconClickAccent(PlayPauseIcon, PlayPauseButton);
         try { PlayPauseRequested?.Invoke(this, EventArgs.Empty); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[OnPlayPauseClick] error: {ex.Message}"); }
     }
     private void OnPreviousClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (PreviousIcon != null) TriggerIconClickAccent(PreviousIcon, PreviousButton);
         PreviousRequested?.Invoke(this, EventArgs.Empty);
     }
     private void OnStopClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (StopIcon != null) TriggerIconClickAccent(StopIcon, StopButton);
         if (StopButton != null)
         {
@@ -557,11 +592,20 @@ public sealed partial class TransportBar : UserControl
     }
     private void OnNextClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (NextIcon != null) TriggerIconClickAccent(NextIcon, NextButton);
         NextRequested?.Invoke(this, EventArgs.Empty);
     }
-    private void OnShuffleClick(object sender, RoutedEventArgs e) => ShuffleRequested?.Invoke(this, EventArgs.Empty);
-    private void OnRepeatClick(object sender, RoutedEventArgs e) => RepeatRequested?.Invoke(this, EventArgs.Empty);
+    private void OnShuffleClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
+        ShuffleRequested?.Invoke(this, EventArgs.Empty);
+    }
+    private void OnRepeatClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
+        RepeatRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     private bool _isShuffleEnabled;
     public bool IsShuffleEnabled
@@ -734,6 +778,44 @@ public sealed partial class TransportBar : UserControl
                 break;
         }
     }
+
+    internal void RefreshSkipIntervalVisuals()
+    {
+        int backSeconds = SkipIntervalHelper.GetConfiguredBackwardSeconds();
+        int forwardSeconds = SkipIntervalHelper.GetConfiguredForwardSeconds();
+
+        if (SkipBackIcon != null)
+        {
+            SkipBackIcon.Glyph = SkipIntervalHelper.GetSkipBackGlyph(backSeconds);
+        }
+        if (SkipBackBadgeText != null)
+        {
+            string? backBadge = SkipIntervalHelper.GetSkipBadgeText(backSeconds, isForward: false);
+            SkipBackBadgeText.Text = backBadge ?? string.Empty;
+            SkipBackBadgeText.Visibility = backBadge != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (SkipBackButton != null)
+        {
+            ToolTipService.SetToolTip(SkipBackButton, SkipIntervalHelper.FormatSkipBackToolTip(backSeconds));
+            AutomationProperties.SetName(SkipBackButton, SkipIntervalHelper.FormatSkipBackAutomationName(backSeconds));
+        }
+
+        if (SkipForwardIcon != null)
+        {
+            SkipForwardIcon.Glyph = SkipIntervalHelper.GetSkipForwardGlyph(forwardSeconds);
+        }
+        if (SkipForwardBadgeText != null)
+        {
+            string? fwdBadge = SkipIntervalHelper.GetSkipBadgeText(forwardSeconds, isForward: true);
+            SkipForwardBadgeText.Text = fwdBadge ?? string.Empty;
+            SkipForwardBadgeText.Visibility = fwdBadge != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (SkipForwardButton != null)
+        {
+            ToolTipService.SetToolTip(SkipForwardButton, SkipIntervalHelper.FormatSkipForwardToolTip(forwardSeconds));
+            AutomationProperties.SetName(SkipForwardButton, SkipIntervalHelper.FormatSkipForwardAutomationName(forwardSeconds));
+        }
+    }
     private void OnQueueClick(object sender, RoutedEventArgs e) => QueueRequested?.Invoke(this, EventArgs.Empty);
     private void OnTvEpisodeQueueButtonClick(object sender, RoutedEventArgs e)
     {
@@ -766,6 +848,7 @@ public sealed partial class TransportBar : UserControl
 
     private void OnSkipBackClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (SkipBackIcon != null) TriggerIconClickAccent(SkipBackIcon, SkipBackButton);
         var interval = AppServices.Settings.Current.SkipBackwardInterval;
         var newPos = Math.Max(0, Position - interval);
@@ -774,6 +857,7 @@ public sealed partial class TransportBar : UserControl
 
     private void OnSkipForwardClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (SkipForwardIcon != null) TriggerIconClickAccent(SkipForwardIcon, SkipForwardButton);
         var interval = AppServices.Settings.Current.SkipForwardInterval;
         var max = CurrentTrack?.Duration.TotalSeconds ?? 100;
@@ -1060,9 +1144,11 @@ public sealed partial class TransportBar : UserControl
             // Set all button foregrounds directly
             if (ShuffleButton != null) ShuffleButton.Foreground = whiteBrush;
             if (SkipBackButton != null) SkipBackButton.Foreground = whiteBrush;
+            if (SkipBackBadgeText != null) SkipBackBadgeText.Foreground = whiteBrush;
             if (PreviousButton != null) PreviousButton.Foreground = whiteBrush;
             if (NextButton != null) NextButton.Foreground = whiteBrush;
             if (SkipForwardButton != null) SkipForwardButton.Foreground = whiteBrush;
+            if (SkipForwardBadgeText != null) SkipForwardBadgeText.Foreground = whiteBrush;
             if (RepeatButton != null) RepeatButton.Foreground = whiteBrush;
             if (AudioButton != null) AudioButton.Foreground = whiteBrush;
             if (SubtitlesButton != null) SubtitlesButton.Foreground = whiteBrush;
@@ -1124,9 +1210,11 @@ public sealed partial class TransportBar : UserControl
             // Clear buttons
             ShuffleButton?.ClearValue(Button.ForegroundProperty);
             SkipBackButton?.ClearValue(Button.ForegroundProperty);
+            SkipBackBadgeText?.ClearValue(TextBlock.ForegroundProperty);
             PreviousButton?.ClearValue(Button.ForegroundProperty);
             NextButton?.ClearValue(Button.ForegroundProperty);
             SkipForwardButton?.ClearValue(Button.ForegroundProperty);
+            SkipForwardBadgeText?.ClearValue(TextBlock.ForegroundProperty);
             RepeatButton?.ClearValue(Button.ForegroundProperty);
             AudioButton?.ClearValue(Button.ForegroundProperty);
             SubtitlesButton?.ClearValue(Button.ForegroundProperty);
@@ -2149,7 +2237,76 @@ public sealed partial class TransportBar : UserControl
         }
         if (FallbackIcon != null)
         {
-            FallbackIcon.Visibility = active ? Visibility.Collapsed : (ArtImage?.Source != null ? Visibility.Collapsed : Visibility.Visible);
+            // Keep subtle centered fallback glyph underneath FloatingVideoContainer so delayed or unready mini-video surfaces never show a blank hole.
+            FallbackIcon.Visibility = active
+                ? Visibility.Visible
+                : (ArtImage?.Source != null ? Visibility.Collapsed : Visibility.Visible);
+        }
+    }
+
+    public static (string? Url, bool PreferEmbeddedArtwork) ResolveMiniArtworkSelection(
+        MediaItem? track,
+        CardOrientation orientation) =>
+        TransportMiniPosterHelper.ResolveArtworkSelection(track, orientation);
+
+    public static (double Width, double Height) ComputeMiniArtDimensions(
+        double targetHeight,
+        bool isMiniVideoActive,
+        bool isVideoTrack,
+        CardOrientation orientation) =>
+        TransportMiniPosterHelper.ComputeDimensions(targetHeight, isMiniVideoActive, isVideoTrack, orientation);
+
+    public void RefreshMiniArtworkAndDimensions()
+    {
+        RefreshMiniArtDimensions();
+
+        if (FallbackIcon != null)
+        {
+            FallbackIcon.Glyph = CurrentTrack?.IsVideo == true ? "\uE714" : "\uE8D6";
+        }
+
+        if (ArtImage != null)
+        {
+            if (CurrentTrack is null)
+            {
+                _artTrackId = null;
+                ArtImage.Source = null;
+            }
+            else
+            {
+                CardOrientation orientation = AppServices.Settings?.Current?.CardOrientation
+                    ?? CardOrientation.Vertical;
+                var (artUrl, preferEmbeddedArtwork) = ResolveMiniArtworkSelection(CurrentTrack, orientation);
+                bool trackChanged = !string.Equals(_artTrackId, CurrentTrack.Id, StringComparison.Ordinal);
+
+                if (preferEmbeddedArtwork)
+                {
+                    ArtImage.Source = CurrentTrack.Artwork;
+                    _artTrackId = CurrentTrack.Id;
+                }
+                else if (!string.IsNullOrWhiteSpace(artUrl))
+                {
+                    int decodeWidth = (CurrentTrack.IsVideo && orientation == CardOrientation.Horizontal) ? 200 : 128;
+                    ArtImage.Source = Helpers.ImageBindHelper.SafeImageFromUrl(artUrl, decodeWidth);
+                    _artTrackId = CurrentTrack.Id;
+                }
+                else if (trackChanged)
+                {
+                    // Avoid clearing a live video frame snapshot when switching CardOrientation on local video without URL artwork.
+                    ArtImage.Source = null;
+                    _artTrackId = CurrentTrack.Id;
+                }
+            }
+
+            if (!_isMiniVideoActive)
+            {
+                bool hasImage = ArtImage.Source != null;
+                ArtImage.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+                if (FallbackIcon != null)
+                {
+                    FallbackIcon.Visibility = hasImage ? Visibility.Collapsed : Visibility.Visible;
+                }
+            }
         }
     }
 
@@ -2160,33 +2317,19 @@ public sealed partial class TransportBar : UserControl
             return;
         }
 
-        double targetHeight = _currentLayoutState switch
+        CardOrientation orientation = AppServices.Settings?.Current?.CardOrientation
+            ?? CardOrientation.Vertical;
+        double baseHeight = _currentLayoutState switch
         {
             TransportBarLayoutState.Compact => 38.0,
             TransportBarLayoutState.Medium => 44.0,
             _ => 48.0
         };
-
-        double targetWidth;
-        if (_isMiniVideoActive)
-        {
-            // Live mini video preview always renders as a 16:9 widescreen rectangle.
-            targetWidth = Math.Round(targetHeight * 16.0 / 9.0);
-        }
-        else if (CurrentTrack?.IsVideo == true)
-        {
-            // Opened/paused video poster matches the currently selected poster/card shape setting.
-            CardOrientation orientation = AppServices.Settings?.Current?.CardOrientation
-                ?? CardOrientation.Vertical;
-            targetWidth = orientation == CardOrientation.Horizontal
-                ? Math.Round(targetHeight * 16.0 / 9.0)
-                : Math.Round(targetHeight * 2.0 / 3.0);
-        }
-        else
-        {
-            // Music/audio album art and idle placeholder stay 1:1 square.
-            targetWidth = targetHeight;
-        }
+        var (targetWidth, targetHeight) = ComputeMiniArtDimensions(
+            baseHeight,
+            _isMiniVideoActive,
+            CurrentTrack?.IsVideo == true,
+            orientation);
 
         if (Math.Abs(MiniAlbumArt.Width - targetWidth) > 0.5)
         {
@@ -2197,20 +2340,19 @@ public sealed partial class TransportBar : UserControl
             MiniAlbumArt.Height = targetHeight;
         }
 
-        if (_isMiniVideoActive)
-        {
-            MiniAlbumArt.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        }
-        else
-        {
-            MiniAlbumArt.ClearValue(Border.BackgroundProperty);
-        }
+        // Always preserve the subtle card background fill even in mini-video mode so unready frames never leave an invisible cutout.
+        MiniAlbumArt.ClearValue(Border.BackgroundProperty);
     }
 
     private void OnTrackClick(object sender, RoutedEventArgs e) => OnTrackInfoClick(sender, e);
-    private void OnInfoClick(object sender, RoutedEventArgs e) => OnInfoButtonClick(sender, e);
+    private void OnInfoClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
+        OnInfoButtonClick(sender, e);
+    }
     private void OnReplayClick(object sender, RoutedEventArgs e)
     {
+        if (App.MainWindowInstance?.IsAppLocked == true) return;
         if (ReplayIcon != null) TriggerIconClickAccent(ReplayIcon, ReplayButton);
         PositionChanged?.Invoke(this, 0d);
     }
@@ -2326,10 +2468,27 @@ public sealed partial class TransportBar : UserControl
 
     private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote) && LumexStreamButton != null)
+        if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText))
         {
-            bool visible = AppServices.LumexTelemetryViewModel.IsStreamingRemote;
-            LumexStreamButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            DispatcherQueue?.TryEnqueue(() => SyncLumexQualityPillUi(AppServices.LumexTelemetryViewModel));
+        }
+    }
+
+    private void SyncLumexQualityPillUi(ViewModels.Lumex.LumexTelemetryOverlayViewModel lumexVm)
+    {
+        if (LumexStreamButton != null)
+        {
+            LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
+            ToolTipService.SetToolTip(LumexStreamButton, $"Lumex Quality & Telemetry ({lumexVm.CompactQualityPillText})");
+        }
+    }
+
+    private void OnLumexFlyoutOpening(object? sender, object e)
+    {
+        if (LumexFlyout != null && LumexFlyout.Content == null)
+        {
+            LumexFlyout.Content = new LumexStreamFlyout();
         }
     }
 

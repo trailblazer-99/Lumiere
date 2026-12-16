@@ -193,6 +193,9 @@ namespace LumiereMediaPlayer.Models.Streaming
 
         [JsonPropertyName("episode_number")]
         public int EpisodeNumber { get; set; }
+
+        [JsonPropertyName("crew")]
+        public List<TmdbCrewMember>? Crew { get; set; }
     }
 
     public class TmdbGenreResponse

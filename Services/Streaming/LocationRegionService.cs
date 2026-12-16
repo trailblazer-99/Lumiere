@@ -20,6 +20,14 @@ public sealed class LocationRegionService : IDisposable
     private Geolocator? _geolocator;
     private bool _isMonitoring;
     private string _currentRegion = string.Empty;
+    private DateTimeOffset _lastDetectedUtc = DateTimeOffset.MinValue;
+    private static readonly TimeSpan RegionCacheTtl = TimeSpan.FromMinutes(10);
+
+    public bool LastAccessDenied { get; private set; }
+    public string CurrentRegion
+    {
+        get { lock (_lock) { return _currentRegion; } }
+    }
 
     public event Action<string>? RegionChanged;
 
@@ -36,16 +44,43 @@ public sealed class LocationRegionService : IDisposable
     /// Requests Windows location permissions and reverse geocodes the current device coordinates to a region code.
     /// Returns the detected region code, or string.Empty if access was denied or location could not be determined.
     /// </summary>
-    public async Task<string> RequestAndDetectRegionAsync()
+    public void ClearCache()
+    {
+        lock (_lock)
+        {
+            _currentRegion = string.Empty;
+            _lastDetectedUtc = DateTimeOffset.MinValue;
+        }
+        LastAccessDenied = false;
+    }
+
+    public Task<string> RequestAndDetectRegionAsync()
+        => RequestAndDetectRegionAsync(forceRefresh: false);
+
+    public async Task<string> RequestAndDetectRegionAsync(bool forceRefresh)
     {
         try
         {
+            if (!forceRefresh)
+            {
+                lock (_lock)
+                {
+                    if (!string.IsNullOrEmpty(_currentRegion) &&
+                        (DateTimeOffset.UtcNow - _lastDetectedUtc) < RegionCacheTtl)
+                    {
+                        return _currentRegion;
+                    }
+                }
+            }
+
             var accessStatus = await Geolocator.RequestAccessAsync();
             if (accessStatus != GeolocationAccessStatus.Allowed)
             {
+                LastAccessDenied = true;
                 System.Diagnostics.Debug.WriteLine($"[LocationRegionService] Geolocation access status: {accessStatus}");
                 return string.Empty;
             }
+            LastAccessDenied = false;
 
             var geolocator = _geolocator ?? new Geolocator
             {
@@ -64,9 +99,17 @@ public sealed class LocationRegionService : IDisposable
             var detectedRegion = await ReverseGeocodeAsync(lat, lon);
             if (!string.IsNullOrEmpty(detectedRegion))
             {
+                string previousRegion;
                 lock (_lock)
                 {
+                    previousRegion = _currentRegion;
                     _currentRegion = detectedRegion;
+                    _lastDetectedUtc = DateTimeOffset.UtcNow;
+                }
+
+                if (!string.Equals(previousRegion, detectedRegion, StringComparison.OrdinalIgnoreCase))
+                {
+                    RaiseRegionChanged(detectedRegion);
                 }
             }
 
@@ -76,6 +119,23 @@ public sealed class LocationRegionService : IDisposable
         {
             System.Diagnostics.Debug.WriteLine($"[LocationRegionService] RequestAndDetectRegionAsync error: {ex.Message}");
             return string.Empty;
+        }
+    }
+
+    private void RaiseRegionChanged(string region)
+    {
+        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+        if (dispatcher?.HasThreadAccess == true)
+        {
+            RegionChanged?.Invoke(region);
+        }
+        else if (dispatcher != null)
+        {
+            dispatcher.TryEnqueue(() => RegionChanged?.Invoke(region));
+        }
+        else
+        {
+            RegionChanged?.Invoke(region);
         }
     }
 
@@ -158,23 +218,12 @@ public sealed class LocationRegionService : IDisposable
                 {
                     previousRegion = _currentRegion;
                     _currentRegion = detectedRegion;
+                    _lastDetectedUtc = DateTimeOffset.UtcNow;
                 }
 
                 if (!string.Equals(previousRegion, detectedRegion, StringComparison.OrdinalIgnoreCase))
                 {
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-                    if (dispatcher?.HasThreadAccess == true)
-                    {
-                        RegionChanged?.Invoke(detectedRegion);
-                    }
-                    else if (dispatcher != null)
-                    {
-                        dispatcher.TryEnqueue(() => RegionChanged?.Invoke(detectedRegion));
-                    }
-                    else
-                    {
-                        RegionChanged?.Invoke(detectedRegion);
-                    }
+                    RaiseRegionChanged(detectedRegion);
                 }
             }
         }

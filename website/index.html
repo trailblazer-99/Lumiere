@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lumière Media Player — Web App &amp; Windows Installer</title>
+  <meta name="description" content="Lumière Media Player Web App — browse live Azure TMDB catalogs, open and play local media files with 10-band EQ &amp; HDR tone mapping, and download Lumière for Windows 10/11.">
+  <meta property="og:title" content="Lumière Media Player">
+  <meta property="og:description" content="Interactive Fluent Design 2 web version of Lumière Media Player + Windows x64/ARM64 installer.">
+  <meta property="og:image" content="./assets/lumiere-icon.png">
+  <link rel="icon" type="image/png" href="./assets/lumiere-icon.png">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/site.css">
+</head>
+<body>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <input id="local-file-picker" type="file" multiple accept="video/*,audio/*,.mkv" hidden>
+  <audio id="local-audio-player"></audio>
+
+  <main>
+    <h1 class="sr-only">Lumière Media Player Web App</h1>
+
+    <!-- Full-Viewport Interactive Lumière Desktop-on-Web Shell -->
+    <div id="app" class="app-root">
+      <header class="app-titlebar">
+        <div class="titlebar-left">
+          <button type="button" id="pane-toggle-btn" class="pane-toggle-btn" aria-label="Toggle navigation pane">&#9776;</button>
+          <img id="title-brand-img" src="./assets/lumiere-dark-small.png" alt="Lumière icon" width="18" height="18">
+          <span class="brand-text">Lumière Media Player</span>
+          <span class="badge">Web • vAPP_VERSION</span>
+        </div>
+
+        <form id="app-search-form" class="search-form">
+          <input id="app-search-input" class="fluent-input" type="search" placeholder="Search music, videos, streaming..." aria-label="Search Lumière library">
+        </form>
+
+        <div class="titlebar-right">
+          <button type="button" id="quick-theme-btn" class="btn btn-subtle btn-sm" aria-label="Toggle theme">Theme</button>
+          <a class="btn btn-primary btn-sm" href="#download">Get Windows App</a>
+        </div>
+      </header>
+
+      <div id="app-shell-grid" class="app-shell">
+        <aside class="app-nav" role="tablist" aria-label="Lumière NavigationView">
+          <div class="nav-col">
+            <button type="button" class="preview-tab" role="tab" data-app-nav="home" aria-selected="true"><span class="nav-text">Home</span></button>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="music" aria-selected="false"><span class="nav-text">Music</span></button>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="videos" aria-selected="false"><span class="nav-text">Videos</span></button>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="playlists" aria-selected="false"><span class="nav-text">Playlists</span></button>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="nowPlaying" aria-selected="false"><span class="nav-text">Now playing</span></button>
+            <div class="nav-sep"></div>
+            <div class="nav-label">Streaming</div>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="movies" aria-selected="false"><span class="nav-text">Movies</span></button>
+            <button type="button" class="preview-tab" role="tab" data-app-nav="tv" aria-selected="false"><span class="nav-text">TV Shows</span></button>
+          </div>
+          <div class="nav-col">
+            <button type="button" class="preview-tab" role="tab" data-app-nav="settings" aria-selected="false"><span class="nav-text">Settings</span></button>
+          </div>
+        </aside>
+
+        <div class="workspace-col">
+          <div class="workspace-body">
+            <!-- Details Overlay -->
+            <div id="view-details" class="stage-panel" hidden></div>
+
+            <!-- 1. Home -->
+            <div id="view-home" class="stage-panel">
+              <div class="page-header">
+                <div style="display: flex; align-items: center; gap: 16px;">
+                  <img id="home-brand-img" src="./assets/lumiere-dark-small.png" alt="Lumière logo" width="52" height="52">
+                  <div>
+                    <h2 style="margin: 0; font-size: 22px;">Good evening</h2>
+                    <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Pick up where you left off, open local files, or browse Azure TMDB catalogs.</span>
+                  </div>
+                </div>
+                <button type="button" id="open-local-btn" class="btn btn-secondary">Open file(s)</button>
+              </div>
+
+              <div id="local-files-section" hidden>
+                <strong style="display: block; margin-bottom: 10px; font-size: 15px;">Opened from your PC</strong>
+                <div id="local-files-grid" class="poster-grid"></div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                  <strong style="font-size: 15px;">Recently played &amp; Trending Series</strong>
+                  <button type="button" class="btn btn-subtle btn-sm" data-jump-nav="tv">Browse TV Shows &rarr;</button>
+                </div>
+                <div id="home-tv-grid" class="poster-grid"></div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                  <strong style="font-size: 15px;">Popular Movies (Live Azure TMDB)</strong>
+                  <button type="button" class="btn btn-subtle btn-sm" data-jump-nav="movies">Browse All Movies &rarr;</button>
+                </div>
+                <div id="home-movies-grid" class="poster-grid"></div>
+              </div>
+            </div>
+
+            <!-- 2. Movies & TV Shows -->
+            <div id="view-catalog" class="stage-panel" hidden>
+              <div class="page-header">
+                <div>
+                  <h2 id="catalog-title" style="margin: 0; font-size: 22px;">Movies</h2>
+                  <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Discover and stream the latest catalogs via Azure LumiereProxy &amp; TMDB.</span>
+                </div>
+                <div class="pill-row" role="group" aria-label="Filter genres">
+                  <button type="button" class="pill-btn" data-genre-id="" aria-pressed="true">All Genres</button>
+                  <button type="button" class="pill-btn" data-genre-id="28" aria-pressed="false">Action</button>
+                  <button type="button" class="pill-btn" data-genre-id="878" aria-pressed="false">Sci-Fi</button>
+                  <button type="button" class="pill-btn" data-genre-id="18" aria-pressed="false">Drama</button>
+                </div>
+              </div>
+
+              <div id="catalog-hero" class="hero-spotlight" hidden></div>
+
+              <div class="movies-split">
+                <div class="quick-rail" role="toolbar" aria-label="Quick catalog filters">
+                  <span style="font-size: 11px; font-weight: 600; color: var(--colorNeutralForeground3); padding: 0 10px;">Quick Actions</span>
+                  <button type="button" id="rail-reset-btn" class="rail-btn">Reset Filters</button>
+                  <button type="button" id="rail-surprise-btn" class="rail-btn">Surprise Me</button>
+                  <button type="button" id="rail-refresh-btn" class="rail-btn">Refresh</button>
+                  <div class="nav-sep"></div>
+                  <button type="button" id="rail-toprated-btn" class="rail-btn">Top Rated</button>
+                </div>
+                <div id="catalog-grid" class="poster-grid"></div>
+              </div>
+            </div>
+
+            <!-- 3. Videos + Live Episode Resolver -->
+            <div id="view-videos" class="stage-panel" hidden>
+              <div class="page-header">
+                <div>
+                  <h2 style="margin: 0; font-size: 22px;">Videos</h2>
+                  <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Open local video files or resolve messy TV filenames via Azure TMDB.</span>
+                </div>
+                <button type="button" id="open-video-btn" class="btn btn-primary btn-sm">Open local video</button>
+              </div>
+
+              <div class="eq-card">
+                <strong>Smart TMDB Show &amp; Episode Name Matcher</strong>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <input id="ep-input" class="fluent-input" type="text" style="flex: 1; min-width: 220px;" value="D:\Star Wars - Visions - Lop & Ocho.mkv" aria-label="Test video filename">
+                  <button type="button" id="ep-match-btn" class="btn btn-primary btn-sm">Match Episode</button>
+                </div>
+                <div class="pill-row">
+                  <button type="button" class="pill-btn" data-ep-sample="D:\Star Wars - Visions - Lop & Ocho.mkv">Star Wars - Visions - Lop &amp; Ocho.mkv</button>
+                  <button type="button" class="pill-btn" data-ep-sample="D:\A Knight of the Seven Kingdoms - Seven.mkv">A Knight... - Seven.mkv</button>
+                </div>
+                <div style="display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 16px;">
+                  <div id="ep-poster" style="height: 176px; border-radius: 8px; overflow: hidden; background: #181a20; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px;">TV</div>
+                  <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <img id="ep-logo" src="" alt="" hidden style="max-height: 34px; max-width: 180px; object-fit: contain; align-self: flex-start;">
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                      <span id="ep-kind" class="badge badge-brand">TV Episode</span>
+                      <span id="ep-sub" style="font-size: 12px; color: var(--colorNeutralForeground3);">Season 1 Episode 8 • Lop &amp; Ochō</span>
+                    </div>
+                    <strong id="ep-title" style="font-size: 16px;">Star Wars: Visions</strong>
+                    <p id="ep-overview" style="margin: 0; font-size: 13px; color: var(--colorNeutralForeground2);"></p>
+                    <img id="ep-still" src="" alt="Episode Still" hidden style="max-width: 260px; border-radius: 8px; margin-top: 4px;">
+                    <ol id="ep-steps" style="margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--colorNeutralForeground2);"></ol>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Playlists / Watchlist -->
+            <div id="view-playlists" class="stage-panel" hidden>
+              <div>
+                <h2 style="margin: 0; font-size: 22px;">Playlists &amp; Watchlist</h2>
+                <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Items saved via &quot;Add to Watchlist&quot; inside Streaming Details appear here.</span>
+              </div>
+              <div id="watchlist-empty" class="eq-card">
+                <strong>Your Watchlist is empty</strong>
+                <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Click any movie or show to save it to your Watchlist.</span>
+                <button type="button" class="btn btn-primary btn-sm" style="width: fit-content;" data-jump-nav="movies">Explore Movies</button>
+              </div>
+              <div id="watchlist-grid" class="poster-grid"></div>
+            </div>
+
+            <!-- 5. Music -->
+            <div id="view-music" class="stage-panel" hidden>
+              <div class="page-header">
+                <div>
+                  <h2 style="margin: 0; font-size: 22px;">Music</h2>
+                  <span style="font-size: 12px; color: var(--colorNeutralForeground2);">Open local audio files or test real-time 10-band EQ shaping.</span>
+                </div>
+                <span id="eq-preset-badge" class="badge badge-brand">Preset: Bass Boost</span>
+              </div>
+              <div id="music-track-list" class="track-list"></div>
+              <div class="eq-card">
+                <div class="pill-row">
+                  <button type="button" class="pill-btn" data-eq-preset="Flat" aria-pressed="false">Flat</button>
+                  <button type="button" class="pill-btn" data-eq-preset="Bass Boost" aria-pressed="true">Bass Boost</button>
+                  <button type="button" class="pill-btn" data-eq-preset="Rock" aria-pressed="false">Rock</button>
+                  <button type="button" class="pill-btn" data-eq-preset="Vocal Boost" aria-pressed="false">Vocal Boost</button>
+                  <button type="button" id="eq-audio-btn" class="btn btn-primary btn-sm">Hear Live EQ Shaping</button>
+                </div>
+                <div class="eq-sliders-wrap"><div id="eq-sliders-grid" class="eq-sliders-grid"></div></div>
+              </div>
+            </div>
+
+            <!-- 6. Now Playing -->
+            <div id="view-nowPlaying" class="stage-panel" hidden>
+              <div class="now-playing-stage">
+                <img id="np-ambient-img" src="" alt="" hidden style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.16; filter: blur(26px); transform: scale(1.2); pointer-events: none;">
+
+                <div style="position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                  <div>
+                    <span style="color: #60a5fa; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;">NOW PLAYING</span>
+                    <h2 id="np-title" style="margin: 2px 0 0; font-size: 18px; color: #ffffff;">Star Wars: Visions</h2>
+                    <span id="np-sub" style="font-size: 12px; color: rgba(255,255,255,0.74);">2021 • ★ 7.3</span>
+                  </div>
+                  <div class="pill-row">
+                    <button type="button" class="pill-btn" id="mode-local-btn" data-np-mode="local-video" aria-pressed="false" hidden>Local Video</button>
+                    <button type="button" class="pill-btn" id="mode-trailer-btn" data-np-mode="trailer" aria-pressed="false" hidden>Trailer</button>
+                    <button type="button" class="pill-btn" data-np-mode="hdr-lab" aria-pressed="true">HDR Tone Lab</button>
+                    <button type="button" class="pill-btn" data-np-mode="audio" aria-pressed="false">Audio Visualizer</button>
+                  </div>
+                </div>
+
+                <div id="np-local-video-pane" hidden style="position: relative; z-index: 2;">
+                  <div class="real-video-frame">
+                    <video id="local-video-el" controls style="width: 100%; max-height: 400px; display: block;"></video>
+                  </div>
+                </div>
+
+                <div id="np-trailer-pane" hidden style="position: relative; z-index: 2;">
+                  <div class="real-video-frame" style="aspect-ratio: 16 / 9;">
+                    <iframe id="trailer-iframe" title="Official Trailer" style="width: 100%; height: 100%; border: 0;" allowfullscreen></iframe>
+                  </div>
+                </div>
+
+                <div id="np-hdr-pane" style="position: relative; z-index: 2; display: flex; flex-direction: column; gap: 12px;">
+                  <div id="hdr-viewport" class="hdr-viewport">
+                    <div class="hdr-sdr-layer"><div class="scene-orb" style="background: radial-gradient(circle, #cbd5e1 10%, #64748b 62%, transparent 72%);"></div></div>
+                    <div id="hdr-layer" class="hdr-layer"><div id="hdr-orb" class="scene-orb" style="background: radial-gradient(circle, #fff7ed 8%, #fb923c 44%, #be185d 66%, transparent 74%);"></div></div>
+                    <div id="hdr-divider" class="hdr-divider"></div>
+                    <div class="hdr-top-badges">
+                      <span id="hdr-left-badge" class="badge badge-brand">HDR Tone-Mapped (ACES)</span>
+                      <span class="badge">Uncalibrated SDR</span>
+                    </div>
+                  </div>
+                  <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;">
+                    <label style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; font-size: 12px;">
+                      <span id="hdr-split-label">Split (58%)</span>
+                      <input id="hdr-split-range" type="range" min="5" max="95" value="58" style="flex: 1; accent-color: #479ef5;">
+                    </label>
+                    <div class="pill-row">
+                      <button type="button" class="pill-btn" data-hdr-op="ACES" aria-pressed="true">ACES</button>
+                      <button type="button" class="pill-btn" data-hdr-op="BT.2408" aria-pressed="false">BT.2408</button>
+                      <button type="button" class="pill-btn" data-hdr-op="Reinhard" aria-pressed="false">Reinhard</button>
+                      <button type="button" class="pill-btn" data-hdr-op="Clip" aria-pressed="false">Clip</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="np-audio-pane" hidden style="position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 16px;">
+                  <div style="width: 170px; height: 170px; border-radius: 12px; background: linear-gradient(135deg, #0f6cbd, #4f46e5); display: flex; align-items: center; justify-content: center; font-size: 36px; color: #ffffff;">&#9835;</div>
+                  <div id="np-visualizer" class="visualizer-row" style="width: 100%;" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 7. Settings -->
+            <div id="view-settings" class="stage-panel" hidden>
+              <h2 style="margin: 0; font-size: 22px;">Settings</h2>
+              <div class="eq-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                  <strong>Azure LumiereProxy Metadata Feed</strong>
+                  <span id="settings-tmdb-badge" class="badge badge-success">Azure Snapshot Loaded</span>
+                </div>
+                <p style="margin: 0; font-size: 13px; color: var(--colorNeutralForeground2);">
+                  TMDB posters, backdrops, official PNG logos, cast credits, official trailers, and episode stills are curated through Azure LumiereProxy without embedding API secrets in public pages.
+                </p>
+              </div>
+              <div class="eq-card">
+                <strong>App Theme</strong>
+                <div class="pill-row">
+                  <button type="button" class="pill-btn" data-theme-choice="auto" aria-pressed="true">System Auto</button>
+                  <button type="button" class="pill-btn" data-theme-choice="light" aria-pressed="false">Light</button>
+                  <button type="button" class="pill-btn" data-theme-choice="dark" aria-pressed="false">Dark</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Liquid Glass Floating Transport Bar -->
+          <div class="glass-dock">
+            <div class="glass-pill" role="region" aria-label="Lumière Glass Transport Bar">
+              <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                <div id="glass-thumb" style="width: 40px; height: 40px; border-radius: 8px; overflow: hidden; background: #181a20; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #fff;">&#9835;</div>
+                <div style="min-width: 0;">
+                  <div id="glass-title" style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Star Wars: Visions</div>
+                  <div id="glass-sub" style="font-size: 11px; color: var(--colorNeutralForeground3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">2021 • ★ 7.3</div>
+                </div>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <button type="button" id="glass-prev-btn" class="pane-toggle-btn" aria-label="Previous">&#9664;&#9664;</button>
+                <button type="button" id="glass-play-btn" class="play-circle-accent" aria-label="Play or pause">&#9654;</button>
+                <button type="button" id="glass-next-btn" class="pane-toggle-btn" aria-label="Next">&#9654;&#9654;</button>
+              </div>
+
+              <div class="glass-scrub" style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                <span id="glass-elapsed" style="font-size: 11px; font-variant-numeric: tabular-nums;">00:00</span>
+                <input id="glass-slider" type="range" min="0" max="260" value="0" aria-label="Playback seek slider" style="flex: 1; accent-color: var(--colorBrandBackground);">
+                <span id="glass-duration" style="font-size: 11px; color: var(--colorNeutralForeground3); font-variant-numeric: tabular-nums;">04:20</span>
+              </div>
+
+              <div class="glass-right-tools" style="display: flex; align-items: center; gap: 4px;">
+                <button type="button" class="pane-toggle-btn" data-jump-nav="music" aria-label="Open EQ">EQ</button>
+                <button type="button" class="pane-toggle-btn" data-jump-nav="nowPlaying" aria-label="Expand Now Playing">&#9974;</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Clean Windows Desktop Download & Releases Section Below -->
+    <div class="lower-band">
+      <div class="container">
+        <section id="download">
+          <div class="section-header">
+            <span class="section-eyebrow">Native Windows Desktop App</span>
+            <h2 class="section-title">Download &amp; install Lumière vAPP_VERSION</h2>
+          </div>
+
+          <div class="install-shell">
+            <div class="install-toolbar">
+              <div class="pivot-group" role="tablist" aria-label="Installation method">
+                <button type="button" class="pivot-btn" role="tab" data-install-tab aria-selected="true" aria-controls="inst-ps">1. PowerShell Quick Install</button>
+                <button type="button" class="pivot-btn" role="tab" data-install-tab aria-selected="false" aria-controls="inst-msix">2. .msixbundle + Certificate</button>
+                <button type="button" class="pivot-btn" role="tab" data-install-tab aria-selected="false" aria-controls="inst-appinstaller">3. .appinstaller Feed</button>
+              </div>
+              <span class="badge" id="detected-arch-chip">Requires Windows 10 1809+</span>
+            </div>
+
+            <div class="install-body">
+              <div id="inst-ps" class="install-panel" role="tabpanel">
+                <p>Open <strong>Windows Terminal (Admin)</strong> or <strong>PowerShell (Admin)</strong> and paste this command. It detects x64 or ARM64, trusts the certificate in <code>LocalMachine\TrustedPeople</code>, and installs cleanly:</p>
+                <div class="code-box">
+                  <code id="ps-quick-cmd">powershell -ExecutionPolicy Bypass -Command "irm https://trailblazer-99.github.io/Lumiere/install.ps1 | iex"</code>
+                  <button type="button" class="btn btn-primary" data-copy-target="ps-quick-cmd">Copy Command</button>
+                </div>
+                <div id="arm64-advisory" class="advisory-bar" hidden>
+                  <strong>ARM64 Notice:</strong> Windows 11 on ARM64 can block browser-downloaded <code>.appinstaller</code> files (<code>0x80D03002</code>). Use the PowerShell Quick Install above.
+                </div>
+              </div>
+
+              <div id="inst-msix" class="install-panel" role="tabpanel" hidden>
+                <p>Download both the signed bundle and certificate below, then follow Steps 1–3:</p>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
+                  <a class="btn btn-primary" href="MSIX_BUNDLE_FILENAME">Download Package (.msixbundle)</a>
+                  <a class="btn btn-secondary" href="LumiereMediaPlayer.cer">Download Certificate (.cer)</a>
+                  <a class="btn btn-subtle" href="./install.ps1">Download install.ps1</a>
+                </div>
+              </div>
+
+              <div id="inst-appinstaller" class="install-panel" role="tabpanel" hidden>
+                <p>Prefer Windows App Installer? Open the <code>.appinstaller</code> feed below:</p>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px;">
+                  <a class="btn btn-primary" href="APP_INSTALLER_FILENAME">Launch LumiereMediaPlayer.appinstaller</a>
+                  <a class="btn btn-secondary" href="LumiereMediaPlayer.cer">Download Certificate (.cer)</a>
+                </div>
+              </div>
+
+              <div class="steps-list">
+                <div class="step-card">
+                  <div class="step-header"><span class="step-num">1</span><h3>Enable Developer Mode</h3></div>
+                  <p>Open Windows <strong>Settings</strong> (<code>Win + I</code>) &rarr; <strong>System</strong> &rarr; <strong>For developers</strong> and toggle <strong>Developer Mode</strong> ON.</p>
+                </div>
+                <div class="step-card">
+                  <div class="step-header"><span class="step-num">2</span><h3>Trust <code>LumiereMediaPlayer.cer</code></h3></div>
+                  <ol>
+                    <li>Open <code>LumiereMediaPlayer.cer</code> &rarr; <strong>Install Certificate...</strong>.</li>
+                    <li>Select <strong>Local Machine</strong> &rarr; <strong>Trusted People</strong>.</li>
+                  </ol>
+                </div>
+                <div class="step-card">
+                  <div class="step-header"><span class="step-num">3</span><h3>Install Bundle (x64 &amp; ARM64)</h3></div>
+                  <p>Double-click the downloaded <code>.msixbundle</code> or run <code>Add-AppxPackage</code>.</p>
+                </div>
+                <div class="step-card">
+                  <div class="step-header"><span class="step-num">4</span><h3>User-Controlled Updates</h3></div>
+                  <p>Checks run only when requested in Settings—zero silent telemetry.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="updates">
+          <div class="releases-controls">
+            <div>
+              <span class="section-eyebrow">Releases &amp; Changelog</span>
+              <h2 class="section-title">Build history &amp; updates</h2>
+            </div>
+
+            <div class="pill-row" role="group" aria-label="Filter release channel">
+              <button type="button" class="pill-btn" data-release-channel="all" aria-pressed="true">All Channels</button>
+              <button type="button" class="pill-btn" data-release-channel="stable" aria-pressed="false">Stable (main)</button>
+              <button type="button" class="pill-btn" data-release-channel="preview" aria-pressed="false">Pre-release (Test)</button>
+            </div>
+          </div>
+
+          <div id="releases-grid" class="releases-grid">
+            <article class="release-card">
+              <div class="release-top">
+                <h3 class="release-title">Lumière Media Player vAPP_VERSION</h3>
+                <span class="badge badge-success">Stable Release</span>
+              </div>
+              <div class="release-meta">RELEASE_DATE • x64 &amp; ARM64</div>
+              <div class="checksum-chip">SHA-256: BUNDLE_SHA256</div>
+              <a class="btn btn-primary" href="MSIX_BUNDLE_FILENAME">Download Bundle</a>
+            </article>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>&copy; 2026 Lumière Media Player • Distributed under GNU GPLv3</span>
+      <div class="footer-links">
+        <a href="https://github.com/trailblazer-99/Lumiere" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+        <a href="https://github.com/trailblazer-99/Lumiere/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+        <a href="https://github.com/trailblazer-99/Lumiere/blob/main/docs/PRIVACY_POLICY.md" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./js/site.js" type="module"></script>
+</body>
+</html>

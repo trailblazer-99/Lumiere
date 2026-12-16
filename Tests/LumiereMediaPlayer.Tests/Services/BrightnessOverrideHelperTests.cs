@@ -97,4 +97,17 @@ public class BrightnessOverrideHelperTests
         mockHdr.Verify(h => h.BeginFullscreenTransition(), Times.Once);
         mockHdr.Verify(h => h.CompleteFullscreenTransition(true), Times.Once);
     }
+
+    [TestMethod]
+    public void ClassifyOutputTechnologyIsInternal_DistinguishesInternalPanelsFromExternalMonitors()
+    {
+        Assert.IsTrue(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(0x80000000u)); // INTERNAL
+        Assert.IsTrue(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(11u));         // DISPLAYPORT_EMBEDDED
+        Assert.IsTrue(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(13u));         // UDI_EMBEDDED
+        Assert.IsTrue(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(6u));          // LVDS
+
+        Assert.IsFalse(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(5u));         // HDMI
+        Assert.IsFalse(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(10u));        // DISPLAYPORT_EXTERNAL
+        Assert.IsFalse(BrightnessOverrideHelper.ClassifyOutputTechnologyIsInternal(4u));         // DVI
+    }
 }

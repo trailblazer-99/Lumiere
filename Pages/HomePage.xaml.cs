@@ -16,7 +16,9 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 
     public HomePage()
     {
+        StartupProfiler.Mark("HomePage.Start");
         InitializeComponent();
+        StartupProfiler.Mark("HomePage.InitComp");
         AppIconHelper.RegisterBrandIcon(HomeBrandIcon);
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         HomeScrollViewer.ViewChanging += (s, e) => Controls.MediaCard.NotifyScrollActivity();
@@ -24,6 +26,11 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         HomeScrollViewer.PointerWheelChanged += (s, e) => Controls.MediaCard.NotifyScrollActivity();
         this.Unloaded += OnPageUnloaded;
         this.SizeChanged += OnPageSizeChanged;
+        if (HeaderLayoutStates != null)
+        {
+            HeaderLayoutStates.CurrentStateChanged += (_, _) =>
+                DispatcherQueue.TryEnqueue(UpdateOpenFileButtonVisibility);
+        }
     }
 
     private void OnHistoryLoaded(object? sender, EventArgs e)
@@ -33,6 +40,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
     {
+        StartupProfiler.Mark("HomePage.NavToStart");
         base.OnNavigatedTo(e);
 
         AppIconHelper.ApplyCurrentIcon(HomeBrandIcon);
@@ -64,6 +72,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 
         UpdateRecentEmptyState();
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
+        StartupProfiler.Mark("HomePage.NavToEnd");
     }
 
     protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -261,6 +270,11 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
                 break;
         }
 
+        if (GetAllHomeItems().Any(item => item.IsSelected))
+        {
+            FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
+        }
+
         RefreshFloatingButtonGlassyChrome();
     }
 
@@ -279,7 +293,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 
         if (isLiquidGlass)
         {
-            bool isLight = FloatingOpenFileButton.RequestedTheme == ElementTheme.Light;
+            bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
             var hoverBg = new Microsoft.UI.Xaml.Media.SolidColorBrush(
                 isLight ? Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(26, 255, 255, 255));
             var pressedBg = new Microsoft.UI.Xaml.Media.SolidColorBrush(
@@ -331,22 +345,6 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         PageContent.Opacity = 1.0;
         RecentSection.Opacity = 1.0;
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
-
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            try
-            {
-                if (OpenFileButton != null && OpenFileButton.Visibility == Visibility.Visible)
-                {
-                    OpenFileButton.Focus(FocusState.Programmatic);
-                }
-                else if (FloatingOpenFileContainer != null && FloatingOpenFileContainer.Visibility == Visibility.Visible && FloatingOpenFileButton != null)
-                {
-                    FloatingOpenFileButton.Focus(FocusState.Programmatic);
-                }
-            }
-            catch { }
-        });
     }
 
     private void UpdateRecentEmptyState()
@@ -428,6 +426,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         {
             AppServices.PlaybackViewModel.PlayNextRange(selected);
             HomeSelectionRibbon?.ClearSelection();
+            UpdateOpenFileButtonVisibility();
         }
     }
 
@@ -438,12 +437,14 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         {
             AppServices.PlaybackViewModel.EnqueueRange(selected);
             HomeSelectionRibbon?.ClearSelection();
+            UpdateOpenFileButtonVisibility();
         }
     }
 
     private void OnCardSelectionChanged(object? sender, EventArgs e)
     {
         HomeSelectionRibbon?.UpdateSelection(GetAllHomeItems());
+        UpdateOpenFileButtonVisibility();
     }
 
     private void OnSelectAllRequested(object? sender, EventArgs e)
@@ -453,6 +454,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
             item.IsSelected = true;
         }
         HomeSelectionRibbon?.UpdateSelection(GetAllHomeItems());
+        UpdateOpenFileButtonVisibility();
     }
 
     private void OnClearSelectionRequested(object? sender, EventArgs e)
@@ -462,6 +464,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
             item.IsSelected = false;
         }
         HomeSelectionRibbon?.ClearSelection();
+        UpdateOpenFileButtonVisibility();
     }
 
     private async void OnRemoveSelectedRequested(object? sender, EventArgs e)
@@ -473,6 +476,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
             {
                 await AppServices.History.RemoveRangeFromHistoryAsync(selected);
                 HomeSelectionRibbon?.ClearSelection();
+                UpdateOpenFileButtonVisibility();
             }
         }
         catch (Exception ex)

@@ -1,0 +1,48 @@
+name: Verify Vercel Web App
+
+on:
+  push:
+    branches: [ main, master, dev, Test ]
+    paths:
+      - 'web/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/verify-web.yml'
+  pull_request:
+    branches: [ main, master, dev ]
+    paths:
+      - 'web/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/verify-web.yml'
+  workflow_dispatch:
+
+jobs:
+  verify-next:
+    name: Typecheck, Lint & Build (web/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js LTS
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+        cache-dependency-path: 'web/package-lock.json'
+
+    - name: Install Dependencies
+      run: npm ci
+
+    - name: TypeScript Typecheck
+      run: npm run typecheck
+
+    - name: ESLint Check
+      run: npm run lint
+
+    - name: Production Next.js Build
+      run: npm run build

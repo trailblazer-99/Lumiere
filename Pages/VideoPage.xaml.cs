@@ -16,20 +16,27 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.ViewModels.Lumex;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
+public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoStagePage
 {
     public VideoViewModel ViewModel { get; } = AppServices.VideoViewModel;
+    public LumexTelemetryOverlayViewModel LumexTelemetry { get; } = AppServices.LumexTelemetryViewModel;
     private readonly ITmdbService _tmdbService = AppServices.TmdbService;
     private readonly PropertyChangedEventHandler _viewModelPropertyChangedHandler;
     private readonly PropertyChangedEventHandler _playbackPropertyChangedHandler;
+    private readonly PropertyChangedEventHandler _lumexTelemetryChangedHandler;
     private readonly RoutedEventHandler _closeFullscreenHandler;
+    private DispatcherTimer? _lumexHudHideTimer;
+    private bool _isLumexHudPointerOver;
     private bool _eventHandlersDetached = true;
     private bool _isNavigatedFrom;
     private bool _isMetadataModalTracked;
     public bool IsNavigatedFrom => _isNavigatedFrom;
+    public bool IsHostingVideoOnScreen => !_isNavigatedFrom;
+    public Panel? GetVideoHostPanel() => VideoPlayerHost;
     private int _videoTapClickCount = 0;
     private int _videoTapVersion = 0;
     private System.Threading.CancellationTokenSource? _videoTapCts;
@@ -68,6 +75,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
         _viewModelPropertyChangedHandler = OnViewModelPropertyChanged;
         _playbackPropertyChangedHandler = OnPlaybackPropertyChanged;
+        _lumexTelemetryChangedHandler = OnLumexTelemetryPropertyChanged;
         _closeFullscreenHandler = (_, _) => HideMetadataOverlay();
 
         AttachEventHandlers();
@@ -99,10 +107,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
     {
         _isFullscreen = isFullscreen;
         ViewModel.IsFullscreen = isFullscreen;
-        if (HdrStatusBadge != null)
-        {
-            HdrStatusBadge.Visibility = isFullscreen ? Visibility.Collapsed : ViewModel.HdrBadgeVisibility;
-        }
+        UpdateLumexPlayerPresentation();
 
         if (isFullscreen)
         {
@@ -198,39 +203,12 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
 
         try
         {
-            if (mainWin.GlobalVideoPlayer.Parent != VideoPlayerHost)
-            {
-                if (mainWin.GlobalVideoPlayer.Parent is Microsoft.UI.Xaml.Controls.Panel p)
-                {
-                    p.Children.Remove(mainWin.GlobalVideoPlayer);
-                }
-                else if (mainWin.GlobalVideoPlayer.Parent is Microsoft.UI.Xaml.Controls.Border b)
-                {
-                    b.Child = null;
-                }
-                else if (mainWin.GlobalVideoPlayer.Parent is Microsoft.UI.Xaml.Controls.ContentControl cc)
-                {
-                    cc.Content = null;
-                }
-
-                mainWin.GlobalVideoPlayer.Width = double.NaN;
-                mainWin.GlobalVideoPlayer.Height = double.NaN;
-                mainWin.GlobalVideoPlayer.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
-                mainWin.GlobalVideoPlayer.VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Stretch;
-                mainWin.GlobalVideoPlayer.Stretch = AppServices.PlaybackViewModel.VideoStretch;
-                mainWin.GlobalVideoPlayer.Visibility = Visibility.Visible;
-                mainWin.GlobalVideoPlayer.IsHitTestVisible = true;
-
-                if (mainWin.GlobalVideoPlayer.Parent == null && !VideoPlayerHost.Children.Contains(mainWin.GlobalVideoPlayer))
-                {
-                    VideoPlayerHost.Children.Insert(0, mainWin.GlobalVideoPlayer);
-                }
-            }
-
-            if (mainWin.FloatingVideoContainer != null)
-            {
-                mainWin.FloatingVideoContainer.Visibility = Visibility.Collapsed;
-            }
+            VisualDiagnosticsHelper.ValidateVideoHostIntegrity(
+                this,
+                VideoPlayerHost,
+                mainWin.FloatingVideoContainer,
+                mainWin.RootNavigationView);
+            mainWin.DockGlobalVideoPlayerToPageHost(VideoPlayerHost);
         }
         catch (Exception ex)
         {
@@ -400,6 +378,9 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         AppServices.PlaybackViewModel.PropertyChanged -= _playbackPropertyChangedHandler;
         AppServices.PlaybackViewModel.PropertyChanged += _playbackPropertyChangedHandler;
 
+        LumexTelemetry.PropertyChanged -= _lumexTelemetryChangedHandler;
+        LumexTelemetry.PropertyChanged += _lumexTelemetryChangedHandler;
+
         AppServices.DisplayManager.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged;
         AppServices.DisplayManager.AdvancedColorInfoChanged += OnAdvancedColorInfoChanged;
 
@@ -431,6 +412,8 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             VideoPlayerContainer.DoubleTapped += OnVideoDoubleTapped;
             VideoPlayerContainer.Tapped -= OnVideoTapped;
             VideoPlayerContainer.Tapped += OnVideoTapped;
+            VideoPlayerContainer.PointerMoved -= OnVideoContainerPointerMovedForHud;
+            VideoPlayerContainer.PointerMoved += OnVideoContainerPointerMovedForHud;
             VideoPlayerContainer.PointerWheelChanged -= OnVideoPointerWheelChanged;
             VideoPlayerContainer.PointerWheelChanged += OnVideoPointerWheelChanged;
         }
@@ -451,11 +434,13 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         if (_eventHandlersDetached) return;
         _eventHandlersDetached = true;
         CancelPendingVideoTap();
+        _lumexHudHideTimer?.Stop();
         if (VideoPlayerContainer != null)
         {
             VideoPlayerContainer.PointerPressed -= OnVideoPointerPressed;
             VideoPlayerContainer.DoubleTapped -= OnVideoDoubleTapped;
             VideoPlayerContainer.Tapped -= OnVideoTapped;
+            VideoPlayerContainer.PointerMoved -= OnVideoContainerPointerMovedForHud;
             VideoPlayerContainer.PointerWheelChanged -= OnVideoPointerWheelChanged;
         }
 
@@ -478,6 +463,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         this.KeyDown -= OnPageKeyDown;
         ViewModel.PropertyChanged -= _viewModelPropertyChangedHandler;
         AppServices.PlaybackViewModel.PropertyChanged -= _playbackPropertyChangedHandler;
+        LumexTelemetry.PropertyChanged -= _lumexTelemetryChangedHandler;
         AppServices.DisplayManager.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged;
         AppServices.Settings.SettingsChanged -= OnSettingsChanged;
 
@@ -635,6 +621,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             EnsurePlayerDocked();
             UpdateLayoutForWidth(this.ActualWidth);
             SyncMediaPlayer(true);
+            UpdateLumexPlayerPresentation();
             UpdateUiLuminance();
             UpdateEmptyState();
             PageContent.Opacity = 1.0;
@@ -758,6 +745,14 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         {
             try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch { }
             AttachEventHandlers();
+            if (e.Parameter is string searchParam && !string.IsNullOrWhiteSpace(searchParam))
+            {
+                ApplyAiSearchQuery(searchParam);
+            }
+            else
+            {
+                ViewModel.IsAiSearchActive = AppServices.Settings.Current.AiSemanticSearchEnabled;
+            }
             EnsurePlayerDocked();
             UpdateUiLuminance();
             DispatcherQueue.TryEnqueue(() => SyncMediaPlayer(true));
@@ -785,14 +780,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             }
             if (mainWin?.GlobalVideoPlayer != null && mainWin.FloatingVideoContainer != null && mainWin.GlobalVideoPlayer.Parent != mainWin.FloatingVideoContainer)
             {
-                try
-                {
-                    var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(mainWin.FloatingVideoContainer);
-                    visual?.StopAnimation("Offset");
-                    visual?.StopAnimation("Scale");
-                    visual?.StopAnimation("Opacity");
-                }
-                catch { }
+                mainWin.ResetFloatingVideoContainerToCollapsed();
 
                 if (mainWin.GlobalVideoPlayer.Parent is Microsoft.UI.Xaml.Controls.Panel p)
                 {
@@ -811,6 +799,8 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
                 {
                     mainWin.FloatingVideoContainer.Children.Add(mainWin.GlobalVideoPlayer);
                 }
+
+                mainWin.SyncFrameServerVideoSurfaceFast();
             }
             DetachEventHandlers();
         }
@@ -891,48 +881,17 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
 
         try
         {
-            var (cleanTitle, year, isTvShow) = Helpers.VideoMetadataHelper.CleanTitleAndExtractYear(video.Title, video.SourcePath);
-            if (string.IsNullOrWhiteSpace(cleanTitle) || metadataCts.IsCancellationRequested || reqVer != System.Threading.Volatile.Read(ref _metadataRequestVersion)) return;
+            var (bestMatch, isTvShow, cleanTitle) = await Helpers.VideoMetadataHelper.ResolveInternetMetadataMatchAsync(
+                video,
+                _tmdbService,
+                metadataCts.Token);
 
-            List<TmdbMedia>? searchResults = null;
-            if (isTvShow)
-            {
-                searchResults = await _tmdbService.SearchTvShowsAsync(cleanTitle);
-                if (searchResults == null || !searchResults.Any())
-                {
-                    searchResults = await _tmdbService.SearchMoviesAsync(cleanTitle, year);
-                    if (searchResults != null && searchResults.Any()) isTvShow = false;
-                }
-            }
-            else
-            {
-                if (year.HasValue)
-                {
-                    searchResults = await _tmdbService.SearchMoviesAsync(cleanTitle, year);
-                }
-
-                if (searchResults == null || !searchResults.Any())
-                {
-                    searchResults = await _tmdbService.SearchMoviesAsync(cleanTitle, null);
-                }
-
-                if (searchResults == null || !searchResults.Any())
-                {
-                    searchResults = await _tmdbService.SearchTvShowsAsync(cleanTitle);
-                    if (searchResults != null && searchResults.Any() &&
-                        (video.IsSeries || video.SeasonNumber > 0 || !string.IsNullOrWhiteSpace(video.SeriesTitle) || Helpers.TvShowHelper.ExtractTvEpisodeInfo(video) != null))
-                    {
-                        isTvShow = true;
-                    }
-                }
-            }
-
-            if (metadataCts.IsCancellationRequested || reqVer != System.Threading.Volatile.Read(ref _metadataRequestVersion))
+            if (string.IsNullOrWhiteSpace(cleanTitle) ||
+                metadataCts.IsCancellationRequested ||
+                reqVer != System.Threading.Volatile.Read(ref _metadataRequestVersion))
             {
                 return;
             }
-
-            var bestMatch = Helpers.VideoMetadataHelper.PickBestTmdbMatch(searchResults, cleanTitle, year);
 
             if (bestMatch != null)
             {
@@ -1014,16 +973,20 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             StreamingDetailsButton.Tag = targetTmdbId;
             if (mainWin != null)
             {
+                mainWin.EnsureFullscreenMetadataOverlayLoaded();
                 mainWin.CurrentStreamingTargetId = targetTmdbId;
-                mainWin.FullscreenStreamingDetailsButton.Tag = targetTmdbId;
-                mainWin.FullscreenStreamingDetailsButton.Click -= mainWin.OnFullscreenStreamingDetailsButtonClick;
-                mainWin.FullscreenStreamingDetailsButton.Click += mainWin.OnFullscreenStreamingDetailsButtonClick;
+                if (mainWin.FullscreenStreamingDetailsButton != null)
+                {
+                    mainWin.FullscreenStreamingDetailsButton.Tag = targetTmdbId;
+                    mainWin.FullscreenStreamingDetailsButton.Click -= mainWin.OnFullscreenStreamingDetailsButtonClick;
+                    mainWin.FullscreenStreamingDetailsButton.Click += mainWin.OnFullscreenStreamingDetailsButtonClick;
+                }
             }
 
             StreamingDetailsButton.Visibility = Visibility.Visible;
             InternetMetadataProvidersPanel.Visibility = Visibility.Visible;
 
-            if (mainWin != null)
+            if (mainWin != null && mainWin.FullscreenStreamingDetailsButton != null)
             {
                 mainWin.FullscreenStreamingDetailsButton.Visibility = Visibility.Visible;
                 mainWin.FullscreenInternetMetadataProvidersPanel.Visibility = Visibility.Visible;
@@ -1042,10 +1005,14 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
                 StreamingDetailsButton.Tag = target;
                 if (mainWin != null)
                 {
+                    mainWin.EnsureFullscreenMetadataOverlayLoaded();
                     mainWin.CurrentStreamingTargetId = target;
-                    mainWin.FullscreenStreamingDetailsButton.Tag = target;
-                    mainWin.FullscreenStreamingDetailsButton.Click -= mainWin.OnFullscreenStreamingDetailsButtonClick;
-                    mainWin.FullscreenStreamingDetailsButton.Click += mainWin.OnFullscreenStreamingDetailsButtonClick;
+                    if (mainWin.FullscreenStreamingDetailsButton != null)
+                    {
+                        mainWin.FullscreenStreamingDetailsButton.Tag = target;
+                        mainWin.FullscreenStreamingDetailsButton.Click -= mainWin.OnFullscreenStreamingDetailsButtonClick;
+                        mainWin.FullscreenStreamingDetailsButton.Click += mainWin.OnFullscreenStreamingDetailsButtonClick;
+                    }
                 }
 
                 InternetMetadataTitle.Text = target;
@@ -1055,14 +1022,17 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
                 StreamingDetailsButton.Visibility = Visibility.Visible;
                 InternetMetadataProvidersPanel.Visibility = Visibility.Visible;
 
-                if (mainWin != null)
+                if (mainWin != null && mainWin.FullscreenInternetMetadataTitle != null)
                 {
                     mainWin.FullscreenInternetMetadataTitle.Text = target;
                     mainWin.FullscreenInternetMetadataOverview.Text = "Search streaming providers and details.";
                     mainWin.FullscreenInternetMetadataPanel.Visibility = Visibility.Visible;
                     mainWin.FullscreenInternetMetadataContent.Visibility = Visibility.Visible;
                     mainWin.FullscreenMetadataDivider.Visibility = Visibility.Visible;
-                    mainWin.FullscreenStreamingDetailsButton.Visibility = Visibility.Visible;
+                    if (mainWin.FullscreenStreamingDetailsButton != null)
+                    {
+                        mainWin.FullscreenStreamingDetailsButton.Visibility = Visibility.Visible;
+                    }
                     mainWin.FullscreenInternetMetadataProvidersPanel.Visibility = Visibility.Visible;
                 }
             }
@@ -1074,7 +1044,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
             {
                 InternetMetadataProgress.IsActive = false;
                 InternetMetadataProgress.Visibility = Visibility.Collapsed;
-                if (mainWin != null)
+                if (mainWin?.FullscreenInternetMetadataProgress != null)
                 {
                     mainWin.FullscreenInternetMetadataProgress.IsActive = false;
                     mainWin.FullscreenInternetMetadataProgress.Visibility = Visibility.Collapsed;
@@ -1116,7 +1086,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
         MetadataOverlay.Visibility = Visibility.Collapsed;
         ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
         SetMetadataModalTracked(false);
-        if (App.MainWindowInstance != null)
+        if (App.MainWindowInstance?.FullscreenMetadataOverlay != null)
         {
             App.MainWindowInstance.FullscreenMetadataOverlay.Visibility = Visibility.Collapsed;
         }
@@ -1718,6 +1688,207 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable
 
             ViewModel.PlayVideoCommand.Execute(video);
         }
+    }
+
+    private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isNavigatedFrom) return;
+        if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.IsStreamingRemote))
+        {
+            DispatcherQueue?.TryEnqueue(UpdateLumexPlayerPresentation);
+        }
+    }
+
+    private void UpdateLumexPlayerPresentation()
+    {
+        bool isLumex = LumexTelemetry.IsStreamingRemote;
+        bool showHud = isLumex && !_isFullscreen;
+
+        if (LumexPlayerHudBar != null)
+        {
+            LumexPlayerHudBar.Visibility = showHud ? Visibility.Visible : Visibility.Collapsed;
+            if (showHud)
+            {
+                ShowLumexHudBar();
+            }
+            else
+            {
+                _lumexHudHideTimer?.Stop();
+            }
+        }
+
+        if (LocalUpNextListView != null)
+        {
+            LocalUpNextListView.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (LumexPoolQueueListView != null)
+        {
+            LumexPoolQueueListView.Visibility = isLumex ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (LumexPoolBadge != null)
+        {
+            LumexPoolBadge.Visibility = isLumex ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (QueueSelectAllCheckBox != null)
+        {
+            QueueSelectAllCheckBox.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (QueueRefreshButton != null)
+        {
+            QueueRefreshButton.Visibility = isLumex ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (isLumex && LumexTelemetry.PooledQueueItems.Count == 0)
+        {
+            LumexTelemetry.RefreshPooledQueue();
+        }
+    }
+
+    private void ShowLumexHudBar()
+    {
+        if (LumexPlayerHudBar == null || !LumexTelemetry.IsStreamingRemote || _isFullscreen) return;
+
+        LumexPlayerHudBar.Opacity = 1.0;
+        if (_lumexHudHideTimer == null)
+        {
+            _lumexHudHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _lumexHudHideTimer.Tick += (_, _) =>
+            {
+                _lumexHudHideTimer.Stop();
+                if (!_isLumexHudPointerOver && LumexPlayerHudBar != null)
+                {
+                    LumexPlayerHudBar.Opacity = 0.0;
+                }
+            };
+        }
+
+        _lumexHudHideTimer.Stop();
+        if (!_isLumexHudPointerOver)
+        {
+            _lumexHudHideTimer.Start();
+        }
+    }
+
+    private void OnVideoContainerPointerMovedForHud(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        ShowLumexHudBar();
+    }
+
+    private void OnLumexHudPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _isLumexHudPointerOver = true;
+        ShowLumexHudBar();
+    }
+
+    private void OnLumexHudPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _isLumexHudPointerOver = false;
+        if (LumexTelemetry.IsStreamingRemote && !_isFullscreen)
+        {
+            _lumexHudHideTimer?.Stop();
+            _lumexHudHideTimer?.Start();
+        }
+    }
+
+    private void OnLumexHudTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnBackToLumexClick(object sender, RoutedEventArgs e)
+    {
+        App.MainWindowInstance?.NavigateTo(typeof(LumexPage));
+    }
+
+    private async void OnLumexQueueItemTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        try
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement fe)
+            {
+                await PlayLumexQueueItemAsync(fe.DataContext);
+            }
+        }
+        catch (Exception ex)
+        {
+            LumexTelemetry.StatusNotice = ex.Message;
+            LumexTelemetry.HasStatusNotice = true;
+        }
+    }
+
+    private async void OnLumexQueuePlayButtonClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is FrameworkElement fe)
+            {
+                await PlayLumexQueueItemAsync(fe.DataContext);
+            }
+        }
+        catch (Exception ex)
+        {
+            LumexTelemetry.StatusNotice = ex.Message;
+            LumexTelemetry.HasStatusNotice = true;
+        }
+    }
+
+    private void OnVideoSearchBoxGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not AutoSuggestBox box || !string.IsNullOrWhiteSpace(box.Text))
+        {
+            if (sender is AutoSuggestBox nonEmptyBox) nonEmptyBox.ItemsSource = null;
+            return;
+        }
+        var recent = Services.Search.SearchHistoryService.GetRecentQueries();
+        box.ItemsSource = recent.Count > 0 ? recent : null;
+        if (recent.Count > 0) box.IsSuggestionListOpen = true;
+    }
+
+    private void OnVideoSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        if (string.IsNullOrWhiteSpace(sender.Text))
+        {
+            var recent = Services.Search.SearchHistoryService.GetRecentQueries();
+            sender.ItemsSource = recent.Count > 0 ? recent : null;
+        }
+        else
+        {
+            sender.ItemsSource = null;
+        }
+    }
+
+    public void ApplyAiSearchQuery(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return;
+        ViewModel.IsAiSearchActive = true;
+        ViewModel.SearchQuery = query;
+        _ = ViewModel.RunSearchAsync(query, useAi: true, debounce: false);
+    }
+
+    private void OnVideoSearchQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        string query = args.ChosenSuggestion as string ?? args.QueryText ?? sender.Text;
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            Services.Search.SearchHistoryService.RecordQuery(query);
+            ViewModel.SearchQuery = query;
+            if (ViewModel.IsAiSearchActive)
+            {
+                _ = ViewModel.RunSearchAsync(query, useAi: true, debounce: false);
+            }
+        }
+        sender.ItemsSource = null;
+    }
+
+    private async System.Threading.Tasks.Task PlayLumexQueueItemAsync(object? dataContext)
+    {
+        if (dataContext is not LumexQueueItemModel item || item.IsCurrent) return;
+
+        var source = item.Entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline)
+                     ?? item.Entry.BestSource;
+        await AppServices.LumexPlayback.PlayPooledSourceAsync(source, LumexTelemetry.SelectedPreference);
     }
 }
 

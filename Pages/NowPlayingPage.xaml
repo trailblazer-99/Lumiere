@@ -36,7 +36,6 @@
         <Grid x:Name="AmbientArtworkHost" Opacity="0.14">
             <Image
                 x:Name="AmbientArtworkImage"
-                Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(ViewModel.PosterUrl), Mode=OneWay}"
                 Stretch="UniformToFill"
                 RenderTransformOrigin="0.5,0.5">
                 <Image.RenderTransform>
@@ -46,7 +45,7 @@
                     </TransformGroup>
                 </Image.RenderTransform>
             </Image>
-            
+
             <!-- Radial overlay to blend edges with backdrop -->
             <Border>
                 <Border.Background>
@@ -69,223 +68,461 @@
             </Border.Background>
         </Border>
 
-        <Grid Margin="{StaticResource PageContentMargin}" x:Name="ContentGrid" Opacity="1">
-            <Grid.ChildrenTransitions>
-                <TransitionCollection>
-                    <EntranceThemeTransition />
-                </TransitionCollection>
-            </Grid.ChildrenTransitions>
-
+        <Grid Margin="{StaticResource PageContentMargin}" x:Name="ContentGrid" MaxWidth="1180" HorizontalAlignment="Center" Opacity="1" ColumnSpacing="36">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="LeftStageColumnDef" Width="Auto" />
+                <ColumnDefinition x:Name="RightInfoColumnDef" Width="*" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="PrimaryRowDef" Height="*" />
+                <RowDefinition x:Name="SecondaryRowDef" Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <!-- Album art — left column -->
-            <StackPanel
-                x:Name="AlbumArtContainer"
+            <!-- Left Column: Audio Cover + Visualizer OR Video Theater Stage + Shared Metadata Overlay -->
+            <Grid
+                x:Name="LeftStageRoot"
                 Grid.Column="0"
-                Margin="0,0,40,0"
-                Spacing="24"
+                Grid.Row="0"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
 
-                <Grid x:Name="HeroArtGrid" Width="340" Height="340">
-                    <!-- Actual album art with true Fluent Design 2 ThemeShadow -->
+                <!-- AUDIO STAGE: 1:1 Cover Art + 16-bar Visualizer -->
+                <StackPanel
+                    x:Name="AlbumArtContainer"
+                    Spacing="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+
+                    <Grid x:Name="HeroArtGrid" Width="340" Height="340">
+                        <Border
+                            x:Name="HeroAlbumArt"
+                            Width="340"
+                            Height="340"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Translation="0,0,16"
+                            RenderTransformOrigin="0.5,0.5">
+                            <Border.Shadow>
+                                <ThemeShadow />
+                            </Border.Shadow>
+                            <Grid CornerRadius="11">
+                                <FontIcon
+                                    x:Name="AudioFallbackIcon"
+                                    FontSize="96"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    Glyph="&#xE8D6;"
+                                    HorizontalAlignment="Center"
+                                    Opacity="0.85"
+                                    VerticalAlignment="Center" />
+                                <Image
+                                    x:Name="AlbumArtImage"
+                                    Stretch="UniformToFill" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Audio Visualizer Panel -->
+                    <StackPanel
+                        x:Name="VisualizerContainer"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        Height="64"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom">
+                        <StackPanel.Resources>
+                            <Style TargetType="Rectangle">
+                                <Setter Property="Width" Value="8" />
+                                <Setter Property="Height" Value="60" />
+                                <Setter Property="Fill" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                <Setter Property="RadiusX" Value="4" />
+                                <Setter Property="RadiusY" Value="4" />
+                                <Setter Property="VerticalAlignment" Value="Bottom" />
+                            </Style>
+                        </StackPanel.Resources>
+                        <Rectangle x:Name="Bar0" />
+                        <Rectangle x:Name="Bar1" />
+                        <Rectangle x:Name="Bar2" />
+                        <Rectangle x:Name="Bar3" />
+                        <Rectangle x:Name="Bar4" />
+                        <Rectangle x:Name="Bar5" />
+                        <Rectangle x:Name="Bar6" />
+                        <Rectangle x:Name="Bar7" />
+                        <Rectangle x:Name="Bar8" />
+                        <Rectangle x:Name="Bar9" />
+                        <Rectangle x:Name="Bar10" />
+                        <Rectangle x:Name="Bar11" />
+                        <Rectangle x:Name="Bar12" />
+                        <Rectangle x:Name="Bar13" />
+                        <Rectangle x:Name="Bar14" />
+                        <Rectangle x:Name="Bar15" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- VIDEO THEATER STAGE: Live Embedded Player + Technical Badges + Action Bar -->
+                <StackPanel
+                    x:Name="NowPlayingVideoStagePanel"
+                    Spacing="14"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed">
+
                     <Border
-                        x:Name="HeroAlbumArt"
-                        Width="340"
-                        Height="340"
-                        CornerRadius="{StaticResource LargeCornerRadius}"
-                        Translation="0,0,16"
-                        RenderTransformOrigin="0.5,0.5">
+                        x:Name="NowPlayingVideoContainer"
+                        Width="480"
+                        Height="270"
+                        Background="Transparent"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Translation="0,0,16">
                         <Border.Shadow>
                             <ThemeShadow />
                         </Border.Shadow>
-                        <Grid CornerRadius="{StaticResource LargeCornerRadius}">
+                        <Grid
+                            x:Name="NowPlayingVideoHost"
+                            Background="Transparent"
+                            CornerRadius="11"
+                            SizeChanged="OnNowPlayingVideoHostSizeChanged"
+                            Loaded="OnNowPlayingVideoHostLoaded"
+                            LayoutUpdated="OnNowPlayingVideoHostLayoutUpdated">
+                            <Rectangle Fill="Transparent" IsHitTestVisible="False" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Technical Pills + Video Stage Actions -->
+                    <Grid x:Name="NowPlayingVideoActionRow" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Technical Stream Pills -->
+                        <StackPanel
+                            Grid.Column="0"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                            <Border
+                                x:Name="HdrCapabilityPill"
+                                Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasHdrBadge), Mode=OneWay}"
+                                Height="28"
+                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,0">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.HdrDisplay, Mode=OneWay}"
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                            <Border
+                                Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasResolution), Mode=OneWay}"
+                                Height="28"
+                                Background="{ThemeResource ControlFillColorTertiaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,0">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.ResolutionText, Mode=OneWay}"
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                            <Border
+                                Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasCodec), Mode=OneWay}"
+                                Height="28"
+                                Background="{ThemeResource ControlFillColorTertiaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,0">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.CodecText, Mode=OneWay}"
+                                    FontSize="11.5"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Stage Controls -->
+                        <StackPanel
+                            Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            VerticalAlignment="Center">
+                            <Button
+                                Click="OnOpenVideoPlayerClick"
+                                Height="32"
+                                Padding="12,0"
+                                CornerRadius="8"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.03"
+                                ToolTipService.ToolTip="Open dedicated Video Player with queue"
+                                AutomationProperties.Name="Open Video Player">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8A7;" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="Full View" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="EnterFullscreenButton"
+                                Click="OnEnterFullscreenClick"
+                                Height="32"
+                                Padding="12,0"
+                                CornerRadius="8"
+                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                helpers:SpringAnimationHelper.HoverScale="1.03"
+                                ToolTipService.ToolTip="Enter fullscreen playback"
+                                AutomationProperties.Name="Enter fullscreen">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <FontIcon x:Name="EnterFullscreenIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE740;" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="EnterFullscreenLabel" Text="Fullscreen" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+
+                <!-- Shared Metadata Overlay (Audio streaming services OR Video TMDB/streaming lookup) -->
+                <Border
+                    x:Name="MetadataOverlay"
+                    Width="340"
+                    Height="340"
+                    CornerRadius="12"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    Translation="0,0,20"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Border.BackgroundTransition>
+                        <BrushTransition />
+                    </Border.BackgroundTransition>
+                    <Grid CornerRadius="11">
+                        <Border
+                            x:Name="NowPlayingMetadataGlassHost"
+                            CornerRadius="11"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="InternetMetadataPanel" Padding="20" Spacing="12" />
+                        </ScrollViewer>
+                        <Button
+                            Click="OnCloseMetadataOverlayClick"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="8"
+                            Width="30"
+                            Height="30"
+                            Padding="0"
+                            CornerRadius="15"
+                            Style="{StaticResource TransportIconButtonStyle}"
+                            ToolTipService.ToolTip="Close overlay"
+                            AutomationProperties.Name="Close metadata overlay">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Track / Video Info, Poster Thumbnail & Details/Lyrics — right column -->
+            <StackPanel
+                Grid.Column="1"
+                Grid.Row="0"
+                x:Name="TrackInfoPanel"
+                MaxWidth="560"
+                HorizontalAlignment="Stretch"
+                Spacing="14"
+                VerticalAlignment="Center">
+
+                <!-- Mode Badge: aligned flush left directly above poster/title & details card -->
+                <Border
+                    x:Name="MediaKindBadgeBorder"
+                    Height="26"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="13"
+                    HorizontalAlignment="Left"
+                    Padding="12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon
+                            x:Name="MediaKindBadgeIcon"
+                            FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                            Glyph="&#xE8D6;"
+                            FontSize="12"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            CharacterSpacing="60"
+                            Text="{x:Bind ViewModel.MediaKindBadgeText, Mode=OneWay}"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Header Row: Compact Video Poster (Video mode, respects CardOrientation) + Title/Meta -->
+                <Grid x:Name="NowPlayingHeaderGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        x:Name="VideoPosterCard"
+                        Grid.Column="0"
+                        Margin="0,0,18,0"
+                        Width="84"
+                        Height="126"
+                        CornerRadius="10"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        Translation="0,0,12"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed"
+                        IsTapEnabled="{x:Bind ViewModel.IsFilmOrSeries, Mode=OneWay}"
+                        Tapped="OnVideoPosterTapped"
+                        ToolTipService.ToolTip="View online info &amp; streaming details">
+                        <Border.Shadow>
+                            <ThemeShadow />
+                        </Border.Shadow>
+                        <Grid CornerRadius="9" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                             <FontIcon
-                                FontSize="96"
+                                x:Name="VideoPosterFallbackIcon"
+                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                FontSize="28"
                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                Glyph="&#xE8D6;"
+                                Glyph="&#xE714;"
                                 HorizontalAlignment="Center"
-                                Opacity="0.85"
                                 VerticalAlignment="Center" />
                             <Image
-                                x:Name="AlbumArtImage"
-                                Source="{x:Bind helpers:ImageBindHelper.SafeImageFromUrl(ViewModel.PosterUrl), Mode=OneWay}"
+                                x:Name="VideoPosterImage"
                                 Stretch="UniformToFill" />
                         </Grid>
                     </Border>
 
-                    <!-- Metadata Overlay -->
-                    <Border
-                        x:Name="MetadataOverlay"
-                        Width="340"
-                        Height="340"
-                        CornerRadius="{StaticResource LargeCornerRadius}"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        Translation="0,0,16"
-                        Visibility="Collapsed">
-                        <Border.Shadow>
-                            <ThemeShadow />
-                        </Border.Shadow>
-                        <Border.BackgroundTransition>
-                            <BrushTransition />
-                        </Border.BackgroundTransition>
-                        <Grid CornerRadius="11">
+                    <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                        <!-- Title & Location Rep -->
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                Style="{StaticResource PageTitleTextStyle}"
+                                LineHeight="34"
+                                Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                MaxLines="2"
+                                TextTrimming="CharacterEllipsis"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.RawTitleTooltip, Mode=OneWay}"
+                                VerticalAlignment="Center" />
                             <Border
-                                x:Name="NowPlayingMetadataGlassHost"
-                                CornerRadius="11"
-                                IsHitTestVisible="False"
-                                Visibility="Collapsed" />
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel x:Name="InternetMetadataPanel" Padding="20" Spacing="12" />
-                            </ScrollViewer>
+                                Grid.Column="1"
+                                Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasLocationRep), Mode=OneWay}"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="10,4"
+                                VerticalAlignment="Center"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.SourcePath, Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock
+                                        Text="{x:Bind ViewModel.LocationRep, Mode=OneWay}"
+                                        FontSize="12"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
                         </Grid>
-                    </Border>
+
+                        <!-- Subtitle (Artist or Series/Director) -->
+                        <TextBlock
+                            FontSize="15"
+                            LineHeight="20"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasSubtitle), Mode=OneWay}"
+                            Text="{x:Bind ViewModel.SubtitleText, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords"
+                            MaxLines="2"
+                            TextTrimming="CharacterEllipsis" />
+
+                        <!-- Secondary Info (Album or Year • Genre • Duration) -->
+                        <TextBlock
+                            FontSize="13"
+                            LineHeight="18"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasSecondaryInfo), Mode=OneWay}"
+                            Text="{x:Bind ViewModel.SecondaryInfoText, Mode=OneWay}"
+                            MaxLines="1"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                 </Grid>
 
-                <!-- Audio Visualizer Panel -->
-                <StackPanel
-                    x:Name="VisualizerContainer"
-                    Orientation="Horizontal"
-                    Spacing="8"
-                    Height="64"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom">
-                    <StackPanel.Resources>
-                        <Style TargetType="Rectangle">
-                            <Setter Property="Width" Value="8" />
-                            <Setter Property="Height" Value="60" />
-                            <Setter Property="Fill" Value="{ThemeResource AccentFillColorDefaultBrush}" />
-                            <Setter Property="RadiusX" Value="4" />
-                            <Setter Property="RadiusY" Value="4" />
-                            <Setter Property="VerticalAlignment" Value="Bottom" />
-                        </Style>
-                    </StackPanel.Resources>
-                    <Rectangle x:Name="Bar0" />
-                    <Rectangle x:Name="Bar1" />
-                    <Rectangle x:Name="Bar2" />
-                    <Rectangle x:Name="Bar3" />
-                    <Rectangle x:Name="Bar4" />
-                    <Rectangle x:Name="Bar5" />
-                    <Rectangle x:Name="Bar6" />
-                    <Rectangle x:Name="Bar7" />
-                    <Rectangle x:Name="Bar8" />
-                    <Rectangle x:Name="Bar9" />
-                    <Rectangle x:Name="Bar10" />
-                    <Rectangle x:Name="Bar11" />
-                    <Rectangle x:Name="Bar12" />
-                    <Rectangle x:Name="Bar13" />
-                    <Rectangle x:Name="Bar14" />
-                    <Rectangle x:Name="Bar15" />
-                </StackPanel>
-            </StackPanel>
-
-            <!-- Track info — right column -->
-            <StackPanel
-                Grid.Column="1"
-                x:Name="TrackInfoPanel"
-                Spacing="8"
-                VerticalAlignment="Center">
-
-                <!-- Now playing badge -->
-                <Border
-                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                    CornerRadius="{StaticResource SmallCornerRadius}"
-                    HorizontalAlignment="Left"
-                    Padding="12,4">
-                    <TextBlock
-                        FontSize="12"
-                        FontWeight="SemiBold"
-                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
-                        CharacterSpacing="80"
-                        Text="NOW PLAYING" />
-                </Border>
-
-                <!-- Title & Location Rep -->
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                    <TextBlock
-                        Style="{StaticResource DisplayTextStyle}"
-                        Text="{x:Bind ViewModel.Title, Mode=OneWay}"
-                        VerticalAlignment="Center" />
-                    <Border
-                        Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.HasLocationRep), Mode=OneWay}"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="4"
-                        Padding="8,4"
-                        VerticalAlignment="Center"
-                        ToolTipService.ToolTip="{x:Bind ViewModel.SourcePath, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="16" VerticalAlignment="Center" />
-                            <TextBlock
-                                Text="{x:Bind ViewModel.LocationRep, Mode=OneWay}"
-                                FontSize="12"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- Artist -->
-                <TextBlock
-                    FontSize="18"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="{x:Bind ViewModel.Artist, Mode=OneWay}" />
-
-                <!-- Album -->
-                <TextBlock
-                    FontSize="14"
-                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                    Margin="0,0,0,8"
-                    Text="{x:Bind ViewModel.Album, Mode=OneWay}" />
-
-                <!-- Lyrics card -->
+                <!-- Lyrics card (Audio, or Video when .lrc sidecar is available) -->
                 <Border
                     x:Name="LyricsCard"
-                    Margin="0,16,0,0"
-                    Padding="16"
+                    Padding="20,16"
                     Height="240"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
-                    CornerRadius="{StaticResource CardCornerRadiusFull}"
+                    CornerRadius="12"
+                    Translation="0,0,8"
                     Opacity="1">
-                    <Grid>
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Grid RowSpacing="10">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
                         <!-- Header -->
-                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid Grid.Row="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <FontIcon
-                                    FontSize="16"
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="15"
                                     Glyph="&#xEA37;"
-                                    Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                 <TextBlock
                                     FontWeight="SemiBold"
                                     FontSize="14"
                                     Text="Lyrics" />
                             </StackPanel>
                             <Button Grid.Column="1" x:Name="TranslateLyricsButton" Click="OnTranslateLyricsClick" ToolTipService.ToolTip="Translate Lyrics" Style="{StaticResource TransportIconButtonStyle}" Height="32" Width="32" Visibility="Collapsed" VerticalAlignment="Center">
-                                <FontIcon FontSize="16" Glyph="&#xE8C8;"/>
+                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="15" Glyph="&#xE8C8;"/>
                             </Button>
                         </Grid>
+
+                        <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                         <!-- Placeholder when no lyrics -->
                         <TextBlock
                             x:Name="NoLyricsPlaceholder"
-                            Grid.Row="1"
+                            Grid.Row="2"
                             FontSize="14"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             LineHeight="22"
@@ -298,7 +535,7 @@
                         <!-- Synced Lyrics ListView -->
                         <ListView
                             x:Name="LyricsListView"
-                            Grid.Row="1"
+                            Grid.Row="2"
                             SelectionMode="None"
                             IsItemClickEnabled="True"
                             ItemClick="OnLyricsLineClick"
@@ -338,6 +575,113 @@
                         </ListView>
                     </Grid>
                 </Border>
+
+                <!-- Video Details card (Shown for Videos when no .lrc lyrics exist) -->
+                <Border
+                    x:Name="VideoDetailsCard"
+                    Padding="20,16"
+                    MinHeight="116"
+                    MaxHeight="300"
+                    VerticalAlignment="Top"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Translation="0,0,8"
+                    Visibility="Collapsed">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Grid RowSpacing="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" MinHeight="28">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="15"
+                                    Glyph="&#xE714;"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock
+                                    FontWeight="SemiBold"
+                                    FontSize="14"
+                                    Text="{x:Bind ViewModel.DetailsCardTitle, Mode=OneWay}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.IsFilmOrSeries), Mode=OneWay}"
+                                Click="OnToggleMetadataOverlayClick"
+                                Height="30"
+                                Padding="12,0"
+                                CornerRadius="8"
+                                ToolTipService.ToolTip="Fetch TMDB synopsis &amp; streaming options"
+                                AutomationProperties.Name="Online Info">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" Glyph="&#xE946;" VerticalAlignment="Center" />
+                                    <TextBlock Text="Online Info" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="12">
+                                <TextBlock
+                                    Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.ShowVideoOverview), Mode=OneWay}"
+                                    FontSize="13.5"
+                                    LineHeight="20"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Text="{x:Bind ViewModel.DisplayDescription, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords"
+                                    MaxLines="3"
+                                    TextTrimming="CharacterEllipsis" />
+
+                                <Border
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="12,10">
+                                    <Grid ColumnSpacing="12" RowSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Stream" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.FormatDisplay, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ViewModel.FormatDisplay, Mode=OneWay}" VerticalAlignment="Center" />
+
+                                        <Rectangle Grid.Row="1" Grid.ColumnSpan="2" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Audio" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.AudioTracksDisplay, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ViewModel.AudioTracksDisplay, Mode=OneWay}" VerticalAlignment="Center" />
+
+                                        <Rectangle Grid.Row="3" Grid.ColumnSpan="2" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.ShowSubtitlesRow), Mode=OneWay}" />
+
+                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Subtitles" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.ShowSubtitlesRow), Mode=OneWay}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.SubtitlesDisplay, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" Visibility="{x:Bind helpers:VisibilityHelper.FromBoolean(ViewModel.ShowSubtitlesRow), Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.SubtitlesDisplay, Mode=OneWay}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
             </StackPanel>
         </Grid>
 
@@ -346,7 +690,7 @@
             <FontIcon Glyph="&#xE768;" FontSize="48" HorizontalAlignment="Center" Opacity="0.6" />
             <TextBlock Text="Nothing playing" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
             <TextBlock Text="Pick a track from your library or queue to start listening." FontSize="14" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320" />
-            <Button Content="Open File" Click="OnIdleOpenFileClick" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" Margin="0,8,0,0" AutomationProperties.Name="Open file" ToolTipService.ToolTip="Open file to play" />
+            <Button Content="Open File" Click="OnIdleOpenFileClick" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" HorizontalAlignment="Center" Margin="0,8,0,0" AutomationProperties.Name="Open file" ToolTipService.ToolTip="Open file to play" />
         </StackPanel>
     </Grid>
 </Page>

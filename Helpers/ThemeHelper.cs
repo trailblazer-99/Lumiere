@@ -32,6 +32,9 @@ internal interface IGlassyOverlayRefreshable
 
 public static class ThemeHelper
 {
+    [ThreadStatic]
+    private static bool _isBatchApplyingPreset;
+
     public readonly record struct AccentPalette(Color Default, Color Light1, Color Light2, Color Light3, Color Dark1, Color Dark2, Color Dark3)
     {
         public static AccentPalette FromBase(Color accent)
@@ -107,6 +110,16 @@ public static class ThemeHelper
             }
         }
     }
+
+    public static Microsoft.UI.Xaml.Media.Animation.NavigationTransitionInfo GetDetailNavigationTransition()
+        => IsAnimationEnabled
+            ? new Microsoft.UI.Xaml.Media.Animation.DrillInNavigationTransitionInfo()
+            : new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo();
+
+    public static Microsoft.UI.Xaml.Media.Animation.NavigationTransitionInfo GetEntranceNavigationTransition()
+        => IsAnimationEnabled
+            ? new Microsoft.UI.Xaml.Media.Animation.EntranceNavigationTransitionInfo()
+            : new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo();
 
     private static Color White => Color.FromArgb(byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue);
 
@@ -211,8 +224,10 @@ public static class ThemeHelper
                     if (appSettings.Theme == AppThemeOption.Default)
                     {
                         ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
+                        ApplyTheme(AppThemeOption.Default);
                         ApplyBackdropTheme(appSettings.BackdropType, effectiveElementTheme);
-                        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+                        App.MainWindowInstance?.UpdateTheme();
+                        App.MainWindowInstance?.RefreshFlyoutTheming();
                     }
                     AppIconHelper.UpdateAppIcon();
                 }
@@ -269,20 +284,16 @@ public static class ThemeHelper
         catch
         {
         }
-        try
-        {
-            Application current = Application.Current;
-            return ((object)current != null && current.RequestedTheme == ApplicationTheme.Light) ? ElementTheme.Light : ElementTheme.Dark;
-        }
-        catch
-        {
-            return ElementTheme.Dark;
-        }
+        return ResolveIsLight(ElementTheme.Default) ? ElementTheme.Light : ElementTheme.Dark;
     }
 
     public static void ApplyTheme(FrameworkElement root, AppThemeOption option)
     {
-        root.RequestedTheme = ToElementTheme(option);
+        root.RequestedTheme = option == AppThemeOption.Default ? GetEffectiveElementTheme() : ToElementTheme(option);
+        if (_isBatchApplyingPreset)
+        {
+            return;
+        }
         try
         {
             ElementTheme effectiveElementTheme = GetEffectiveElementTheme();
@@ -320,7 +331,10 @@ public static class ThemeHelper
                 appSettings.Theme = preset.Theme;
                 appSettings.BackdropType = preset.BackdropType;
                 appSettings.AccentColor = preset.AccentColor;
-                appSettings.CustomAccentColorHex = preset.CustomAccentColorHex;
+                if (preset.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(preset.CustomAccentColorHex))
+                {
+                    appSettings.CustomAccentColorHex = preset.CustomAccentColorHex;
+                }
                 appSettings.ActiveThemePresetId = preset.Id;
                 if (preset.BackdropType == AppThemeBackdrop.BackdropStudio)
                 {
@@ -334,9 +348,55 @@ public static class ThemeHelper
         catch
         {
         }
+        bool previousBatch = _isBatchApplyingPreset;
+        _isBatchApplyingPreset = true;
         try
         {
-            ApplyTheme(preset.Theme);
+            try
+            {
+                ApplyTheme(preset.Theme);
+            }
+            catch
+            {
+            }
+            try
+            {
+                if (preset.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(preset.CustomAccentColorHex))
+                {
+                    try
+                    {
+                        ApplyAccentColor(ColorHelper.FromHex(preset.CustomAccentColorHex));
+                    }
+                    catch
+                    {
+                        ApplyAccentColor(preset.AccentColor);
+                    }
+                }
+                else
+                {
+                    ApplyAccentColor(preset.AccentColor);
+                }
+            }
+            catch
+            {
+            }
+        }
+        finally
+        {
+            _isBatchApplyingPreset = previousBatch;
+        }
+
+        if (_isBatchApplyingPreset)
+        {
+            return;
+        }
+
+        // Single coalesced visual pass: backdrop, theme subtree, flyouts, accessibility, and shell icon
+        try
+        {
+            RefreshThemeBindings();
+            ElementTheme effectiveTheme = GetEffectiveElementTheme();
+            ApplyBackdropTheme(preset.BackdropType, effectiveTheme);
         }
         catch
         {
@@ -348,6 +408,7 @@ public static class ThemeHelper
             {
                 mainWindowInstance.ApplyBackdrop(preset.BackdropType);
                 mainWindowInstance.UpdateTheme();
+                mainWindowInstance.RefreshFlyoutTheming();
             }
         }
         catch
@@ -355,21 +416,7 @@ public static class ThemeHelper
         }
         try
         {
-            if (preset.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(preset.CustomAccentColorHex))
-            {
-                try
-                {
-                    ApplyAccentColor(ColorHelper.FromHex(preset.CustomAccentColorHex));
-                }
-                catch
-                {
-                    ApplyAccentColor(preset.AccentColor);
-                }
-            }
-            else
-            {
-                ApplyAccentColor(preset.AccentColor);
-            }
+            AppIconHelper.UpdateAppIcon();
         }
         catch
         {
@@ -419,6 +466,36 @@ public static class ThemeHelper
         ApplyAccentPalette(GetAccentPalette(option));
     }
 
+    internal static void ApplyAccentResourcesOnly(AccentColorOption option)
+    {
+        InitializeOsListeners();
+        if (option == AccentColorOption.SystemDefault)
+        {
+            InvalidateSystemAccentCache();
+        }
+        string? customHex = null;
+        try
+        {
+            if (App.Services != null)
+            {
+                customHex = AppServices.Settings.Current.CustomAccentColorHex;
+            }
+        }
+        catch { }
+
+        if (option == AccentColorOption.Custom && !string.IsNullOrEmpty(customHex))
+        {
+            try
+            {
+                ApplyAccentPalette(AccentPalette.FromBase(ColorHelper.FromHex(customHex)), forceThemeRefresh: false);
+                return;
+            }
+            catch { }
+        }
+
+        ApplyAccentPalette(GetAccentPalette(option), forceThemeRefresh: false);
+    }
+
     public static void ApplyAccentColor(Color customColor)
     {
         InitializeOsListeners();
@@ -442,6 +519,10 @@ public static class ThemeHelper
                 InjectAccentResources(frameworkElement.Resources, palette);
             }
             ApplyTextControlFocusedBrushes(palette);
+            if (_isBatchApplyingPreset)
+            {
+                return;
+            }
             if (forceThemeRefresh)
             {
                 RefreshThemeBindings();
@@ -930,12 +1011,31 @@ public static class ThemeHelper
         return false;
     }
 
-    private static bool ResolveIsLight(ElementTheme effectiveTheme) => effectiveTheme switch
+    public static bool ResolveIsLight(ElementTheme effectiveTheme)
     {
-        ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-        ElementTheme.Light => true,
-        _ => false,
-    };
+        if (effectiveTheme == ElementTheme.Light)
+        {
+            return true;
+        }
+        if (effectiveTheme == ElementTheme.Dark)
+        {
+            return false;
+        }
+
+        if (SystemAccentProvider.TryGetAppsUseLightTheme(out bool isLight))
+        {
+            return isLight;
+        }
+
+        try
+        {
+            return Application.Current?.RequestedTheme == ApplicationTheme.Light;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static Brush GetUnifiedAcrylicSurfaceBrush(bool isLight, bool forPopupOverDesktopAcrylic = false) =>
         GetUnifiedAcrylicSurfaceBrush(AppThemeBackdrop.Acrylic, isLight, forPopupOverDesktopAcrylic);
@@ -983,12 +1083,12 @@ public static class ThemeHelper
             {
                 AlwaysUseFallback = false,
                 TintColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252)
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 249, 250, 253)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 28, 28, 34),
-                TintOpacity = isLight ? 0.56 : 0.44,
-                TintLuminosityOpacity = isLight ? 0.76 : 0.68,
+                TintOpacity = isLight ? 0.80 : 0.44,
+                TintLuminosityOpacity = isLight ? 0.88 : 0.68,
                 FallbackColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(240, 246, 246, 250)
+                    ? Microsoft.UI.ColorHelper.FromArgb(248, 246, 246, 250)
                     : Microsoft.UI.ColorHelper.FromArgb(234, 24, 24, 30)
             };
         }
@@ -1022,48 +1122,48 @@ public static class ThemeHelper
             {
                 AlwaysUseFallback = false,
                 TintColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(255, 250, 249, 252)
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 249, 250, 253)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 30, 30, 36),
-                TintOpacity = isLight ? 0.46 : 0.28,
-                TintLuminosityOpacity = isLight ? 0.68 : 0.74,
+                TintOpacity = isLight ? 0.78 : 0.28,
+                TintLuminosityOpacity = isLight ? 0.88 : 0.74,
                 FallbackColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(234, 248, 248, 252)
+                    ? Microsoft.UI.ColorHelper.FromArgb(248, 247, 248, 252)
                     : Microsoft.UI.ColorHelper.FromArgb(214, 32, 32, 38)
             },
             AppThemeBackdrop.MicaAlt => new AcrylicBrush
             {
                 AlwaysUseFallback = false,
                 TintColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(255, 244, 244, 249)
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 245, 246, 250)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
-                TintOpacity = isLight ? 0.50 : 0.26,
-                TintLuminosityOpacity = isLight ? 0.65 : 0.68,
+                TintOpacity = isLight ? 0.80 : 0.26,
+                TintLuminosityOpacity = isLight ? 0.88 : 0.68,
                 FallbackColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(236, 244, 244, 248)
+                    ? Microsoft.UI.ColorHelper.FromArgb(248, 244, 245, 249)
                     : Microsoft.UI.ColorHelper.FromArgb(220, 22, 22, 28)
             },
             AppThemeBackdrop.Acrylic => new AcrylicBrush
             {
                 AlwaysUseFallback = false,
                 TintColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(255, 247, 247, 252)
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 247, 248, 252)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 22, 22, 28),
-                TintOpacity = isLight ? 0.44 : 0.28,
-                TintLuminosityOpacity = isLight ? 0.60 : 0.68,
+                TintOpacity = isLight ? 0.72 : 0.28,
+                TintLuminosityOpacity = isLight ? 0.82 : 0.68,
                 FallbackColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(234, 244, 244, 250)
+                    ? Microsoft.UI.ColorHelper.FromArgb(244, 245, 246, 250)
                     : Microsoft.UI.ColorHelper.FromArgb(214, 22, 22, 28)
             },
             AppThemeBackdrop.Fluent => new AcrylicBrush
             {
                 AlwaysUseFallback = false,
                 TintColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 249, 250, 253)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 44, 44, 50),
-                TintOpacity = isLight ? 0.72 : 0.72,
-                TintLuminosityOpacity = isLight ? 0.85 : 0.68,
+                TintOpacity = isLight ? 0.90 : 0.72,
+                TintLuminosityOpacity = isLight ? 0.95 : 0.68,
                 FallbackColor = isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(244, 246, 246, 249)
+                    ? Microsoft.UI.ColorHelper.FromArgb(252, 247, 248, 251)
                     : Microsoft.UI.ColorHelper.FromArgb(240, 40, 40, 46)
             },
             _ => new AcrylicBrush
@@ -1102,12 +1202,12 @@ public static class ThemeHelper
             ? (byte)(isLight ? 28 : 36)
             : backdrop switch
             {
-                AppThemeBackdrop.Mica => (byte)(isLight ? 20 : 26),
-                AppThemeBackdrop.MicaAlt => (byte)(isLight ? 22 : 30),
-                AppThemeBackdrop.Acrylic => (byte)(isLight ? 24 : 32),
-                AppThemeBackdrop.Fluent => (byte)(isLight ? 24 : 32),
-                AppThemeBackdrop.CinematicAdaptive => (byte)((App.MainWindowInstance?.IsVideoPlaybackActive == true) ? 32 : (isLight ? 22 : 28)),
-                _ => (byte)(isLight ? 22 : 30),
+                AppThemeBackdrop.Mica => (byte)(isLight ? 34 : 26),
+                AppThemeBackdrop.MicaAlt => (byte)(isLight ? 36 : 30),
+                AppThemeBackdrop.Acrylic => (byte)(isLight ? 38 : 32),
+                AppThemeBackdrop.Fluent => (byte)(isLight ? 46 : 32),
+                AppThemeBackdrop.CinematicAdaptive => (byte)((App.MainWindowInstance?.IsVideoPlaybackActive == true) ? 32 : (isLight ? 36 : 28)),
+                _ => (byte)(isLight ? 36 : 30),
             };
         Color stroke = isLight ? Colors.Black : Colors.White;
         return new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(alpha, stroke.R, stroke.G, stroke.B));
@@ -2194,14 +2294,12 @@ public static class ThemeHelper
         {
             try
             {
-                ElementCompositionPreview.SetIsTranslationEnabled(presenter, true);
+                VisualDiagnosticsHelper.EnableTranslation(presenter);
                 var visual = ElementCompositionPreview.GetElementVisual(presenter);
                 if (visual != null)
                 {
                     var compositor = visual.Compositor;
-                    visual.StopAnimation("Opacity");
-                    visual.StopAnimation("Scale");
-                    visual.StopAnimation("Translation");
+                    VisualDiagnosticsHelper.SafeStopVisualAnimations(visual, presenter, "Opacity", "Scale", "Translation");
 
                     var easeDecelerate = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.3f, 1.0f));
                     var entranceDuration = TimeSpan.FromMilliseconds(120);
@@ -2246,8 +2344,7 @@ public static class ThemeHelper
                         {
                             try
                             {
-                                presenter.Translation = Vector3.Zero;
-                                ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
+                                VisualDiagnosticsHelper.SetTranslationEnabled(presenter, visual, false);
                                 visual.Scale = Vector3.One;
                                 visual.Opacity = 1.0f;
                             }
@@ -2269,16 +2366,17 @@ public static class ThemeHelper
 
         try
         {
-            presenter.Translation = Vector3.Zero;
-            ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
             var v = ElementCompositionPreview.GetElementVisual(presenter);
             if (v != null)
             {
-                v.StopAnimation("Opacity");
-                v.StopAnimation("Scale");
-                v.StopAnimation("Translation");
+                VisualDiagnosticsHelper.SafeStopVisualAnimations(v, presenter, "Opacity", "Scale", "Translation");
+                VisualDiagnosticsHelper.SetTranslationEnabled(presenter, v, false);
                 v.Opacity = 1.0f;
                 v.Scale = Vector3.One;
+            }
+            else
+            {
+                VisualDiagnosticsHelper.SetTranslationEnabled(presenter, null, false);
             }
         }
         catch { }

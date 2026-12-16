@@ -61,6 +61,7 @@ public sealed partial class MediaCard : UserControl
             new PropertyMetadata(null, (d, e) => ((MediaCard)d).RefreshLocationBindings()));
 
     public event EventHandler? SelectionChanged;
+    public bool UseCustomContextMenu { get; set; }
     private bool _suppressSelectionChanged;
 
     private void RefreshLocationBindings()
@@ -266,6 +267,11 @@ public sealed partial class MediaCard : UserControl
 
     private void OnCardRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
+        if (UseCustomContextMenu || ContextFlyout != null)
+        {
+            return;
+        }
+
         e.Handled = true;
         var mediaItem = GetAssociatedMediaItem();
         if (mediaItem == null)
@@ -393,10 +399,67 @@ public sealed partial class MediaCard : UserControl
 
     internal void SetHoveredTitleHidden(bool hidden)
     {
+        double targetOpacity = hidden ? 0.0 : 1.0;
         if (TitleContainer != null)
         {
-            TitleContainer.Opacity = hidden ? 0.0 : 1.0;
+            TitleContainer.Opacity = targetOpacity;
         }
+        if (LogoGradientScrim != null)
+        {
+            LogoGradientScrim.Opacity = targetOpacity;
+        }
+        if (LogoImageElement != null)
+        {
+            LogoImageElement.Opacity = targetOpacity;
+        }
+        if (InCardTypographyContainer != null)
+        {
+            InCardTypographyContainer.Opacity = targetOpacity;
+        }
+    }
+
+    internal bool CanAcceptHoverPreviewHandoff()
+    {
+        if (IsScrollActive || !IsLoaded) return false;
+        if (AppServices.PlaybackViewModel.IsVideoPlayerActive) return false;
+        if (!AppServices.Settings.Current.EnableHoverVideoPreview) return false;
+        var mediaItem = GetAssociatedMediaItem();
+        return mediaItem?.IsVideo == true;
+    }
+
+    internal bool IsPointOverThumbnail(Windows.Foundation.Point pointInCard)
+    {
+        double cardH = CardHeight > 0 ? CardHeight : 168;
+        double cardW = ActualWidth > 0 ? ActualWidth : CardWidth;
+        return pointInCard.X >= -2 && pointInCard.X <= cardW + 2 && pointInCard.Y >= -2 && pointInCard.Y < cardH;
+    }
+
+    internal void ActivatePreviewHandoff(VideoHoverPreviewHost previewControl)
+    {
+        if (previewControl == null || previewControl.IsExpanded) return;
+        if (!CanAcceptHoverPreviewHandoff()) return;
+        var mediaItem = GetAssociatedMediaItem();
+        if (mediaItem == null) return;
+
+        _previewDwellTimer?.Stop();
+        _isDwellSuppressedUntilExit = false;
+        _isHovered = true;
+
+        AnimateScale(1.03);
+        AnimateHoverLift(-3.5f);
+        AnimateShadow(0.55, 12f, 24f);
+
+        previewControl.ShowPreview(this, mediaItem);
+    }
+
+    internal void ResetHoverVisuals()
+    {
+        _isHovered = false;
+        _isDwellSuppressedUntilExit = false;
+        _previewDwellTimer?.Stop();
+        AnimateScale(1.0);
+        AnimateHoverLift(0.0f);
+        AnimateShadow(0.0, 4f, 16f);
     }
 
     public static DateTime LastScrollActivityTime => ScrollDebounceHelper.LastScrollActivityTime;
@@ -989,6 +1052,7 @@ public sealed partial class MediaCard : UserControl
             var mediaItem = GetAssociatedMediaItem();
             if (_isHovered && mediaItem?.IsVideo == true && AppServices.Settings.Current.EnableHoverVideoPreview)
             {
+                previewControl ??= App.MainWindowInstance?.EnsureVideoHoverPreviewControl();
                 if (previewControl != null && !previewControl.IsCursorOverCardThumbnail(this))
                 {
                     _isHovered = false;

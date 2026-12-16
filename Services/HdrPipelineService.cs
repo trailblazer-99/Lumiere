@@ -43,11 +43,21 @@ public sealed class HdrPipelineService : IHdrPipelineService
     /// <summary>Raised whenever the HDR state changes.</summary>
     public event EventHandler<HdrStateChangedEventArgs>? HdrStateChanged;
 
+    // ── Verified Windows SDK Media Foundation color attribute GUIDs (mfapi.h / mfobjects.h 10.0.28000.0) ──
+    internal static readonly Guid MfMtVideoPrimariesGuid = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
+    internal static readonly Guid MfMtTransferFunctionGuid = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
+    internal static readonly Guid MfMtYuvMatrixGuid = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    internal static readonly Guid MfMtVideoNominalRangeGuid = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
+
     // ── Cached state ────────────────────────────────────────────────
 
     private DisplayHdrCapability _displayCapability = DisplayHdrCapability.Sdr;
     private HdrContentFormat _contentFormat = HdrContentFormat.None;
     private bool _hdrActive;
+    private float _sourceMaxLuminanceNits = 1000f;
+    private float _sourceMasteringMaxNits = 1000f;
+    private float _sourceMinLuminanceNits = 0.001f;
+    private float _sourceMaxFallNits;
 
     // ── Multi-GPU / Hybrid Graphics environment state ───────────────
 
@@ -76,13 +86,24 @@ public sealed class HdrPipelineService : IHdrPipelineService
     private string? _lastConfiguredTrackHdrFormat;
     private Display.DisplayProfileKind? _lastConfiguredDisplayProfile;
     private bool? _lastConfiguredFrameServer8Bit;
+    private HdrMode? _lastConfiguredHdrMode;
+    private bool? _lastConfiguredCanStreamHdr;
+    private bool? _lastConfiguredWantFrameServer;
+    private float? _lastConfiguredDisplayPeakNits;
 
     // ── Fullscreen transition synchronization & deferral ─────────────
     private bool _isTransitionActive;
     private bool? _pendingFullscreenState;
     private (MediaPlayer player, MediaPlaybackItem? item)? _pendingPipelineConfig;
     private string _lastLoggedPipelineSummary = "";
+    private string _lastLoggedDisplayCapSummary = "";
     private static string _lastLoggedToneMapSummary = "";
+
+    private static void LogHdr(string message)
+    {
+        Debug.WriteLine(message);
+        Streaming.AntiGravityLogger.Log(message);
+    }
 
     // ── Track change monitoring ──────────────────────────────────────
     private MediaPlaybackItem? _monitoredItem;
@@ -118,6 +139,11 @@ public sealed class HdrPipelineService : IHdrPipelineService
         }
     }
     public bool IsHdrActive => _hdrActive;
+    public bool IsContentHdr => _contentFormat != HdrContentFormat.None;
+    internal float SourceMaxLuminanceNits => _sourceMaxLuminanceNits;
+    internal float SourceMasteringMaxNits => _sourceMasteringMaxNits;
+    internal float SourceMinLuminanceNits => _sourceMinLuminanceNits;
+    internal float SourceMaxFallNits => _sourceMaxFallNits;
 
     public string ContentFormatLabel
     {
@@ -141,10 +167,16 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
     public string DisplayCapabilityLabel => _displayCapability switch
     {
-        DisplayHdrCapability.Hdr10 => AppServices.DisplayManager.IsHdrActive ? "HDR10 Display" : $"HDR Streaming Display ({AppServices.DisplayManager.MaxLuminanceInNits:F0} nits)",
+        DisplayHdrCapability.Hdr10 => AppServices.DisplayManager.IsHdrActive
+            ? "HDR10 Display"
+            : $"HDR Streaming Display ({AppServices.DisplayManager.MaxLuminanceInNits:F0} nits)",
         DisplayHdrCapability.DolbyVision => "Dolby Vision Display",
-        DisplayHdrCapability.Wcg => "WCG Display",
-        _ => AppServices.DisplayManager.CanStreamHdr ? $"HDR Streaming Display ({AppServices.DisplayManager.MaxLuminanceInNits:F0} nits)" : "SDR Display"
+        DisplayHdrCapability.Wcg => AppServices.DisplayManager.SupportsHdr10
+            ? "WCG Display (HDR Off in Windows)"
+            : "WCG Display",
+        _ => AppServices.DisplayManager.CanStreamHdr
+            ? $"HDR Streaming Display ({AppServices.DisplayManager.MaxLuminanceInNits:F0} nits)"
+            : (AppServices.DisplayManager.SupportsHdr10 ? "SDR Display (HDR Off in Windows)" : "SDR Display")
     };
 
     // ── Initialise ───────────────────────────────────────────────────
@@ -195,7 +227,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                         }
                         catch (Exception ex)
                         {
-                            Debug.WriteLine($"[HDR] Display capability changed handler error: {ex.Message}");
+                            LogHdr($"[HDR] Display capability changed handler error: {ex.Message}");
                         }
                     });
                 }
@@ -215,11 +247,12 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 AppServices.Playback.StateChanged += _playbackStateChangedHandler;
             }
 
-            Debug.WriteLine("[HDR] Initialized — display tracking via AdvancedColorDisplayManager");
+            var initSettings = AppServices.Settings.Current;
+            LogHdr($"[HDR] Initialized — display tracking via AdvancedColorDisplayManager (HdrMode={initSettings.HdrMode}, ToneMapping={initSettings.ToneMappingMode}, AutoBoost={initSettings.AutoBoostHdrBrightness}, Backdrop={initSettings.BackdropType}, FullscreenControls={initSettings.FullscreenControlsScheme})");
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[HDR] Initialize error: {ex.Message}");
+            LogHdr($"[HDR] Initialize error: {ex.Message}");
         }
     }
 
@@ -239,14 +272,14 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
             if (_isDualGpuPresent)
             {
-                Debug.WriteLine($"[HDR Dual-GPU] Multi-GPU environment detected: {_gpuEnvironmentDescription}. Configured direct DXGI shared-surface MPO pipeline for 10-bit HDR color preservation across adapters.");
+                LogHdr($"[HDR Dual-GPU] Multi-GPU environment detected: {_gpuEnvironmentDescription}. MonitorAdapterLUID=0x{AppServices.DisplayManager.MonitorAdapterLuid:X}.");
             }
 
             _gpuDetectionComplete = true;
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[HDR Dual-GPU] GPU detection scan failed: {ex.Message}");
+            LogHdr($"[HDR Dual-GPU] GPU detection scan failed: {ex.Message}");
             _gpuDetectionComplete = true;
         }
     }
@@ -258,26 +291,34 @@ public sealed class HdrPipelineService : IHdrPipelineService
     /// (the single authoritative <see cref="Microsoft.Graphics.Display.DisplayInformation"/>
     /// wrapper) rather than maintaining a duplicate subscription.
     /// </summary>
+    internal static DisplayHdrCapability EvaluateDisplayCapability(IDisplayManager dm)
+    {
+        if (dm.IsHdrActive)
+            return DisplayHdrCapability.Hdr10;
+        if (dm.CanStreamHdr)
+            return DisplayHdrCapability.Hdr10;
+        if (dm.SupportsWcg)
+            return DisplayHdrCapability.Wcg;
+        return DisplayHdrCapability.Sdr;
+    }
+
     private void RefreshDisplayCapability()
     {
         try
         {
             var dm = AppServices.DisplayManager;
+            _displayCapability = EvaluateDisplayCapability(dm);
 
-            if (dm.IsHdrActive || (dm.SupportsHdr10 && dm.MaxLuminanceInNits >= 350f))
-                _displayCapability = DisplayHdrCapability.Hdr10;
-            else if (dm.CanStreamHdr)
-                _displayCapability = DisplayHdrCapability.Hdr10;
-            else if (dm.SupportsWcg)
-                _displayCapability = DisplayHdrCapability.Wcg;
-            else
-                _displayCapability = DisplayHdrCapability.Sdr;
-
-            Debug.WriteLine($"[HDR] Display capability: {_displayCapability} (StreamOnly={dm.IsHdrStreamingCapableOnly})");
+            string capSummary = $"{_displayCapability}|{dm.IsHdrStreamingCapableOnly}|{dm.IsHdrActive}|{dm.MaxLuminanceInNits:F0}|{dm.IsOnBatteryPower}";
+            if (capSummary != _lastLoggedDisplayCapSummary)
+            {
+                _lastLoggedDisplayCapSummary = capSummary;
+                LogHdr($"[HDR] Display capability: {_displayCapability} (StreamOnly={dm.IsHdrStreamingCapableOnly}, ActiveHdr={dm.IsHdrActive}, Peak={dm.MaxLuminanceInNits:F0} nits)");
+            }
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[HDR] Display refresh error: {ex.Message}");
+            LogHdr($"[HDR] Display refresh error: {ex.Message}");
             _displayCapability = DisplayHdrCapability.Sdr;
         }
     }
@@ -466,12 +507,12 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 if (props == null) continue;
 
                 // Explicit SDR indicators from Media Foundation stream properties
-                if (props.Properties.TryGetValue(new Guid("93B7BE49-B4B2-4F40-A66E-C13B5F8E4E82"), out var tfVal) &&
+                if (props.Properties.TryGetValue(MfMtTransferFunctionGuid, out var tfVal) &&
                     tfVal is uint tfNum && (tfNum == 1 || tfNum == 5))
                 {
                     isExplicitSdr = true;
                 }
-                if (props.Properties.TryGetValue(new Guid("dbfbe4d7-0740-4ee0-8192-850AB0E21935"), out var prVal) &&
+                if (props.Properties.TryGetValue(MfMtVideoPrimariesGuid, out var prVal) &&
                     prVal is uint prNum && prNum == 2)
                 {
                     isExplicitSdr = true;
@@ -490,7 +531,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 //   15 = MFVideoTransFunc_2084 (SMPTE ST 2084 / PQ) → HDR10
                 //   16 = MFVideoTransFunc_HLG  (ARIB STD-B67 / HLG)  → HLG
                 if (props.Properties.TryGetValue(
-                    new Guid("93B7BE49-B4B2-4F40-A66E-C13B5F8E4E82"),
+                    MfMtTransferFunctionGuid,
                     out var tfValue) && tfValue is uint tf)
                 {
                     if (tf == 15)
@@ -509,7 +550,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
                 // Layer 3 — MF_MT_VIDEO_PRIMARIES — BT.2020 = 9  →  likely HDR
                 if (props.Properties.TryGetValue(
-                    new Guid("dbfbe4d7-0740-4ee0-8192-850AB0E21935"),
+                    MfMtVideoPrimariesGuid,
                     out var primValue) && primValue is uint prims && prims == 9)
                 {
                     Debug.WriteLine("[HDR] Inferred HDR10 from BT.2020 primaries");
@@ -539,8 +580,8 @@ public sealed class HdrPipelineService : IHdrPipelineService
                      props.Subtype.Contains("35363248", StringComparison.OrdinalIgnoreCase)) &&
                     profile == 2)
                 {
-                    bool hasHdrCharacteristics = (SafeTryGetProperty(props.Properties, new Guid("dbfbe4d7-0740-4ee0-8192-850AB0E21935"), out var pv) && pv is uint p && p == 9) ||
-                                                 (SafeTryGetProperty(props.Properties, new Guid("93B7BE49-B4B2-4F40-A66E-C13B5F8E4E82"), out var tv) && tv is uint t && (t == 15 || t == 16));
+                    bool hasHdrCharacteristics = (SafeTryGetProperty(props.Properties, MfMtVideoPrimariesGuid, out var pv) && pv is uint p && p == 9) ||
+                                                 (SafeTryGetProperty(props.Properties, MfMtTransferFunctionGuid, out var tv) && tv is uint t && (t == 15 || t == 16));
 
                     if (hasHdrCharacteristics)
                     {
@@ -595,6 +636,36 @@ public sealed class HdrPipelineService : IHdrPipelineService
         {
             currentTrack.BitDepth = "10-bit";
         }
+    }
+
+    private void SyncSourceLuminanceFromContainer(string? sourcePath)
+    {
+        float maxCll = 0f;
+        float maxMdl = 0f;
+        float minMdl = 0f;
+        float maxFall = 0f;
+        bool hasMdlMin = false;
+        if (!string.IsNullOrEmpty(sourcePath))
+        {
+            try
+            {
+                var vTrack = MediaTrackFormatHelper.GetContainerTracks(sourcePath).Find(t => t.TrackType == 1);
+                if (vTrack != null)
+                {
+                    maxCll = vTrack.MaxCllNits;
+                    maxMdl = vTrack.MasteringMaxLuminanceNits;
+                    minMdl = vTrack.MasteringMinLuminanceNits;
+                    maxFall = vTrack.MaxFallNits;
+                    hasMdlMin = vTrack.MasteringMaxLuminanceNits >= 100f;
+                }
+            }
+            catch { }
+        }
+
+        _sourceMasteringMaxNits = maxMdl >= 100f ? maxMdl : 1000f;
+        _sourceMaxLuminanceNits = maxCll >= 100f ? maxCll : _sourceMasteringMaxNits;
+        _sourceMinLuminanceNits = hasMdlMin && minMdl >= 0f ? Math.Clamp(minMdl, 0f, 10f) : 0.001f;
+        _sourceMaxFallNits = maxFall >= 10f ? maxFall : 0f;
     }
 
     // ── Pipeline configuration ────────────────────────────────────────
@@ -682,10 +753,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         }
 
         bool isDisplayHdr = AppServices.DisplayManager.IsHdrActive;
-        bool isDisplayHdrCapable = _displayCapability == DisplayHdrCapability.Hdr10 ||
-                                   _displayCapability == DisplayHdrCapability.DolbyVision ||
-                                   isDisplayHdr ||
-                                   AppServices.DisplayManager.CanStreamHdr;
+        bool isDisplayHdrCapable = isDisplayHdr || AppServices.DisplayManager.CanStreamHdr;
         bool isContentHdr = format != HdrContentFormat.None || hasTrackHdr;
 
         bool shouldEnableHdr = settings.HdrMode switch
@@ -694,6 +762,8 @@ public sealed class HdrPipelineService : IHdrPipelineService
             HdrMode.ForceSdr => false,  // always SDR   — user's explicit choice
             _ => isContentHdr && isDisplayHdrCapable
         };
+        SyncSourceLuminanceFromContainer(currentTrack?.SourcePath);
+        _hdrActive = shouldEnableHdr;
         var activeProfile = AppServices.DisplayManager.ActiveDisplayProfile;
 
         // Fast-path: Skip re-negotiating Media Foundation video track encoding properties if the track,
@@ -712,13 +782,21 @@ public sealed class HdrPipelineService : IHdrPipelineService
                                string.Equals(_lastConfiguredTrackHdrFormat, currentTrack?.HdrFormat, StringComparison.OrdinalIgnoreCase);
 
         bool isSameDisplayProfile = _lastConfiguredDisplayProfile == activeProfile;
-        bool isFrameServer8Bit = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo &&
+        bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+        bool isFrameServer8Bit = wantFrameServer &&
                                  !Display.LiquidGlassVideoFrameService.Instance.WillUseHdrFloatPipeline();
+        bool currentCanStreamHdr = AppServices.DisplayManager.CanStreamHdr;
+        float currentPeakNits = AppServices.DisplayManager.MaxLuminanceInNits;
 
         if (hasVideoTracks && isSameItem && isSameHdrFormat && isSameDisplayProfile &&
             _lastConfiguredHdr == shouldEnableHdr &&
+            _lastConfiguredHdrMode == settings.HdrMode &&
             _lastConfiguredToneMapMode == settings.ToneMappingMode &&
-            _lastConfiguredFrameServer8Bit == isFrameServer8Bit)
+            _lastConfiguredFrameServer8Bit == isFrameServer8Bit &&
+            _lastConfiguredWantFrameServer == wantFrameServer &&
+            _lastConfiguredCanStreamHdr == currentCanStreamHdr &&
+            _lastConfiguredDisplayPeakNits is float prevPeak &&
+            MathF.Abs(prevPeak - currentPeakNits) < 5f)
         {
             _hdrActive = shouldEnableHdr;
             if (!_isTransitionActive && !(App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
@@ -736,13 +814,22 @@ public sealed class HdrPipelineService : IHdrPipelineService
         // to prevent display driver / DWM HDMI/MPO handshake glitches during morph animations.
         if (_isTransitionActive || (App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
         {
-            Debug.WriteLine("[HDR] Deferring pipeline tone-mapping reconfiguration until fullscreen transition completes and window settles.");
+            LogHdr("[HDR] Deferring pipeline tone-mapping reconfiguration until fullscreen transition completes and window settles.");
             _pendingPipelineConfig = (player, item);
             return;
         }
 
-        // 3. Ensure the native MPO pipeline handles HDR (frame-server mode bypasses it)
-        TryConfigureNativePipeline(player, shouldEnableHdr, _isDualGpuPresent);
+        // 3. Ensure the native MPO pipeline handles HDR or inline-route Frame-Server GPU shader pipeline
+        if (player.IsVideoFrameServerEnabled != wantFrameServer &&
+            App.MainWindowInstance is { } mw &&
+            PlaybackSessionIsActiveForPipeline(player))
+        {
+            _ = mw.ApplyLiquidGlassRefractionPreferenceAsync(wantFrameServer, refreshUiTheming: false);
+        }
+        else
+        {
+            TryConfigureNativePipeline(player, shouldEnableHdr, _isDualGpuPresent);
+        }
 
         // HDR-04: If tracks haven't been demuxed yet, defer tone-mapping configuration until VideoTracksChanged fires
         if (!hasVideoTracks && item != null)
@@ -767,6 +854,10 @@ public sealed class HdrPipelineService : IHdrPipelineService
         _lastConfiguredTrackHdrFormat = currentTrack?.HdrFormat;
         _lastConfiguredDisplayProfile = activeProfile;
         _lastConfiguredFrameServer8Bit = isFrameServer8Bit;
+        _lastConfiguredHdrMode = settings.HdrMode;
+        _lastConfiguredCanStreamHdr = currentCanStreamHdr;
+        _lastConfiguredWantFrameServer = wantFrameServer;
+        _lastConfiguredDisplayPeakNits = currentPeakNits;
         UpdateBrightnessOverride();
 
         var args = new HdrStateChangedEventArgs
@@ -780,13 +871,15 @@ public sealed class HdrPipelineService : IHdrPipelineService
             IsHdrStreamingCapableOnly = AppServices.DisplayManager.IsHdrStreamingCapableOnly
         };
 
-        string currentSummary = $"{_hdrActive}|{_contentFormat}|{_displayCapability}|{settings.ToneMappingMode}|{AppServices.DisplayManager.MaxLuminanceInNits:F0}";
+        string currentSummary = $"{_hdrActive}|{_contentFormat}|{_displayCapability}|{settings.HdrMode}|{settings.ToneMappingMode}|{wantFrameServer}|{isFrameServer8Bit}|{AppServices.DisplayManager.MaxLuminanceInNits:F0}|{_sourceMaxLuminanceNits:F0}";
         if (currentSummary != _lastLoggedPipelineSummary)
         {
             _lastLoggedPipelineSummary = currentSummary;
-            Debug.WriteLine($"[HDR] Pipeline — active={_hdrActive}, " +
-                            $"content={_contentFormat}, display={_displayCapability} (Profile={AppServices.DisplayManager.ActiveDisplayProfile}), " +
-                            $"dualGpu={_isDualGpuPresent}, toneMap={settings.ToneMappingMode}, peak={AppServices.DisplayManager.MaxLuminanceInNits:F0} nits");
+            LogHdr($"[HDR] Pipeline — active={_hdrActive}, " +
+                   $"content={_contentFormat} (srcMax={_sourceMaxLuminanceNits:F0} nits), " +
+                   $"display={_displayCapability} (Profile={AppServices.DisplayManager.ActiveDisplayProfile}, HdrActive={AppServices.DisplayManager.IsHdrActive}, CanStream={AppServices.DisplayManager.CanStreamHdr}), " +
+                   $"routing={(wantFrameServer ? (isFrameServer8Bit ? "FrameServer-8bit" : "FrameServer-FP16") : "Native-MPO")}, " +
+                   $"dualGpu={_isDualGpuPresent}, hdrMode={settings.HdrMode}, toneMap={settings.ToneMappingMode}, peak={AppServices.DisplayManager.MaxLuminanceInNits:F0} nits");
         }
 
         HdrStateChanged?.Invoke(this, args);
@@ -813,7 +906,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             if (wantFrameServer)
             {
                 Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(player);
-                Debug.WriteLine("[HDR] Preserving VideoFrameServer for Liquid Glass refraction");
+                LogHdr("[HDR] Preserving VideoFrameServer for Liquid Glass / Frame-Server shader pipeline");
             }
             else if (player.IsVideoFrameServerEnabled)
             {
@@ -821,7 +914,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 // uses native DXGI shared-surface Multi-Plane Overlay (MPO) and preserves 10-bit P010 HDR
                 // color metadata across GPU adapters without PCIe system-memory readback.
                 player.IsVideoFrameServerEnabled = false;
-                Debug.WriteLine("[HDR] Disabled VideoFrameServer — native MPO pipeline active");
+                LogHdr("[HDR] Disabled VideoFrameServer — native MPO pipeline active");
             }
 
             // Ensure RealTimePlayback is ALWAYS disabled for media file playback.
@@ -830,12 +923,12 @@ public sealed class HdrPipelineService : IHdrPipelineService
             if (player.RealTimePlayback)
             {
                 player.RealTimePlayback = false;
-                Debug.WriteLine("[HDR] Disabled RealTimePlayback to preserve Media Foundation preroll and frame queue stability");
+                LogHdr("[HDR] Disabled RealTimePlayback to preserve Media Foundation preroll and frame queue stability");
             }
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[HDR] Pipeline configuration failed: {ex.Message}");
+            LogHdr($"[HDR] Pipeline configuration failed: {ex.Message}");
         }
     }
 
@@ -901,12 +994,6 @@ public sealed class HdrPipelineService : IHdrPipelineService
             // If Frame-Server fell back to 8-bit BGRA8, apply ACES / user tone-mapping so bright highlights roll off cleanly.
             uint toneMapOperatorIndex = ResolveToneMappingOperator(mode, isDisplayHdr, displayProfile, isFrameServer8BitFallback);
 
-            var toneMapGuid = new Guid("DE9AC8C9-9602-4A85-AA27-BCE095709DFF"); // MF_VIDEO_TONEMAPPING_OPERATOR
-            var primariesGuid = new Guid("dbfbe4d7-0740-4ee0-8192-850AB0E21935"); // MF_MT_VIDEO_PRIMARIES
-            var transferFuncGuid = new Guid("93B7BE49-B4B2-4F40-A66E-C13B5F8E4E82"); // MF_MT_TRANSFER_FUNCTION
-            var yuvMatrixGuid = new Guid("3e23d46a-0ba1-44e5-a4e3-b9c1046182d4"); // MF_MT_YUV_MATRIX
-            var nominalRangeGuid = new Guid("66753cff-82ec-42f2-ac1a-e69a0b76cf55"); // MF_MT_VIDEO_NOMINAL_RANGE
-
             foreach (var track in item.VideoTracks)
             {
                 try
@@ -914,47 +1001,37 @@ public sealed class HdrPipelineService : IHdrPipelineService
                     var props = track.GetEncodingProperties();
                     if (props?.Properties != null)
                     {
-                        // Set tone mapping operator (3u = Clip/Passthrough on HDR display to pass full highlights)
-                        SafeSetProperty(props.Properties, toneMapGuid, toneMapOperatorIndex);
-
                         if (isContentHdr)
                         {
-                            // Explicitly declare incoming stream format as 10-bit BT.2020 PQ/HLG
-                            SafeSetProperty(props.Properties, primariesGuid, 9u);      // MFVideoPrimaries_BT2020 (9)
-
-                            // MFVideoTransFunc_HLG = 16, MFVideoTransFunc_2084 = 15
-                            SafeSetProperty(props.Properties, transferFuncGuid, (contentFormat == HdrContentFormat.Hlg) ? 16u : 15u);
-
-                            // MFVideoTransferMatrix_BT2020_10 = 4 (ITU-R BT.2020 non-constant luminance transfer matrix)
-                            SafeSetProperty(props.Properties, yuvMatrixGuid, 4u);
-
-                            // MFNominalRange_Normal = 1u: Maps 10-bit limited studio range (64-940) to full dynamic range (0-1023)
-                            // so peak white highlights reach true 100% luminance and blacks remain pure 0 nits
-                            SafeSetProperty(props.Properties, nominalRangeGuid, 1u);
+                            // Tag verified SDK color attributes (reading/downstream inspection; GPU shader performs pixel tone-mapping in Frame-Server mode)
+                            SafeSetProperty(props.Properties, MfMtVideoPrimariesGuid, 9u);      // MFVideoPrimaries_BT2020 (9)
+                            SafeSetProperty(props.Properties, MfMtTransferFunctionGuid, (contentFormat == HdrContentFormat.Hlg) ? 16u : 15u);
+                            SafeSetProperty(props.Properties, MfMtYuvMatrixGuid, 4u);           // MFVideoTransferMatrix_BT2020_10 (4)
+                            SafeSetProperty(props.Properties, MfMtVideoNominalRangeGuid, 2u);   // MFNominalRange_16_235 / Wide (2) for studio-range BT.2020
                         }
                         else
                         {
                             // Standard SDR source: BT.709 sRGB Gamma 2.2
-                            SafeSetProperty(props.Properties, primariesGuid, 2u);      // MFVideoPrimaries_BT709 (2)
-                            SafeSetProperty(props.Properties, transferFuncGuid, 5u);   // MFVideoTransFunc_709 (5)
-                            SafeSetProperty(props.Properties, yuvMatrixGuid, 1u);      // MFVideoTransferMatrix_BT709 (1)
-                            SafeSetProperty(props.Properties, nominalRangeGuid, 1u);
+                            SafeSetProperty(props.Properties, MfMtVideoPrimariesGuid, 2u);      // MFVideoPrimaries_BT709 (2)
+                            SafeSetProperty(props.Properties, MfMtTransferFunctionGuid, 5u);    // MFVideoTransFunc_709 (5)
+                            SafeSetProperty(props.Properties, MfMtYuvMatrixGuid, 1u);           // MFVideoTransferMatrix_BT709 (1)
+                            SafeSetProperty(props.Properties, MfMtVideoNominalRangeGuid, 1u);   // MFNominalRange_0_255 / Normal (1)
                         }
                     }
                 }
                 catch { }
             }
 
-            string toneSummary = $"{displayProfile}|{peakNits:F0}|{sdrWhiteNits:F0}|{mode}|{toneMapOperatorIndex}|{isHdrActive}|{contentFormat}";
+            string toneSummary = $"{displayProfile}|{peakNits:F0}|{sdrWhiteNits:F0}|{mode}|{toneMapOperatorIndex}|{isHdrActive}|{contentFormat}|{isFrameServer8BitFallback}";
             if (toneSummary != _lastLoggedToneMapSummary)
             {
                 _lastLoggedToneMapSummary = toneSummary;
-                Debug.WriteLine($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (operator index {toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}) across {item.VideoTracks.Count} video tracks");
+                LogHdr($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (operator index {toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}, 8bitFallback={isFrameServer8BitFallback}) across {item.VideoTracks.Count} video tracks");
             }
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[HDR ToneMapping] Failed to apply tone mapping: {ex.Message}");
+            LogHdr($"[HDR ToneMapping] Failed to apply tone mapping: {ex.Message}");
         }
     }
 
@@ -983,6 +1060,18 @@ public sealed class HdrPipelineService : IHdrPipelineService
         }
         catch { }
         return false;
+    }
+
+    private static bool PlaybackSessionIsActiveForPipeline(MediaPlayer player)
+    {
+        try
+        {
+            return player.Source != null && AppServices.Playback?.CurrentTrack is { IsVideo: true };
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private readonly BrightnessOverrideHelper _brightnessOverride = new();
@@ -1123,11 +1212,16 @@ public sealed class HdrPipelineService : IHdrPipelineService
             catch { }
             bool isMediaActive = isPlaying || isPaused;
 
-            // Automatic HDR brightness: elevates screen to 100% peak luminance during HDR playback (mirroring Windows Media Player),
-            // and gracefully restores user baseline when leaving playback or pausing.
+            var dm = AppServices.DisplayManager;
+            // Windows manages HDR desktop brightness/tone-scaling natively via SdrWhiteLevelInNits when IsHdrActive is true;
+            // manual WMI/DDC 100% boost targets Stream-Only EDR / non-HDR panels or explicit ForceOn requests.
+            bool displayNeedsManualBoost = !dm.IsHdrActive &&
+                                           ((dm.IsHdrStreamingCapableOnly && (isContentHdr || settings.HdrMode == HdrMode.ForceOn)) ||
+                                            settings.HdrMode == HdrMode.ForceOn);
+
             bool shouldBoost = settings.AutoBoostHdrBrightness
                                && isTargetPresentation
-                               && (isContentHdr || settings.HdrMode == HdrMode.ForceOn)
+                               && displayNeedsManualBoost
                                && settings.HdrMode != HdrMode.ForceSdr
                                && isVideo
                                && isMediaActive
@@ -1160,6 +1254,8 @@ public sealed class HdrPipelineService : IHdrPipelineService
         UnsubscribeMonitoredItem();
         _contentFormat = HdrContentFormat.None;
         _hdrActive = false;
+        _sourceMinLuminanceNits = 0.001f;
+        _sourceMaxFallNits = 0f;
         _lastDetectedItem = null; // clear cache so next media gets a fresh detection
         _detectionComplete = false;
         _lastConfiguredItem = null;
@@ -1171,6 +1267,10 @@ public sealed class HdrPipelineService : IHdrPipelineService
         _lastConfiguredTrackHdrFormat = null;
         _lastConfiguredDisplayProfile = null;
         _lastConfiguredFrameServer8Bit = null;
+        _lastConfiguredHdrMode = null;
+        _lastConfiguredCanStreamHdr = null;
+        _lastConfiguredWantFrameServer = null;
+        _lastConfiguredDisplayPeakNits = null;
         _isTransitionActive = false;
         _pendingFullscreenState = null;
         _pendingPipelineConfig = null;
@@ -1188,7 +1288,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         {
             _lastLoggedPipelineSummary = "RESET";
             _lastLoggedToneMapSummary = "";
-            Debug.WriteLine("[HDR] Content state reset");
+            LogHdr("[HDR] Content state reset");
         }
     }
 

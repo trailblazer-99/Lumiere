@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
@@ -18,8 +20,13 @@ namespace Lumiere.Infrastructure.Streaming.Transport;
 /// </summary>
 public sealed class LibDataChannelPeerTransport : IPeerTransport
 {
-    private const int SctpBufferBytes = 4 * 1024 * 1024;
+    private const int SctpBufferBytes = 8 * 1024 * 1024;
     private const int MaxMessageSizeBytes = 256 * 1024;
+    private const uint FragmentMagic = 0x4C584631; // "LXF1" internal WebRTC chunk fragment header
+    private const int FragmentHeaderBytes = 16;
+    private const int MaxFragmentPayloadBytes = 192 * 1024;
+    private const int SctpBufferedHighWaterBytes = 4 * 1024 * 1024;
+    private const int SctpBufferedLowWaterBytes = 1536 * 1024;
 
     private static int _globalInitialized;
     private static long _nextCallbackToken;
@@ -35,6 +42,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
     private static readonly unsafe RtcOpenCallback OnChannelOpenCb = HandleChannelOpen;
     private static readonly unsafe RtcClosedCallback OnChannelClosedCb = HandleChannelClosed;
     private static readonly unsafe RtcMessageCallback OnChannelMessageCb = HandleChannelMessage;
+    private static readonly unsafe RtcBufferedAmountLowCallback OnChannelBufferedLowCb = HandleChannelBufferedAmountLow;
 
     public LibDataChannelPeerTransport()
     {
@@ -55,8 +63,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             {
                 RecvBufferSize = SctpBufferBytes,
                 SendBufferSize = SctpBufferBytes,
-                MaxChunksOnQueue = 2048,
-                InitialCongestionWindow = 32,
+                MaxChunksOnQueue = 4096,
+                InitialCongestionWindow = 64,
                 MaxBurst = 0,
                 CongestionControlModule = 1, // HSTCP for high-BDP Wi-Fi streams
                 DelayedSackTimeMs = 10,
@@ -80,6 +88,11 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         PeerLinkEndpoints endpoints,
         CancellationToken ct)
     {
+        if (_sessions.TryRemove(remotePeerId, out var stale))
+        {
+            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
         var session = CreateNativePeerSession(remotePeerId, endpoints);
         _sessions[remotePeerId] = session;
 
@@ -88,7 +101,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         SetLocalOfferDescription(session.PeerConnectionId);
 
-        string sdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
+        string sdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
         return (sdp, endpoints.PortMappedUdpPort.HasValue ? TransportLinkType.PortMappedDirectP2P : TransportLinkType.WanStunDirectP2P);
     }
 
@@ -99,18 +112,23 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         PeerLinkEndpoints endpoints,
         CancellationToken ct)
     {
+        if (_sessions.TryRemove(remotePeerId, out var stale))
+        {
+            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
         var session = CreateNativePeerSession(remotePeerId, endpoints);
         _sessions[remotePeerId] = session;
 
         int rc = SetRemoteDescription(session.PeerConnectionId, offerPayload, "offer");
         if (rc < 0)
         {
+            _sessions.TryRemove(remotePeerId, out _);
             await session.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(offer) failed with code {rc}.");
         }
 
-        string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(4), ct).ConfigureAwait(false);
-        await session.WaitConnectedAsync(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
+        string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
         session.RefreshLinkClassification(endpoints.PortMappedUdpPort.HasValue);
         return (session, answerSdp);
     }
@@ -132,8 +150,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(answer) failed with code {rc}.");
         }
 
-        await session.WaitConnectedAsync(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
-        session.RefreshLinkClassification(hasPortMap: false);
+        await session.WaitConnectedAsync(TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        session.RefreshLinkClassification(session.HasPortMap);
         return session;
     }
 
@@ -212,11 +230,11 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 CertificateType = RtcCertificateType.Ecdsa,
                 IceTransportPolicy = RtcTransportPolicy.All,
                 EnableIceTcp = 1,
-                EnableIceUdpMux = 1,
+                EnableIceUdpMux = 0, // Do not force shared mux port 0; use normal ICE UDP sockets per peer session
                 Mtu = 1400,
                 MaxMessageSize = MaxMessageSizeBytes,
-                PortRangeBegin = endpoints.PortMappedUdpPort.HasValue ? (ushort)endpoints.PortMappedUdpPort.Value : (ushort)0,
-                PortRangeEnd = endpoints.PortMappedUdpPort.HasValue ? (ushort)endpoints.PortMappedUdpPort.Value : (ushort)0
+                PortRangeBegin = 0,
+                PortRangeEnd = 0
             };
 
             int pc = rtcCreatePeerConnection(&config);
@@ -225,7 +243,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 throw new InvalidOperationException($"rtcCreatePeerConnection failed ({pc}).");
             }
 
-            var session = new RtcPeerSession(remotePeerId, pc);
+            var session = new RtcPeerSession(remotePeerId, pc, endpoints.PortMappedUdpPort.HasValue);
             _sessionsByToken[session.CallbackToken] = session;
             void* userPtr = session.CallbackToken.ToPointer();
             rtcSetUserPointer(pc, userPtr);
@@ -305,7 +323,15 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 ? Encoding.UTF8.GetBytes(Marshal.PtrToStringUTF8((IntPtr)message) ?? string.Empty)
                 : new ReadOnlySpan<byte>(message, size).ToArray();
 
-            binding.Session.DispatchMessage(binding.IsControlChannel, payload);
+            binding.Session.DispatchMessage(binding, payload);
+        }
+    }
+
+    private static unsafe void HandleChannelBufferedAmountLow(int id, void* ptr)
+    {
+        if (ptr != null && _channelsByToken.TryGetValue((IntPtr)ptr, out var binding))
+        {
+            binding.NotifyBufferedAmountLow();
         }
     }
 
@@ -318,6 +344,54 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         _sessions.Clear();
     }
 
+    private sealed class FragmentAccumulator
+    {
+        private readonly byte[][] _parts;
+        private readonly bool[] _received;
+        private int _receivedCount;
+        private int _totalBytes;
+
+        public FragmentAccumulator(int totalParts)
+        {
+            _parts = new byte[totalParts][];
+            _received = new bool[totalParts];
+        }
+
+        public bool TryAddPart(int index, ReadOnlySpan<byte> slice, out byte[] assembled)
+        {
+            assembled = Array.Empty<byte>();
+            if (index < 0 || index >= _parts.Length)
+            {
+                return false;
+            }
+
+            if (!_received[index])
+            {
+                _received[index] = true;
+                byte[] copy = slice.ToArray();
+                _parts[index] = copy;
+                _receivedCount++;
+                _totalBytes += copy.Length;
+            }
+
+            if (_receivedCount < _parts.Length)
+            {
+                return false;
+            }
+
+            assembled = new byte[_totalBytes];
+            int offset = 0;
+            for (int i = 0; i < _parts.Length; i++)
+            {
+                byte[] part = _parts[i];
+                Buffer.BlockCopy(part, 0, assembled, offset, part.Length);
+                offset += part.Length;
+            }
+
+            return true;
+        }
+    }
+
     private sealed class RtcChannelBinding
     {
         public required RtcPeerSession Session { get; init; }
@@ -325,6 +399,35 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         public required bool IsControlChannel { get; init; }
         public IntPtr CallbackToken { get; set; }
         public volatile bool IsOpen;
+        public SemaphoreSlim SendGate { get; } = new(1, 1);
+        public object ReassemblyLock { get; } = new();
+        public Dictionary<uint, FragmentAccumulator> InFlightFragments { get; } = new();
+        public Queue<uint> FragmentOrder { get; } = new();
+
+        private TaskCompletionSource? _lowBufferTcs;
+
+        public TaskCompletionSource ArmLowBufferWait()
+        {
+            lock (ReassemblyLock)
+            {
+                if (_lowBufferTcs == null || _lowBufferTcs.Task.IsCompleted)
+                {
+                    _lowBufferTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                return _lowBufferTcs;
+            }
+        }
+
+        public void NotifyBufferedAmountLow()
+        {
+            TaskCompletionSource? tcs;
+            lock (ReassemblyLock)
+            {
+                tcs = _lowBufferTcs;
+                _lowBufferTcs = null;
+            }
+            tcs?.TrySetResult();
+        }
     }
 
     private sealed class RtcPeerSession : IPeerConnection
@@ -337,16 +440,20 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         private RtcChannelBinding? _controlChannel;
         private int _bulkStripeIndex;
+        private int _nextFragmentMsgId;
         private string _latestLocalSdp = string.Empty;
+        private int _connectedRaised;
         private bool _disposed;
 
-        public RtcPeerSession(PeerId remotePeerId, int peerConnectionId)
+        public RtcPeerSession(PeerId remotePeerId, int peerConnectionId, bool hasPortMap)
         {
             RemotePeerId = remotePeerId;
             PeerConnectionId = peerConnectionId;
+            HasPortMap = hasPortMap;
             CallbackToken = (IntPtr)Interlocked.Increment(ref _nextCallbackToken);
         }
 
+        public bool HasPortMap { get; }
         public int PeerConnectionId { get; }
         public IntPtr CallbackToken { get; }
         public PeerId RemotePeerId { get; }
@@ -354,6 +461,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         public int CurrentRttMs { get; private set; } = 25;
         public bool IsConnected => !_disposed && _controlChannel?.IsOpen == true;
 
+        public event EventHandler? Connected;
         public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
         public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
         public event EventHandler<string>? Disconnected;
@@ -428,7 +536,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             {
                 LinkType = TransportLinkType.TurnRelayed;
             }
-            else if (IsPrivateAddressCandidate(remote))
+            else if (IsPrivateAddressCandidate(remote) ||
+                     (local.Contains("typ host", StringComparison.OrdinalIgnoreCase) && remote.Contains("typ host", StringComparison.OrdinalIgnoreCase)))
             {
                 LinkType = TransportLinkType.LanDirect;
             }
@@ -438,7 +547,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             }
         }
 
-        public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
+        public async Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
         {
             var ctrl = _controlChannel;
             if (ctrl == null || !ctrl.IsOpen)
@@ -446,18 +555,41 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 throw new InvalidOperationException("Control DataChannel is not open.");
             }
 
-            return SendOverChannelAsync(ctrl.ChannelId, utf8Payload, ct);
+            if (utf8Payload.Length > MaxMessageSizeBytes)
+            {
+                throw new ArgumentOutOfRangeException(nameof(utf8Payload), $"Control length {utf8Payload.Length} exceeds DataChannel limit.");
+            }
+
+            await ctrl.SendGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await WaitForSendWindowAsync(ctrl, ct).ConfigureAwait(false);
+                SendRawSpan(ctrl.ChannelId, utf8Payload.Span, ct);
+            }
+            finally
+            {
+                ctrl.SendGate.Release();
+            }
         }
 
-        public Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
+        public async Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
         {
             RtcChannelBinding? target = null;
             lock (_bulkLock)
             {
-                if (_bulkChannels.Count > 0)
+                int count = _bulkChannels.Count;
+                if (count > 0)
                 {
-                    int idx = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % _bulkChannels.Count;
-                    target = _bulkChannels[idx];
+                    int start = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var candidate = _bulkChannels[(start + i) % count];
+                        if (candidate.IsOpen)
+                        {
+                            target = candidate;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -467,10 +599,86 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 throw new InvalidOperationException("No open Bulk DataChannel available.");
             }
 
-            return SendOverChannelAsync(target.ChannelId, frameBytes, ct);
+            await target.SendGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                bool startsWithFragMagic = frameBytes.Length >= 4 &&
+                    BinaryPrimitives.ReadUInt32LittleEndian(frameBytes.Span) == FragmentMagic;
+
+                if (frameBytes.Length <= MaxMessageSizeBytes && !startsWithFragMagic)
+                {
+                    await WaitForSendWindowAsync(target, ct).ConfigureAwait(false);
+                    SendRawSpan(target.ChannelId, frameBytes.Span, ct);
+                    return;
+                }
+
+                uint msgId = (uint)Interlocked.Increment(ref _nextFragmentMsgId);
+                int totalParts = Math.Max(1, (frameBytes.Length + MaxFragmentPayloadBytes - 1) / MaxFragmentPayloadBytes);
+                byte[] rented = ArrayPool<byte>.Shared.Rent(FragmentHeaderBytes + MaxFragmentPayloadBytes);
+                try
+                {
+                    for (int partIdx = 0; partIdx < totalParts; partIdx++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!target.IsOpen || _disposed)
+                        {
+                            throw new InvalidOperationException("Bulk DataChannel closed during transfer.");
+                        }
+
+                        int offset = partIdx * MaxFragmentPayloadBytes;
+                        int sliceLen = Math.Min(MaxFragmentPayloadBytes, frameBytes.Length - offset);
+
+                        BinaryPrimitives.WriteUInt32LittleEndian(rented.AsSpan(0, 4), FragmentMagic);
+                        BinaryPrimitives.WriteUInt32LittleEndian(rented.AsSpan(4, 4), msgId);
+                        BinaryPrimitives.WriteInt32LittleEndian(rented.AsSpan(8, 4), partIdx);
+                        BinaryPrimitives.WriteInt32LittleEndian(rented.AsSpan(12, 4), totalParts);
+                        frameBytes.Span.Slice(offset, sliceLen).CopyTo(rented.AsSpan(FragmentHeaderBytes, sliceLen));
+
+                        await WaitForSendWindowAsync(target, ct).ConfigureAwait(false);
+                        SendRawSpan(target.ChannelId, rented.AsSpan(0, FragmentHeaderBytes + sliceLen), ct);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+            finally
+            {
+                target.SendGate.Release();
+            }
         }
 
-        private static unsafe Task SendOverChannelAsync(int channelId, ReadOnlyMemory<byte> payload, CancellationToken ct)
+        private static async Task WaitForSendWindowAsync(RtcChannelBinding channel, CancellationToken ct)
+        {
+            while (channel.IsOpen)
+            {
+                int buffered = rtcGetBufferedAmount(channel.ChannelId);
+                if (buffered <= SctpBufferedHighWaterBytes)
+                {
+                    return;
+                }
+
+                var tcs = channel.ArmLowBufferWait();
+                if (rtcGetBufferedAmount(channel.ChannelId) <= SctpBufferedHighWaterBytes)
+                {
+                    return;
+                }
+
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                waitCts.CancelAfter(TimeSpan.FromMilliseconds(250));
+                try
+                {
+                    await tcs.Task.WaitAsync(waitCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // Re-poll buffered amount cleanly.
+                }
+            }
+        }
+
+        private static unsafe void SendRawSpan(int channelId, ReadOnlySpan<byte> payload, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             if (payload.Length > MaxMessageSizeBytes)
@@ -478,7 +686,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 throw new ArgumentOutOfRangeException(nameof(payload), $"Frame length {payload.Length} exceeds DataChannel limit.");
             }
 
-            fixed (byte* ptr = payload.Span)
+            fixed (byte* ptr = payload)
             {
                 int rc = rtcSendMessage(channelId, ptr, payload.Length);
                 if (rc < 0)
@@ -486,8 +694,6 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                     throw new InvalidOperationException($"rtcSendMessage failed with code {rc}.");
                 }
             }
-
-            return Task.CompletedTask;
         }
 
         public void NotifyLocalDescription(string sdp) => _latestLocalSdp = sdp;
@@ -519,29 +725,74 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             if (binding.IsControlChannel)
             {
                 _controlChannel = binding;
+                RefreshLinkClassification(HasPortMap);
                 _connectedTcs.TrySetResult();
+                if (Interlocked.Exchange(ref _connectedRaised, 1) == 0)
+                {
+                    Connected?.Invoke(this, EventArgs.Empty);
+                }
             }
         }
 
         public void NotifyChannelClosed(RtcChannelBinding binding)
         {
             binding.IsOpen = false;
+            binding.NotifyBufferedAmountLow();
             if (binding.IsControlChannel)
             {
                 Disconnected?.Invoke(this, "Control channel closed");
             }
         }
 
-        public void DispatchMessage(bool isControl, byte[] payload)
+        public void DispatchMessage(RtcChannelBinding binding, byte[] payload)
         {
-            if (isControl)
+            if (binding.IsControlChannel)
             {
                 ControlMessageReceived?.Invoke(this, payload);
+                return;
             }
-            else
+
+            if (payload.Length >= FragmentHeaderBytes &&
+                BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(0, 4)) == FragmentMagic)
             {
-                BulkFrameReceived?.Invoke(this, payload);
+                uint msgId = BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(4, 4));
+                int partIndex = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(8, 4));
+                int totalParts = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(12, 4));
+
+                if (totalParts <= 0 || totalParts > 4096 || partIndex < 0 || partIndex >= totalParts)
+                {
+                    return;
+                }
+
+                byte[]? reassembled = null;
+                lock (binding.ReassemblyLock)
+                {
+                    if (!binding.InFlightFragments.TryGetValue(msgId, out var acc))
+                    {
+                        acc = new FragmentAccumulator(totalParts);
+                        binding.InFlightFragments[msgId] = acc;
+                        binding.FragmentOrder.Enqueue(msgId);
+                        while (binding.InFlightFragments.Count > 16 && binding.FragmentOrder.TryDequeue(out uint oldestId))
+                        {
+                            binding.InFlightFragments.Remove(oldestId);
+                        }
+                    }
+
+                    if (acc.TryAddPart(partIndex, payload.AsSpan(FragmentHeaderBytes), out var fullBytes))
+                    {
+                        binding.InFlightFragments.Remove(msgId);
+                        reassembled = fullBytes;
+                    }
+                }
+
+                if (reassembled != null)
+                {
+                    BulkFrameReceived?.Invoke(this, reassembled);
+                }
+                return;
             }
+
+            BulkFrameReceived?.Invoke(this, payload);
         }
 
         private unsafe void CreateAndBindChannel(string label, bool isControl)
@@ -591,6 +842,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             rtcSetOpenCallback(binding.ChannelId, OnChannelOpenCb);
             rtcSetClosedCallback(binding.ChannelId, OnChannelClosedCb);
             rtcSetMessageCallback(binding.ChannelId, OnChannelMessageCb);
+            rtcSetBufferedAmountLowThreshold(binding.ChannelId, SctpBufferedLowWaterBytes);
+            rtcSetBufferedAmountLowCallback(binding.ChannelId, OnChannelBufferedLowCb);
         }
 
         private static bool IsPrivateAddressCandidate(string cand)
@@ -630,6 +883,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
             foreach (var binding in _channels.Values)
             {
+                binding.IsOpen = false;
+                binding.NotifyBufferedAmountLow();
                 _channelsByToken.TryRemove(binding.CallbackToken, out _);
                 try { rtcSetUserPointer(binding.ChannelId, null); } catch { }
                 try { rtcDeleteDataChannel(binding.ChannelId); } catch { }

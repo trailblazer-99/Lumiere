@@ -17,12 +17,15 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcherQueue _dispatcher;
     private readonly EventHandler _settingsChangedHandler;
     private readonly EventHandler _advancedColorChangedHandler;
+    private readonly GpuPreference _launchGpuPreference;
     private bool _isSyncing;
+    private bool _hasCompletedInitialSync;
 
     [ObservableProperty] public partial AspectRatioOption DefaultAspectRatio { get; set; }
     [ObservableProperty] public partial bool EnableHoverVideoPreview { get; set; }
     [ObservableProperty] public partial bool PreciseSeekThumbnails { get; set; }
     [ObservableProperty] public partial GpuPreference SelectedGpuPreference { get; set; }
+    [ObservableProperty] public partial bool IsGpuRestartNoticeVisible { get; set; }
     [ObservableProperty] public partial string GpuSummaryText { get; set; } = "Detecting graphics adapters...";
     [ObservableProperty] public partial string IntegratedGpuOptionText { get; set; } = "Power saving (Integrated GPU)";
     [ObservableProperty] public partial string DiscreteGpuOptionText { get; set; } = "High performance (Dedicated GPU)";
@@ -30,7 +33,6 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial HdrMode SelectedHdrMode { get; set; }
     [ObservableProperty] public partial ToneMappingMode SelectedToneMappingMode { get; set; }
-    [ObservableProperty] public partial int PeakBrightnessNits { get; set; }
     [ObservableProperty] public partial bool AutoBoostHdrBrightness { get; set; }
     [ObservableProperty] public partial bool ShowHdrBadge { get; set; }
 
@@ -58,8 +60,11 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         set { if (value >= 0 && SelectedToneMappingMode != (ToneMappingMode)value) SelectedToneMappingMode = (ToneMappingMode)value; }
     }
 
-    public string PeakBrightnessText => $"{PeakBrightnessNits} nits";
     public string ActiveDisplayProfileSummary => _displayManager.DisplayProfileSummary;
+    public string ActiveVideoPipelineSummary => Services.Display.HdrToneMappingCoordinator.DescribeActiveVideoPipeline(
+        _settingsService.Current,
+        _displayManager,
+        App.Services != null ? AppServices.HdrPipeline : null);
 
     public VideoHdrSettingsViewModel(ISettingsService settingsService, IDisplayManager displayManager)
         : this(settingsService, displayManager, null)
@@ -71,6 +76,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService = settingsService;
         _displayManager = displayManager;
         _dispatcher = dispatcherQueue ?? (App.Services != null ? AppServices.Dispatcher : new UiDispatcherQueue());
+        _launchGpuPreference = HardwareDetectionService.GetCurrentWindowsGpuPreference();
 
         SyncFromSettings();
         _settingsChangedHandler = (_, _) =>
@@ -88,10 +94,13 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
 
         _advancedColorChangedHandler = (_, _) =>
         {
-            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+            Action notify = () =>
             {
                 OnPropertyChanged(nameof(ActiveDisplayProfileSummary));
-            });
+                OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
+            };
+            if (_dispatcher.HasThreadAccess) notify();
+            else _dispatcher.TryEnqueue(notify);
         };
         _displayManager.AdvancedColorInfoChanged += _advancedColorChangedHandler;
 
@@ -127,17 +136,25 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         SelectedHdrMode = c.HdrMode;
         AutoBoostHdrBrightness = c.AutoBoostHdrBrightness;
         SelectedToneMappingMode = c.ToneMappingMode;
-        PeakBrightnessNits = c.PeakBrightnessNits;
         ShowHdrBadge = c.ShowHdrBadge;
+        IsGpuRestartNoticeVisible = c.PreferredGpu != _launchGpuPreference;
 
         _isSyncing = false;
+
+        bool isSubsequentSync = _hasCompletedInitialSync;
+        _hasCompletedInitialSync = true;
+        if (isSubsequentSync)
+        {
+            HardwareDetectionService.ApplyGpuPreferenceToWindows(c.PreferredGpu);
+            TryReapplyHdrPipeline();
+        }
 
         OnPropertyChanged(nameof(SelectedAspectRatioIndex));
         OnPropertyChanged(nameof(SelectedGpuPreferenceIndex));
         OnPropertyChanged(nameof(SelectedHdrModeIndex));
         OnPropertyChanged(nameof(SelectedToneMappingModeIndex));
-        OnPropertyChanged(nameof(PeakBrightnessText));
         OnPropertyChanged(nameof(ActiveDisplayProfileSummary));
+        OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
     }
 
     public async System.Threading.Tasks.Task AnalyzeHardwareBackgroundAsync()
@@ -168,6 +185,17 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.DefaultAspectRatio = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedAspectRatioIndex));
+        if (App.Services != null)
+        {
+            try
+            {
+                if (AppServices.PlaybackViewModel != null)
+                {
+                    AppServices.PlaybackViewModel.SelectedAspectRatio = value;
+                }
+            }
+            catch { }
+        }
     }
 
     partial void OnEnableHoverVideoPreviewChanged(bool value)
@@ -175,6 +203,14 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.EnableHoverVideoPreview = value;
         _settingsService.Save();
+        if (!value && App.MainWindowContent != null)
+        {
+            try
+            {
+                App.MainWindowInstance?.VideoHoverPreviewControl?.DisableAndReleasePreview();
+            }
+            catch { }
+        }
     }
 
     partial void OnPreciseSeekThumbnailsChanged(bool value)
@@ -182,10 +218,15 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.PreciseSeekThumbnails = value;
         _settingsService.Save();
-        if (!value)
+        if (!value && App.Services != null)
         {
-            AppServices.Playback?.CleanupActiveComposition();
-            MemoryTrimHelper.TrimWorkingSetAsync(delayMs: 100, deep: true);
+            try
+            {
+                (AppServices.PlaybackViewModel?.Session as PlaybackSession)?.ClearThumbnailCache();
+                AppServices.Playback?.CleanupActiveComposition();
+                MemoryTrimHelper.TrimWorkingSetAsync(delayMs: 100, deep: true);
+            }
+            catch { }
         }
     }
 
@@ -195,6 +236,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.PreferredGpu = value;
         _settingsService.Save();
         HardwareDetectionService.ApplyGpuPreferenceToWindows(value);
+        IsGpuRestartNoticeVisible = value != _launchGpuPreference;
         OnPropertyChanged(nameof(SelectedGpuPreferenceIndex));
     }
 
@@ -204,6 +246,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.HdrMode = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedHdrModeIndex));
+        OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
         TryReapplyHdrPipeline();
     }
 
@@ -213,15 +256,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.ToneMappingMode = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedToneMappingModeIndex));
-        TryReapplyHdrPipeline();
-    }
-
-    partial void OnPeakBrightnessNitsChanged(int value)
-    {
-        if (_isSyncing) return;
-        _settingsService.Current.PeakBrightnessNits = value;
-        _settingsService.Save();
-        OnPropertyChanged(nameof(PeakBrightnessText));
+        OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
         TryReapplyHdrPipeline();
     }
 
@@ -239,13 +274,27 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.ShowHdrBadge = value;
             _settingsService.Save();
+            if (App.Services != null)
+            {
+                try
+                {
+                    if (AppServices.VideoViewModel != null)
+                    {
+                        AppServices.VideoViewModel.ShowHdrBadge = value;
+                    }
+                    AppServices.LumexTelemetryViewModel?.RefreshHdrBadgeVisibility();
+                }
+                catch { }
+            }
         }
     }
 
     private static void TryReapplyHdrPipeline()
     {
+        if (App.Services == null) return;
         try
         {
+            Services.Display.LiquidGlassVideoFrameService.Instance.InvalidateFrostedVideoCache();
             var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
             if (player == null) return;
             Windows.Media.Playback.MediaPlaybackItem? item = null;

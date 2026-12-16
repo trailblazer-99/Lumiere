@@ -559,7 +559,7 @@ public static class ThemeResourceHelper
             catch { }
 
             bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
-            bool osIsDark = Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+            bool osIsDark = !ThemeHelper.ResolveIsLight(ElementTheme.Default);
             string[] themeKeys = isHighContrast
                 ? new[] { "HighContrast", isDark ? "Dark" : "Light", "Default" }
                 : (isDark ? new[] { "Dark", "Default" } : new[] { "Light" });
@@ -698,7 +698,7 @@ public static class ThemeResourceHelper
         try
         {
             bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
-            bool osIsDark = Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+            bool osIsDark = !ThemeHelper.ResolveIsLight(ElementTheme.Default);
             string[] themeKeys = isDark ? new[] { "Dark", "Default" } : new[] { "Light" };
 
             if (App.MainWindowContent != null)

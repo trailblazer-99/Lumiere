@@ -404,10 +404,16 @@ public static class MediaLibraryService
 
     public static async Task ScanFolderAsync(Windows.Storage.StorageFolder folder)
     {
+        if (folder == null) return;
+        await ScanFolderPathAsync(folder.Path);
+    }
+
+    public static async Task ScanFolderPathAsync(string? dirPath)
+    {
         try
         {
-            if (folder == null) return;
-            if (await SynchronizeDirectoryAsync(folder.Path))
+            if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath)) return;
+            if (await SynchronizeDirectoryAsync(dirPath))
             {
                 InvalidatePropertyCaches();
                 NotifyLibraryChanged();
@@ -416,7 +422,101 @@ public static class MediaLibraryService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[ScanFolderAsync] Error scanning folder: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[ScanFolderPathAsync] Error scanning folder: {ex.Message}");
+        }
+    }
+
+    public static void StopWatchingDirectory(string? dirPath)
+    {
+        if (string.IsNullOrWhiteSpace(dirPath)) return;
+        lock (_watcherLock)
+        {
+            var keysToRemove = _activeWatchers.Keys
+                .Where(k => string.Equals(
+                    Path.TrimEndingDirectorySeparator(k),
+                    Path.TrimEndingDirectorySeparator(dirPath),
+                    StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var key in keysToRemove)
+            {
+                if (_activeWatchers.TryGetValue(key, out var watcher))
+                {
+                    try
+                    {
+                        watcher.EnableRaisingEvents = false;
+                        watcher.Dispose();
+                    }
+                    catch { }
+                    _activeWatchers.Remove(key);
+                }
+            }
+        }
+    }
+
+    public static async Task RemoveTracksUnderFolderAsync(
+        string? removedFolderPath,
+        IReadOnlyCollection<string>? remainingFolders)
+    {
+        if (string.IsNullOrWhiteSpace(removedFolderPath)) return;
+        string removedPrefix;
+        try
+        {
+            removedPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(removedFolderPath)) + Path.DirectorySeparatorChar;
+        }
+        catch
+        {
+            return;
+        }
+
+        var remainingPrefixes = (remainingFolders ?? Array.Empty<string>())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p =>
+            {
+                try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(p)) + Path.DirectorySeparatorChar; }
+                catch { return p; }
+            })
+            .ToList();
+
+        List<MediaItem> toRemove;
+        lock (_lock)
+        {
+            toRemove = _allTracks
+                .Where(t => !t.IsFavorite && !string.IsNullOrEmpty(t.SourcePath))
+                .Where(t =>
+                {
+                    string full;
+                    try { full = Path.GetFullPath(t.SourcePath!); }
+                    catch { return false; }
+
+                    bool underRemoved = full.StartsWith(removedPrefix, StringComparison.OrdinalIgnoreCase);
+                    if (!underRemoved) return false;
+
+                    bool stillCovered = remainingPrefixes.Any(rem =>
+                        full.StartsWith(rem, StringComparison.OrdinalIgnoreCase));
+                    return !stillCovered;
+                })
+                .ToList();
+
+            foreach (var t in toRemove)
+            {
+                _allTracks.Remove(t);
+                var norm = NormalizePath(t.SourcePath);
+                if (!string.IsNullOrEmpty(norm)) _seenPaths.Remove(norm);
+                if (!string.IsNullOrEmpty(t.SourcePath)) _seenPaths.Remove(t.SourcePath);
+                if (!string.IsNullOrEmpty(t.Id)) _seenIds.Remove(t.Id);
+            }
+
+            if (toRemove.Count > 0)
+            {
+                UpdateLocationRepresentations();
+            }
+        }
+
+        if (toRemove.Count > 0)
+        {
+            InvalidatePropertyCaches();
+            NotifyLibraryChanged();
+            await SaveLibraryAsync();
         }
     }
 
@@ -672,11 +772,9 @@ public static class MediaLibraryService
                 }
             }
 
-            var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ".mp4", ".mkv", ".avi", ".mov", ".wmv",
-                ".mp3", ".flac", ".wav", ".aac", ".m4a", ".ogg", ".wma"
-            };
+            var extensions = new HashSet<string>(
+                Helpers.MediaFormatRegistry.AllMediaExtensions,
+                StringComparer.OrdinalIgnoreCase);
 
             IEnumerable<string> files;
             try
@@ -936,8 +1034,6 @@ public static class MediaLibraryService
                     }
 
                     UpdateWatchers();
-
-                    _ = SynchronizeLibraryMediaAsync();
                 }
             }
         }

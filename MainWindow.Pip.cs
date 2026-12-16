@@ -404,6 +404,7 @@ public sealed partial class MainWindow
                     FloatingVideoContainer.Visibility = Visibility.Collapsed;
                 }
                 SaveAndClearRowDefinitions();
+                EnsureMiniPlayerOverlayLoaded();
                 if (MiniPlayerGrid != null)
                 {
                     Canvas.SetZIndex(MiniPlayerGrid, 500);

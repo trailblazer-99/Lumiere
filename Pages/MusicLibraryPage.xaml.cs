@@ -168,6 +168,18 @@ public sealed partial class MusicLibraryPage : Page
         }
     }
 
+    private void OnSearchBoxGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not AutoSuggestBox box || !string.IsNullOrWhiteSpace(box.Text))
+        {
+            if (sender is AutoSuggestBox nonEmptyBox) nonEmptyBox.ItemsSource = null;
+            return;
+        }
+        var recent = Services.Search.SearchHistoryService.GetRecentQueries();
+        box.ItemsSource = recent.Count > 0 ? recent : null;
+        if (recent.Count > 0) box.IsSuggestionListOpen = true;
+    }
+
     private async void OnSearchBoxTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs e)
     {
         try
@@ -176,6 +188,15 @@ public sealed partial class MusicLibraryPage : Page
             {
                 if (e.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
                 {
+                    if (string.IsNullOrWhiteSpace(sender.Text))
+                    {
+                        var recent = Services.Search.SearchHistoryService.GetRecentQueries();
+                        sender.ItemsSource = recent.Count > 0 ? recent : null;
+                    }
+                    else
+                    {
+                        sender.ItemsSource = null;
+                    }
                     bool useAi = AiSearchToggle?.IsChecked == true;
                     await ViewModel.SearchLibraryAsync(sender.Text, useAi);
                     UpdateSavePlaylistButtonVisibility();
@@ -195,8 +216,11 @@ public sealed partial class MusicLibraryPage : Page
         {
             try
             {
+                string submittedQuery = e.ChosenSuggestion as string ?? e.QueryText ?? sender.Text;
+                Services.Search.SearchHistoryService.RecordQuery(submittedQuery);
+                sender.ItemsSource = null;
                 bool useAi = AiSearchToggle?.IsChecked == true;
-                await ViewModel.SearchLibraryAsync(sender.Text, useAi);
+                await ViewModel.SearchLibraryAsync(submittedQuery, useAi);
                 UpdateSavePlaylistButtonVisibility();
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Error: {ex.Message}"); }

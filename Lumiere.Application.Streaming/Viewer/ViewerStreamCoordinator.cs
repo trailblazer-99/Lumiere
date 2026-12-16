@@ -20,7 +20,8 @@ public sealed record PreparedPeerPlayback(
     AbrProfile? InitialProfile,
     TransportLinkType LinkType,
     string PeerDisplayName,
-    string? WarningMessage);
+    string? WarningMessage,
+    double StartPositionSeconds = 0.0);
 
 /// <summary>
 /// Viewer-side stream orchestrator driving pre-flight negotiation, ABR telemetry ticks, and tier transitions.
@@ -37,7 +38,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     private TaskCompletionSource<PreflightResponseMessage>? _pendingPreflight;
     private TaskCompletionSource<TranscodeOpenResponseMessage>? _pendingTranscodeOpen;
-    private byte[]? _activeInitSegment;
+    private TaskCompletionSource<byte[]>? _initSegmentTcs;
     private long _nextReqId = 1;
 
     private Guid _activeSessionId;
@@ -59,6 +60,9 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private SeekAwareBufferController? _bufferController;
     private CancellationTokenSource? _telemetryLoopCts;
     private Func<double>? _positionProvider;
+    private double _streamStartOffsetSeconds;
+    private double _segmentDurationSeconds = 2.0;
+    private int _highestSegmentRequested = -1;
     private int _disposed;
 
     public ViewerStreamCoordinator(ILocalHttpStreamBridge httpBridge)
@@ -72,6 +76,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     public StreamSessionState State => _stateMachine.CurrentState;
     public Guid ActiveSessionId => _activeSessionId;
     public StreamQualityPreference CurrentPreference => _userPreference;
+    public double StreamStartOffsetSeconds => _streamStartOffsetSeconds;
 
     public void AttachPositionProvider(Func<double> getPositionSeconds) => _positionProvider = getPositionSeconds;
 
@@ -129,12 +134,16 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _isRelayWarning = connection.LinkType == TransportLinkType.TurnRelayed && !overrideDirectOverRelay;
 
             var subtitleUris = await RegisterSidecarSubtitlesAsync(connection, preRes.Manifest, ct).ConfigureAwait(false);
+            double actualStartSeconds = _activeTier == ActivePlaybackTier.DirectByteRange ? 0.0 : Math.Max(0.0, startPositionSeconds);
+            _streamStartOffsetSeconds = actualStartSeconds;
+            Volatile.Write(ref _highestSegmentRequested, -1);
+
             Uri playbackUri = await OpenTierTransportUriAsync(
                 connection,
                 preRes.Manifest,
                 _activeTier,
                 _activeProfile,
-                startPositionSeconds,
+                actualStartSeconds,
                 ct).ConfigureAwait(false);
 
             StartTelemetryLoop();
@@ -148,7 +157,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 _activeProfile,
                 connection.LinkType,
                 peerDisplayName,
-                _lastWarningMessage);
+                _lastWarningMessage,
+                actualStartSeconds);
         }
         finally
         {
@@ -163,7 +173,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             return;
         }
 
-        double currentSeconds = _positionProvider?.Invoke() ?? 0.0;
+        double currentSeconds = _streamStartOffsetSeconds + (_positionProvider?.Invoke() ?? 0.0);
         var prepared = await StartStreamAsync(
             _activeConnection,
             _activePeerName,
@@ -172,6 +182,28 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             nextPreference,
             overrideDirectOverRelay,
             currentSeconds,
+            ct).ConfigureAwait(false);
+
+        StreamReloadRequested?.Invoke(this, prepared);
+    }
+
+    public async Task SeekVariableStreamAsync(double targetMovieSeconds, CancellationToken ct = default)
+    {
+        if (_activeConnection == null || _activeMedia == null)
+        {
+            return;
+        }
+
+        double maxSeek = Math.Max(0.0, _activeMedia.Duration.TotalSeconds - 1.0);
+        double clampedSeconds = Math.Clamp(targetMovieSeconds, 0.0, maxSeek);
+        var prepared = await StartStreamAsync(
+            _activeConnection,
+            _activePeerName,
+            _activeMedia,
+            _viewerCaps,
+            _userPreference,
+            _overrideDirectOverRelay,
+            clampedSeconds,
             ct).ConfigureAwait(false);
 
         StreamReloadRequested?.Invoke(this, prepared);
@@ -222,7 +254,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 break;
 
             case BulkFrameKind.VariableInitSegment:
-                _activeInitSegment = payload.ToArray();
+                _initSegmentTcs?.TrySetResult(payload.ToArray());
                 break;
 
             case BulkFrameKind.VariableMediaSegment:
@@ -290,7 +322,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         bool videoCopyOnly = tier == ActivePlaybackTier.HybridVideoCopyAudioTranscode;
         _stateMachine.TransitionOrThrow(videoCopyOnly ? StreamSessionState.ActiveHybrid : StreamSessionState.ActiveVariable);
 
-        _activeInitSegment = null;
+        _initSegmentTcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingTranscodeOpen = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         string profileId = profile?.Id ?? AbrProfile.StandardLadder[2].Id;
@@ -301,8 +333,12 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         await connection.SendControlAsync(openReq, ct).ConfigureAwait(false);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-        using var reg = timeoutCts.Token.Register(() => _pendingTranscodeOpen.TrySetCanceled(timeoutCts.Token));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+        using var reg = timeoutCts.Token.Register(() =>
+        {
+            _pendingTranscodeOpen.TrySetCanceled(timeoutCts.Token);
+            _initSegmentTcs.TrySetCanceled(timeoutCts.Token);
+        });
 
         var openRes = await _pendingTranscodeOpen.Task.ConfigureAwait(false);
         if (!openRes.Success)
@@ -310,7 +346,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             throw new InvalidOperationException(openRes.WarningOrError ?? "Failed to start remote Windows Media Foundation transcode session.");
         }
 
+        // Wait for VariableInitSegment across the bulk channel so init.mp4 is never empty when HLS starts.
+        byte[] initBytes = await _initSegmentTcs.Task.ConfigureAwait(false);
+
         _activeEncoderName = openRes.EncoderName;
+        _segmentDurationSeconds = openRes.SegmentDurationSeconds > 0 ? openRes.SegmentDurationSeconds : 2.0;
         if (!string.IsNullOrWhiteSpace(openRes.WarningOrError))
         {
             _lastWarningMessage = openRes.WarningOrError;
@@ -320,13 +360,19 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _activeSessionId,
             _sessionToken,
             Math.Max(1.0, media.Duration.TotalSeconds - startSeconds),
-            openRes.SegmentDurationSeconds,
-            _ => Task.FromResult<ReadOnlyMemory<byte>>(_activeInitSegment ?? Array.Empty<byte>()),
+            _segmentDurationSeconds,
+            _ => Task.FromResult<ReadOnlyMemory<byte>>(initBytes),
             (seq, segCt) => FetchRemoteSegmentAsync(connection, seq, segCt));
     }
 
     private async Task<ReadOnlyMemory<byte>> FetchRemoteSegmentAsync(IPeerConnection connection, int sequenceNumber, CancellationToken ct)
     {
+        int prevHighest = Volatile.Read(ref _highestSegmentRequested);
+        if (sequenceNumber > prevHighest)
+        {
+            Volatile.Write(ref _highestSegmentRequested, sequenceNumber);
+        }
+
         var tcs = _pendingSegments.GetOrAdd(sequenceNumber, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
         ulong reqId = (ulong)Interlocked.Increment(ref _nextReqId);
         var msg = WireControlEnvelope.Encode(
@@ -336,7 +382,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         await connection.SendControlAsync(msg, ct).ConfigureAwait(false);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
         using var reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
         return await tcs.Task.ConfigureAwait(false);
     }
@@ -392,6 +438,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 long instantBps = _bufferController?.SampleIntervalThroughputBps() ?? 0;
                 double bufferSec = _bufferController?.EstimateBufferHealthSeconds(_activeMedia.AverageBitrateBps) ?? 8.0;
+                bool isTransferIdle = _bufferController?.IsTransferIdle ?? false;
 
                 var decision = _abrEngine.Evaluate(new AbrEvaluationInput(
                     _activeTier,
@@ -403,7 +450,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     bufferSec,
                     _hostAllowsTranscode,
                     _overrideDirectOverRelay,
-                    DateTimeOffset.UtcNow));
+                    DateTimeOffset.UtcNow,
+                    IsTransferIdle: isTransferIdle));
 
                 _isLowBwWarning = decision.ShowLowThroughputWarning;
                 _isRelayWarning = decision.ShowRelayWarning;

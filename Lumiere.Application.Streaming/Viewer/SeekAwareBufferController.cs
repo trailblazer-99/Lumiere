@@ -15,10 +15,10 @@ namespace Lumiere.Application.Streaming.Viewer;
 /// </summary>
 public sealed class SeekAwareBufferController : IAsyncDisposable
 {
-    public const int ChunkSizeBytes = ByteRangeRequest.DefaultChunkSizeBytes; // 2 MiB
-    public const int DefaultLookAheadChunks = 6;                              // 12 MiB active pipeline
-    public const int MaxWindowChunks = 32;                                    // 64 MiB sliding RAM window
-    public const int MaxPinnedMetadataChunks = 12;                            // 24 MiB pinned head/tail LRU
+    public const int ChunkSizeBytes = 512 * 1024;                               // 512 KiB low-latency chunks
+    public const int DefaultLookAheadChunks = 20;                              // 10 MiB active read-ahead pipeline
+    public const int MaxWindowChunks = 96;                                     // 48 MiB sliding RAM window
+    public const int MaxPinnedMetadataChunks = 24;                             // 12 MiB pinned head/tail LRU
 
     private readonly Guid _sessionId;
     private readonly Guid _virtualMediaId;
@@ -40,6 +40,7 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
     private long _totalBytesReceived;
     private long _lastThroughputSampleTicks = Stopwatch.GetTimestamp();
     private long _lastComputedThroughputBps;
+    private int _activeWaiters;
     private bool _disposed;
 
     public SeekAwareBufferController(
@@ -61,6 +62,8 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
     public long TotalBytesReceived => Interlocked.Read(ref _totalBytesReceived);
 
+    public bool IsTransferIdle => Volatile.Read(ref _activeWaiters) == 0 && _inFlightChunks.IsEmpty && Interlocked.Read(ref _totalBytesReceived) > 0;
+
     public long SampleIntervalThroughputBps()
     {
         long nowTicks = Stopwatch.GetTimestamp();
@@ -79,7 +82,9 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
             return bps;
         }
 
-        return _inFlightChunks.IsEmpty ? Interlocked.Read(ref _lastComputedThroughputBps) : 0;
+        return Volatile.Read(ref _activeWaiters) == 0 && _inFlightChunks.IsEmpty
+            ? Interlocked.Read(ref _lastComputedThroughputBps)
+            : 0;
     }
 
     public double EstimateBufferHealthSeconds(long averageFileBitrateBps)
@@ -87,7 +92,13 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
         long cursor = Interlocked.Read(ref _lastRequestedOffset);
         if (cursor < 0)
         {
-            return 0;
+            return 12.0; // Initial startup before first range request
+        }
+
+        if (IsTransferIdle)
+        {
+            // Viewer player has filled its own OS buffer and stopped pulling chunks; assume healthy.
+            return 12.0;
         }
 
         long startChunk = cursor / ChunkSizeBytes;
@@ -98,6 +109,10 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
             if (_windowCache.TryGetValue(idx, out var data) || _pinnedMetadataCache.TryGetValue(idx, out data))
             {
                 contiguousBytes += data.Length;
+            }
+            else if (_inFlightChunks.ContainsKey(idx))
+            {
+                contiguousBytes += ChunkSizeBytes / 2;
             }
             else
             {
@@ -121,20 +136,22 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
         }
 
         int clampedLength = (int)Math.Min(length, _totalFileSizeBytes - offset);
-        long prevCursor = Interlocked.Exchange(ref _lastRequestedOffset, offset);
-        bool isJumpSeek = prevCursor >= 0 && Math.Abs(offset - prevCursor) > (long)DefaultLookAheadChunks * ChunkSizeBytes;
-
-        if (isJumpSeek && !IsRangeFullyCached(offset, clampedLength))
-        {
-            await TriggerSeekCancellationAsync().ConfigureAwait(false);
-        }
-
         long firstChunk = offset / ChunkSizeBytes;
         long lastChunk = (offset + clampedLength - 1) / ChunkSizeBytes;
+        bool isTailProbe = IsTailProbeRegion(firstChunk);
 
-        // Kick off background sequential prefetch immediately without blocking the caller's read.
-        if (!IsMetadataProbeRegion(firstChunk))
+        if (!isTailProbe)
         {
+            long prevCursor = Interlocked.Exchange(ref _lastRequestedOffset, offset);
+            long jumpThreshold = Math.Max(16 * 1024 * 1024L, (long)DefaultLookAheadChunks * ChunkSizeBytes);
+            bool isJumpSeek = prevCursor >= 0 && Math.Abs(offset - prevCursor) > jumpThreshold;
+
+            if (isJumpSeek && !IsRangeFullyCached(offset, clampedLength))
+            {
+                await TriggerSeekCancellationAsync().ConfigureAwait(false);
+            }
+
+            // Always keep read-ahead pipeline warm during sequential playback (starting from chunk 0).
             _ = PrefetchAheadAsync(lastChunk + 1, DefaultLookAheadChunks);
         }
 
@@ -245,46 +262,109 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
     private async Task<byte[]> GetOrFetchChunkAsync(long chunkIndex, CancellationToken ct)
     {
-        if (_pinnedMetadataCache.TryGetValue(chunkIndex, out var pinned))
+        while (true)
         {
-            return pinned;
+            if (_pinnedMetadataCache.TryGetValue(chunkIndex, out var pinned))
+            {
+                return pinned;
+            }
+
+            if (_windowCache.TryGetValue(chunkIndex, out var cached))
+            {
+                return cached;
+            }
+
+            CancellationToken epochToken;
+            uint epoch;
+            lock (_seekSync)
+            {
+                epochToken = _epochCts.Token;
+                epoch = _seekEpoch;
+            }
+
+            bool createdByUs = false;
+            TaskCompletionSource<byte[]> tcs;
+            if (_inFlightChunks.TryGetValue(chunkIndex, out var existing))
+            {
+                if (existing.Task.IsCanceled || existing.Task.IsFaulted)
+                {
+                    _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, existing));
+                    continue;
+                }
+
+                tcs = existing;
+            }
+            else
+            {
+                tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_inFlightChunks.TryAdd(chunkIndex, tcs))
+                {
+                    createdByUs = true;
+                }
+                else
+                {
+                    continue;
+                }
+            }
+
+            if (createdByUs)
+            {
+                long byteOffset = checked(chunkIndex * ChunkSizeBytes);
+                if (byteOffset < _totalFileSizeBytes)
+                {
+                    ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
+                    int batchCount = IsTailProbeRegion(chunkIndex) ? 1 : 4;
+                    int actualBatchCount = 1;
+                    for (int b = 1; b < batchCount; b++)
+                    {
+                        long batchIdx = chunkIndex + b;
+                        long batchOff = checked(batchIdx * ChunkSizeBytes);
+                        if (batchOff >= _totalFileSizeBytes) break;
+                        if (_windowCache.ContainsKey(batchIdx) || _pinnedMetadataCache.ContainsKey(batchIdx))
+                        {
+                            break;
+                        }
+                        if (!_inFlightChunks.TryAdd(batchIdx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                        {
+                            break;
+                        }
+                        actualBatchCount++;
+                    }
+
+                    var msg = WireControlEnvelope.Encode(
+                        ControlMessageTypes.RangeBatchRequest,
+                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, actualBatchCount, ChunkSizeBytes));
+
+                    try
+                    {
+                        await _connection.SendControlAsync(msg, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                        throw;
+                    }
+                }
+            }
+
+            Interlocked.Increment(ref _activeWaiters);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+            try
+            {
+                return await tcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && !epochToken.IsCancellationRequested)
+            {
+                _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                throw new TimeoutException($"Timed out waiting for chunk {chunkIndex} from peer.");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeWaiters);
+            }
         }
-
-        if (_windowCache.TryGetValue(chunkIndex, out var cached))
-        {
-            return cached;
-        }
-
-        CancellationToken epochToken;
-        uint epoch;
-        lock (_seekSync)
-        {
-            epochToken = _epochCts.Token;
-            epoch = _seekEpoch;
-        }
-
-        var tcs = _inFlightChunks.GetOrAdd(chunkIndex, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
-        if (tcs.Task.IsCompleted)
-        {
-            return await tcs.Task.ConfigureAwait(false);
-        }
-
-        // Only send a batch request if this chunk initiated the entry (or wait on existing).
-        long byteOffset = checked(chunkIndex * ChunkSizeBytes);
-        if (byteOffset < _totalFileSizeBytes)
-        {
-            ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
-            int batchCount = IsMetadataProbeRegion(chunkIndex) ? 1 : 4;
-            var msg = WireControlEnvelope.Encode(
-                ControlMessageTypes.RangeBatchRequest,
-                new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, batchCount, ChunkSizeBytes));
-
-            await _connection.SendControlAsync(msg, ct).ConfigureAwait(false);
-        }
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
-        using var reg = linked.Token.Register(() => tcs.TrySetCanceled(linked.Token));
-        return await tcs.Task.ConfigureAwait(false);
     }
 
     private async Task PrefetchAheadAsync(long startChunkIndex, int count)
@@ -318,12 +398,21 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
                 if (!alreadyHave)
                 {
-                    _inFlightChunks.TryAdd(idx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
+                    if (!_inFlightChunks.TryAdd(idx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                    {
+                        if (firstMissing >= 0) break;
+                        continue;
+                    }
                     if (firstMissing < 0)
                     {
                         firstMissing = idx;
                     }
                     missingRun++;
+                }
+                else if (firstMissing >= 0)
+                {
+                    // Stop at first cached/in-flight gap so the contiguous range sent to the host matches _inFlightChunks 1:1.
+                    break;
                 }
             }
 
@@ -378,13 +467,18 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
     private bool IsMetadataProbeRegion(long chunkIndex)
     {
-        if (chunkIndex <= 1) // First 4 MiB
+        if (chunkIndex <= 3) // First 2 MiB (MP4 ftyp/moov or MKV EBML Header/Tracks)
         {
             return true;
         }
 
+        return IsTailProbeRegion(chunkIndex);
+    }
+
+    private bool IsTailProbeRegion(long chunkIndex)
+    {
         long totalChunks = Math.Max(1, (_totalFileSizeBytes + ChunkSizeBytes - 1) / ChunkSizeBytes);
-        return chunkIndex >= Math.Max(0, totalChunks - 4); // Last ~8 MiB (MP4 moov / MKV Cues)
+        return chunkIndex >= Math.Max(0, totalChunks - 8); // Last ~4 MiB (MP4 moov / MKV Cues)
     }
 
     public ValueTask DisposeAsync()

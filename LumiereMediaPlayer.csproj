@@ -15,7 +15,7 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**;Lumiere.Domain.Streaming\**;Lumiere.Application.Streaming\**;Lumiere.Infrastructure.Streaming\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**;Lumiere.Domain.Streaming\**;Lumiere.Application.Streaming\**;Lumiere.Infrastructure.Streaming\**;website\**;web\**</DefaultItemExcludes>
     <Version>1.0.1.0</Version>
     <ApplicationVersion>1.0.1.0</ApplicationVersion>
     <ApplicationDisplayVersion>1.0.1.0</ApplicationDisplayVersion>
@@ -99,11 +99,13 @@
     <Content Include="Assets\Icons\Lumiere_Light_Orange_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Red_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Pink_small.png" />
+    <Content Include="LICENSE" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Shaders\LiquidGlass.cso" />
     <EmbeddedResource Include="Shaders\LiquidGlassCluster.cso" />
+    <EmbeddedResource Include="Shaders\HdrToneMapping.cso" />
   </ItemGroup>
 
   <ItemDefinitionGroup>
@@ -150,7 +152,7 @@
 
   <!-- Publish Properties -->
   <PropertyGroup>
-    <PublishReadyToRun>True</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
     <PublishTrimmed>False</PublishTrimmed>
     <SelfContained Condition="'$(Configuration)' != 'Debug'">True</SelfContained>
     <WindowsAppSDKSelfContained Condition="'$(Configuration)' != 'Debug'">True</WindowsAppSDKSelfContained>

@@ -68,6 +68,7 @@ public interface IPeerConnection : IAsyncDisposable
     int CurrentRttMs { get; }
     bool IsConnected { get; }
 
+    event EventHandler? Connected;
     event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived;
     event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived;
     event EventHandler<string>? Disconnected;
@@ -114,8 +115,14 @@ public interface IChunkFileReader
 /// </summary>
 public interface ICanonicalShareResolver
 {
+    void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers);
     bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved);
     bool TryResolveSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out string canonicalPath, out string format);
+}
+
+public interface IMediaPosterProvider
+{
+    Task<ReadOnlyMemory<byte>> GetPosterBytesAsync(Guid virtualMediaId, string canonicalPath, CancellationToken ct);
 }
 
 public sealed record HardwareEncoderCapabilities(

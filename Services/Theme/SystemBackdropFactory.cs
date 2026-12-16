@@ -21,17 +21,11 @@ internal static class SystemBackdropFactory
     private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
     private static readonly SolidColorBrush s_smokedFallbackBrush = new(Microsoft.UI.ColorHelper.FromArgb(148, 16, 20, 30));
 
-    private static bool ResolveIsLight(ElementTheme effectiveTheme) => effectiveTheme switch
-    {
-        ElementTheme.Default => Application.Current.RequestedTheme == ApplicationTheme.Light,
-        ElementTheme.Light => true,
-        _ => false,
-    };
+    private static bool ResolveIsLight(ElementTheme effectiveTheme) => Helpers.ThemeHelper.ResolveIsLight(effectiveTheme);
 
     public static SolidColorBrush GetFlyoutSolidBackgroundBrush(ElementTheme effectiveElementTheme)
     {
-        bool isLight = effectiveElementTheme == ElementTheme.Light ||
-                       (effectiveElementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
+        bool isLight = ResolveIsLight(effectiveElementTheme);
         return new SolidColorBrush(isLight
             ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 245, 245, 248)
             : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 34, 34, 38));
