@@ -701,6 +701,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         ApplyPreviewPosterAndBackdrop(sourceCard, item);
 
         // Badges
+        if (LumexBadgeBorder != null) LumexBadgeBorder.Visibility = item.IsLumexStream ? Visibility.Visible : Visibility.Collapsed;
         bool hasHdr = !string.IsNullOrWhiteSpace(item.HdrFormat) &&
                       !item.HdrFormat.Equals("SDR", StringComparison.OrdinalIgnoreCase);
         if (HdrBadgeBorder != null) HdrBadgeBorder.Visibility = hasHdr ? Visibility.Visible : Visibility.Collapsed;
@@ -816,6 +817,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private async Task StartPreviewPlaybackAsync(MediaItem targetItem, CancellationToken ct)
     {
         if (targetItem == null || !IsPreviewActive) return;
+        if (targetItem.IsLumexStream) return;
         if (AppServices.PlaybackViewModel.IsVideoPlayerActive) return;
 
         var path = targetItem.SourcePath ?? targetItem.FilePath;
@@ -3360,7 +3362,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             try
             {
-                if (itemToPlay.IsVideo)
+                if (itemToPlay.IsLumexStream)
+                {
+                    _ = PlayLumexFromPreviewAsync(itemToPlay);
+                }
+                else if (itemToPlay.IsVideo)
                 {
                     AppServices.VideoViewModel.PlayVideo(itemToPlay);
                     if (App.MainWindowInstance?.ContentFrame?.CurrentSourcePageType != typeof(Pages.VideoPage))
@@ -3377,6 +3383,18 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 Debug.WriteLine($"[VideoHoverPreview] Failed to play: {ex.Message}");
             }
+        }
+    }
+
+    private static async Task PlayLumexFromPreviewAsync(MediaItem itemToPlay)
+    {
+        try
+        {
+            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(itemToPlay).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[VideoHoverPreview] Failed to play Lumex item: {ex.Message}");
         }
     }
 

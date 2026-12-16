@@ -50,6 +50,8 @@ public class LumexInfrastructureAndCoordinationTests
             Connected?.Invoke(this, EventArgs.Empty);
         }
 
+        public void SimulateConnected() => RaiseConnected();
+
         public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
         {
             byte[] copy = utf8Payload.ToArray();
@@ -635,6 +637,152 @@ public class LumexInfrastructureAndCoordinationTests
         var caps = await transcoder.ProbeCapabilitiesAsync(CancellationToken.None);
         Assert.IsTrue(caps.SupportsH264Encode);
         Assert.IsFalse(string.IsNullOrWhiteSpace(caps.PreferredEncoderName));
+    }
+
+    [TestMethod]
+    public async Task LibDataChannelPeerTransport_RealTwoPeer_ConnectsExchangesControlAndBulkFrames()
+    {
+        await using var transportA = new LibDataChannelPeerTransport();
+        await using var transportB = new LibDataChannelPeerTransport();
+
+        var peerA = new PeerId("aaaa111122223333");
+        var peerB = new PeerId("bbbb111122223333");
+        var endpoints = new PeerLinkEndpoints(string.Empty, [], null, null, null, null);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var (offerSdp, _) = await transportA.CreateOfferAsync(peerA, peerB, endpoints, cts.Token);
+        var (connB, answerSdp) = await transportB.AcceptOfferAsync(peerB, peerA, offerSdp, endpoints, cts.Token);
+
+        var connBReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (connB.IsConnected) connBReady.TrySetResult();
+        connB.Connected += (_, _) => connBReady.TrySetResult();
+
+        var controlBReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.ControlMessageReceived += (_, bytes) => controlBReceived.TrySetResult(Encoding.UTF8.GetString(bytes.Span));
+
+        var bulkBReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connB.BulkFrameReceived += (_, bytes) => bulkBReceived.TrySetResult(bytes.ToArray());
+
+        var connA = await transportA.CompleteOfferAsync(peerB, peerB.Value, answerSdp, cts.Token);
+        var controlAReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        connA.ControlMessageReceived += (_, bytes) => controlAReceived.TrySetResult(Encoding.UTF8.GetString(bytes.Span));
+
+        await connBReady.Task.WaitAsync(cts.Token);
+        Assert.IsTrue(connA.IsConnected);
+        Assert.IsTrue(connB.IsConnected);
+
+        await connA.SendControlAsync(Encoding.UTF8.GetBytes("hello-from-A"), cts.Token);
+        await connB.SendControlAsync(Encoding.UTF8.GetBytes("hello-from-B"), cts.Token);
+
+        byte[] bulkSample = new byte[4096];
+        RandomNumberGenerator.Fill(bulkSample);
+        await connA.SendBulkFrameAsync(bulkSample, cts.Token);
+
+        Assert.AreEqual("hello-from-A", await controlBReceived.Task.WaitAsync(cts.Token));
+        Assert.AreEqual("hello-from-B", await controlAReceived.Task.WaitAsync(cts.Token));
+        CollectionAssert.AreEqual(bulkSample, await bulkBReceived.Task.WaitAsync(cts.Token));
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_RealLibDataChannel_PairsConnectsSyncsCatalogAndAuthorizesCanonicalShareGuard()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_real_p2p_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            string mediaPath = Path.Combine(tempDir, "sample.mp4");
+            byte[] mediaBytes = new byte[128 * 1024];
+            RandomNumberGenerator.Fill(mediaBytes);
+            await File.WriteAllBytesAsync(mediaPath, mediaBytes);
+
+            Guid shareId = Guid.NewGuid();
+            Guid mediaId = Guid.NewGuid();
+            var sharedItem = new VirtualMediaItem(
+                mediaId, shareId, "Real WebRTC Movie", null, null, null,
+                mediaBytes.Length, TimeSpan.FromSeconds(30), ".mp4", "h264", "aac",
+                2_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+
+            var guardA = new CanonicalShareGuard();
+            guardA.RebuildIndex([
+                (new VirtualShareRoot(shareId, "TestShare", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow),
+                tempDir,
+                [(sharedItem, mediaPath, Array.Empty<(Guid, string, string)>())])
+            ]);
+
+            var guardB = new CanonicalShareGuard();
+            var signaling = new InMemorySignalingBus();
+            var storeA = new InMemoryPeerStore("AliceHost");
+            var storeB = new InMemoryPeerStore("BobViewer");
+
+            await using var transportA = new CompositePeerTransport();
+            await using var transportB = new CompositePeerTransport();
+
+            await using var hostA = new HostShareManager(new RandomAccess64FileReader(), guardA, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+            await using var hostB = new HostShareManager(new RandomAccess64FileReader(), guardB, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+
+            await using var bridgeA = new LoopbackRangeHttpServer();
+            await using var bridgeB = new LoopbackRangeHttpServer();
+            await using var viewerA = new ViewerStreamCoordinator(bridgeA);
+            await using var viewerB = new ViewerStreamCoordinator(bridgeB);
+
+            await using var meshA = new LumexMeshCoordinator(storeA, signaling, transportA, hostA, viewerA, new StaticCatalogProvider([sharedItem]));
+            await using var meshB = new LumexMeshCoordinator(storeB, signaling, transportB, hostB, viewerB, new StaticCatalogProvider([]));
+
+            var noStun = new PeerLinkEndpoints(string.Empty, [], null, null, null, null);
+            meshA.UpdateNetworkEndpoints(noStun);
+            meshB.UpdateNetworkEndpoints(noStun);
+
+            await meshA.InitializeAsync("AliceHost");
+            await meshB.InitializeAsync("BobViewer");
+
+            var invite = await meshA.CreatePairingInviteAsync();
+            var pairedB = await meshB.AcceptPairingInviteAsync(invite.InviteCode);
+            Assert.IsNotNull(pairedB);
+
+            var pairedA = await meshA.PollPairingCompletionAsync(invite.InviteCode);
+            Assert.IsNotNull(pairedA);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            while (!cts.IsCancellationRequested)
+            {
+                await meshA.PollSignalingOnceAsync(cts.Token);
+                await meshB.PollSignalingOnceAsync(cts.Token);
+
+                var catalogB = meshB.BuildPooledCatalog();
+                if (meshA.ActiveOnlinePeerCount == 1 &&
+                    meshB.ActiveOnlinePeerCount == 1 &&
+                    catalogB.Any(e => e.Sources.Any(s => !s.IsLocal && s.IsOnline && s.Item.VirtualMediaId == mediaId)))
+                {
+                    break;
+                }
+
+                await Task.Delay(50, cts.Token);
+            }
+
+            Assert.AreEqual(1, meshA.ActiveOnlinePeerCount, "Host must report peer online after DataChannel opens.");
+            Assert.AreEqual(1, meshB.ActiveOnlinePeerCount, "Viewer must report peer online after DataChannel opens.");
+
+            var remoteEntry = meshB.BuildPooledCatalog().Single(e => e.Sources.Any(s => !s.IsLocal && s.Item.VirtualMediaId == mediaId));
+            var remoteSource = remoteEntry.Sources.First(s => !s.IsLocal);
+            Assert.IsTrue(remoteSource.IsOnline);
+
+            var prepared = await meshB.StartPooledStreamAsync(remoteSource, new PeerCapabilities(), StreamQualityPreference.FullQualityDirect, ct: cts.Token);
+            Assert.AreEqual(meshA.LocalIdentity!.Id, prepared.OwnerPeerId);
+
+            using var http = new HttpClient();
+            using var req = new HttpRequestMessage(HttpMethod.Get, prepared.PlaybackUri);
+            req.Headers.Range = new RangeHeaderValue(0, 4095);
+            using var resp = await http.SendAsync(req, cts.Token);
+            Assert.AreEqual(HttpStatusCode.PartialContent, resp.StatusCode);
+
+            byte[] fetched = await resp.Content.ReadAsByteArrayAsync(cts.Token);
+            CollectionAssert.AreEqual(mediaBytes[..4096], fetched);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 
     private sealed class InMemoryPeerStore : ITrustedPeerStore

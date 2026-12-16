@@ -168,11 +168,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private readonly EventHandler _sharesChangedHandler;
     private readonly EventHandler _viewersChangedHandler;
 
+    private readonly object _initSync = new();
     private List<PooledMediaEntry> _allPooled = new();
     private readonly ConcurrentDictionary<Guid, byte> _inFlightPosterFetches = new();
     private readonly SemaphoreSlim _posterFetchGate = new(3, 3);
     private CancellationTokenSource? _pairPollCts;
-    private bool _isInitializing;
+    private Task? _initializationTask;
+    private bool _isRefreshingUi;
+    private bool _refreshRequestedWhileRefreshing;
     private bool _disposed;
 
     public ObservableCollection<PooledItemCardModel> FilteredPooledItems { get; } = new();
@@ -257,11 +260,21 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         _mesh.Host.ActiveViewersChanged += _viewersChangedHandler;
     }
 
-    public async Task EnsureInitializedAsync()
+    public Task EnsureInitializedAsync()
     {
-        if (_isInitializing) return;
-        _isInitializing = true;
+        lock (_initSync)
+        {
+            if (_initializationTask == null || _initializationTask.IsFaulted || _initializationTask.IsCanceled)
+            {
+                _initializationTask = InitializeCoreAsync();
+            }
 
+            return _initializationTask;
+        }
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         try
         {
             await _localShares.LoadAndIndexSharesAsync().ConfigureAwait(false);
@@ -285,11 +298,15 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
+            lock (_initSync)
+            {
+                if (_mesh.LocalIdentity == null)
+                {
+                    _initializationTask = null;
+                }
+            }
+
             await _dispatcher.EnqueueAsync(() => StatusMessage = $"Lumex startup notice: {ex.Message}").ConfigureAwait(false);
-        }
-        finally
-        {
-            _isInitializing = false;
         }
     }
 
@@ -359,23 +376,23 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await EnsureInitializedAsync().ConfigureAwait(false);
-            var invite = await _mesh.CreatePairingInviteAsync().ConfigureAwait(false);
+            await EnsureInitializedAsync();
+            var invite = await _mesh.CreatePairingInviteAsync();
 
             await _dispatcher.EnqueueAsync(() =>
             {
                 ActiveInviteCode = invite.InviteCode;
                 PairingStatusText = $"Share code {invite.InviteCode} with your friend (expires in 10 min). Waiting for peer...";
-            }).ConfigureAwait(false);
 
-            _pairPollCts?.Cancel();
-            _pairPollCts?.Dispose();
-            _pairPollCts = new CancellationTokenSource();
-            _ = PollPairingWaitAsync(invite.InviteCode, _pairPollCts.Token);
+                _pairPollCts?.Cancel();
+                _pairPollCts?.Dispose();
+                _pairPollCts = new CancellationTokenSource();
+                _ = PollPairingWaitAsync(invite.InviteCode, _pairPollCts.Token);
+            });
         }
         catch (Exception ex)
         {
-            await _dispatcher.EnqueueAsync(() => PairingStatusText = $"Could not publish pairing code: {ex.Message}").ConfigureAwait(false);
+            await _dispatcher.EnqueueAsync(() => PairingStatusText = $"Could not publish pairing code: {ex.Message}");
         }
     }
 
@@ -466,20 +483,10 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         cur.LumexTurnCredential = CustomTurnCredential;
         _settings.Save();
 
-        var stunList = StunServersText
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
-
-        _mesh.UpdateNetworkEndpoints(new PeerLinkEndpoints(
-            string.Empty,
-            stunList,
-            string.IsNullOrWhiteSpace(CustomTurnUrl) ? null : CustomTurnUrl.Trim(),
-            string.IsNullOrWhiteSpace(CustomTurnUsername) ? null : CustomTurnUsername.Trim(),
-            string.IsNullOrWhiteSpace(CustomTurnCredential) ? null : CustomTurnCredential,
-            null));
+        ApplyNetworkEndpointsFromFields();
+        await _mesh.UpdateLocalDisplayNameAsync(cur.LumexDisplayName);
 
         StatusMessage = "Saved Lumex network & zero-cost NAT settings.";
-        await Task.CompletedTask;
     }
 
     [RelayCommand]
@@ -571,7 +578,23 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         CustomTurnUsername = cur.LumexCustomTurnUsername;
         CustomTurnCredential = cur.LumexTurnCredential;
 
+        ApplyNetworkEndpointsFromFields();
         PersistAndApplyHostPolicy(saveSettings: false);
+    }
+
+    private void ApplyNetworkEndpointsFromFields()
+    {
+        var stunList = StunServersText
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        _mesh.UpdateNetworkEndpoints(new PeerLinkEndpoints(
+            string.Empty,
+            stunList,
+            string.IsNullOrWhiteSpace(CustomTurnUrl) ? null : CustomTurnUrl.Trim(),
+            string.IsNullOrWhiteSpace(CustomTurnUsername) ? null : CustomTurnUsername.Trim(),
+            string.IsNullOrWhiteSpace(CustomTurnCredential) ? null : CustomTurnCredential,
+            null));
     }
 
     private void PersistAndApplyHostPolicy() => PersistAndApplyHostPolicy(saveSettings: true);
@@ -608,70 +631,106 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
     private void RefreshCollectionsOnUiThread()
     {
-        _allPooled = _mesh.BuildPooledCatalog().ToList();
-        ApplyPoolFilters();
-
-        ShareRoots.Clear();
-        foreach (var root in _localShares.GetShareRoots())
+        if (_disposed) return;
+        if (!_dispatcher.HasThreadAccess)
         {
-            ShareRoots.Add(new ShareRootDisplayModel(
-                root.ShareId,
-                root.DisplayName,
-                root.Kind == ShareKind.FolderLibrary ? "Shared Folder" : "Selected Videos",
-                root.ItemCount));
+            _dispatcher.TryEnqueue(RefreshCollectionsOnUiThread);
+            return;
         }
 
-        TrustedPeers.Clear();
-        int connectedCount = 0;
-        int connectingCount = 0;
-
-        foreach (var (peer, status, linkType, count, detail) in _mesh.GetPeerSummaries())
+        if (_isRefreshingUi)
         {
-            bool isOnline = status == PeerLinkStatus.Connected;
-            bool isConnecting = status == PeerLinkStatus.Connecting;
-            if (isOnline) connectedCount++;
-            else if (isConnecting) connectingCount++;
-
-            string statusText = status switch
-            {
-                PeerLinkStatus.Connected => $"Connected · {FormatLinkBadge(linkType)} ({count} shared)",
-                PeerLinkStatus.Connecting => string.IsNullOrWhiteSpace(detail) ? "Connecting..." : detail,
-                PeerLinkStatus.Failed => string.IsNullOrWhiteSpace(detail) ? "Connection failed · Click Connect" : $"Failed: {detail}",
-                _ => count > 0 ? $"Offline · {count} cached" : "Offline · Click Connect to stream"
-            };
-
-            string actionLabel = status switch
-            {
-                PeerLinkStatus.Connected => "Connected",
-                PeerLinkStatus.Connecting => "Connecting...",
-                _ => "Connect"
-            };
-
-            TrustedPeers.Add(new TrustedPeerDisplayModel(
-                peer.Id,
-                peer.DisplayName,
-                peer.Id.ShortLabel,
-                status,
-                isOnline,
-                isConnecting,
-                statusText,
-                actionLabel,
-                count,
-                peer.AllowLiveTranscode,
-                peer));
+            _refreshRequestedWhileRefreshing = true;
+            return;
         }
 
-        HasTrustedPeers = TrustedPeers.Count > 0;
-        HasConnectedPeers = connectedCount > 0;
-        MeshStatusSummary = connectedCount > 0
-            ? $"{connectedCount} peer{(connectedCount == 1 ? string.Empty : "s")} connected"
-            : connectingCount > 0
-                ? "Connecting to peer..."
-                : HasTrustedPeers
-                    ? "Peers offline · Click Connect"
-                    : "Pair a PC to begin";
+        _isRefreshingUi = true;
+        try
+        {
+            do
+            {
+                _refreshRequestedWhileRefreshing = false;
 
-        RefreshHostTelemetry();
+                _allPooled = _mesh.BuildPooledCatalog().ToList();
+                ApplyPoolFiltersCore();
+
+                ShareRoots.Clear();
+                foreach (var root in _localShares.GetShareRoots())
+                {
+                    ShareRoots.Add(new ShareRootDisplayModel(
+                        root.ShareId,
+                        root.DisplayName,
+                        root.Kind == ShareKind.FolderLibrary ? "Shared Folder" : "Selected Videos",
+                        root.ItemCount));
+                }
+
+                TrustedPeers.Clear();
+                int connectedCount = 0;
+                int connectingCount = 0;
+
+                foreach (var (peer, status, linkType, count, detail) in _mesh.GetPeerSummaries())
+                {
+                    bool isOnline = status == PeerLinkStatus.Connected;
+                    bool isConnecting = status == PeerLinkStatus.Connecting;
+                    if (isOnline) connectedCount++;
+                    else if (isConnecting) connectingCount++;
+
+                    string statusText = status switch
+                    {
+                        PeerLinkStatus.Connected => $"Connected · {FormatLinkBadge(linkType)} ({count} shared)",
+                        PeerLinkStatus.Connecting => string.IsNullOrWhiteSpace(detail) ? "Connecting..." : detail,
+                        PeerLinkStatus.Failed => string.IsNullOrWhiteSpace(detail) ? "Connection failed · Click Connect" : $"Failed: {detail}",
+                        _ => count > 0 ? $"Offline · {count} cached" : "Offline · Click Connect to stream"
+                    };
+
+                    string actionLabel = status switch
+                    {
+                        PeerLinkStatus.Connected => "Connected",
+                        PeerLinkStatus.Connecting => "Connecting...",
+                        _ => "Connect"
+                    };
+
+                    TrustedPeers.Add(new TrustedPeerDisplayModel(
+                        peer.Id,
+                        peer.DisplayName,
+                        peer.Id.ShortLabel,
+                        status,
+                        isOnline,
+                        isConnecting,
+                        statusText,
+                        actionLabel,
+                        count,
+                        peer.AllowLiveTranscode,
+                        peer));
+                }
+
+                var firstOnlinePeer = TrustedPeers.FirstOrDefault(p => p.IsOnline);
+                if (firstOnlinePeer != null &&
+                    (PairingStatusText.EndsWith("Connecting...", StringComparison.Ordinal) ||
+                     PairingStatusText.EndsWith("Connecting peer link...", StringComparison.Ordinal) ||
+                     PairingStatusText.EndsWith("Linking P2P tunnel...", StringComparison.Ordinal)))
+                {
+                    PairingStatusText = $"{firstOnlinePeer.DisplayName}: {firstOnlinePeer.StatusText}";
+                }
+
+                HasTrustedPeers = TrustedPeers.Count > 0;
+                HasConnectedPeers = connectedCount > 0;
+                MeshStatusSummary = connectedCount > 0
+                    ? $"{connectedCount} peer{(connectedCount == 1 ? string.Empty : "s")} connected"
+                    : connectingCount > 0
+                        ? "Connecting to peer..."
+                        : HasTrustedPeers
+                            ? "Peers offline · Click Connect"
+                            : "Pair a PC to begin";
+
+                RefreshHostTelemetry();
+            }
+            while (_refreshRequestedWhileRefreshing && !_disposed);
+        }
+        finally
+        {
+            _isRefreshingUi = false;
+        }
     }
 
     public void RefreshHostTelemetry()
@@ -723,6 +782,32 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     }
 
     private void ApplyPoolFilters()
+    {
+        if (_disposed) return;
+        if (!_dispatcher.HasThreadAccess)
+        {
+            _dispatcher.TryEnqueue(ApplyPoolFilters);
+            return;
+        }
+
+        if (_isRefreshingUi)
+        {
+            _refreshRequestedWhileRefreshing = true;
+            return;
+        }
+
+        _isRefreshingUi = true;
+        try
+        {
+            ApplyPoolFiltersCore();
+        }
+        finally
+        {
+            _isRefreshingUi = false;
+        }
+    }
+
+    private void ApplyPoolFiltersCore()
     {
         FilteredPooledItems.Clear();
         string q = SearchQuery?.Trim() ?? string.Empty;

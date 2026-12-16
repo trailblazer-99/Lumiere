@@ -84,6 +84,29 @@
                             MaxLines="2"
                             TextTrimming="CharacterEllipsis" />
                     </Border>
+                    <!-- Lumex P2P Source Badge -->
+                    <Border
+                        x:Name="LumexBadgeBorder"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Margin="8,8,0,0"
+                        Padding="7,3"
+                        CornerRadius="6"
+                        Background="#CC0D1117"
+                        BorderBrush="#667DD3FC"
+                        BorderThickness="1"
+                        Visibility="{x:Bind LumexBadgeVisibility, Mode=OneWay}"
+                        IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xE968;" FontSize="11" Foreground="#7DD3FC" VerticalAlignment="Center" />
+                            <TextBlock
+                                Text="Lumex"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="White"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 

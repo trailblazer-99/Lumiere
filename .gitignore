@@ -77,3 +77,14 @@ GEMINI.md
 .windsurf/
 .clonerules
 .copilot/
+
+## Node / Next.js Web Artifacts
+node_modules/
+.next/
+.vercel/
+web/out/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

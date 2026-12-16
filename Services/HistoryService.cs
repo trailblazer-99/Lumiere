@@ -12,9 +12,21 @@ namespace LumiereMediaPlayer.Services
     public class HistoryService : IHistoryService
     {
         private const int MaxHistoryItems = 50;
-        private static readonly string HistoryFilePath = GetHistoryFilePath();
+        private static readonly string DefaultHistoryFilePath = GetHistoryFilePath();
+        private readonly string _historyFilePath;
         private readonly object _collectionLock = new();
-        private static readonly System.Threading.SemaphoreSlim _fileLock = new(1, 1);
+        private readonly System.Threading.SemaphoreSlim _fileLock = new(1, 1);
+
+        public HistoryService() : this(null)
+        {
+        }
+
+        internal HistoryService(string? historyFilePath)
+        {
+            _historyFilePath = string.IsNullOrWhiteSpace(historyFilePath)
+                ? DefaultHistoryFilePath
+                : historyFilePath;
+        }
 
         private static string GetHistoryFilePath()
         {
@@ -46,9 +58,9 @@ namespace LumiereMediaPlayer.Services
             await _fileLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (File.Exists(HistoryFilePath))
+                if (File.Exists(_historyFilePath))
                 {
-                    json = await File.ReadAllTextAsync(HistoryFilePath).ConfigureAwait(false);
+                    json = await File.ReadAllTextAsync(_historyFilePath).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -67,7 +79,7 @@ namespace LumiereMediaPlayer.Services
                     var loaded = JsonSerializer.Deserialize<MediaItem[]>(json);
                     if (loaded != null)
                     {
-                        var validItems = loaded
+                        var validItems = DeduplicateLoadedItems(loaded
                             .Where(item =>
                             {
                                 if (!string.IsNullOrEmpty(item.SourcePath) && Path.IsPathRooted(item.SourcePath))
@@ -75,7 +87,7 @@ namespace LumiereMediaPlayer.Services
                                     return File.Exists(item.SourcePath);
                                 }
                                 return true;
-                            })
+                            }))
                             .Take(MaxHistoryItems)
                             .ToArray();
 
@@ -244,11 +256,11 @@ namespace LumiereMediaPlayer.Services
                 try
                 {
                     var json = JsonSerializer.Serialize(items);
-                    var dir = Path.GetDirectoryName(HistoryFilePath);
+                    var dir = Path.GetDirectoryName(_historyFilePath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    var tmpPath = HistoryFilePath + ".tmp";
+                    var tmpPath = _historyFilePath + ".tmp";
                     await File.WriteAllTextAsync(tmpPath, json).ConfigureAwait(false);
-                    File.Move(tmpPath, HistoryFilePath, overwrite: true);
+                    File.Move(tmpPath, _historyFilePath, overwrite: true);
                 }
                 finally
                 {
@@ -276,9 +288,10 @@ namespace LumiereMediaPlayer.Services
                 {
                     lock (_collectionLock)
                     {
-                        var existing = RecentlyPlayed.FirstOrDefault(x => x.Id == item.Id || x.SourcePath == item.SourcePath);
-                        if (existing != null)
+                        var matches = RecentlyPlayed.Where(x => IsSameHistoryItem(x, item)).ToList();
+                        foreach (var existing in matches)
                         {
+                            PreserveEnrichedMetadata(existing, item);
                             try { RecentlyPlayed.Remove(existing); } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[HistoryService] Remove existing failed: {ex.Message}"); }
                         }
 
@@ -316,6 +329,80 @@ namespace LumiereMediaPlayer.Services
 
             try { await tcs.Task; } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[HistoryService] AddToHistoryAsync await error: {ex.Message}"); }
             await SaveHistoryAsync();
+        }
+
+        private static IEnumerable<MediaItem> DeduplicateLoadedItems(IEnumerable<MediaItem> items)
+        {
+            var unique = new List<MediaItem>();
+            foreach (var item in items)
+            {
+                var existing = unique.FirstOrDefault(x => IsSameHistoryItem(x, item));
+                if (existing != null)
+                {
+                    PreserveEnrichedMetadata(item, existing);
+                    continue;
+                }
+
+                unique.Add(item);
+            }
+
+            return unique;
+        }
+
+        private static bool IsSameHistoryItem(MediaItem existing, MediaItem candidate)
+        {
+            if (ReferenceEquals(existing, candidate))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(existing.Id) &&
+                !string.IsNullOrEmpty(candidate.Id) &&
+                string.Equals(existing.Id, candidate.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (existing.IsLumexStream && candidate.IsLumexStream)
+            {
+                if (existing.LumexVirtualMediaId.HasValue && candidate.LumexVirtualMediaId.HasValue)
+                {
+                    return existing.LumexVirtualMediaId.Value == candidate.LumexVirtualMediaId.Value &&
+                           (string.IsNullOrEmpty(existing.LumexPeerId) ||
+                            string.IsNullOrEmpty(candidate.LumexPeerId) ||
+                            string.Equals(existing.LumexPeerId, candidate.LumexPeerId, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (!string.IsNullOrWhiteSpace(existing.Title) &&
+                    !string.IsNullOrWhiteSpace(candidate.Title) &&
+                    string.Equals(existing.Title.Trim(), candidate.Title.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (existing.FileSize <= 0 || candidate.FileSize <= 0 || existing.FileSize == candidate.FileSize)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return !string.IsNullOrEmpty(existing.SourcePath) &&
+                   !string.IsNullOrEmpty(candidate.SourcePath) &&
+                   string.Equals(existing.SourcePath, candidate.SourcePath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void PreserveEnrichedMetadata(MediaItem source, MediaItem target)
+        {
+            if (source.IsFavorite) target.IsFavorite = true;
+            if (target.Duration == TimeSpan.Zero && source.Duration > TimeSpan.Zero) target.Duration = source.Duration;
+            if (string.IsNullOrEmpty(target.PosterUrl) && !string.IsNullOrEmpty(source.PosterUrl)) target.PosterUrl = source.PosterUrl;
+            if (string.IsNullOrEmpty(target.BackdropUrl) && !string.IsNullOrEmpty(source.BackdropUrl)) target.BackdropUrl = source.BackdropUrl;
+            if (string.IsNullOrEmpty(target.LogoUrl) && !string.IsNullOrEmpty(source.LogoUrl)) target.LogoUrl = source.LogoUrl;
+            if (string.IsNullOrEmpty(target.Director) && !string.IsNullOrEmpty(source.Director)) target.Director = source.Director;
+            if (string.IsNullOrEmpty(target.ReleaseYear) && !string.IsNullOrEmpty(source.ReleaseYear)) target.ReleaseYear = source.ReleaseYear;
+            if (string.IsNullOrEmpty(target.Genre) && !string.IsNullOrEmpty(source.Genre)) target.Genre = source.Genre;
+            if (string.IsNullOrEmpty(target.Description) && !string.IsNullOrEmpty(source.Description)) target.Description = source.Description;
+            if (string.IsNullOrEmpty(target.Resolution) && !string.IsNullOrEmpty(source.Resolution)) target.Resolution = source.Resolution;
+            if (string.IsNullOrEmpty(target.LumexPeerId) && !string.IsNullOrEmpty(source.LumexPeerId)) target.LumexPeerId = source.LumexPeerId;
+            if (!target.LumexVirtualMediaId.HasValue && source.LumexVirtualMediaId.HasValue) target.LumexVirtualMediaId = source.LumexVirtualMediaId;
         }
 
         public async Task RemoveFromHistoryAsync(MediaItem item)

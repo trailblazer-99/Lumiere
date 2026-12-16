@@ -21,7 +21,8 @@ public sealed record PreparedPeerPlayback(
     TransportLinkType LinkType,
     string PeerDisplayName,
     string? WarningMessage,
-    double StartPositionSeconds = 0.0);
+    double StartPositionSeconds = 0.0,
+    PeerId OwnerPeerId = default);
 
 /// <summary>
 /// Viewer-side stream orchestrator driving pre-flight negotiation, ABR telemetry ticks, and tier transitions.
@@ -158,7 +159,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 connection.LinkType,
                 peerDisplayName,
                 _lastWarningMessage,
-                actualStartSeconds);
+                actualStartSeconds,
+                connection.RemotePeerId);
         }
         finally
         {

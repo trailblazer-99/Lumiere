@@ -78,6 +78,11 @@ public partial class HomeViewModel : ObservableObject, IDisposable
     {
         if (track is null) return;
         App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+        if (track.IsLumexStream)
+        {
+            _ = PlayLumexHistoryItemAsync(track);
+            return;
+        }
         if (track.IsVideo)
         {
             AppServices.VideoViewModel.PlayVideo(track);
@@ -86,6 +91,18 @@ public partial class HomeViewModel : ObservableObject, IDisposable
         else
         {
             _playback.PlayTrack(track);
+        }
+    }
+
+    private static async Task PlayLumexHistoryItemAsync(MediaItem track)
+    {
+        try
+        {
+            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(track).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HomeViewModel] PlayLumexHistoryItemAsync error: {ex.Message}");
         }
     }
 

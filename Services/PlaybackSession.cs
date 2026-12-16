@@ -2440,6 +2440,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 var index = _queue.FindIndex(t => t.Equals(track) || t.Id == track.Id);
                 if (index >= 0)
                 {
+                    _queue[index] = track;
                     _currentIndex = index;
                 }
                 else
@@ -2522,7 +2523,9 @@ public sealed class PlaybackSession : IPlaybackSession
         string? posterUrl = null,
         string? backdropUrl = null,
         string? logoUrl = null,
-        string? releaseYear = null)
+        string? releaseYear = null,
+        string? lumexPeerId = null,
+        Guid? lumexVirtualMediaId = null)
     {
         if (streamUri == null) return;
 
@@ -2535,10 +2538,16 @@ public sealed class PlaybackSession : IPlaybackSession
             _peerSubtitlesByUri.TryRemove(streamUri.ToString(), out _);
         }
 
+        string stableId = (!string.IsNullOrWhiteSpace(lumexPeerId) && lumexVirtualMediaId.HasValue)
+            ? $"lumex:{lumexPeerId}:{lumexVirtualMediaId.Value:N}"
+            : lumexVirtualMediaId.HasValue
+                ? $"lumex:{lumexVirtualMediaId.Value:N}"
+                : $"lumex:{(title ?? "stream").Trim().ToLowerInvariant()}:{fileSizeBytes}";
+
         var mediaItem = new MediaItem
         {
-            Id = Guid.NewGuid().ToString(),
-            Title = title,
+            Id = stableId,
+            Title = title ?? string.Empty,
             Artist = peerSubtitle,
             Album = "Lumex P2P",
             SourcePath = streamUri.ToString(),
@@ -2552,7 +2561,9 @@ public sealed class PlaybackSession : IPlaybackSession
             PosterUrl = posterUrl,
             BackdropUrl = backdropUrl ?? posterUrl,
             LogoUrl = logoUrl,
-            ReleaseYear = releaseYear
+            ReleaseYear = releaseYear,
+            LumexPeerId = lumexPeerId,
+            LumexVirtualMediaId = lumexVirtualMediaId
         };
 
         AppServices.PlaybackViewModel.PlayTrack(mediaItem);

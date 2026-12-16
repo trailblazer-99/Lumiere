@@ -88,12 +88,12 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         PeerLinkEndpoints endpoints,
         CancellationToken ct)
     {
-        if (_sessions.TryRemove(remotePeerId, out var stale))
+        if (_sessions.TryRemove(remotePeerId, out var previousSession))
         {
-            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
+            try { await previousSession.DisposeAsync().ConfigureAwait(false); } catch { }
         }
 
-        var session = CreateNativePeerSession(remotePeerId, endpoints);
+        var session = CreateNativePeerSession(remotePeerId, endpoints, _sessions.IsEmpty);
         _sessions[remotePeerId] = session;
 
         // Open 1 dedicated Control channel + 3 striped Bulk channels so Control never stalls behind movie chunks.
@@ -112,24 +112,26 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         PeerLinkEndpoints endpoints,
         CancellationToken ct)
     {
-        if (_sessions.TryRemove(remotePeerId, out var stale))
+        if (_sessions.TryRemove(remotePeerId, out var previousSession))
         {
-            try { await stale.DisposeAsync().ConfigureAwait(false); } catch { }
+            try { await previousSession.DisposeAsync().ConfigureAwait(false); } catch { }
         }
 
-        var session = CreateNativePeerSession(remotePeerId, endpoints);
+        var session = CreateNativePeerSession(remotePeerId, endpoints, _sessions.IsEmpty);
         _sessions[remotePeerId] = session;
 
         int rc = SetRemoteDescription(session.PeerConnectionId, offerPayload, "offer");
         if (rc < 0)
         {
-            _sessions.TryRemove(remotePeerId, out _);
+            _sessions.TryRemove(new KeyValuePair<PeerId, RtcPeerSession>(remotePeerId, session));
             await session.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(offer) failed with code {rc}.");
         }
 
+        // Return the SDP answer as soon as local ICE gathering completes so the offerer receives it
+        // immediately instead of deadlocking waiting for the DataChannel before sending the answer.
         string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-        session.RefreshLinkClassification(endpoints.PortMappedUdpPort.HasValue);
+        session.RefreshLinkClassification(session.HasPortMap);
         return (session, answerSdp);
     }
 
@@ -150,7 +152,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(answer) failed with code {rc}.");
         }
 
-        await session.WaitConnectedAsync(TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+        await session.WaitConnectedAsync(TimeSpan.FromSeconds(18), ct).ConfigureAwait(false);
         session.RefreshLinkClassification(session.HasPortMap);
         return session;
     }
@@ -185,7 +187,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         rtcAddRemoteCandidate(pc, candZ.Pointer, midZ.Pointer);
     }
 
-    private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints)
+    private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints, bool preferMappedPort)
     {
         var iceUrls = new List<string>();
         foreach (string stun in endpoints.StunServers)
@@ -223,6 +225,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 serverPtrs[i] = pinnedUrls[i].Pointer;
             }
 
+            bool pinMappedPort = preferMappedPort && endpoints.PortMappedUdpPort is > 0 and <= 65535;
             var config = new RtcConfiguration
             {
                 IceServers = serverPtrs,
@@ -233,17 +236,24 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 EnableIceUdpMux = 0, // Do not force shared mux port 0; use normal ICE UDP sockets per peer session
                 Mtu = 1400,
                 MaxMessageSize = MaxMessageSizeBytes,
-                PortRangeBegin = 0,
-                PortRangeEnd = 0
+                PortRangeBegin = pinMappedPort ? (ushort)endpoints.PortMappedUdpPort!.Value : (ushort)0,
+                PortRangeEnd = pinMappedPort ? (ushort)endpoints.PortMappedUdpPort!.Value : (ushort)0
             };
 
             int pc = rtcCreatePeerConnection(&config);
+            if (pc <= 0 && pinMappedPort)
+            {
+                // Fall back to ephemeral UDP ports if the mapped port is already bound by another session.
+                config.PortRangeBegin = 0;
+                config.PortRangeEnd = 0;
+                pc = rtcCreatePeerConnection(&config);
+            }
             if (pc <= 0)
             {
                 throw new InvalidOperationException($"rtcCreatePeerConnection failed ({pc}).");
             }
 
-            var session = new RtcPeerSession(remotePeerId, pc, endpoints.PortMappedUdpPort.HasValue);
+            var session = new RtcPeerSession(remotePeerId, pc, pinMappedPort);
             _sessionsByToken[session.CallbackToken] = session;
             void* userPtr = session.CallbackToken.ToPointer();
             rtcSetUserPointer(pc, userPtr);
@@ -442,10 +452,11 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         private int _bulkStripeIndex;
         private int _nextFragmentMsgId;
         private string _latestLocalSdp = string.Empty;
-        private int _connectedRaised;
+        private int _connectedNotified;
+        private int _disconnectedNotified;
         private bool _disposed;
 
-        public RtcPeerSession(PeerId remotePeerId, int peerConnectionId, bool hasPortMap)
+        public RtcPeerSession(PeerId remotePeerId, int peerConnectionId, bool hasPortMap = false)
         {
             RemotePeerId = remotePeerId;
             PeerConnectionId = peerConnectionId;
@@ -490,6 +501,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             };
             _channelsByToken[binding.CallbackToken] = binding;
             WireChannelCallbacks(binding);
+            if (rtcIsOpen(dc) != 0)
+            {
+                NotifyChannelOpened(binding);
+            }
         }
 
         public async Task<string> WaitCompleteLocalSdpAsync(TimeSpan timeout, CancellationToken ct)
@@ -498,9 +513,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             timeoutCts.CancelAfter(timeout);
             using var reg = timeoutCts.Token.Register(() =>
             {
-                if (!string.IsNullOrEmpty(_latestLocalSdp))
+                string currentSdp = GetCurrentLocalDescription();
+                if (!string.IsNullOrEmpty(currentSdp))
                 {
-                    _gatheringTcs.TrySetResult(_latestLocalSdp);
+                    _gatheringTcs.TrySetResult(currentSdp);
                 }
                 else
                 {
@@ -698,24 +714,28 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         public void NotifyLocalDescription(string sdp) => _latestLocalSdp = sdp;
 
-        public unsafe void NotifyGatheringComplete()
+        private unsafe string GetCurrentLocalDescription()
         {
             byte* buf = stackalloc byte[16384];
             int len = rtcGetLocalDescription(PeerConnectionId, buf, 16384);
-            string fullSdp = len > 0 ? (Marshal.PtrToStringUTF8((IntPtr)buf) ?? _latestLocalSdp) : _latestLocalSdp;
-            _gatheringTcs.TrySetResult(fullSdp);
+            return len > 0 ? (Marshal.PtrToStringUTF8((IntPtr)buf) ?? _latestLocalSdp) : _latestLocalSdp;
+        }
+
+        public void NotifyGatheringComplete()
+        {
+            _gatheringTcs.TrySetResult(GetCurrentLocalDescription());
         }
 
         public void NotifyConnectionState(RtcState state)
         {
             if (state == RtcState.Connected)
             {
-                RefreshLinkClassification(false);
+                RefreshLinkClassification(HasPortMap);
             }
             else if (state is RtcState.Failed or RtcState.Closed or RtcState.Disconnected)
             {
                 _connectedTcs.TrySetException(new InvalidOperationException($"Peer connection transitioned to {state}."));
-                Disconnected?.Invoke(this, state.ToString());
+                RaiseDisconnectedOnce(state.ToString());
             }
         }
 
@@ -727,7 +747,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 _controlChannel = binding;
                 RefreshLinkClassification(HasPortMap);
                 _connectedTcs.TrySetResult();
-                if (Interlocked.Exchange(ref _connectedRaised, 1) == 0)
+                if (!_disposed && Interlocked.Exchange(ref _connectedNotified, 1) == 0)
                 {
                     Connected?.Invoke(this, EventArgs.Empty);
                 }
@@ -740,7 +760,15 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             binding.NotifyBufferedAmountLow();
             if (binding.IsControlChannel)
             {
-                Disconnected?.Invoke(this, "Control channel closed");
+                RaiseDisconnectedOnce("Control channel closed");
+            }
+        }
+
+        private void RaiseDisconnectedOnce(string reason)
+        {
+            if (Interlocked.Exchange(ref _disconnectedNotified, 1) == 0)
+            {
+                Disconnected?.Invoke(this, reason);
             }
         }
 
@@ -821,6 +849,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             };
             _channelsByToken[binding.CallbackToken] = binding;
             WireChannelCallbacks(binding);
+            if (rtcIsOpen(dc) != 0)
+            {
+                NotifyChannelOpened(binding);
+            }
         }
 
         private unsafe void WireChannelCallbacks(RtcChannelBinding binding)

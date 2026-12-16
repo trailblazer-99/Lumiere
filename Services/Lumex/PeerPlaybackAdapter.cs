@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Lumiere.Application.Streaming.Mesh;
@@ -17,6 +18,8 @@ public interface IPeerPlaybackAdapter : IDisposable
         StreamQualityPreference preference = StreamQualityPreference.Auto,
         bool overrideDirectOverRelay = false,
         CancellationToken ct = default);
+
+    Task<bool> TryPlayHistoryItemAsync(MediaItem historyItem, CancellationToken ct = default);
 
     Task StopRemotePlaybackAsync();
 }
@@ -102,6 +105,57 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         await DispatchPlayPreparedAsync(prepared, seekSeconds: 0).ConfigureAwait(false);
     }
 
+    public async Task<bool> TryPlayHistoryItemAsync(MediaItem historyItem, CancellationToken ct = default)
+    {
+        if (historyItem == null || !historyItem.IsLumexStream)
+        {
+            return false;
+        }
+
+        await AppServices.LumexViewModel.EnsureInitializedAsync().ConfigureAwait(false);
+
+        var pooled = _mesh.BuildPooledCatalog();
+        var sources = pooled.SelectMany(e => e.Sources).ToList();
+
+        PooledMediaSource? onlineMatch = null;
+        if (historyItem.LumexVirtualMediaId.HasValue)
+        {
+            onlineMatch = sources.FirstOrDefault(s =>
+                !s.IsLocal &&
+                s.IsOnline &&
+                s.Item.VirtualMediaId == historyItem.LumexVirtualMediaId.Value &&
+                (string.IsNullOrEmpty(historyItem.LumexPeerId) ||
+                 string.Equals(s.OwnerPeerId.Value, historyItem.LumexPeerId, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        onlineMatch ??= sources.FirstOrDefault(s =>
+            !s.IsLocal &&
+            s.IsOnline &&
+            string.Equals(s.Item.Title.Trim(), historyItem.Title?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+            (historyItem.FileSize <= 0 || s.Item.FileSizeBytes == historyItem.FileSize));
+
+        if (onlineMatch != null)
+        {
+            await PlayPooledSourceAsync(onlineMatch, StreamQualityPreference.Auto, ct: ct).ConfigureAwait(false);
+            return true;
+        }
+
+        // If peer is known in trusted peers, nudge reconnect and direct the user to the Lumex page.
+        if (!string.IsNullOrEmpty(historyItem.LumexPeerId))
+        {
+            var peerId = new PeerId(historyItem.LumexPeerId);
+            _ = _mesh.ConnectToPeerAsync(peerId, ct);
+        }
+
+        await _dispatcher.EnqueueAsync(() =>
+        {
+            AppServices.LumexViewModel.StatusMessage = $"Host peer is offline for '{historyItem.Title}'. Connect the host PC to resume streaming.";
+            AppServices.Navigation.NavigateTo(PageKeys.Lumex);
+        }).ConfigureAwait(false);
+
+        return false;
+    }
+
     public async Task StopRemotePlaybackAsync()
     {
         await _mesh.Viewer.StopAsync().ConfigureAwait(false);
@@ -146,13 +200,6 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         await _dispatcher.EnqueueAsync(() =>
         {
-            string tierBadge = prepared.InitialTier switch
-            {
-                ActivePlaybackTier.DirectByteRange => "Full Quality (Direct)",
-                ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (MF Audio)",
-                _ => prepared.InitialProfile?.Label ?? "Variable Quality"
-            };
-
             AppServices.LumexTelemetryViewModel.NotifyStreamStarted(prepared, _mesh);
 
             string? resolvedPoster = ResolvePosterForPlayback(prepared.Media);
@@ -164,7 +211,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
                 prepared.Media.Title,
-                peerSubtitle: $"Lumex • {prepared.PeerDisplayName} • {tierBadge}",
+                peerSubtitle: $"Lumex • {prepared.PeerDisplayName}",
                 codec: prepared.Media.VideoCodec,
                 resolution: prepared.Media.ResolutionLabel,
                 hdrFormat: prepared.Media.HdrFormat,
@@ -175,7 +222,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 posterUrl: resolvedPoster,
                 backdropUrl: resolvedBackdrop,
                 logoUrl: resolvedLogo,
-                releaseYear: prepared.Media.ReleaseYear);
+                releaseYear: prepared.Media.ReleaseYear,
+                lumexPeerId: !prepared.OwnerPeerId.IsEmpty ? prepared.OwnerPeerId.Value : null,
+                lumexVirtualMediaId: prepared.Media.VirtualMediaId);
 
             if (seekSeconds > 1.0)
             {

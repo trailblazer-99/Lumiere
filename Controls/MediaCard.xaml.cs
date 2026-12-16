@@ -143,8 +143,17 @@ public sealed partial class MediaCard : UserControl
     }
 
     public Visibility LocationRepVisibility => VisibilityHelper.FromBoolean(!string.IsNullOrWhiteSpace(LocationRep) || (Item?.HasLocationRep == true));
+    public Visibility LumexBadgeVisibility => VisibilityHelper.FromBoolean((Item ?? (DataContext as MediaItem))?.IsLumexStream == true);
     public string EffectiveLocationRep => !string.IsNullOrWhiteSpace(LocationRep) ? LocationRep : (Item?.LocationRep ?? string.Empty);
     public string EffectiveToolTip => Item?.SourcePath ?? EffectiveLocationRep;
+
+    private void UpdateLumexBadgeVisuals()
+    {
+        if (LumexBadgeBorder != null)
+        {
+            LumexBadgeBorder.Visibility = LumexBadgeVisibility;
+        }
+    }
 
     private MediaItem? _subscribedItem;
 
@@ -185,6 +194,7 @@ public sealed partial class MediaCard : UserControl
             LocationRep = null;
         }
         RefreshLocationBindings();
+        UpdateLumexBadgeVisuals();
         UpdateLogoVisuals();
         UpdateDisplayImage();
     }
@@ -222,6 +232,19 @@ public sealed partial class MediaCard : UserControl
             else
             {
                 DispatcherQueue?.TryEnqueue(UpdateDisplayImage);
+            }
+        }
+        else if (e.PropertyName == nameof(MediaItem.Album) ||
+                 e.PropertyName == nameof(MediaItem.LumexVirtualMediaId) ||
+                 e.PropertyName == nameof(MediaItem.Id))
+        {
+            if (DispatcherQueue?.HasThreadAccess == true)
+            {
+                UpdateLumexBadgeVisuals();
+            }
+            else
+            {
+                DispatcherQueue?.TryEnqueue(UpdateLumexBadgeVisuals);
             }
         }
         else if (e.PropertyName == nameof(MediaItem.LogoUrl))
@@ -508,6 +531,7 @@ public sealed partial class MediaCard : UserControl
             InitializeShadow();
             EnsureCardImageClip();
             UpdateDisplayImage();
+            UpdateLumexBadgeVisuals();
             UpdateLogoVisuals();
             ApplyAccent(AccentColor);
 

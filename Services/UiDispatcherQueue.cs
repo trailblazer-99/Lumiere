@@ -26,13 +26,13 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
     }
 
-    public bool HasThreadAccess => _queue?.HasThreadAccess ?? true;
+    public bool HasThreadAccess => ResolveQueue()?.HasThreadAccess ?? true;
 
     public bool TryEnqueue(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        var q = _queue ?? GetCurrentDispatcherQueueSafe();
+        var q = ResolveQueue();
         if (q != null)
         {
             return q.TryEnqueue(() => action());
@@ -47,7 +47,7 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        var q = _queue ?? GetCurrentDispatcherQueueSafe();
+        var q = ResolveQueue();
         if (q == null || q.HasThreadAccess)
         {
             try
@@ -87,7 +87,7 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
     {
         ArgumentNullException.ThrowIfNull(func);
 
-        var q = _queue ?? GetCurrentDispatcherQueueSafe();
+        var q = ResolveQueue();
         if (q == null || q.HasThreadAccess)
         {
             try
@@ -125,7 +125,7 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
     {
         ArgumentNullException.ThrowIfNull(asyncFunc);
 
-        var q = _queue ?? GetCurrentDispatcherQueueSafe();
+        var q = ResolveQueue();
         if (q == null || q.HasThreadAccess)
         {
             return asyncFunc();
@@ -152,6 +152,9 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
 
         return tcs.Task;
     }
+
+    private DispatcherQueue? ResolveQueue() =>
+        _queue ?? App.MainDispatcher ?? GetCurrentDispatcherQueueSafe();
 
     private static DispatcherQueue? GetCurrentDispatcherQueueSafe()
     {

@@ -262,6 +262,10 @@ public partial class App : Application
             StartupProfiler.Mark("OnLaunched.Start");
             MainDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             MainUiThreadId = Environment.CurrentManagedThreadId;
+            if (MainDispatcher != null && AppServices.Dispatcher is LumiereMediaPlayer.Services.UiDispatcherQueue uiDispatcher)
+            {
+                uiDispatcher.Initialize(MainDispatcher);
+            }
 
             // Kick off history load immediately in parallel so it's ready when HomePage renders
             var historyLoadTask = AppServices.History.LoadHistoryAsync();

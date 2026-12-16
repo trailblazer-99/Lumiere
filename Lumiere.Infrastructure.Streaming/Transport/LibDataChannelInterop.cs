@@ -235,6 +235,9 @@ internal static unsafe class LibDataChannelInterop
     internal static extern int rtcGetDataChannelLabel(int dc, byte* buffer, int size);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern byte rtcIsOpen(int id);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int rtcSetOpenCallback(int id, RtcOpenCallback cb);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]

@@ -27,6 +27,7 @@ public sealed class CompositePeerTransport : IPeerTransport
     private readonly LibDataChannelPeerTransport _webrtcTransport = new();
     private readonly ConcurrentDictionary<PeerId, ChunkFramingConnection> _wrappedConnections = new();
     private int? _mappedUdpPort;
+    private bool _upnpAttempted;
 
     public async Task<(string SdpOrEndpointOffer, TransportLinkType CandidateHint)> CreateOfferAsync(
         PeerId localPeerId,
@@ -73,8 +74,9 @@ public sealed class CompositePeerTransport : IPeerTransport
 
     private async Task<PeerLinkEndpoints> EnrichWithUpnpAndLocalAsync(PeerLinkEndpoints baseEndpoints, CancellationToken ct)
     {
-        if (!_mappedUdpPort.HasValue)
+        if (!_upnpAttempted && !_mappedUdpPort.HasValue)
         {
+            _upnpAttempted = true;
             int candidatePort = baseEndpoints.PortMappedUdpPort ?? Random.Shared.Next(41000, 59000);
             _mappedUdpPort = await _upnpMapper.TryMapUdpPortAsync(candidatePort, 3600, ct).ConfigureAwait(false);
         }

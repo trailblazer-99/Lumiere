@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Pages;
 using LumiereMediaPlayer.Services;
@@ -101,6 +102,156 @@ public class LumexArchitectureHygieneTests
             "VideoPage.xaml must wire LumexPlayerHudBar and LumexPoolQueueListView for peer playback.");
         Assert.IsTrue(videoPageXaml.Contains("helpers:ImageBindHelper.SafeUrl=\"{x:Bind PosterUrl}\""),
             "VideoPage.xaml LumexPoolQueueListView must display peer video posters.");
+
+        string mediaCardXaml = File.ReadAllText(Path.Combine(root, "Controls", "MediaCard.xaml"));
+        Assert.IsTrue(mediaCardXaml.Contains("LumexBadgeBorder") && mediaCardXaml.Contains("Text=\"Lumex\""),
+            "MediaCard.xaml must display a 'Lumex' badge for Lumex P2P posters.");
+
+        string hoverXaml = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml"));
+        Assert.IsTrue(hoverXaml.Contains("LumexBadgeBorder") && hoverXaml.Contains("Text=\"Lumex\""),
+            "VideoHoverPreviewHost.xaml must display the matching 'Lumex' badge.");
+    }
+
+    [TestMethod]
+    public void MediaItem_LumexIdentityKey_MatchesAcrossQualitiesAndPorts()
+    {
+        var mediaGuid = Guid.NewGuid();
+        const string peerId = "peer1234abcd";
+
+        var item4k = new MediaItem
+        {
+            Id = $"lumex:{peerId}:{mediaGuid:N}",
+            Title = "Dune Part Two",
+            Artist = "Lumex • HostPC",
+            Album = "Lumex P2P",
+            SourcePath = "http://127.0.0.1:51001/lumex/stream?token=aaa",
+            Kind = MediaKind.Video,
+            Resolution = "3840x2160",
+            FileSize = 15_000_000_000,
+            LumexPeerId = peerId,
+            LumexVirtualMediaId = mediaGuid
+        };
+
+        var item1080p = new MediaItem
+        {
+            Id = $"lumex:{peerId}:{mediaGuid:N}",
+            Title = "Dune Part Two",
+            Artist = "Lumex • HostPC",
+            Album = "Lumex P2P",
+            SourcePath = "http://127.0.0.1:51002/lumex/stream?token=bbb",
+            Kind = MediaKind.Video,
+            Resolution = "1920x1080",
+            FileSize = 15_000_000_000,
+            LumexPeerId = peerId,
+            LumexVirtualMediaId = mediaGuid
+        };
+
+        Assert.IsTrue(item4k.IsLumexStream);
+        Assert.AreEqual(item4k, item1080p);
+        Assert.AreEqual(item4k.GetHashCode(), item1080p.GetHashCode());
+    }
+
+    [TestMethod]
+    public async Task HistoryService_DeduplicatesLumexQualitySwitches_PreservesPoster_AndCollapsesLegacyDuplicates()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_hist_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string historyPath = Path.Combine(tempDir, "playback_history.json");
+
+        try
+        {
+            var svc = new HistoryService(historyPath);
+            var mediaGuid = Guid.NewGuid();
+            const string peerId = "hostpeer9999";
+
+            // 1. Initial direct 4K stream gets TMDB artwork
+            var initialItem = new MediaItem
+            {
+                Id = $"lumex:{peerId}:{mediaGuid:N}",
+                Title = "Blade Runner 2049",
+                Artist = "Lumex • HostPC",
+                Album = "Lumex P2P",
+                SourcePath = "http://127.0.0.1:50001/lumex/stream?token=session1",
+                Kind = MediaKind.Video,
+                Resolution = "3840x2160",
+                PosterUrl = "https://image.tmdb.org/t/p/w500/poster.jpg",
+                ReleaseYear = "2017",
+                LumexPeerId = peerId,
+                LumexVirtualMediaId = mediaGuid
+            };
+            await svc.AddToHistoryAsync(initialItem);
+
+            // 2. Viewer switches to 1080p Balanced (new ephemeral session URI)
+            var switch1080 = new MediaItem
+            {
+                Id = $"lumex:{peerId}:{mediaGuid:N}",
+                Title = "Blade Runner 2049",
+                Artist = "Lumex • HostPC",
+                Album = "Lumex P2P",
+                SourcePath = "http://127.0.0.1:50001/lumex/stream?token=session2",
+                Kind = MediaKind.Video,
+                Resolution = "1920x1080",
+                LumexPeerId = peerId,
+                LumexVirtualMediaId = mediaGuid
+            };
+            await svc.AddToHistoryAsync(switch1080);
+
+            // 3. Viewer ABR drops to 720p (new port + token)
+            var switch720 = new MediaItem
+            {
+                Id = $"lumex:{peerId}:{mediaGuid:N}",
+                Title = "Blade Runner 2049",
+                Artist = "Lumex • HostPC",
+                Album = "Lumex P2P",
+                SourcePath = "http://127.0.0.1:50099/lumex/stream?token=session3",
+                Kind = MediaKind.Video,
+                Resolution = "1280x720",
+                LumexPeerId = peerId,
+                LumexVirtualMediaId = mediaGuid
+            };
+            await svc.AddToHistoryAsync(switch720);
+
+            Assert.AreEqual(1, svc.RecentlyPlayed.Count, "Switching stream qualities must leave exactly ONE Home poster.");
+            Assert.IsTrue(svc.RecentlyPlayed[0].IsLumexStream);
+            Assert.AreEqual("https://image.tmdb.org/t/p/w500/poster.jpg", svc.RecentlyPlayed[0].PosterUrl, "TMDB poster artwork must be preserved across quality switches.");
+            Assert.AreEqual("2017", svc.RecentlyPlayed[0].ReleaseYear);
+
+            // 4. Verify legacy pre-fix duplicate entries collapse on LoadHistoryAsync
+            var legacyDuplicates = new[]
+            {
+                new MediaItem
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Title = "Interstellar",
+                    Artist = "Lumex • HostPC • 1080p High",
+                    Album = "Lumex P2P",
+                    SourcePath = "http://127.0.0.1:41001/lumex/stream?token=old1",
+                    Kind = MediaKind.Video,
+                    FileSize = 9_000_000_000
+                },
+                new MediaItem
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Title = "Interstellar",
+                    Artist = "Lumex • HostPC • 720p",
+                    Album = "Lumex P2P",
+                    SourcePath = "http://127.0.0.1:41002/lumex/stream?token=old2",
+                    Kind = MediaKind.Video,
+                    FileSize = 9_000_000_000,
+                    PosterUrl = "https://image.tmdb.org/t/p/w500/interstellar.jpg"
+                }
+            };
+            await File.WriteAllTextAsync(historyPath, System.Text.Json.JsonSerializer.Serialize(legacyDuplicates));
+
+            var reloadedSvc = new HistoryService(historyPath);
+            await reloadedSvc.LoadHistoryAsync();
+            Assert.AreEqual(1, reloadedSvc.RecentlyPlayed.Count, "Legacy duplicate Lumex quality posters must collapse to one item on load.");
+            Assert.AreEqual("https://image.tmdb.org/t/p/w500/interstellar.jpg", reloadedSvc.RecentlyPlayed[0].PosterUrl);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 
     [TestMethod]

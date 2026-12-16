@@ -53,7 +53,9 @@ public interface IPlaybackSession : IDisposable
         string? posterUrl = null,
         string? backdropUrl = null,
         string? logoUrl = null,
-        string? releaseYear = null);
+        string? releaseYear = null,
+        string? lumexPeerId = null,
+        Guid? lumexVirtualMediaId = null);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);

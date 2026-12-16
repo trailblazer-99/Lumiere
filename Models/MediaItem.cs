@@ -329,6 +329,14 @@ public sealed class MediaItem : INotifyPropertyChanged, IEquatable<MediaItem>
     public string? SeriesTitle { get; set; }
     public string? EpisodeTitle { get; set; }
     public string? EpisodeStillUrl { get; set; }
+    public string? LumexPeerId { get; set; }
+    public Guid? LumexVirtualMediaId { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLumexStream =>
+        LumexVirtualMediaId.HasValue ||
+        string.Equals(Album, "Lumex P2P", StringComparison.Ordinal) ||
+        (!string.IsNullOrEmpty(Id) && Id.StartsWith("lumex:", StringComparison.OrdinalIgnoreCase));
 
     public string DurationText => (IsSeries && Episodes?.Count > 0)
         ? (Episodes.Count == 1 ? "1 Episode" : $"{Episodes.Count} Episodes")
@@ -370,6 +378,26 @@ public sealed class MediaItem : INotifyPropertyChanged, IEquatable<MediaItem>
     {
         get
         {
+            if (IsLumexStream)
+            {
+                if (LumexVirtualMediaId.HasValue)
+                {
+                    return string.IsNullOrEmpty(LumexPeerId)
+                        ? $"lumex:{LumexVirtualMediaId.Value:N}"
+                        : $"lumex:{LumexPeerId}:{LumexVirtualMediaId.Value:N}";
+                }
+                if (!string.IsNullOrEmpty(Id) && Id.StartsWith("lumex:", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Id.ToLowerInvariant();
+                }
+                if (!string.IsNullOrEmpty(Title))
+                {
+                    return FileSize > 0
+                        ? $"lumex-title:{Title.Trim().ToLowerInvariant()}:{FileSize}"
+                        : $"lumex-title:{Title.Trim().ToLowerInvariant()}";
+                }
+            }
+
             var normPath = NormalizePath(SourcePath ?? FilePath);
             if (!string.IsNullOrEmpty(normPath))
                 return "path:" + normPath;
