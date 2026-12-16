@@ -792,7 +792,7 @@ namespace LumiereMediaPlayer.Pages
             Frame?.Navigate(
                 typeof(StreamingMusicDetailsPage),
                 new MusicNavigationRequest { Track = target, Region = ViewModel.SelectedRegion },
-                new DrillInNavigationTransitionInfo());
+                Helpers.ThemeHelper.GetDetailNavigationTransition());
         }
 
         private async Task LaunchPlatformLinkAsync(MusicStreamingLink link)

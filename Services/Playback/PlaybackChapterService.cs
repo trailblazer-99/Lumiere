@@ -32,15 +32,32 @@ internal static class PlaybackChapterService
                 }
 
                 var videoFileName = Path.GetFileNameWithoutExtension(playablePath);
-                var srtFiles = Directory.GetFiles(directoryName, $"{videoFileName}*.srt");
+                var subtitleFiles = new List<string>();
+                foreach (var candidatePath in Directory.EnumerateFiles(directoryName))
+                {
+                    var ext = Path.GetExtension(candidatePath);
+                    if (!ext.Equals(".srt", StringComparison.OrdinalIgnoreCase) &&
+                        !ext.Equals(".vtt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    var stem = Path.GetFileNameWithoutExtension(candidatePath);
+                    if (stem.Equals(videoFileName, StringComparison.OrdinalIgnoreCase) ||
+                        stem.StartsWith(videoFileName + ".", StringComparison.OrdinalIgnoreCase) ||
+                        stem.StartsWith(videoFileName + " ", StringComparison.OrdinalIgnoreCase) ||
+                        stem.StartsWith(videoFileName + "_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        subtitleFiles.Add(candidatePath);
+                    }
+                }
 
-                foreach (var srtPath in srtFiles)
+                foreach (var subPath in subtitleFiles)
                 {
                     try
                     {
-                        var fName = Path.GetFileName(srtPath);
-                        var srtFileStream = File.OpenRead(srtPath);
-                        var srtStream = srtFileStream.AsRandomAccessStream();
+                        var fName = Path.GetFileName(subPath);
+                        var subFileStream = File.OpenRead(subPath);
+                        var subStream = subFileStream.AsRandomAccessStream();
 
                         if (!mediaSource.CustomProperties.TryGetValue("ActiveStreams", out var strObj) || strObj is not List<IDisposable> activeList)
                         {
@@ -50,11 +67,12 @@ internal static class PlaybackChapterService
 
                         lock (activeList)
                         {
-                            activeList.Add(srtStream);
-                            activeList.Add(srtFileStream);
+                            activeList.Add(subStream);
+                            activeList.Add(subFileStream);
                         }
 
-                        var timedTextSource = TimedTextSource.CreateFromStream(srtStream, "en");
+                        var language = InferSubtitleLanguage(Path.GetFileNameWithoutExtension(subPath), videoFileName);
+                        var timedTextSource = TimedTextSource.CreateFromStream(subStream, language);
                         timedTextSource.Resolved += (_, args) =>
                         {
                             if (args.Error == null && args.Tracks.Count > 0)
@@ -87,6 +105,23 @@ internal static class PlaybackChapterService
                 Debug.WriteLine($"Failed to scan for subtitles: {ex.Message}");
             }
         });
+    }
+
+    internal static string InferSubtitleLanguage(string subtitleStem, string videoStem)
+    {
+        if (!string.IsNullOrWhiteSpace(subtitleStem) &&
+            !string.IsNullOrWhiteSpace(videoStem) &&
+            subtitleStem.Length > videoStem.Length + 1 &&
+            subtitleStem.StartsWith(videoStem, StringComparison.OrdinalIgnoreCase))
+        {
+            var suffix = subtitleStem.Substring(videoStem.Length).TrimStart('.', '_', '-', ' ');
+            var lastToken = suffix.Split('.', '_', '-', ' ')[^1].Trim();
+            if (lastToken.Length is >= 2 and <= 3 && lastToken.All(char.IsLetter))
+            {
+                return lastToken.ToLowerInvariant();
+            }
+        }
+        return "en";
     }
 
     public static int GetActiveSubtitleTrackIndex(MediaPlayer? mediaPlayer, ref int selectedSubtitleTrackIndex)

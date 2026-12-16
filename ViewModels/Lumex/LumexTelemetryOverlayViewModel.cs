@@ -147,7 +147,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, prep.InitialTier);
 
         string hdr = prep.Media.HdrFormat?.Trim() ?? string.Empty;
-        IsHdrBadgeVisible = !string.IsNullOrEmpty(hdr) &&
+        bool showBadgeSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
+        IsHdrBadgeVisible = showBadgeSetting &&
+                            !string.IsNullOrEmpty(hdr) &&
                             !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
         HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;
         BufferAndSpeedText = $"{SourceBitrateText} source";
@@ -201,6 +203,12 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                 isCurrent,
                 posterUrl));
         }
+    }
+
+    public void RefreshHdrBadgeVisibility()
+    {
+        bool showSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
+        IsHdrBadgeVisible = showSetting && !string.IsNullOrEmpty(HdrBadgeText);
     }
 
     public void NotifyStreamCleared()

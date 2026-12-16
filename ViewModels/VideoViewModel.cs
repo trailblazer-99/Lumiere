@@ -30,6 +30,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     private readonly EventHandler _sessionStateChangedHandler;
     private readonly System.ComponentModel.PropertyChangedEventHandler _playbackPropertyChangedHandler;
     private readonly EventHandler _libraryChangedHandler;
+    private readonly EventHandler _settingsChangedHandler;
+    private int _searchVersion;
 
     [ObservableProperty] public partial ObservableCollection<MediaItem> FilteredVideos { get; set; } = new();
     [ObservableProperty] public partial ObservableCollection<MediaItem> UpNextVideos { get; set; } = new();
@@ -48,8 +50,23 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string SelectedSort { get; set; } = "Name (A-Z)";
     partial void OnSelectedSortChanged(string value) => ApplySortAndFilter();
 
+    [ObservableProperty] public partial bool IsAiSearchActive { get; set; }
+    partial void OnIsAiSearchActiveChanged(bool value)
+        => _ = RunSearchAsync(SearchQuery, value, debounce: false);
+
     [ObservableProperty] public partial string SearchQuery { get; set; } = string.Empty;
-    partial void OnSearchQueryChanged(string value) => ApplySortAndFilter();
+    partial void OnSearchQueryChanged(string value)
+    {
+        if (IsAiSearchActive && !string.IsNullOrWhiteSpace(value))
+        {
+            _ = RunSearchAsync(value, useAi: true, debounce: true);
+        }
+        else
+        {
+            _searchVersion++;
+            ApplySortAndFilter();
+        }
+    }
 
     public ObservableCollection<string> FilterExtensionOptions { get; } = new() { "All Formats", "Favorites", ".mp4", ".mkv", ".avi", ".mov", ".wmv" };
     [ObservableProperty] public partial string SelectedFilterExtension { get; set; } = "All Formats";
@@ -112,8 +129,26 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         };
         _playback.PropertyChanged += _playbackPropertyChangedHandler;
 
-        // Subscribe to HDR pipeline state changes
+        // Subscribe to HDR pipeline and Settings changes
         _hdrPipeline.HdrStateChanged += OnHdrStateChanged;
+        _settingsChangedHandler = (_, _) =>
+        {
+            void UpdateBadge()
+            {
+                ShowHdrBadge = _settings.Current.ShowHdrBadge;
+                OnPropertyChanged(nameof(HdrBadgeVisibility));
+            }
+            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            {
+                dispatcher.TryEnqueue(UpdateBadge);
+            }
+            else
+            {
+                UpdateBadge();
+            }
+        };
+        _settings.SettingsChanged += _settingsChangedHandler;
         ShowHdrBadge = _settings.Current.ShowHdrBadge;
 
         SyncFromPlayback();
@@ -143,6 +178,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         _playback.Session.StateChanged -= _sessionStateChangedHandler;
         _playback.PropertyChanged -= _playbackPropertyChangedHandler;
         _hdrPipeline.HdrStateChanged -= OnHdrStateChanged;
+        _settings.SettingsChanged -= _settingsChangedHandler;
         MediaLibraryService.LibraryChanged -= _libraryChangedHandler;
     }
 
@@ -174,6 +210,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         await Task.WhenAll(tasks);
         if (anyModified)
         {
+            TvShowHelper.InvalidateConsolidatedCache();
+            ApplySortAndFilter();
             await MediaLibraryService.SaveLibraryAsync();
         }
     }
@@ -308,21 +346,13 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             filtered = filtered.Where(x =>
                 (x.Title != null && x.Title.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
                 (x.Artist != null && x.Artist.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
+                (x.Genre != null && x.Genre.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
+                (x.Resolution != null && x.Resolution.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
+                (x.ReleaseYear != null && x.ReleaseYear.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
                 (x.IsSeries && x.Episodes != null && x.Episodes.Any(e => e.Title != null && e.Title.Contains(q, StringComparison.OrdinalIgnoreCase))));
         }
 
-        filtered = SelectedSort switch
-        {
-            "Name (A-Z)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.Title),
-            "Name (Z-A)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.Title),
-            "Date Added (Newest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.DateAdded),
-            "Date Added (Oldest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.DateAdded),
-            "Duration (Longest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.Duration),
-            "Duration (Shortest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.Duration),
-            "Size (Largest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.FileSize),
-            "Size (Smallest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.FileSize),
-            _ => filtered
-        };
+        filtered = ApplySortOrder(filtered);
 
         var newItems = filtered.ToList();
 
@@ -343,6 +373,90 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             ApplyOnUi();
         }
     }
+
+    public async Task RunSearchAsync(string? query, bool useAi, bool debounce = false)
+    {
+        int version = ++_searchVersion;
+
+        if (!useAi || string.IsNullOrWhiteSpace(query))
+        {
+            ApplySortAndFilter();
+            return;
+        }
+
+        if (debounce)
+        {
+            await Task.Delay(250);
+            if (version != _searchVersion) return;
+        }
+
+        List<MediaItem> snapshot;
+        lock (_rawVideos)
+        {
+            snapshot = _rawVideos.ToList();
+        }
+        var consolidated = TvShowHelper.ConsolidateVideoLibrary(snapshot);
+
+        List<MediaItem> matched;
+        try
+        {
+            matched = await AiAssistantService.SemanticSearchAsync(query.Trim(), consolidated);
+            if (version != _searchVersion) return;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[VideoViewModel] RunSearchAsync error: {ex.Message}");
+            matched = new List<MediaItem>();
+        }
+
+        var filtered = ApplyFormatAndFavoritesFilter(matched);
+        var sorted = ApplySortOrder(filtered).ToList();
+
+        void ApplyOnUi()
+        {
+            if (version == _searchVersion && FilteredVideos.UpdateInPlace(sorted))
+            {
+                OnPropertyChanged(nameof(FilteredVideos));
+            }
+        }
+
+        if (App.MainDispatcher != null && !App.MainDispatcher.HasThreadAccess)
+        {
+            App.MainDispatcher.TryEnqueue(ApplyOnUi);
+        }
+        else
+        {
+            ApplyOnUi();
+        }
+    }
+
+    private IEnumerable<MediaItem> ApplyFormatAndFavoritesFilter(IEnumerable<MediaItem> items)
+    {
+        if (ShowFavoritesOnly || SelectedFilterExtension == "Favorites")
+        {
+            return items.Where(x => x.IsFavorite);
+        }
+        if (SelectedFilterExtension != "All Formats")
+        {
+            return items.Where(x => x.IsFolder ||
+                string.Equals(x.FileExtension, SelectedFilterExtension, StringComparison.OrdinalIgnoreCase) ||
+                (x.IsSeries && x.Episodes?.Any(e => string.Equals(e.FileExtension, SelectedFilterExtension, StringComparison.OrdinalIgnoreCase)) == true));
+        }
+        return items;
+    }
+
+    private IEnumerable<MediaItem> ApplySortOrder(IEnumerable<MediaItem> filtered) => SelectedSort switch
+        {
+            "Name (A-Z)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.Title),
+            "Name (Z-A)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.Title),
+            "Date Added (Newest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.DateAdded),
+            "Date Added (Oldest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.DateAdded),
+            "Duration (Longest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.Duration),
+            "Duration (Shortest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.Duration),
+            "Size (Largest)" => filtered.OrderBy(x => !x.IsFolder).ThenByDescending(x => x.FileSize),
+            "Size (Smallest)" => filtered.OrderBy(x => !x.IsFolder).ThenBy(x => x.FileSize),
+            _ => filtered
+        };
 
     [RelayCommand]
     public async Task AddFilesAsync()

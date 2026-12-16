@@ -397,13 +397,13 @@ public static class AppIconHelper
         ApplyCurrentIcon(imageControl);
     }
 
-    public static void UpdateAppIcon(Window? window = null)
+    public static void UpdateAppIcon(Window? window = null, bool forceShortcutSync = false)
     {
         var targetWindow = window ?? App.MainWindowInstance;
         var dispatcher = targetWindow?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue;
         if (dispatcher != null && !dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(() => UpdateAppIcon(targetWindow));
+            dispatcher.TryEnqueue(() => UpdateAppIcon(targetWindow, forceShortcutSync));
             return;
         }
 
@@ -422,7 +422,7 @@ public static class AppIconHelper
             AppIconChanged?.Invoke(null, CurrentIconUri);
 
             // 4. Synchronize all shell assets (Start Menu, Taskbar, Desktop Shortcut, Search Menu) in background
-            _ = Task.Run(() => SyncShellAssetsAndShortcuts(variantName));
+            _ = Task.Run(() => SyncShellAssetsAndShortcuts(variantName, forceShortcutSync));
         }
         catch (Exception ex)
         {
@@ -726,25 +726,43 @@ public static class AppIconHelper
 
     // ── Shell Asset & Shortcut Synchronization ────────────────────────
 
+    private static readonly object _shortcutSyncLock = new();
     private static string? _lastSyncedVariant;
+    private static bool? _lastSyncedCreateShortcuts;
 
-    public static void SyncShellAssetsAndShortcuts(string variantName)
+    public static void SyncShellAssetsAndShortcuts(string variantName, bool forceShortcutSync = false)
     {
-        if (string.Equals(_lastSyncedVariant, variantName, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
+        bool createShortcutsNow = false;
         try
         {
-            string checkIcoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons", $"{variantName}.ico");
-            if (_lastSyncedVariant == null && File.Exists(checkIcoPath))
+            createShortcutsNow = AppServices.Settings?.Current?.CreateShellShortcuts ?? false;
+        }
+        catch { }
+
+        lock (_shortcutSyncLock)
+        {
+            if (!forceShortcutSync &&
+                string.Equals(_lastSyncedVariant, variantName, StringComparison.OrdinalIgnoreCase) &&
+                _lastSyncedCreateShortcuts == createShortcutsNow)
             {
-                _lastSyncedVariant = variantName;
                 return;
             }
 
-            _lastSyncedVariant = variantName;
+            try
+            {
+                string checkIcoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons", $"{variantName}.ico");
+                if (!forceShortcutSync &&
+                    !createShortcutsNow &&
+                    _lastSyncedVariant == null &&
+                    File.Exists(checkIcoPath))
+                {
+                    _lastSyncedVariant = variantName;
+                    _lastSyncedCreateShortcuts = createShortcutsNow;
+                    return;
+                }
+
+                _lastSyncedVariant = variantName;
+                _lastSyncedCreateShortcuts = createShortcutsNow;
 
             string icoFileName = $"{variantName}.ico";
             string pngFileName = $"{variantName}.png";
@@ -976,10 +994,11 @@ public static class AppIconHelper
             // 4. Invalidate Windows Shell icon caches (Start Menu, Taskbar, Desktop, Search)
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
             Debug.WriteLine($"[AppIconHelper] Successfully synchronized shell assets and shortcuts for variant '{variantName}'");
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[AppIconHelper] SyncShellAssetsAndShortcuts error: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[AppIconHelper] SyncShellAssetsAndShortcuts error: {ex.Message}");
+            }
         }
     }
 
@@ -1127,6 +1146,60 @@ public static class AppIconHelper
         catch (Exception ex)
         {
             Debug.WriteLine($"[AppIconHelper] Error searching shortcuts in {directory}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Removes Lumière shell shortcuts from Desktop and User Start Menu Programs when opt-out is toggled.
+    /// </summary>
+    public static void RemoveShellShortcuts()
+    {
+        try
+        {
+            var candidateDirs = new List<string>();
+            void AddDir(string? path)
+            {
+                if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path) && !candidateDirs.Contains(path, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidateDirs.Add(path);
+                }
+            }
+
+            AddDir(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            AddDir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop"));
+            AddDir(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs"));
+
+            bool deletedAny = false;
+            foreach (var dir in candidateDirs)
+            {
+                foreach (var fileName in new[] { "Lumière Media Player.lnk", "Lumiere Media Player.lnk" })
+                {
+                    var shortcutPath = Path.Combine(dir, fileName);
+                    if (File.Exists(shortcutPath))
+                    {
+                        try
+                        {
+                            File.SetAttributes(shortcutPath, FileAttributes.Normal);
+                            File.Delete(shortcutPath);
+                            deletedAny = true;
+                            Debug.WriteLine($"[AppIconHelper] Removed shortcut at {shortcutPath}");
+                        }
+                        catch (Exception delEx)
+                        {
+                            Debug.WriteLine($"[AppIconHelper] Failed deleting shortcut {shortcutPath}: {delEx.Message}");
+                        }
+                    }
+                }
+            }
+
+            if (deletedAny)
+            {
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[AppIconHelper] RemoveShellShortcuts error: {ex.Message}");
         }
     }
 }

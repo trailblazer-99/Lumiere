@@ -31,6 +31,10 @@ public class ContainerTrackInfo
     public int TransferCharacteristics = 0;
     public int ColorPrimaries = 0;
     public int MatrixCoefficients = 0;
+    public float MaxCllNits = 0f;
+    public float MaxFallNits = 0f;
+    public float MasteringMaxLuminanceNits = 0f;
+    public float MasteringMinLuminanceNits = 0f;
 }
 
 /// <summary>
@@ -137,11 +141,10 @@ public static class MediaTrackFormatHelper
             var baseName = Path.GetFileNameWithoutExtension(mediaPath);
             var coreTitle = baseName.Split('(')[0].Trim();
 
-            var audioExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".ac3", ".eac3", ".dts", ".flac", ".aac", ".m4a", ".mp3", ".wav", ".opus", ".ogg" };
             foreach (var file in Directory.GetFiles(dir))
             {
                 var ext = Path.GetExtension(file);
-                if (!audioExtensions.Contains(ext)) continue;
+                if (!MediaFormatRegistry.IsSidecarAudioExtension(ext)) continue;
                 if (file.Equals(mediaPath, StringComparison.OrdinalIgnoreCase)) continue;
 
                 var fName = Path.GetFileNameWithoutExtension(file);
@@ -191,11 +194,10 @@ public static class MediaTrackFormatHelper
             var baseName = Path.GetFileNameWithoutExtension(mediaPath);
             var coreTitle = baseName.Split('(')[0].Trim();
 
-            var subExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".srt", ".vtt", ".ass", ".ssa", ".sup", ".sub" };
             foreach (var file in Directory.GetFiles(dir))
             {
                 var ext = Path.GetExtension(file);
-                if (!subExtensions.Contains(ext)) continue;
+                if (!MediaFormatRegistry.IsSubtitleExtension(ext)) continue;
                 if (file.Equals(mediaPath, StringComparison.OrdinalIgnoreCase)) continue;
 
                 var fName = Path.GetFileNameWithoutExtension(file);
@@ -822,6 +824,27 @@ public static class MediaTrackFormatHelper
                 case 0x55BA: // TransferCharacteristics (16 = SMPTE ST 2084 / PQ, 18 = ARIB STD-B67 / HLG)
                     t.TransferCharacteristics = (int)ReadUint(buf, pos, (int)len);
                     break;
+                case 0x55BC: // MaxCLL (Content Light Level in nits)
+                {
+                    ulong cll = ReadUint(buf, pos, (int)len);
+                    if (cll > 0 && cll <= 20000)
+                    {
+                        t.MaxCllNits = cll;
+                    }
+                    break;
+                }
+                case 0x55BD: // MaxFALL (Frame-Average Light Level in nits)
+                {
+                    ulong fall = ReadUint(buf, pos, (int)len);
+                    if (fall > 0 && fall <= 20000)
+                    {
+                        t.MaxFallNits = fall;
+                    }
+                    break;
+                }
+                case 0x55D0: // MasteringMetadata
+                    ParseMasteringMetadataInternal(buf, pos, elemEnd, t);
+                    break;
             }
             pos = elemEnd;
         }
@@ -848,6 +871,127 @@ public static class MediaTrackFormatHelper
         }
     }
 
+    private static void ParseMasteringMetadataInternal(byte[] buf, int start, int end, ContainerTrackInfo t)
+    {
+        int pos = start;
+        while (pos < end)
+        {
+            int elemId = ReadId(buf, ref pos);
+            if (elemId == 0) break;
+            long len = ReadVInt(buf, ref pos);
+            if (len < 0) break;
+            int elemEnd = (int)Math.Min(end, pos + len);
+
+            switch (elemId)
+            {
+                case 0x55D9: // LuminanceMax
+                {
+                    float lumMax = ReadEbmlFloat(buf, pos, (int)len);
+                    if (lumMax >= 100f && lumMax <= 20000f)
+                    {
+                        t.MasteringMaxLuminanceNits = lumMax;
+                    }
+                    break;
+                }
+                case 0x55DA: // LuminanceMin
+                {
+                    float lumMin = ReadEbmlFloat(buf, pos, (int)len);
+                    if (lumMin >= 0f && lumMin <= 20f)
+                    {
+                        t.MasteringMinLuminanceNits = lumMin;
+                    }
+                    break;
+                }
+            }
+
+            pos = elemEnd;
+        }
+    }
+
+    private static float ReadEbmlFloat(byte[] buf, int pos, int len)
+    {
+        if (pos < 0 || pos + len > buf.Length) return 0f;
+        if (len == 4)
+        {
+            float v = System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian(buf.AsSpan(pos, 4));
+            return float.IsFinite(v) ? v : 0f;
+        }
+        if (len == 8)
+        {
+            double d = System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian(buf.AsSpan(pos, 8));
+            return double.IsFinite(d) ? (float)d : 0f;
+        }
+        return 0f;
+    }
+
+    private static bool TryReadMp4RootBoxHeader(
+        FileStream fs,
+        long fileLen,
+        out uint boxType,
+        out long boxSize,
+        out int headerBytes)
+    {
+        boxType = 0;
+        boxSize = 0;
+        headerBytes = 0;
+
+        long startPos = fs.Position;
+        if (startPos + 8 > fileLen)
+        {
+            return false;
+        }
+
+        Span<byte> hdr = stackalloc byte[16];
+        if (fs.Read(hdr.Slice(0, 8)) != 8)
+        {
+            return false;
+        }
+
+        // Validate ASCII FourCC bytes so truncated/synthetic non-root files trigger the linear fallback cleanly.
+        for (int i = 4; i < 8; i++)
+        {
+            if (hdr[i] < 0x20 || hdr[i] > 0x7E)
+            {
+                return false;
+            }
+        }
+
+        uint size32 = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(hdr.Slice(0, 4));
+        boxType = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(hdr.Slice(4, 4));
+
+        if (size32 == 1u)
+        {
+            if (startPos + 16 > fileLen || fs.Read(hdr.Slice(8, 8)) != 8)
+            {
+                return false;
+            }
+            ulong size64 = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(hdr.Slice(8, 8));
+            if (size64 < 16 || size64 > (ulong)fileLen)
+            {
+                return false;
+            }
+            boxSize = (long)size64;
+            headerBytes = 16;
+            return true;
+        }
+
+        if (size32 == 0u)
+        {
+            boxSize = fileLen - startPos;
+            headerBytes = 8;
+            return boxSize >= 8;
+        }
+
+        if (size32 < 8u || startPos + size32 > fileLen)
+        {
+            return false;
+        }
+
+        boxSize = size32;
+        headerBytes = 8;
+        return true;
+    }
+
     private static List<ContainerTrackInfo> ParseMp4Tracks(string path)
     {
         var list = new List<ContainerTrackInfo>();
@@ -857,6 +1001,56 @@ public static class MediaTrackFormatHelper
             long fileLen = fs.Length;
             if (fileLen < 16) return list;
 
+            // 1. Structural ISO-BMFF root-box walk: jumps straight past multi-GB 'mdat' to locate 'moov'
+            int steps = 0;
+            while (fs.Position + 8 <= fileLen && steps++ < 64)
+            {
+                if (!TryReadMp4RootBoxHeader(fs, fileLen, out uint boxType, out long boxSize, out int headerBytes))
+                {
+                    break;
+                }
+
+                // 'moov' = 0x6D6F6F76
+                if (boxType == 0x6D6F6F76u)
+                {
+                    long payloadLen = boxSize - headerBytes;
+                    if (payloadLen >= 16)
+                    {
+                        int moovReadLen = (int)Math.Min(payloadLen, 16 * 1024 * 1024);
+                        byte[] moovBuf = System.Buffers.ArrayPool<byte>.Shared.Rent(moovReadLen);
+                        try
+                        {
+                            int totalRead = 0;
+                            while (totalRead < moovReadLen)
+                            {
+                                int r = fs.Read(moovBuf, totalRead, moovReadLen - totalRead);
+                                if (r <= 0) break;
+                                totalRead += r;
+                            }
+                            ScanMp4Buffer(moovBuf, totalRead, list);
+                            if (list.Count > 0)
+                            {
+                                return list;
+                            }
+                        }
+                        finally
+                        {
+                            System.Buffers.ArrayPool<byte>.Shared.Return(moovBuf);
+                        }
+                    }
+                    break;
+                }
+
+                long remaining = boxSize - headerBytes;
+                if (remaining < 0 || fs.Position + remaining > fileLen)
+                {
+                    break;
+                }
+                fs.Seek(remaining, SeekOrigin.Current);
+            }
+
+            // 2. Bounded head/tail scan fallback for non-standard or synthetic metadata snippets
+            fs.Seek(0, SeekOrigin.Begin);
             int bufLen = (int)Math.Min(fileLen, 4 * 1024 * 1024);
             byte[] buf = System.Buffers.ArrayPool<byte>.Shared.Rent(bufLen);
             try
@@ -959,6 +1153,36 @@ public static class MediaTrackFormatHelper
                 foundVideo = true;
                 ParseHevcCodecPrivate(buf, i + 4, read - (i + 4), videoTrack);
                 break;
+            }
+        }
+
+        // Search for 'clli' (Content Light Level Information) and 'mdcv' (Mastering Display Color Volume) boxes
+        for (int i = 4; i <= read - 8; i++)
+        {
+            if (buf[i] == 'c' && buf[i + 1] == 'l' && buf[i + 2] == 'l' && buf[i + 3] == 'i' && i + 8 <= read)
+            {
+                uint boxSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(i - 4, 4));
+                if (boxSize == 12u)
+                {
+                    ushort maxCll = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(buf.AsSpan(i + 4, 2));
+                    ushort maxFall = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(buf.AsSpan(i + 6, 2));
+                    if (maxCll > 0 && maxCll <= 20000) videoTrack.MaxCllNits = maxCll;
+                    if (maxFall > 0 && maxFall <= 20000) videoTrack.MaxFallNits = maxFall;
+                }
+            }
+            else if (buf[i] == 'm' && buf[i + 1] == 'd' && buf[i + 2] == 'c' && buf[i + 3] == 'v' && i + 28 <= read)
+            {
+                uint boxSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(i - 4, 4));
+                if (boxSize == 32u)
+                {
+                    // Offset after 'mdcv': 3 primaries (12 bytes) + white point (4 bytes) = 16 bytes -> uint32 maxLum, uint32 minLum in 0.0001 cd/m^2
+                    uint rawMax = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(i + 20, 4));
+                    uint rawMin = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(i + 24, 4));
+                    float maxNits = rawMax / 10000f;
+                    float minNits = rawMin / 10000f;
+                    if (maxNits >= 100f && maxNits <= 20000f) videoTrack.MasteringMaxLuminanceNits = maxNits;
+                    if (minNits >= 0f && minNits <= 20f) videoTrack.MasteringMinLuminanceNits = minNits;
+                }
             }
         }
 

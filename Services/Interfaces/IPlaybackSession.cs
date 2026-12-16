@@ -76,6 +76,7 @@ public interface IPlaybackSession : IDisposable
     void Stop();
 
     void ApplyAudioEffects();
+    void SetAudioDevice(Windows.Devices.Enumeration.DeviceInformation? device);
     void CancelThumbnailPrefetch();
     void CleanupActiveComposition();
     void ApplyVoiceClarity(bool enabled);

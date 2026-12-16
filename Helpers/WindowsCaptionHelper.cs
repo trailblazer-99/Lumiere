@@ -129,26 +129,23 @@ namespace LumiereMediaPlayer.Helpers
                         sourceKey = Registry.LocalMachine.OpenSubKey($@"{HKLM_THEMES_PATH}\{themeId}");
                     }
 
-                    if (sourceKey != null)
-                    {
-                        CopyProperty(sourceKey, ccKey, "CaptionColor", "CaptionColor");
-                        CopyProperty(sourceKey, ccKey, "CaptionTransparency", "CaptionOpacity");
-                        CopyProperty(sourceKey, ccKey, "CaptionSize", "CaptionSize");
-                        CopyProperty(sourceKey, ccKey, "CaptionStyle", "CaptionFontStyle");
-                        CopyProperty(sourceKey, ccKey, "CaptionEffects", "CaptionEdgeEffect");
-                        CopyProperty(sourceKey, ccKey, "BackgroundColor", "BackgroundColor");
-                        CopyProperty(sourceKey, ccKey, "BackgroundTransparency", "BackgroundOpacity");
-                        CopyProperty(sourceKey, ccKey, "WindowColor", "RegionColor");
-                        CopyProperty(sourceKey, ccKey, "WindowTransparency", "RegionOpacity");
-                    }
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionColor", "CaptionColor");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionTransparency", "CaptionOpacity");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionSize", "CaptionSize");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionStyle", "CaptionFontStyle");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionEffects", "CaptionEdgeEffect");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "BackgroundColor", "BackgroundColor");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "BackgroundTransparency", "BackgroundOpacity");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "WindowColor", "RegionColor");
+                    ApplyOrClearCaptionProperty(sourceKey, ccKey, "WindowTransparency", "RegionOpacity");
                 }
                 finally
                 {
                     sourceKey?.Dispose();
                 }
 
-                // Broadcast setting change so Windows OS and MediaPlayerElement reload caption styling
-                BroadcastCaptionSettingChange();
+                // Broadcast setting change off the UI thread so Windows OS and MediaPlayerElement reload caption styling
+                _ = Task.Run(BroadcastCaptionSettingChange);
 
                 // Refresh active subtitles presentation without destroying the track selection
                 RefreshCurrentSubtitlesPresentation();
@@ -183,7 +180,7 @@ namespace LumiereMediaPlayer.Helpers
                     (IntPtr)HWND_BROADCAST,
                     WM_SETTINGCHANGE,
                     UIntPtr.Zero,
-                    null,
+                    "ClosedCaptioning",
                     SMTO_ABORTIFHUNG,
                     1000,
                     out _);
@@ -194,14 +191,20 @@ namespace LumiereMediaPlayer.Helpers
             }
         }
 
-        private static void CopyProperty(RegistryKey src, RegistryKey dst, string srcProp, string dstProp)
+        private static void ApplyOrClearCaptionProperty(RegistryKey? src, RegistryKey dst, string srcProp, string dstProp)
         {
-            var val = src.GetValue(srcProp);
-            if (val != null)
+            var val = src?.GetValue(srcProp);
+            if (ShouldDeleteCaptionPropertyValue(val))
             {
-                dst.SetValue(dstProp, val);
+                dst.DeleteValue(dstProp, throwOnMissingValue: false);
+            }
+            else
+            {
+                dst.SetValue(dstProp, val!);
             }
         }
+
+        public static bool ShouldDeleteCaptionPropertyValue(object? sourceValue) => sourceValue == null;
 
         public static void RefreshCurrentSubtitlesPresentation()
         {

@@ -380,6 +380,7 @@
                                     MinWidth="90"
                                     HorizontalAlignment="Stretch"
                                     PlaceholderText="Search collection..."
+                                    GotFocus="OnSearchBoxGotFocus"
                                     TextChanged="OnSearchBoxTextChanged"
                                     QuerySubmitted="OnSearchBoxQuerySubmitted"
                                     CornerRadius="4"

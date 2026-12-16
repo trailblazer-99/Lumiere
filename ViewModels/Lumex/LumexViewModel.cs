@@ -559,6 +559,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
     private void LoadSettingsIntoFields()
     {
+        (_settings as Services.SettingsService)?.EnsureSecretsLoaded();
         var cur = _settings.Current;
         LocalDeviceName = string.IsNullOrWhiteSpace(cur.LumexDisplayName) ? Environment.MachineName : cur.LumexDisplayName;
         IsSharingEnabled = cur.LumexSharingEnabled;

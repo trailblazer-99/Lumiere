@@ -30,7 +30,7 @@ public sealed class AppSettings
     public int WindowPositionY { get; set; } = -1;
 
     // ── Playback Settings ──────────────────────────────────────────
-    public bool AutoplayOnLaunch { get; set; } = true;
+    public bool AutoplayOnLaunch { get; set; } = false;
     public bool ResumePlaybackPosition { get; set; } = true;
     public int SkipForwardInterval { get; set; } = 30;
     public int SkipBackwardInterval { get; set; } = 10;
@@ -63,8 +63,6 @@ public sealed class AppSettings
     public int? EmergencyHdrBaselineBrightness { get; set; }
     /// <summary>Tone-mapping operator used for HDR→SDR conversion or highlight roll-off.</summary>
     public ToneMappingMode ToneMappingMode { get; set; } = ToneMappingMode.DisplayAdaptive;
-    /// <summary>Target peak brightness in nits for tone-mapping output (100–10000).</summary>
-    public int PeakBrightnessNits { get; set; } = 1000;
     /// <summary>Show the HDR/SDR badge on the video player UI.</summary>
     public bool ShowHdrBadge { get; set; } = true;
 
@@ -145,6 +143,7 @@ public sealed class AppSettings
     public int SleepTimerMinutes { get; set; } = 0;
     public bool SleepAtEndOfTrack { get; set; } = false;
     public string CustomEqualizerGains { get; set; } = "0,0,0,0,0,0,0,0,0,0";
+    public string SavedCustomEqualizerGains { get; set; } = "0,0,0,0,0,0,0,0,0,0";
     public string SelectedReverbPreset { get; set; } = "None";
 
     // ── Updates & Maintenance ───────────────────────────────────────

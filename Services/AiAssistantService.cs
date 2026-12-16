@@ -32,6 +32,7 @@ public static class AiAssistantService
     // Comprehensive language mapping
     private static readonly Dictionary<string, string> LanguageCodes = new(StringComparer.OrdinalIgnoreCase)
     {
+        { "English", "en" },
         { "Hindi", "hi" },
         { "Spanish", "es" },
         { "French", "fr" },
@@ -46,6 +47,64 @@ public static class AiAssistantService
         { "Turkish", "tr" },
         { "Arabic", "ar" }
     };
+
+    public static bool IsNonRetryableGeminiAuthStatus(System.Net.HttpStatusCode statusCode)
+        => statusCode == System.Net.HttpStatusCode.BadRequest ||
+           statusCode == System.Net.HttpStatusCode.Unauthorized ||
+           statusCode == System.Net.HttpStatusCode.Forbidden;
+
+    public static bool IsOllamaModelInstalled(string? tagsJson, string? requestedModel, out List<string> installedModels)
+    {
+        installedModels = new List<string>();
+        if (string.IsNullOrWhiteSpace(tagsJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(tagsJson);
+            if (!doc.RootElement.TryGetProperty("models", out var modelsEl) || modelsEl.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var item in modelsEl.EnumerateArray())
+            {
+                if (item.TryGetProperty("name", out var nameEl))
+                {
+                    string? name = nameEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        installedModels.Add(name);
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(requestedModel))
+            {
+                return installedModels.Count > 0;
+            }
+
+            string target = requestedModel.Trim();
+            foreach (string installed in installedModels)
+            {
+                if (string.Equals(installed, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                int colon = installed.IndexOf(':');
+                if (colon > 0 && !target.Contains(':') &&
+                    string.Equals(installed[..colon], target, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch { }
+
+        return false;
+    }
 
     /// <summary>
     /// Executes an AI prompt with the default architecture:
@@ -223,6 +282,10 @@ public static class AiAssistantService
                                 return parsed;
                             }
                         }
+                        else if (IsNonRetryableGeminiAuthStatus(response.StatusCode))
+                        {
+                            break;
+                        }
                     }
 
                     // 2. Fallback: try with URL query parameter ?key=
@@ -239,6 +302,10 @@ public static class AiAssistantService
                                 _verifiedGeminiEndpoint = $"{version}/models/{model}";
                                 return parsed;
                             }
+                        }
+                        else if (IsNonRetryableGeminiAuthStatus(responseKey.StatusCode))
+                        {
+                            break;
                         }
                     }
                 }
@@ -290,9 +357,17 @@ public static class AiAssistantService
 
                 if (!resp1.IsSuccessStatusCode)
                 {
+                    if (IsNonRetryableGeminiAuthStatus(resp1.StatusCode))
+                    {
+                        return result;
+                    }
                     using var reqKey = new HttpRequestMessage(HttpMethod.Get, $"{url}?key={Uri.EscapeDataString(apiKey)}");
                     resp2 = await _httpClient.SendAsync(reqKey);
                     respToUse = resp2;
+                    if (!resp2.IsSuccessStatusCode && IsNonRetryableGeminiAuthStatus(resp2.StatusCode))
+                    {
+                        return result;
+                    }
                 }
 
                 try
@@ -358,15 +433,49 @@ public static class AiAssistantService
             bool useProxy = config.UseProxy && !string.IsNullOrEmpty(config.ProxyBaseUrl);
             string apiKey = (explicitApiKey ?? settings.GeminiApiKey)?.Trim() ?? "";
 
-            // 1. Test Direct Gemini API Key if entered
+            // Test Local Ollama first when UseLocalAi is active, otherwise keep as standby check
+            bool ollamaRunning = false;
+            bool ollamaModelReady = false;
+            long ollamaLatency = 0;
+            List<string> installedOllamaModels = new();
+            string ollamaModel = string.IsNullOrWhiteSpace(settings.OllamaModelName) ? "llama3.2" : settings.OllamaModelName.Trim();
+
+            async Task ProbeOllamaAsync()
+            {
+                try
+                {
+                    var swOllama = Stopwatch.StartNew();
+                    using var pingReq = new HttpRequestMessage(HttpMethod.Get, "http://localhost:11434/api/tags");
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    using var pingResp = await _httpClient.SendAsync(pingReq, cts.Token);
+                    swOllama.Stop();
+                    ollamaLatency = swOllama.ElapsedMilliseconds;
+                    if (pingResp.IsSuccessStatusCode)
+                    {
+                        ollamaRunning = true;
+                        string tagsJson = await pingResp.Content.ReadAsStringAsync(cts.Token);
+                        ollamaModelReady = IsOllamaModelInstalled(tagsJson, ollamaModel, out installedOllamaModels);
+                    }
+                }
+                catch { }
+            }
+
+            if (settings.UseLocalAi)
+            {
+                await ProbeOllamaAsync();
+                if (ollamaRunning && ollamaModelReady)
+                {
+                    stopwatch.Stop();
+                    return (true, $"Local Ollama ({ollamaModel}): Online ({ollamaLatency}ms)", ollamaLatency);
+                }
+            }
+
+            // Test Direct Gemini API Key if entered
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
-                // Dynamic discovery of supported models on user's API key
                 var discovered = await DiscoverGeminiModelsAsync(apiKey);
-
                 var testCandidates = new List<(string ApiVersion, string Model)>();
 
-                // Prioritize discovered flash models first
                 foreach (var d in discovered.Where(m => m.Model.Contains("flash", StringComparison.OrdinalIgnoreCase)))
                 {
                     testCandidates.Add(d);
@@ -375,7 +484,6 @@ public static class AiAssistantService
                 {
                     if (!testCandidates.Contains(d)) testCandidates.Add(d);
                 }
-                // Fallback to static list if discovery returned nothing
                 foreach (var ep in GeminiEndpoints)
                 {
                     if (!testCandidates.Contains(ep)) testCandidates.Add(ep);
@@ -388,7 +496,6 @@ public static class AiAssistantService
                         var requestBody = new { contents = new[] { new { parts = new[] { new { text = "Respond with 'OK'" } } } } };
                         var content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
 
-                        // Try header first
                         string url = $"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent";
                         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
                         request.Headers.Add("x-goog-api-key", apiKey);
@@ -404,30 +511,40 @@ public static class AiAssistantService
                             geminiInfo = $"Google Gemini API ({model})";
                             break;
                         }
-                        else
-                        {
-                            // Try URL query param fallback
-                            string urlWithKey = $"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
-                            using var requestKey = new HttpRequestMessage(HttpMethod.Post, urlWithKey) { Content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json") };
-                            using var responseKey = await _httpClient.SendAsync(requestKey);
-                            geminiLatency = stopwatch.ElapsedMilliseconds;
 
-                            if (responseKey.IsSuccessStatusCode)
-                            {
-                                geminiOk = true;
-                                geminiModelUsed = model;
-                                _verifiedGeminiEndpoint = $"{version}/models/{model}";
-                                geminiInfo = $"Google Gemini API ({model})";
-                                break;
-                            }
-                            else
-                            {
-                                string errorJson = await responseKey.Content.ReadAsStringAsync();
-                                string? parsedError = ExtractGoogleErrorMessage(errorJson);
-                                geminiInfo = !string.IsNullOrWhiteSpace(parsedError)
-                                    ? $"{parsedError} (HTTP {(int)responseKey.StatusCode})"
-                                    : $"Gemini API HTTP {(int)responseKey.StatusCode}";
-                            }
+                        if (IsNonRetryableGeminiAuthStatus(response.StatusCode))
+                        {
+                            string errorJson = await response.Content.ReadAsStringAsync();
+                            string? parsedError = ExtractGoogleErrorMessage(errorJson);
+                            geminiInfo = !string.IsNullOrWhiteSpace(parsedError)
+                                ? $"{parsedError} (HTTP {(int)response.StatusCode})"
+                                : $"Gemini API key rejected (HTTP {(int)response.StatusCode})";
+                            break;
+                        }
+
+                        string urlWithKey = $"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+                        using var requestKey = new HttpRequestMessage(HttpMethod.Post, urlWithKey) { Content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json") };
+                        using var responseKey = await _httpClient.SendAsync(requestKey);
+                        geminiLatency = stopwatch.ElapsedMilliseconds;
+
+                        if (responseKey.IsSuccessStatusCode)
+                        {
+                            geminiOk = true;
+                            geminiModelUsed = model;
+                            _verifiedGeminiEndpoint = $"{version}/models/{model}";
+                            geminiInfo = $"Google Gemini API ({model})";
+                            break;
+                        }
+
+                        string keyErrJson = await responseKey.Content.ReadAsStringAsync();
+                        string? parsedKeyErr = ExtractGoogleErrorMessage(keyErrJson);
+                        geminiInfo = !string.IsNullOrWhiteSpace(parsedKeyErr)
+                            ? $"{parsedKeyErr} (HTTP {(int)responseKey.StatusCode})"
+                            : $"Gemini API HTTP {(int)responseKey.StatusCode}";
+
+                        if (IsNonRetryableGeminiAuthStatus(responseKey.StatusCode))
+                        {
+                            break;
                         }
                     }
                     catch (Exception ex)
@@ -437,7 +554,7 @@ public static class AiAssistantService
                 }
             }
 
-            // 2. If direct key not available or failed, check Proxy
+            // Check Proxy if direct key not available or failed
             if (!geminiOk && useProxy)
             {
                 foreach (var (version, model) in GeminiEndpoints)
@@ -464,29 +581,34 @@ public static class AiAssistantService
                 }
             }
 
-            // 3. Test Local Ollama (Standby Fallback)
-            bool ollamaOk = false;
-            string ollamaModel = string.IsNullOrWhiteSpace(settings.OllamaModelName) ? "llama3.2" : settings.OllamaModelName;
-            try
+            if (!settings.UseLocalAi)
             {
-                using var pingReq = new HttpRequestMessage(HttpMethod.Get, "http://localhost:11434/api/tags");
-                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(2));
-                using var pingResp = await _httpClient.SendAsync(pingReq, cts.Token);
-                ollamaOk = pingResp.IsSuccessStatusCode;
+                await ProbeOllamaAsync();
             }
-            catch { }
 
             stopwatch.Stop();
 
             if (geminiOk)
             {
-                string fallbackStatus = ollamaOk ? $"• Ollama Fallback ({ollamaModel}): Ready" : "• Ollama Fallback: Offline";
+                string fallbackStatus = ollamaRunning
+                    ? (ollamaModelReady
+                        ? $"• Ollama Fallback ({ollamaModel}): Ready"
+                        : $"• Ollama running (model '{ollamaModel}' not pulled)")
+                    : "• Ollama Fallback: Offline";
                 return (true, $"Gemini Cloud ({geminiModelUsed}): Online ({geminiLatency}ms) {fallbackStatus}", geminiLatency);
             }
 
-            if (ollamaOk)
+            if (ollamaRunning && ollamaModelReady)
             {
-                return (true, $"Local Ollama Online • Model: {ollamaModel} ({stopwatch.ElapsedMilliseconds}ms) [Cloud Gemini: Not Configured]", stopwatch.ElapsedMilliseconds);
+                return (true, $"Local Ollama Online • Model: {ollamaModel} ({ollamaLatency}ms) [Cloud Gemini: Not Configured]", ollamaLatency);
+            }
+
+            if (ollamaRunning && !ollamaModelReady)
+            {
+                string availableHint = installedOllamaModels.Count > 0
+                    ? $" Installed: {string.Join(", ", installedOllamaModels.Take(5))}."
+                    : " No models pulled yet.";
+                return (false, $"Local Ollama is running, but model '{ollamaModel}' was not found.{availableHint}", stopwatch.ElapsedMilliseconds);
             }
 
             if (string.IsNullOrWhiteSpace(apiKey))
@@ -703,10 +825,10 @@ public static class AiAssistantService
             }
         }
 
-        // If translation failed completely, return original lines
+        // Do not cache or fabricate duplicate original lyrics when translation fails
         if (translated == null || translated.Count == 0)
         {
-            translated = lines.ToList();
+            return new List<string>();
         }
 
         lock (_cacheLock)
@@ -774,9 +896,13 @@ public static class AiAssistantService
     {
         if (string.IsNullOrWhiteSpace(query)) return tracks.ToList();
 
+        IReadOnlyList<MediaItem> candidatePool = tracks.Count > 120
+            ? SemanticSearchLocal(query, tracks).Take(120).ToList()
+            : tracks;
+
         try
         {
-            var catalog = tracks.Select((t, i) => new { Index = i, t.Title, t.Artist, t.Album, t.Genre, t.Resolution }).ToList();
+            var catalog = candidatePool.Select((t, i) => new { Index = i, t.Title, t.Artist, t.Album, t.Genre, t.Resolution }).ToList();
 
             var promptBuilder = new StringBuilder();
             promptBuilder.AppendLine("You are an AI Media Librarian. Filter and sort library tracks based on the user's natural language request.");
@@ -792,9 +918,9 @@ public static class AiAssistantService
             if (!string.IsNullOrWhiteSpace(json))
             {
                 var indices = JsonSerializer.Deserialize<List<int>>(json);
-                if (indices != null && indices.Count > 0)
+                if (indices != null)
                 {
-                    return indices.Where(i => i >= 0 && i < tracks.Count).Select(i => tracks[i]).ToList();
+                    return indices.Where(i => i >= 0 && i < candidatePool.Count).Select(i => candidatePool[i]).ToList();
                 }
             }
         }

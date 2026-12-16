@@ -113,16 +113,7 @@ public class NavigationService : INavigationService
             {
                 _isNavigating = true;
                 App.MainWindowInstance?.MarkPendingRootNavigation();
-                NavigationTransitionInfo transitionInfo;
-
-                if (AppServices.Settings.Current.ReduceMotion)
-                {
-                    transitionInfo = new SuppressNavigationTransitionInfo();
-                }
-                else
-                {
-                    transitionInfo = new EntranceNavigationTransitionInfo();
-                }
+                NavigationTransitionInfo transitionInfo = Helpers.ThemeHelper.GetEntranceNavigationTransition();
 
                 if (IsStreamingSection(pageType))
                 {
@@ -261,5 +252,23 @@ public class NavigationService : INavigationService
         }
 
         return false;
+    }
+
+    internal static bool ShouldCenterCollapsedRailIcons(
+        bool isPaneOpen,
+        bool isPaneVisible,
+        bool isCompactOrLeftPaneMode,
+        bool isMinimalDisplayMode,
+        double viewportHeight,
+        double contentHeight)
+    {
+        bool isCollapsedCompactRail = !isPaneOpen &&
+            isPaneVisible &&
+            isCompactOrLeftPaneMode &&
+            !isMinimalDisplayMode;
+        return isCollapsedCompactRail &&
+            (viewportHeight <= 0.0 ||
+             contentHeight <= 0.0 ||
+             viewportHeight >= contentHeight + 4.0);
     }
 }

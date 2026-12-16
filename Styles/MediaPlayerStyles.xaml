@@ -175,42 +175,50 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Thickness x:Key="FocusVisualPrimaryThickness">2</Thickness>
+            <Thickness x:Key="FocusVisualSecondaryThickness">1</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
             <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#E4000000" />
             <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#9E000000" />
             <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#40FFFFFF" />
             <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#28FFFFFF" />
-            <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="ControlFillColorDefaultBrush" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="ControlFillColorSecondaryBrush" Color="#60FFFFFF" />
-            <SolidColorBrush x:Key="ControlFillColorTertiaryBrush" Color="#30FFFFFF" />
-            <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#10000000" />
-            <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#60FFFFFF" />
+            <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#22000000" />
+            <SolidColorBrush x:Key="ControlFillColorDefaultBrush" Color="#FFF8F9FC" />
+            <SolidColorBrush x:Key="ControlFillColorSecondaryBrush" Color="#FFEFF1F6" />
+            <SolidColorBrush x:Key="ControlFillColorTertiaryBrush" Color="#FFE5E8EF" />
+            <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#24000000" />
+            <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#14000000" />
+            <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#CCF4F5F9" />
             <SolidColorBrush x:Key="SolidBackgroundFillColorBaseBrush" Color="#F3F3F3" />
-            <SolidColorBrush x:Key="ComboBoxBackground" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#60FFFFFF" />
-            <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#30FFFFFF" />
-            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#18000000" />
-            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
-            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
+            <SolidColorBrush x:Key="ComboBoxBackground" Color="#FFF8F9FC" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#FFEFF1F6" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#FFE5E8EF" />
+            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#24000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#12000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPressed" Color="#0C000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#12000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="#0C000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#18000000" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#0E000000" />
+            <AcrylicBrush x:Key="FlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#FFF7F8FC" TintOpacity="0.86" TintLuminosityOpacity="0.92" FallbackColor="#F4F5F6FA" />
+            <AcrylicBrush x:Key="MenuFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#FFF7F8FC" TintOpacity="0.86" TintLuminosityOpacity="0.92" FallbackColor="#F4F5F6FA" />
             <!-- MenuFlyoutSystemBackdrop removed to prevent auto-acrylic on frame 0 -->
             <SolidColorBrush x:Key="FlyoutPresenterWindowBackground" Color="Transparent" />
-            <AcrylicBrush x:Key="ComboBoxDropDownBackground" AlwaysUseFallback="False" TintColor="#FAF8F8FC" TintOpacity="0.80" TintLuminosityOpacity="0.85" FallbackColor="#FAF8F8FC" />
-            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#F4F8F8FC" />
-            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#18000000" />
+            <AcrylicBrush x:Key="ComboBoxDropDownBackground" AlwaysUseFallback="False" TintColor="#FFF9FAFD" TintOpacity="0.90" TintLuminosityOpacity="0.95" FallbackColor="#FCF7F8FB" />
+            <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2C000000" />
+            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#FAF7F8FB" />
+            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#2C000000" />
             <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#18000000" />
-            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#18000000" />
-            <AcrylicBrush x:Key="VolumeFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#F6F6FA" TintOpacity="0.42" TintLuminosityOpacity="0.62" FallbackColor="#E6F4F4F8" />
-            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#16000000" />
-            <SolidColorBrush x:Key="ButtonBackground" Color="#48FFFFFF" />
-            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#60FFFFFF" />
-            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#30FFFFFF" />
-            <SolidColorBrush x:Key="ButtonBorderBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#2C000000" />
+            <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#2C000000" />
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#2C000000" />
+            <AcrylicBrush x:Key="VolumeFlyoutPresenterBackground" AlwaysUseFallback="False" TintColor="#FFF7F8FC" TintOpacity="0.86" TintLuminosityOpacity="0.92" FallbackColor="#F4F5F6FA" />
+            <SolidColorBrush x:Key="VolumeFlyoutPresenterBorderBrush" Color="#22000000" />
+            <SolidColorBrush x:Key="ButtonBackground" Color="#FFF8F9FC" />
+            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#FFEFF1F6" />
+            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#FFE5E8EF" />
+            <SolidColorBrush x:Key="ButtonBorderBrush" Color="#24000000" />
             <SolidColorBrush x:Key="TextControlBackground" Color="#48FFFFFF" />
             <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#60FFFFFF" />
             <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#70FFFFFF" />
@@ -344,6 +352,8 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Thickness x:Key="FocusVisualPrimaryThickness">2</Thickness>
+            <Thickness x:Key="FocusVisualSecondaryThickness">1</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FFFFFFFF" />
@@ -513,6 +523,8 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Thickness x:Key="FocusVisualPrimaryThickness">2</Thickness>
+            <Thickness x:Key="FocusVisualSecondaryThickness">1</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -637,6 +649,8 @@
             <!-- MediaPlayer backgrounds in High Contrast -->
             <SolidColorBrush x:Key="MediaPlayerPresenterBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="MediaPlayerBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <Thickness x:Key="FocusVisualPrimaryThickness">2</Thickness>
+            <Thickness x:Key="FocusVisualSecondaryThickness">1</Thickness>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
@@ -657,6 +671,10 @@
     <x:Double x:Key="SliderVerticalThumbWidth">16</x:Double>
     <x:Double x:Key="SliderVerticalThumbHeight">16</x:Double>
     <CornerRadius x:Key="SliderThumbCornerRadius">10</CornerRadius>
+
+    <!-- Fallback Focus Visual Thicknesses -->
+    <Thickness x:Key="FocusVisualPrimaryThickness">2</Thickness>
+    <Thickness x:Key="FocusVisualSecondaryThickness">1</Thickness>
 
     <!-- Default Slider Style: provides 10px horizontal padding and enforces circular thumbs everywhere -->
     <Style TargetType="Slider">
@@ -1127,83 +1145,260 @@
         <Setter Property="MinHeight" Value="60" />
     </Style>
 
-    <!-- Detached pill-shaped AutoSuggestBox style with floating suggestions card -->
+    <!-- Pill-shaped inner TextBox template with a single concentric 28x28 circular QueryButton -->
+    <Style x:Key="PillAutoSuggestBoxTextBoxStyle" TargetType="TextBox">
+        <Setter Property="MinWidth" Value="{ThemeResource TextControlThemeMinWidth}" />
+        <Setter Property="MinHeight" Value="{ThemeResource TextControlThemeMinHeight}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextControlForeground}" />
+        <Setter Property="Background" Value="{ThemeResource TextControlBackground}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}" />
+        <Setter Property="SelectionHighlightColor" Value="{ThemeResource TextControlSelectionHighlightColor}" />
+        <Setter Property="BorderThickness" Value="{ThemeResource TextControlBorderThemeThickness}" />
+        <Setter Property="FontFamily" Value="{ThemeResource ContentControlThemeFontFamily}" />
+        <Setter Property="FontSize" Value="{ThemeResource ControlContentThemeFontSize}" />
+        <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Auto" />
+        <Setter Property="ScrollViewer.VerticalScrollMode" Value="Auto" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.IsDeferredScrollingEnabled" Value="False" />
+        <Setter Property="Padding" Value="{ThemeResource TextControlThemePadding}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Grid>
+                        <Grid.Resources>
+                            <Style x:Key="DeleteButtonStyle" TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Grid x:Name="ButtonLayoutGrid" BorderBrush="{ThemeResource TextControlButtonBorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Background="{ThemeResource TextControlButtonBackground}" Margin="{StaticResource AutoSuggestBoxDeleteButtonMargin}" CornerRadius="{ThemeResource ControlCornerRadius}">
+                                                <VisualStateManager.VisualStateGroups>
+                                                    <VisualStateGroup x:Name="CommonStates">
+                                                        <VisualState x:Name="Normal" />
+                                                        <VisualState x:Name="PointerOver">
+                                                            <Storyboard>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="Background">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBackgroundPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="BorderBrush">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBorderBrushPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="GlyphElement" Storyboard.TargetProperty="Foreground">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonForegroundPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                        <VisualState x:Name="Pressed">
+                                                            <Storyboard>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="Background">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBackgroundPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ButtonLayoutGrid" Storyboard.TargetProperty="BorderBrush">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBorderBrushPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="GlyphElement" Storyboard.TargetProperty="Foreground">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonForegroundPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                        <VisualState x:Name="Disabled">
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="ButtonLayoutGrid"
+                                                                    Storyboard.TargetProperty="Opacity"
+                                                                    To="0"
+                                                                    Duration="0" />
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                    </VisualStateGroup>
+                                                </VisualStateManager.VisualStateGroups>
+                                                <TextBlock x:Name="GlyphElement" Foreground="{ThemeResource TextControlButtonForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" FontStyle="Normal" FontSize="{ThemeResource AutoSuggestBoxIconFontSize}" Text="&#xE894;" FontFamily="{ThemeResource SymbolThemeFontFamily}" IsTextScaleFactorEnabled="False" AutomationProperties.AccessibilityView="Raw" />
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                            <Style x:Key="QueryButtonStyle" TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <ContentPresenter x:Name="ContentPresenter"
+                                                              xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
+                                                              Background="{ThemeResource TextControlButtonBackground}"
+                                                              BackgroundSizing="{TemplateBinding BackgroundSizing}"
+                                                              BorderBrush="{ThemeResource TextControlButtonBorderBrush}"
+                                                              BorderThickness="{TemplateBinding BorderThickness}"
+                                                              Content="{TemplateBinding Content}"
+                                                              CornerRadius="{TemplateBinding CornerRadius}"
+                                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                              ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                              FontSize="{ThemeResource AutoSuggestBoxIconFontSize}"
+                                                              Margin="0"
+                                                              Padding="{TemplateBinding Padding}"
+                                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                              AutomationProperties.AccessibilityView="Raw"
+                                                              muxc:AnimatedIcon.State="Normal">
+                                                <VisualStateManager.VisualStateGroups>
+                                                    <VisualStateGroup x:Name="CommonStates">
+                                                        <VisualState x:Name="Normal" />
+                                                        <VisualState x:Name="PointerOver">
+                                                            <Storyboard>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBackgroundPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBorderBrushPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonForegroundPointerOver}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                            <VisualState.Setters>
+                                                                <Setter Target="ContentPresenter.(muxc:AnimatedIcon.State)" Value="PointerOver" />
+                                                            </VisualState.Setters>
+                                                        </VisualState>
+                                                        <VisualState x:Name="Pressed">
+                                                            <Storyboard>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBackgroundPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonBorderBrushPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonForegroundPressed}" />
+                                                                </ObjectAnimationUsingKeyFrames>
+                                                            </Storyboard>
+                                                            <VisualState.Setters>
+                                                                <Setter Target="ContentPresenter.(muxc:AnimatedIcon.State)" Value="Pressed" />
+                                                            </VisualState.Setters>
+                                                        </VisualState>
+                                                        <VisualState x:Name="Disabled">
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="ContentPresenter"
+                                                                    Storyboard.TargetProperty="Opacity"
+                                                                    To="0"
+                                                                    Duration="0" />
+                                                            </Storyboard>
+                                                        </VisualState>
+                                                    </VisualStateGroup>
+                                                </VisualStateManager.VisualStateGroups>
+                                            </ContentPresenter>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Grid.Resources>
+
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Disabled">
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="HeaderContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlHeaderForegroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBackgroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBorderBrushDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentElement" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlForegroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlPlaceholderForegroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBorderBrushPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBackgroundPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlPlaceholderForegroundPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentElement" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlForegroundPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="Focused">
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="PlaceholderTextContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlPlaceholderForegroundFocused}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBackgroundFocused}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBorderBrushFocused}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="BorderElement" Storyboard.TargetProperty="BorderThickness">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlBorderThemeThicknessFocused}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentElement" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlForegroundFocused}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="QueryButton" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource TextControlButtonForeground}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="ButtonStates">
+                                <VisualState x:Name="ButtonVisible">
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="DeleteButton" Storyboard.TargetProperty="Visibility">
+                                            <DiscreteObjectKeyFrame KeyTime="0">
+                                                <DiscreteObjectKeyFrame.Value>
+                                                    <Visibility>Visible</Visibility>
+                                                </DiscreteObjectKeyFrame.Value>
+                                            </DiscreteObjectKeyFrame>
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+                                <VisualState x:Name="ButtonCollapsed" />
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border x:Name="BorderElement" Grid.Row="1" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Grid.ColumnSpan="3" Grid.RowSpan="1" CornerRadius="{TemplateBinding CornerRadius}" />
+                        <ContentPresenter x:Name="HeaderContentPresenter" x:DeferLoadStrategy="Lazy" Visibility="Collapsed" Grid.Row="0" Foreground="{ThemeResource TextControlHeaderForeground}" Margin="{ThemeResource AutoSuggestBoxTopHeaderMargin}" Grid.ColumnSpan="3" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" FontWeight="Normal" TextWrapping="Wrap" />
+                        <ScrollViewer x:Name="ContentElement" Foreground="{TemplateBinding Foreground}" Grid.Row="1" HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}" VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}" IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}" IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}" IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" ZoomMode="Disabled" />
+                        <ContentControl x:Name="PlaceholderTextContentPresenter" Grid.Row="1" Foreground="{ThemeResource TextControlPlaceholderForeground}" Margin="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" IsTabStop="False" Grid.ColumnSpan="2" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" Content="{TemplateBinding PlaceholderText}" IsHitTestVisible="False" />
+                        <Button x:Name="DeleteButton" Grid.Row="1" CornerRadius="{TemplateBinding CornerRadius}" Style="{StaticResource DeleteButtonStyle}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{ThemeResource HelperButtonThemePadding}" IsTabStop="False" Grid.Column="1" Visibility="Collapsed" FontSize="{TemplateBinding FontSize}" Width="28" Height="28" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                        <Button x:Name="QueryButton" Grid.Row="1" Grid.Column="2" CornerRadius="14" Style="{StaticResource QueryButtonStyle}" BorderThickness="0" Background="Transparent" Margin="2,0,4,0" Padding="0" IsTabStop="False" FontSize="{TemplateBinding FontSize}" Width="28" Height="28" VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                        <ContentPresenter x:Name="DescriptionPresenter" Grid.Row="2" Grid.ColumnSpan="3" Content="{TemplateBinding Description}" x:Load="False" Foreground="{ThemeResource SystemControlDescriptionTextForegroundBrush}" AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Detached pill-shaped AutoSuggestBox style reusing DefaultAutoSuggestBoxStyle's native template so QueryIcon has a single QueryButton owner -->
     <Style x:Key="PillAutoSuggestBoxStyle" TargetType="AutoSuggestBox" BasedOn="{StaticResource DefaultAutoSuggestBoxStyle}">
         <Setter Property="Height" Value="36" />
         <Setter Property="CornerRadius" Value="18" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="AutoSuggestBox">
-                    <Grid x:Name="LayoutRoot">
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="Orientation">
-                                <VisualState x:Name="Landscape" />
-                                <VisualState x:Name="Portrait" />
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                        <TextBox x:Name="TextBox"
-                                 Style="{TemplateBinding TextBoxStyle}"
-                                 PlaceholderText="{TemplateBinding PlaceholderText}"
-                                 Header="{TemplateBinding Header}"
-                                 Width="{TemplateBinding Width}"
-                                 Description="{TemplateBinding Description}"
-                                 Foreground="{TemplateBinding Foreground}"
-                                 Background="{TemplateBinding Background}"
-                                 BorderBrush="{TemplateBinding BorderBrush}"
-                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                 FontSize="{TemplateBinding FontSize}"
-                                 FontFamily="{TemplateBinding FontFamily}"
-                                 FontWeight="{TemplateBinding FontWeight}"
-                                 FontStretch="{TemplateBinding FontStretch}"
-                                 VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                 HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                 ScrollViewer.BringIntoViewOnFocusChange="False"
-                                 Canvas.ZIndex="0"
-                                 Margin="0"
-                                 DesiredCandidateWindowAlignment="BottomEdge"
-                                 UseSystemFocusVisuals="{TemplateBinding UseSystemFocusVisuals}"
-                                 CornerRadius="{TemplateBinding CornerRadius}" />
-
-                        <Button x:Name="QueryButton"
-                                Style="{StaticResource SubtleButtonStyle}"
-                                Content="{TemplateBinding QueryIcon}"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center"
-                                Width="34"
-                                Height="32"
-                                Padding="0"
-                                Margin="0,0,2,0"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Canvas.ZIndex="1"
-                                IsTabStop="False"
-                                CornerRadius="{TemplateBinding CornerRadius}" />
-
-                        <Popup x:Name="SuggestionsPopup">
-                            <Border x:Name="SuggestionsContainer"
-                                    RequestedTheme="{Binding ActualTheme, RelativeSource={RelativeSource Mode=TemplatedParent}}"
-                                    Margin="0,6,0,0"
-                                    Padding="{ThemeResource AutoSuggestListMargin}"
-                                    BorderThickness="{ThemeResource AutoSuggestListBorderThemeThickness}"
-                                    BorderBrush="{ThemeResource AutoSuggestBoxSuggestionsListBorderBrush}"
-                                    Background="{ThemeResource AutoSuggestBoxSuggestionsListBackground}"
-                                    CornerRadius="{ThemeResource OverlayCornerRadius}">
-                                <ListView x:Name="SuggestionsList"
-                                          DisplayMemberPath="{TemplateBinding DisplayMemberPath}"
-                                          IsItemClickEnabled="True"
-                                          ItemTemplate="{TemplateBinding ItemTemplate}"
-                                          ItemTemplateSelector="{TemplateBinding ItemTemplateSelector}"
-                                          ItemContainerStyle="{TemplateBinding ItemContainerStyle}"
-                                          MaxHeight="{ThemeResource AutoSuggestListMaxHeight}"
-                                          Margin="{ThemeResource AutoSuggestListPadding}" />
-                            </Border>
-                        </Popup>
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="TextBoxStyle" Value="{StaticResource PillAutoSuggestBoxTextBoxStyle}" />
     </Style>
 
     <!-- Shared theme-adaptive search suggestion item template for streaming pages -->
@@ -1519,10 +1714,10 @@
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />
-        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource SystemControlFocusVisualPrimaryBrush}" />
         <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource SystemControlFocusVisualSecondaryBrush}" />
-        <Setter Property="FocusVisualPrimaryThickness" Value="2" />
-        <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="{ThemeResource FocusVisualPrimaryThickness}" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="{ThemeResource FocusVisualSecondaryThickness}" />
         <Setter Property="FocusVisualMargin" Value="-3" />
         <Setter Property="Template">
             <Setter.Value>

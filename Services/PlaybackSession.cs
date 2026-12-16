@@ -152,6 +152,18 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private int _selectedSubtitleTrackIndex = -1;
 
+    private bool _hasManualSubtitleOverride;
+
+    private string? _pendingResumeTrackId;
+
+    private double _pendingResumePositionSeconds;
+
+    private bool _hasExplicitPlaybackStarted;
+
+    private bool _startupRestoreAttempted;
+
+    public bool HasManualSubtitleOverride => _hasManualSubtitleOverride;
+
     private bool _isShuffleEnabled;
 
     private PlaybackRepeatMode _repeatMode = PlaybackRepeatMode.Off;
@@ -162,6 +174,18 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private string? _externalAudioTrackPath;
 
+    private readonly Services.Audio.AudioGraphDspEngine _dspEngine = new();
+
+    private bool _dspHandlesAudio;
+
+    private long _dspSyncVersion;
+
+    private EqualizerPreset? _runtimeAiMatchedPreset;
+
+    private bool _isMutedBeforeCrossfade;
+
+    private double GetEffectiveMediaPlayerVolume() => (_dspHandlesAudio || IsMuted) ? 0.0 : (_volume / 100.0);
+
 
 
 
@@ -169,7 +193,7 @@ public sealed class PlaybackSession : IPlaybackSession
     public PlaybackSession(IEnumerable<MediaItem>? initialQueue = null)
 
     {
-
+        StartupProfiler.Mark("PbSess.Start");
         lock (_queueLock)
         {
             _queue = initialQueue?.ToList() ?? new List<MediaItem>();
@@ -192,6 +216,7 @@ public sealed class PlaybackSession : IPlaybackSession
             AutoPlay = false
 
         };
+        StartupProfiler.Mark("PbSess.MediaPlayer");
 
 
 
@@ -201,7 +226,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         {
 
-            _volume = AppServices.Settings.Current.DefaultVolume;
+            _volume = Math.Clamp(AppServices.Settings.Current.DefaultVolume, 0.0, 100.0);
 
             _savedVolumeBeforeMute = _volume > 0 ? _volume : 100;
 
@@ -239,9 +264,8 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
-        _ = RestoreLastPlayedTrackAsync();
-
-        ApplyAudioEffects();
+        // Audio effects depend on an active media source / user preset and are applied when playback loads.
+        StartupProfiler.Mark("PbSess.AudioFx");
 
 
 
@@ -350,7 +374,8 @@ public sealed class PlaybackSession : IPlaybackSession
 
             _volume = Math.Clamp(value, 0, 100);
 
-            _mediaPlayer.Volume = _volume / 100.0;
+            _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
+            _dspEngine.SetVolumeAndMute(_volume, IsMuted);
 
             if (_volume > 0)
 
@@ -407,6 +432,7 @@ public sealed class PlaybackSession : IPlaybackSession
             {
 
                 _mediaPlayer.IsMuted = value;
+                _dspEngine.SetVolumeAndMute(_volume, value);
 
                 if (_externalAudioPlayer != null)
 
@@ -489,6 +515,14 @@ public sealed class PlaybackSession : IPlaybackSession
             IsMuted = true;
 
         }
+
+        try
+        {
+            AccessibilityHelper.NotifySoundCue(
+                IsMuted ? "Audio muted" : "Audio unmuted",
+                IsMuted ? SoundCueKind.Muted : SoundCueKind.Info);
+        }
+        catch { }
 
     }
 
@@ -641,6 +675,36 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
+    public void SetAudioDevice(Windows.Devices.Enumeration.DeviceInformation? device)
+    {
+        try
+        {
+            _mediaPlayer.AudioDevice = device;
+        }
+        catch (Exception ex)
+        {
+            Log($"SetAudioDevice on MediaPlayer failed: {ex.Message}");
+        }
+
+        if (_dspHandlesAudio)
+        {
+            TimeSpan pos = TimeSpan.Zero;
+            double rate = 1.0;
+            bool playing = IsPlaying;
+            try
+            {
+                if (_mediaPlayer?.PlaybackSession != null)
+                {
+                    pos = _mediaPlayer.PlaybackSession.Position;
+                    rate = _mediaPlayer.PlaybackSession.PlaybackRate;
+                }
+            }
+            catch { }
+
+            _ = _dspEngine.SwitchDeviceAsync(device, pos, rate, playing);
+        }
+    }
+
     private long _externalAudioRequestVersion;
 
     public async Task SetExternalAudioTrackAsync(string? filePath)
@@ -658,6 +722,8 @@ public sealed class PlaybackSession : IPlaybackSession
             }
 
             _mediaPlayer.IsMuted = IsMuted;
+            // Audio effects depend on an active media source / user preset and are applied when playback loads.
+        StartupProfiler.Mark("PbSess.AudioFx");
             return;
         }
 
@@ -711,6 +777,13 @@ public sealed class PlaybackSession : IPlaybackSession
             DisposeExternalAudioPlayer();
 
             _externalAudioPlayer = player;
+            Interlocked.Increment(ref _dspSyncVersion);
+            _dspHandlesAudio = false;
+            _dspEngine.ReleaseSource();
+            if (_mediaPlayer != null)
+            {
+                _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
+            }
 
             if (IsPlaying)
             {
@@ -783,6 +856,10 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         try
         {
+            if (sender != null && _dspHandlesAudio)
+            {
+                _dspEngine.SetPlaybackRate(sender.PlaybackRate);
+            }
             if (_externalAudioPlayer?.PlaybackSession != null && sender != null)
             {
                 _externalAudioPlayer.PlaybackSession.PlaybackRate = sender.PlaybackRate;
@@ -798,6 +875,10 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         try
         {
+            if (sender != null && _dspHandlesAudio)
+            {
+                _dspEngine.Seek(sender.Position);
+            }
             if (_externalAudioPlayer?.PlaybackSession != null && sender != null)
             {
                 if (_externalAudioPlayer.PlaybackSession.CanSeek)
@@ -805,6 +886,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     _externalAudioPlayer.PlaybackSession.Position = sender.Position;
                 }
             }
+            SaveCurrentResumePosition();
         }
         catch (Exception ex)
         {
@@ -816,6 +898,16 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private void CheckExternalAudioDrift()
     {
+        try
+        {
+            var mainSession = _mediaPlayer?.PlaybackSession;
+            if (mainSession != null && _dspHandlesAudio && !_isCrossfading)
+            {
+                _dspEngine.SyncDriftIfNeeded(mainSession.Position, mainSession.PlaybackState == MediaPlaybackState.Playing);
+            }
+        }
+        catch { }
+
         if (_externalAudioPlayer == null) return;
         long nowTicks = Environment.TickCount64;
         if (nowTicks - _lastExternalAudioDriftSyncTicks < 1000)
@@ -933,6 +1025,28 @@ public sealed class PlaybackSession : IPlaybackSession
     private bool IsCurrentPlaybackRequest(int requestVersion) =>
         requestVersion == System.Threading.Volatile.Read(ref _playbackRequestVersion);
 
+    public sealed record LastPlayedTrackSnapshot(
+        string Id,
+        string Title,
+        string Artist,
+        string Album,
+        string SourcePath,
+        MediaKind Kind,
+        long DurationTicks);
+
+    internal static double ResolveEffectiveResumePosition(double savedPositionSeconds, double durationSeconds)
+    {
+        if (!double.IsFinite(savedPositionSeconds) || savedPositionSeconds <= 0)
+        {
+            return 0;
+        }
+        if (durationSeconds > 0 && savedPositionSeconds >= Math.Max(0.5, durationSeconds - 5.0))
+        {
+            return 0;
+        }
+        return savedPositionSeconds;
+    }
+
     private static void SaveLastPlayedTrack(MediaItem track)
     {
         try
@@ -944,11 +1058,33 @@ public sealed class PlaybackSession : IPlaybackSession
 
             var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
             localSettings.Values["LastPlayedTrackId"] = track.Id;
+            if (!string.IsNullOrWhiteSpace(track.SourcePath))
+            {
+                var snapshot = new LastPlayedTrackSnapshot(
+                    track.Id,
+                    track.Title ?? string.Empty,
+                    track.Artist ?? string.Empty,
+                    track.Album ?? string.Empty,
+                    track.SourcePath,
+                    track.Kind,
+                    track.Duration.Ticks);
+                localSettings.Values["LastPlayedTrackFallback"] = System.Text.Json.JsonSerializer.Serialize(snapshot);
+            }
         }
         catch (Exception ex)
         {
             Log($"SaveLastPlayedTrack error: {ex.Message}");
         }
+    }
+
+    private static void ClearTrackResumePosition(string? trackId)
+    {
+        if (string.IsNullOrEmpty(trackId)) return;
+        try
+        {
+            Windows.Storage.ApplicationData.Current.LocalSettings.Values.Remove("TrackPos_" + trackId);
+        }
+        catch { }
     }
 
     private static double GetResumePositionSeconds(MediaItem track)
@@ -962,11 +1098,9 @@ public sealed class PlaybackSession : IPlaybackSession
             }
 
             var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
-            if (localSettings.Values["TrackPos_" + track.Id] is double pos &&
-                pos > 0 &&
-                pos < track.Duration.TotalSeconds - 5)
+            if (localSettings.Values["TrackPos_" + track.Id] is double pos)
             {
-                return pos;
+                return ResolveEffectiveResumePosition(pos, track.Duration.TotalSeconds);
             }
         }
         catch (Exception ex)
@@ -974,10 +1108,7 @@ public sealed class PlaybackSession : IPlaybackSession
             Log($"GetResumePositionSeconds error: {ex.Message}");
         }
 
-
-
         return 0;
-
     }
 
 
@@ -1027,6 +1158,7 @@ public sealed class PlaybackSession : IPlaybackSession
         }
 
         var track = CurrentTrack;
+        _runtimeAiMatchedPreset = null;
         if (track is null)
         {
             _isChangingSource = false;
@@ -1035,6 +1167,7 @@ public sealed class PlaybackSession : IPlaybackSession
         }
 
         _selectedSubtitleTrackIndex = -1;
+        _hasManualSubtitleOverride = false;
 
         if (saveLastPlayed)
         {
@@ -1156,21 +1289,21 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
+            var targetPos = resumePositionOverrideSeconds ?? GetResumePositionSeconds(track);
+            _pendingResumeTrackId = targetPos > 0 ? track.Id : null;
+            _pendingResumePositionSeconds = targetPos > 0 ? targetPos : 0;
+
             try { _mediaPlayer.Source = null; } catch { }
             CleanupPlaybackSource(ref _currentPlaybackSource);
             _currentPlaybackSource = source;
             _mediaPlayer.Source = source;
-
-
-
-            var targetPos = resumePositionOverrideSeconds ?? GetResumePositionSeconds(track);
 
             if (targetPos > 0)
             {
                 Log($"LoadCurrentTrackSourceAsync: Resuming at {targetPos}s");
                 try
                 {
-                    if (_mediaPlayer?.PlaybackSession != null)
+                    if (_mediaPlayer?.PlaybackSession?.CanSeek == true)
                     {
                         _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(targetPos);
                     }
@@ -1193,6 +1326,9 @@ public sealed class PlaybackSession : IPlaybackSession
                 try
                 {
                     _mediaPlayer?.Play();
+                    AccessibilityHelper.NotifySoundCue(
+                        string.IsNullOrWhiteSpace(track.Title) ? "Now playing" : $"Now playing: {track.Title}",
+                        SoundCueKind.Playback);
                 }
                 catch (Exception exPlay)
                 {
@@ -1201,13 +1337,10 @@ public sealed class PlaybackSession : IPlaybackSession
             }
 
             // Run audio effects and equalizer matching asynchronously without delaying playback start
-            if (!resumePositionOverrideSeconds.HasValue)
+            _ = Task.Run(async () =>
             {
-                _ = Task.Run(async () =>
-                {
-                    try { await RunAiEqualizerMatcherAsync(track); } catch (Exception ex) { Log($"RunAiEqualizerMatcherAsync error: {ex.Message}"); }
-                });
-            }
+                try { await RunAiEqualizerMatcherAsync(track); } catch (Exception ex) { Log($"RunAiEqualizerMatcherAsync error: {ex.Message}"); }
+            });
 
             try { ApplyAudioEffects(); } catch (Exception ex) { Log($"ApplyAudioEffects error: {ex.Message}"); }
 
@@ -1299,6 +1432,33 @@ public sealed class PlaybackSession : IPlaybackSession
 
                             trackChanged = true;
 
+                        }
+
+                        if (_pendingResumePositionSeconds > 0 &&
+                            string.Equals(_pendingResumeTrackId, CurrentTrack.Id, StringComparison.Ordinal))
+                        {
+                            double pendingPos = _pendingResumePositionSeconds;
+                            _pendingResumePositionSeconds = 0;
+                            _pendingResumeTrackId = null;
+
+                            double effectiveDuration = naturalDuration.TotalSeconds > 0
+                                ? naturalDuration.TotalSeconds
+                                : CurrentTrack.Duration.TotalSeconds;
+                            double validatedPos = ResolveEffectiveResumePosition(pendingPos, effectiveDuration);
+
+                            if (validatedPos > 0 && sender.PlaybackSession?.CanSeek == true)
+                            {
+                                var targetTime = TimeSpan.FromSeconds(validatedPos);
+                                sender.PlaybackSession.Position = targetTime;
+                                if (_dspHandlesAudio)
+                                {
+                                    _dspEngine.Seek(targetTime);
+                                }
+                                if (_externalAudioPlayer?.PlaybackSession?.CanSeek == true)
+                                {
+                                    _externalAudioPlayer.PlaybackSession.Position = targetTime;
+                                }
+                            }
                         }
 
 
@@ -1491,6 +1651,8 @@ public sealed class PlaybackSession : IPlaybackSession
 
         _isChangingSource = false;
 
+        try { AccessibilityHelper.NotifySoundCue("Playback error", SoundCueKind.Error); } catch { }
+
     }
 
 
@@ -1579,11 +1741,13 @@ public sealed class PlaybackSession : IPlaybackSession
                 return;
             }
 
+            ClearTrackResumePosition(endedTrack.Id);
+
 
 
             UpdateDisplayRequestState();
 
-            AccessibilityHelper.NotifySoundCue();
+            AccessibilityHelper.NotifySoundCue("Track ended", SoundCueKind.Info);
 
             AppServices.HdrPipeline.ResetContentState();
 
@@ -1659,7 +1823,11 @@ public sealed class PlaybackSession : IPlaybackSession
 
             {
 
-                Log("OnMediaPlayerMediaEnded: AutoAdvanceToNextTrack is false or CurrentTrack is null. Raising StateChanged.");
+                Log("OnMediaPlayerMediaEnded: AutoAdvanceToNextTrack is false or CurrentTrack is null. Pausing cleanly at start.");
+
+                Pause();
+
+                Seek(0);
 
                 RaiseStateChanged();
 
@@ -1677,6 +1845,18 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             var state = sender.PlaybackState;
             Log($"OnMediaPlayerStateChanged triggered. State={state}");
+
+            if (_dspHandlesAudio && !_isCrossfading)
+            {
+                if (state == MediaPlaybackState.Playing)
+                {
+                    _dspEngine.SyncDriftIfNeeded(sender.Position, true);
+                }
+                else if (state is MediaPlaybackState.Buffering or MediaPlaybackState.Opening or MediaPlaybackState.Paused or MediaPlaybackState.None)
+                {
+                    _dspEngine.Pause();
+                }
+            }
 
             if (_externalAudioPlayer != null)
             {
@@ -1754,11 +1934,14 @@ public sealed class PlaybackSession : IPlaybackSession
             ".wmv" => "video/x-ms-wmv",
             ".webm" => "video/webm",
             ".ts" => "video/mp2t",
+            ".m3u8" => "application/vnd.apple.mpegurl",
             ".mp3" => "audio/mpeg",
             ".flac" => "audio/flac",
             ".wav" => "audio/wav",
+            ".wma" => "audio/x-ms-wma",
             ".aac" => "audio/aac",
             ".m4a" => "audio/mp4",
+            ".alac" => "audio/mp4",
             ".ogg" => "audio/ogg",
             ".opus" => "audio/opus",
             _ => "video/mp4"
@@ -2061,8 +2244,20 @@ public sealed class PlaybackSession : IPlaybackSession
     public int GetActiveSubtitleTrackIndex() =>
         Playback.PlaybackChapterService.GetActiveSubtitleTrackIndex(_mediaPlayer, ref _selectedSubtitleTrackIndex);
 
-    public void SetSubtitleTrack(int trackIndex) =>
+    public void SetSubtitleTrack(int trackIndex)
+    {
+        _hasManualSubtitleOverride = true;
         Playback.PlaybackChapterService.SetSubtitleTrack(_mediaPlayer, trackIndex, ref _selectedSubtitleTrackIndex, Log);
+    }
+
+    internal void ApplyAutoSubtitleTrack(int trackIndex) =>
+        Playback.PlaybackChapterService.SetSubtitleTrack(_mediaPlayer, trackIndex, ref _selectedSubtitleTrackIndex, Log);
+
+    internal void ClearManualSubtitleOverride()
+    {
+        _hasManualSubtitleOverride = false;
+        _selectedSubtitleTrackIndex = -1;
+    }
 
     public double SubtitleDelaySeconds { get; set; }
 
@@ -2112,6 +2307,11 @@ public sealed class PlaybackSession : IPlaybackSession
                     Log($"_mediaPlayer.Play() error: {exPlay.Message}");
                 }
 
+                if (_dspHandlesAudio)
+                {
+                    _dspEngine.Play();
+                }
+
                 if (_externalAudioPlayer != null)
                 {
                     try
@@ -2129,7 +2329,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     try { _crossfadeCheckTimer.Start(); } catch { }
                 }
                 try { UpdateDisplayRequestState(); } catch { }
-                try { AccessibilityHelper.NotifySoundCue(); } catch { }
+                try { AccessibilityHelper.NotifySoundCue("Playback resumed", SoundCueKind.Playback); } catch { }
             }
         }
         catch (Exception ex)
@@ -2155,6 +2355,11 @@ public sealed class PlaybackSession : IPlaybackSession
                     Log($"_mediaPlayer.Pause() error: {exPause.Message}");
                 }
 
+                if (_dspHandlesAudio)
+                {
+                    _dspEngine.Pause();
+                }
+
                 if (_externalAudioPlayer != null)
                 {
                     try
@@ -2168,6 +2373,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 }
                 try { SaveCurrentResumePosition(); } catch { }
                 try { UpdateDisplayRequestState(); } catch { }
+                try { AccessibilityHelper.NotifySoundCue("Playback paused", SoundCueKind.Info); } catch { }
             }
         }
         catch (Exception ex)
@@ -2190,6 +2396,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
     public async Task PlayTrackAsync(MediaItem track)
     {
+        _hasExplicitPlaybackStarted = true;
         try
         {
             if (!string.IsNullOrEmpty(track.SourcePath) && Path.IsPathRooted(track.SourcePath) && !File.Exists(track.SourcePath))
@@ -2399,6 +2606,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
     public async Task SetQueueAsync(IEnumerable<MediaItem> items, int startIndex = 0)
     {
+        _hasExplicitPlaybackStarted = true;
         try
         {
             var requestVersion = BeginPlaybackRequest();
@@ -2634,6 +2842,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
     public async Task PlayQueueItemAtAsync(int index)
     {
+        _hasExplicitPlaybackStarted = true;
         try
         {
             lock (_queueLock)
@@ -2752,6 +2961,11 @@ public sealed class PlaybackSession : IPlaybackSession
             var targetTime = TimeSpan.FromSeconds(clampedSeconds);
             session.Position = targetTime;
 
+            if (_dspHandlesAudio)
+            {
+                _dspEngine.Seek(targetTime);
+            }
+
             if (_externalAudioPlayer != null)
             {
                 try
@@ -2781,10 +2995,28 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         try
         {
-            if (AppServices.Settings.Current.ResumePlaybackPosition && CurrentTrack != null && !string.IsNullOrEmpty(CurrentTrack.Id))
+            if (AppServices.Settings.Current.ResumePlaybackPosition &&
+                AppServices.Settings.Current.RememberPlaybackPositionPerTrack &&
+                CurrentTrack != null &&
+                !string.IsNullOrEmpty(CurrentTrack.Id))
             {
                 var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
-                localSettings.Values["TrackPos_" + CurrentTrack.Id] = PositionSeconds;
+                double dur = CurrentTrack.Duration.TotalSeconds;
+                try
+                {
+                    double nat = _mediaPlayer?.PlaybackSession?.NaturalDuration.TotalSeconds ?? 0;
+                    if (nat > 0) dur = nat;
+                }
+                catch { }
+
+                if (dur > 1.0 && PositionSeconds >= Math.Max(0.5, dur - 5.0))
+                {
+                    localSettings.Values.Remove("TrackPos_" + CurrentTrack.Id);
+                }
+                else
+                {
+                    localSettings.Values["TrackPos_" + CurrentTrack.Id] = PositionSeconds;
+                }
             }
         }
         catch (Exception ex)
@@ -2850,6 +3082,7 @@ public sealed class PlaybackSession : IPlaybackSession
         }
 
         int preservedSubtitleIndex = _selectedSubtitleTrackIndex;
+        bool preservedManualSubtitleOverride = _hasManualSubtitleOverride;
         _isChangingSource = true;
 
         try
@@ -2889,6 +3122,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         _currentPlaybackSource = preparedSource;
         _selectedSubtitleTrackIndex = preservedSubtitleIndex;
+        _hasManualSubtitleOverride = preservedManualSubtitleOverride;
         _mediaPlayer.Source = preparedSource;
 
         if (committedResumePos > 0)
@@ -3062,6 +3296,10 @@ public sealed class PlaybackSession : IPlaybackSession
 
         try
         {
+            Interlocked.Increment(ref _dspSyncVersion);
+            _dspHandlesAudio = false;
+            _dspEngine.ReleaseSource();
+
             DisposeExternalAudioPlayer();
             _externalAudioTrackPath = null;
 
@@ -3113,40 +3351,87 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
+    public Task RestoreStartupPlaybackAsync() => RestoreLastPlayedTrackAsync();
+
     private async Task RestoreLastPlayedTrackAsync()
     {
         try
         {
+            if (_startupRestoreAttempted || _hasExplicitPlaybackStarted || CurrentTrack != null)
+            {
+                return;
+            }
+            _startupRestoreAttempted = true;
+
             if (!AppServices.Settings.Current.RememberLastPlayedTrack)
             {
                 return;
             }
 
             var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
-            if (localSettings.Values["LastPlayedTrackId"] is string trackId)
+            MediaItem? track = null;
+            if (localSettings.Values["LastPlayedTrackId"] is string trackId && !string.IsNullOrEmpty(trackId))
             {
-                var track = MediaLibraryService.AllTracks.FirstOrDefault(t => t.Id == trackId);
-                if (track != null)
+                track = MediaLibraryService.AllTracks.FirstOrDefault(t => t.Id == trackId);
+            }
+
+            if (track == null &&
+                localSettings.Values.TryGetValue("LastPlayedTrackFallback", out var rawFallback) &&
+                rawFallback is string fallbackJson &&
+                !string.IsNullOrWhiteSpace(fallbackJson))
+            {
+                try
                 {
-                    lock (_queueLock)
+                    var snap = System.Text.Json.JsonSerializer.Deserialize<LastPlayedTrackSnapshot>(fallbackJson);
+                    if (snap != null && !string.IsNullOrWhiteSpace(snap.SourcePath) && File.Exists(snap.SourcePath))
                     {
-                        var index = _queue.FindIndex(t => t.Id == track.Id);
-                        if (index >= 0)
+                        track = new MediaItem
                         {
-                            _currentIndex = index;
-                        }
-                        else
-                        {
-                            _queue.Add(track);
-                            _currentIndex = _queue.Count - 1;
-                        }
+                            Id = snap.Id,
+                            Title = snap.Title,
+                            Artist = snap.Artist,
+                            Album = snap.Album,
+                            SourcePath = snap.SourcePath,
+                            Kind = snap.Kind,
+                            Duration = TimeSpan.FromTicks(snap.DurationTicks)
+                        };
                     }
-
-                    CurrentTrack = track;
-
-                    var requestVersion = BeginPlaybackRequest();
-                    await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: false, saveLastPlayed: false);
                 }
+                catch (Exception jsonEx)
+                {
+                    Log($"RestoreLastPlayedTrackAsync fallback deserialize error: {jsonEx.Message}");
+                }
+            }
+
+            if (track == null &&
+                AppServices.Settings.Current.AutoplayOnLaunch &&
+                (App.MainWindowInstance?.IsAppLocked != true))
+            {
+                track = MediaLibraryService.AudioTracks.FirstOrDefault();
+            }
+
+            if (track != null && !_hasExplicitPlaybackStarted && CurrentTrack == null)
+            {
+                lock (_queueLock)
+                {
+                    var index = _queue.FindIndex(t => t.Id == track.Id);
+                    if (index >= 0)
+                    {
+                        _currentIndex = index;
+                    }
+                    else
+                    {
+                        _queue.Add(track);
+                        _currentIndex = _queue.Count - 1;
+                    }
+                }
+
+                CurrentTrack = track;
+
+                bool autoPlay = AppServices.Settings.Current.AutoplayOnLaunch &&
+                                (App.MainWindowInstance?.IsAppLocked != true);
+                var requestVersion = BeginPlaybackRequest();
+                await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: autoPlay, saveLastPlayed: false);
             }
         }
         catch (Exception ex)
@@ -3280,6 +3565,9 @@ public sealed class PlaybackSession : IPlaybackSession
             DisposeExternalAudioPlayer();
             _externalAudioTrackPath = null;
 
+            _dspHandlesAudio = false;
+            _dspEngine.Dispose();
+
             _mediaPlayer.Dispose();
 
         }
@@ -3294,63 +3582,149 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
     public void ApplyAudioEffects()
-
     {
-
         try
-
         {
-
             var settings = AppServices.Settings.Current;
+            var dspManager = AppServices.AudioDsp;
+            EqualizerPreset? eqOverride = settings.AiEqualizerMatcherEnabled ? _runtimeAiMatchedPreset : null;
+            var profile = AudioDspManager.BuildProfile(settings, CurrentTrack, eqOverride);
+            dspManager?.ApplyEffects(_mediaPlayer, settings);
 
-            if (settings.VoiceClarityEnabled)
-
+            int activeAudioTrackIndex = 0;
+            try
             {
-
-                _mediaPlayer.AudioCategory = MediaPlayerAudioCategory.Speech;
-
-            }
-
-            else if (settings.NightModeEnabled)
-
-            {
-
-                _mediaPlayer.AudioCategory = MediaPlayerAudioCategory.Movie;
-
-            }
-
-            else
-
-            {
-
-                _mediaPlayer.AudioCategory = settings.SelectedReverbPreset switch
-
+                if (_mediaPlayer?.Source is MediaPlaybackItem mpi && mpi.AudioTracks.Count > 1 && mpi.AudioTracks.SelectedIndex >= 0)
                 {
+                    activeAudioTrackIndex = mpi.AudioTracks.SelectedIndex;
+                }
+            }
+            catch { }
 
-                    "Concert Hall" => MediaPlayerAudioCategory.Movie,
+            bool wantDspGraph = profile.HasActiveDsp &&
+                                CurrentTrack != null &&
+                                AudioDspManager.CanRouteTrackThroughDspGraph(CurrentTrack, activeAudioTrackIndex) &&
+                                string.IsNullOrEmpty(_externalAudioTrackPath) &&
+                                _mediaPlayer?.Source != null;
 
-                    "Cave" => MediaPlayerAudioCategory.Movie,
+            long syncVersion = Interlocked.Increment(ref _dspSyncVersion);
 
-                    "Auditorium" => MediaPlayerAudioCategory.Media,
-
-                    _ => MediaPlayerAudioCategory.Media
-
-                };
-
+            if (!wantDspGraph)
+            {
+                _dspHandlesAudio = false;
+                _dspEngine.ReleaseSource();
+                if (_mediaPlayer != null)
+                {
+                    _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
+                }
+            }
+            else
+            {
+                _ = ActivateDspGraphForCurrentTrackAsync(CurrentTrack!, profile, syncVersion);
             }
 
-            Log($"ApplyAudioEffects: VoiceClarity={settings.VoiceClarityEnabled}, NightMode={settings.NightModeEnabled}, Reverb={settings.SelectedReverbPreset}, AudioCategory={_mediaPlayer.AudioCategory}");
-
+            Log($"ApplyAudioEffects: Equalizer={eqOverride ?? settings.Equalizer}, VoiceClarity={settings.VoiceClarityEnabled}, NightMode={settings.NightModeEnabled}, Reverb={profile.ReverbPreset}, UseDspGraph={wantDspGraph}");
         }
-
         catch (Exception ex)
-
         {
-
             Log($"ApplyAudioEffects error: {ex.Message}");
-
         }
+    }
 
+    private async Task ActivateDspGraphForCurrentTrackAsync(MediaItem track, AudioDspProfile profile, long syncVersion)
+    {
+        try
+        {
+            TimeSpan position = TimeSpan.Zero;
+            double rate = 1.0;
+            bool shouldPlay = false;
+            Windows.Devices.Enumeration.DeviceInformation? device = null;
+
+            try
+            {
+                if (_mediaPlayer != null)
+                {
+                    device = _mediaPlayer.AudioDevice;
+                    var session = _mediaPlayer.PlaybackSession;
+                    if (session != null)
+                    {
+                        position = session.Position;
+                        rate = session.PlaybackRate;
+                        shouldPlay = IsActivePlaybackState(session.PlaybackState);
+                    }
+                }
+            }
+            catch { }
+
+            bool activated = await _dspEngine.ActivateSourceAsync(
+                track.SourcePath,
+                track.Id,
+                device,
+                profile,
+                _volume,
+                IsMuted,
+                position,
+                rate,
+                shouldPlay).ConfigureAwait(false);
+
+            void ApplyRoutingOnUi()
+            {
+                if (_disposed || syncVersion != Interlocked.Read(ref _dspSyncVersion) || !ReferenceEquals(CurrentTrack, track))
+                {
+                    if (!activated) return;
+                    _dspEngine.ReleaseSource();
+                    return;
+                }
+
+                if (activated)
+                {
+                    _dspHandlesAudio = true;
+                    if (_mediaPlayer != null)
+                    {
+                        _mediaPlayer.Volume = 0.0;
+                        try
+                        {
+                            var liveSession = _mediaPlayer.PlaybackSession;
+                            if (liveSession != null)
+                            {
+                                _dspEngine.Seek(liveSession.Position);
+                                if (liveSession.PlaybackState == MediaPlaybackState.Playing)
+                                {
+                                    _dspEngine.Play();
+                                }
+                                else
+                                {
+                                    _dspEngine.Pause();
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                else
+                {
+                    _dspHandlesAudio = false;
+                    _dspEngine.ReleaseSource();
+                    if (_mediaPlayer != null)
+                    {
+                        _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
+                    }
+                }
+            }
+
+            if (App.MainDispatcher?.HasThreadAccess == true)
+            {
+                ApplyRoutingOnUi();
+            }
+            else
+            {
+                App.MainDispatcher?.TryEnqueue(ApplyRoutingOnUi);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"ActivateDspGraphForCurrentTrackAsync error: {ex.Message}");
+        }
     }
 
 
@@ -3361,6 +3735,22 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
 
+    public void RefreshAiEqualizerMatch(bool enabled)
+    {
+        if (!enabled)
+        {
+            _runtimeAiMatchedPreset = null;
+            // Audio effects depend on an active media source / user preset and are applied when playback loads.
+        StartupProfiler.Mark("PbSess.AudioFx");
+            return;
+        }
+        var track = CurrentTrack;
+        if (track != null)
+        {
+            _ = RunAiEqualizerMatcherAsync(track);
+        }
+    }
+
     private async Task RunAiEqualizerMatcherAsync(MediaItem track)
     {
         try
@@ -3368,113 +3758,28 @@ public sealed class PlaybackSession : IPlaybackSession
             var settings = AppServices.Settings.Current;
             if (!settings.AiEqualizerMatcherEnabled) return;
 
-            string genre = track.Genre ?? string.Empty;
+            var dspManager = AppServices.AudioDsp;
+            if (dspManager == null) return;
 
-            string title = track.Title ?? string.Empty;
+            var matchedPreset = await dspManager.DetermineEqualizerPresetAsync(track, settings).ConfigureAwait(false);
 
-
-
-            EqualizerPreset matchedPreset = EqualizerPreset.Flat;
-
-
-
-            // 1. Fast offline matching
-
-            if (genre.Contains("Rock", StringComparison.OrdinalIgnoreCase) || genre.Contains("Metal", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Rock;
-
-            }
-
-            else if (genre.Contains("Pop", StringComparison.OrdinalIgnoreCase) || genre.Contains("Dance", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Pop;
-
-            }
-
-            else if (genre.Contains("Electronic", StringComparison.OrdinalIgnoreCase) || genre.Contains("Techno", StringComparison.OrdinalIgnoreCase) || genre.Contains("Club", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Electronic;
-
-            }
-
-            else if (genre.Contains("Classical", StringComparison.OrdinalIgnoreCase) || genre.Contains("Orchestral", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Classical;
-
-            }
-
-            else if (genre.Contains("Jazz", StringComparison.OrdinalIgnoreCase) || genre.Contains("Blues", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Jazz;
-
-            }
-
-            else if (genre.Contains("Speech", StringComparison.OrdinalIgnoreCase) || genre.Contains("Podcast", StringComparison.OrdinalIgnoreCase) || genre.Contains("Vocal", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                matchedPreset = EqualizerPreset.Vocal;
-
-            }
-
-
-
-            // 2. AI matching fallback (using Local Ollama, Gemini API, or Proxy)
-
-            var config = ConfigService.Config;
-
-            bool hasAiProvider = settings.UseLocalAi || !string.IsNullOrWhiteSpace(settings.GeminiApiKey) || (config.UseProxy && !string.IsNullOrEmpty(config.ProxyBaseUrl));
-
-            if (matchedPreset == EqualizerPreset.Flat && hasAiProvider)
-
-            {
-
-                try
-
-                {
-
-                    var apiResult = await AiAssistantService.CategorizeEqualizerAsync(title, genre);
-
-                    if (apiResult != EqualizerPreset.Flat)
-
-                    {
-
-                        matchedPreset = apiResult;
-
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Log($"AiAssistantService.CategorizeEqualizerAsync failed: {ex.Message}");
-                }
-            }
-
-            // Drop if track changed while categorizing
-            if (CurrentTrack != track)
+            // Drop if track changed or feature disabled while matching
+            if (CurrentTrack != track || !AppServices.Settings.Current.AiEqualizerMatcherEnabled)
             {
                 return;
             }
 
-            // Only apply if AI/heuristic found a specific match — never reset user's preset to Flat
-            if (matchedPreset != EqualizerPreset.Flat && settings.Equalizer != matchedPreset)
+            if (matchedPreset != EqualizerPreset.Flat && _runtimeAiMatchedPreset != matchedPreset)
             {
-                Log($"AI Equalizer Matcher: Autodetected and changed EQ preset to '{matchedPreset}' for track '{title}'");
-                App.MainDispatcher?.TryEnqueue(() =>
+                _runtimeAiMatchedPreset = matchedPreset;
+                Log($"AI Equalizer Matcher: Runtime preset '{matchedPreset}' active for track '{track.Title}'");
+                var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                dispatcher?.TryEnqueue(() =>
                 {
-                    if (CurrentTrack == track)
+                    if (CurrentTrack == track && AppServices.Settings.Current.AiEqualizerMatcherEnabled)
                     {
-                        AppServices.SettingsViewModel.SelectedEqualizer = matchedPreset;
+                        // Audio effects depend on an active media source / user preset and are applied when playback loads.
+        StartupProfiler.Mark("PbSess.AudioFx");
                     }
                 });
             }
@@ -3541,13 +3846,10 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
         try
-
         {
-
-            _mediaPlayer.Volume = Volume / 100.0;
-
+            _dspEngine.CompleteCrossfade();
+            _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
         }
-
         catch (Exception ex)
         {
             Log($"CancelActiveTransition resetting volume failed: {ex.Message}");
@@ -3586,105 +3888,90 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             var requestVersion = BeginPlaybackRequest();
             _isCrossfading = true;
+            _isMutedBeforeCrossfade = IsMuted;
+            bool useDspCrossfade = _dspHandlesAudio && AudioDspManager.CanRouteTrackThroughDspGraph(nextTrack);
 
-
-
-            _transitionPlayer = new MediaPlayer
-
+            if (useDspCrossfade)
             {
-
-                AudioCategory = _mediaPlayer.AudioCategory,
-
-                AutoPlay = false
-
-            };
-
-
-
-            try
-            {
-                _transitionPlayer.Source = _mediaPlayer.Source;
-            }
-            catch (Exception ex)
-            {
-                Log($"Setting transition player source failed: {ex.Message}");
-            }
-
-            try
-            {
-                if (_mediaPlayer?.PlaybackSession != null && _transitionPlayer?.PlaybackSession != null)
+                bool dspStarted = await _dspEngine.BeginCrossfadeToAsync(
+                    nextTrack.SourcePath,
+                    nextTrack.Id,
+                    _mediaPlayer?.PlaybackSession?.PlaybackRate ?? 1.0);
+                if (!dspStarted)
                 {
-                    _transitionPlayer.PlaybackSession.Position = _mediaPlayer.PlaybackSession.Position;
+                    useDspCrossfade = false;
                 }
             }
-            catch (Exception ex)
+
+            if (!useDspCrossfade)
             {
-                Log($"Syncing transition player position failed: {ex.Message}");
+                _transitionPlayer = new MediaPlayer
+                {
+                    AudioCategory = _mediaPlayer?.AudioCategory ?? MediaPlayerAudioCategory.Media,
+                    AutoPlay = false,
+                    IsMuted = _isMutedBeforeCrossfade
+                };
+
+                try
+                {
+                    _transitionPlayer.Source = _mediaPlayer?.Source;
+                }
+                catch (Exception ex)
+                {
+                    Log($"Setting transition player source failed: {ex.Message}");
+                }
+
+                try
+                {
+                    if (_mediaPlayer?.PlaybackSession != null && _transitionPlayer?.PlaybackSession != null)
+                    {
+                        _transitionPlayer.PlaybackSession.Position = _mediaPlayer.PlaybackSession.Position;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log($"Syncing transition player position failed: {ex.Message}");
+                }
+
+                if (_mediaPlayer != null && _transitionPlayer != null)
+                {
+                    _transitionPlayer.Volume = GetEffectiveMediaPlayerVolume();
+                    _transitionPlayer.Play();
+                }
             }
-
-            if (_mediaPlayer != null && _transitionPlayer != null)
-            {
-                _transitionPlayer.Volume = _mediaPlayer.Volume;
-                _transitionPlayer.Play();
-            }
-
-
 
             _currentIndex = nextIndex;
-
             CurrentTrack = nextTrack;
-
-
+            _runtimeAiMatchedPreset = null;
+            _selectedSubtitleTrackIndex = -1;
+            _hasManualSubtitleOverride = false;
 
             IMediaPlaybackSource? nextSource = null;
 
             if (_preloadedNextSource != null && _preloadedTrackId == nextTrack.Id)
-
             {
-
                 nextSource = _preloadedNextSource;
-
                 _preloadedNextSource = null;
-
                 _preloadedTrackId = null;
-
             }
-
             else
-
             {
-
                 nextSource = await CreatePlaybackSourceAsync(nextTrack);
-
                 if (!IsCurrentPlaybackRequest(requestVersion))
                 {
                     _isCrossfading = false;
-                    if (_transitionPlayer != null)
-                    {
-                        try
-                        {
-                            _transitionPlayer.Pause();
-                            _transitionPlayer.Source = null;
-                            _transitionPlayer.Dispose();
-                        }
-                        catch { }
-                        _transitionPlayer = null;
-                    }
+                    CancelActiveTransition();
                     return;
                 }
-
             }
 
-
-
             if (nextSource != null)
-
             {
-
                 if (_mediaPlayer != null)
                 {
                     _mediaPlayer.Source = nextSource;
                     _mediaPlayer.Volume = 0.0;
+                    _mediaPlayer.IsMuted = _isMutedBeforeCrossfade;
                     try
                     {
                         _mediaPlayer.Play();
@@ -3695,84 +3982,63 @@ public sealed class PlaybackSession : IPlaybackSession
                     }
                 }
 
-
-
                 RaiseStateChanged();
-
                 SaveLastPlayedTrack(nextTrack);
 
-
-
-                int durationMs = AppServices.Settings.Current.CrossfadeDuration * 1000;
-
+                double currentDurSec = nextTrack.Duration.TotalSeconds;
+                double effectiveFadeSec = currentDurSec > 0
+                    ? Math.Clamp(AppServices.Settings.Current.CrossfadeDuration, 1.0, Math.Max(1.0, currentDurSec * 0.45))
+                    : Math.Max(1, AppServices.Settings.Current.CrossfadeDuration);
+                int durationMs = (int)Math.Round(effectiveFadeSec * 1000.0);
                 int intervalMs = 50;
-
                 int steps = Math.Max(1, durationMs / intervalMs);
-
-                double initialTransitionVolume = _transitionPlayer?.Volume ?? (Volume / 100.0);
-
-                double finalTargetVolume = Volume / 100.0;
-
-
+                double initialTransitionVolume = _transitionPlayer?.Volume ?? GetEffectiveMediaPlayerVolume();
 
                 int currentStep = 0;
-
                 var fadeTimer = App.MainDispatcher?.CreateTimer();
-
                 if (fadeTimer != null)
-
                 {
-
                     fadeTimer.Interval = TimeSpan.FromMilliseconds(intervalMs);
-
                     fadeTimer.Tick += (s, ev) =>
-
                     {
-
-                        if (!_isCrossfading || _transitionPlayer == null)
-
+                        if (!_isCrossfading || (!useDspCrossfade && _transitionPlayer == null))
                         {
-
                             fadeTimer.Stop();
-
                             return;
-
                         }
-
-
 
                         currentStep++;
+                        double progress = Math.Clamp((double)currentStep / steps, 0.0, 1.0);
+                        double outCurve = Math.Cos(progress * Math.PI * 0.5);
+                        double inCurve = Math.Sin(progress * Math.PI * 0.5);
+                        bool mutedNow = IsMuted;
 
-                        double progress = (double)currentStep / steps;
-
-
-
-                        _transitionPlayer.Volume = Math.Clamp(initialTransitionVolume * (1.0 - progress), 0.0, 1.0);
-
-                        if (_mediaPlayer != null)
+                        if (useDspCrossfade)
                         {
-                            double liveTargetVolume = Volume / 100.0;
-                            _mediaPlayer.Volume = Math.Clamp(liveTargetVolume * progress, 0.0, 1.0);
+                            _dspEngine.UpdateCrossfadeGains(outCurve, inCurve);
+                            if (_mediaPlayer != null) _mediaPlayer.Volume = 0.0;
                         }
+                        else if (_transitionPlayer != null)
+                        {
+                            _transitionPlayer.IsMuted = mutedNow;
+                            _transitionPlayer.Volume = mutedNow ? 0.0 : Math.Clamp(initialTransitionVolume * outCurve, 0.0, 1.0);
 
-
+                            if (_mediaPlayer != null)
+                            {
+                                double liveTargetVolume = GetEffectiveMediaPlayerVolume();
+                                _mediaPlayer.Volume = mutedNow ? 0.0 : Math.Clamp(liveTargetVolume * inCurve, 0.0, 1.0);
+                            }
+                        }
 
                         if (currentStep >= steps)
-
                         {
-
                             fadeTimer.Stop();
-
                             CancelActiveTransition();
-
+                            _ = RunAiEqualizerMatcherAsync(nextTrack);
                         }
-
                     };
-
                     fadeTimer.Start();
-
                 }
-
             }
 
             else
@@ -3874,9 +4140,14 @@ public sealed class PlaybackSession : IPlaybackSession
                 canCrossfade = nextIndex >= 0 && nextIndex < _queue.Count;
             }
 
-            if (settings.CrossfadeEnabled && !track.IsVideo && canCrossfade)
+            if (settings.CrossfadeEnabled &&
+                settings.AutoAdvanceToNextTrack &&
+                RepeatMode != PlaybackRepeatMode.One &&
+                !track.IsVideo &&
+                canCrossfade)
             {
-                double fadeThreshold = dur - settings.CrossfadeDuration;
+                double effectiveFade = Math.Clamp(settings.CrossfadeDuration, 1.0, dur * 0.45);
+                double fadeThreshold = dur - effectiveFade;
                 if (pos >= fadeThreshold && fadeThreshold > 0)
                 {
                     _ = InitiateCrossfadeAsync(nextIndex);
@@ -3981,6 +4252,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 Log("Sleep Timer expired. Stopping playback.");
                 _sleepExpireTime = null;
                 StartSleepTimer(0, false);
+                try { AccessibilityHelper.NotifySoundCue("Sleep timer stopping playback", SoundCueKind.SleepTimer); } catch { }
                 _ = FadeOutAndStopAsync();
             }
         }
@@ -3998,13 +4270,13 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             try
             {
-                double startVol = _mediaPlayer.Volume;
+                double startVol = GetEffectiveMediaPlayerVolume();
                 int steps = 20;
                 int intervalMs = 100;
                 for (int i = 0; i <= steps; i++)
                 {
                     double factor = 1.0 - ((double)i / steps);
-                    _mediaPlayer.Volume = Math.Clamp(startVol * factor, 0.0, 1.0);
+                    _mediaPlayer.Volume = IsMuted ? 0.0 : Math.Clamp(startVol * factor, 0.0, 1.0);
                     await Task.Delay(intervalMs);
                 }
             }
@@ -4017,7 +4289,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
             try
             {
-                _mediaPlayer.Volume = Volume / 100.0;
+                _mediaPlayer.Volume = GetEffectiveMediaPlayerVolume();
             }
             catch (Exception ex)
             {
@@ -4116,9 +4388,23 @@ public sealed class PlaybackSession : IPlaybackSession
         CleanupActiveComposition();
     }
 
+    public void ClearThumbnailCache()
+    {
+        lock (VideoThumbnailCacheLock)
+        {
+            _videoThumbnailCache.Clear();
+        }
+    }
+
     public void PrefetchVideoThumbnails(MediaItem track)
     {
         CancelThumbnailPrefetch();
+
+        if (AppServices.Settings?.Current?.PreciseSeekThumbnails != true)
+        {
+            ClearThumbnailCache();
+            return;
+        }
 
         _prefetchCts = new System.Threading.CancellationTokenSource();
         var token = _prefetchCts.Token;
@@ -4207,14 +4493,15 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             if (File.Exists(track.SourcePath))
             {
-                byte[]? pixelBytes = await Task.Run(() =>
+                var extracted = await Task.Run(() =>
                 {
-                    return Helpers.MediaFoundationThumbnailExtractor.ExtractThumbnailBgra(track.SourcePath, seconds, 160, 90);
+                    return Helpers.MediaFoundationThumbnailExtractor.ExtractThumbnailAspectFitBgra(track.SourcePath, seconds, 160, 90);
                 });
 
-                if (pixelBytes != null && pixelBytes.Length == 160 * 90 * 4)
+                if (extracted is { Pixels: var pixelBytes, Width: int w, Height: int h } &&
+                    pixelBytes.Length == w * h * 4)
                 {
-                    var writeableBmp = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(160, 90);
+                    var writeableBmp = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(w, h);
                     using (var pixelStream = writeableBmp.PixelBuffer.AsStream())
                     {
                         await pixelStream.WriteAsync(pixelBytes, 0, pixelBytes.Length);

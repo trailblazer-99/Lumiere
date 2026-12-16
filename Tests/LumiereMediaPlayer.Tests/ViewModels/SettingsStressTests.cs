@@ -110,11 +110,7 @@ public class SettingsStressTests
         Assert.AreEqual(ToneMappingMode.Bt2408, _appSettings.ToneMappingMode);
         Assert.AreEqual((int)ToneMappingMode.Bt2408, vm.SelectedToneMappingModeIndex);
 
-        // Brightness & Badges
-        vm.PeakBrightnessNits = 1200;
-        Assert.AreEqual(1200, _appSettings.PeakBrightnessNits);
-        Assert.AreEqual("1200 nits", vm.PeakBrightnessText);
-
+        // Badges & Auto-boost (PeakBrightnessNits deprecated in favor of OS DXGI EDID luminance)
         vm.AutoBoostHdrBrightness = true;
         Assert.IsTrue(_appSettings.AutoBoostHdrBrightness);
 
@@ -835,6 +831,249 @@ public class SettingsStressTests
         Assert.IsTrue(settingsServiceCs.Contains("public void SaveImmediate()"), "SettingsService must provide SaveImmediate");
         Assert.IsTrue(settingsServiceCs.Contains("[WindowPositionXKey] = Current.WindowPositionX"), "SettingsService must serialize WindowPositionX in fallback");
         Assert.IsTrue(settingsServiceCs.Contains("[WindowPositionYKey] = Current.WindowPositionY"), "SettingsService must serialize WindowPositionY in fallback");
+    }
+
+    [TestMethod]
+    public void SettingsSearchBox_FocusIndicator_CompactAlignedIcon_AndEnterAnimation_AreWired()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        Assert.IsFalse(string.IsNullOrEmpty(projectRoot), "Could not locate Lumiere project root");
+
+        var stylesXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Styles", "MediaPlayerStyles.xaml"));
+        Assert.IsTrue(stylesXaml.Contains("x:Name=\"QueryButton\""), "PillAutoSuggestBoxStyle must preserve QueryButton");
+        Assert.IsTrue(stylesXaml.Contains("Width=\"28\"") && stylesXaml.Contains("Height=\"28\"") && stylesXaml.Contains("CornerRadius=\"14\""),
+            "PillAutoSuggestBoxStyle QueryButton must use a compact concentric 28x28 circular button");
+
+        var settingsXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "SettingsPage.xaml"));
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsSearchHost\""), "SettingsPage.xaml must wrap SettingsSearchBox in SettingsSearchHost");
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsSearchFocusHalo\""), "SettingsPage.xaml must declare SettingsSearchFocusHalo indicator");
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsSearchActiveRing\""), "SettingsPage.xaml must declare SettingsSearchActiveRing indicator");
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsSearchIdleRing\""), "SettingsPage.xaml must declare SettingsSearchIdleRing hairline");
+        Assert.IsTrue(settingsXaml.Contains("GotFocus=\"OnSettingsSearchGotFocus\""), "SettingsSearchBox must handle GotFocus");
+        Assert.IsTrue(settingsXaml.Contains("LostFocus=\"OnSettingsSearchLostFocus\""), "SettingsSearchBox must handle LostFocus");
+        Assert.IsTrue(settingsXaml.Contains("PreviewKeyDown=\"OnSettingsSearchPreviewKeyDown\""), "SettingsSearchBox must handle PreviewKeyDown for Enter");
+        Assert.IsTrue(settingsXaml.Contains("Width=\"14\"") && settingsXaml.Contains("Height=\"14\"") && settingsXaml.Contains("x:Name=\"SettingsSearchIconTransform\""),
+            "SettingsSearchAnimatedIcon must use a smaller aligned 14x14 size with CompositeTransform");
+        Assert.IsFalse(settingsXaml.Contains("<ThemeResource x:Key="),
+            "SettingsPage.xaml must use valid ResourceDictionary.ThemeDictionaries instead of <ThemeResource x:Key=.../>");
+
+        var settingsCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Pages", "SettingsPage.xaml.cs"));
+        Assert.IsTrue(settingsCs.Contains("TriggerSearchIconEnterAnimation()"), "SettingsPage.xaml.cs must trigger icon animation on Enter/QuerySubmitted");
+        Assert.IsTrue(settingsCs.Contains("AnimatedIcon.SetState(SettingsSearchAnimatedIcon, \"Pressed\")"),
+            "TriggerSearchIconEnterAnimation must drive AnimatedIcon Pressed state");
+        Assert.IsTrue(settingsCs.Contains("AppServices.Settings?.Current?.ReduceMotion == true"),
+            "Search visual animations must respect ReduceMotion");
+        Assert.IsTrue(settingsCs.Contains("OnSettingsSearchHostUnloaded"), "SettingsPage.xaml.cs must detach search lifecycle hooks on Unloaded");
+    }
+
+    [TestMethod]
+    public void VideoHoverPreviewHost_CompactDimensions_AndEntranceParams_RespectOrientation()
+    {
+        var vertical = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeCompactPreviewDimensions(
+            isHorizontal: false,
+            availableWidth: 1600,
+            availableHeight: 900);
+        Assert.AreEqual(320.0, vertical.Width, 0.01);
+        Assert.AreEqual(296.0, vertical.Height, 0.01);
+        Assert.AreEqual(180.0, vertical.MediaHeight, 0.01);
+        Assert.AreEqual(-18.0, vertical.TopOffset, 0.01);
+
+        var horizontal = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeCompactPreviewDimensions(
+            isHorizontal: true,
+            availableWidth: 1600,
+            availableHeight: 900);
+        Assert.AreEqual(320.0, horizontal.Width, 0.01);
+        Assert.AreEqual(272.0, horizontal.Height, 0.01);
+        Assert.AreEqual(166.0, horizontal.MediaHeight, 0.01);
+        Assert.AreEqual(-12.0, horizontal.TopOffset, 0.01);
+
+        var constrained = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeCompactPreviewDimensions(
+            isHorizontal: true,
+            availableWidth: 280,
+            availableHeight: 320);
+        Assert.AreEqual(256.0, constrained.Width, 0.01);
+        Assert.AreEqual(230.0, constrained.Height, 0.01);
+
+        var verticalCold = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeEntranceMorphParams(
+            isHorizontalSource: false,
+            isCardSwitch: false,
+            recoverOpacity: 0.0f);
+        Assert.AreEqual(0.64f, verticalCold.MinScaleFloor, 0.001f);
+        Assert.AreEqual(0.0f, verticalCold.StartOpacity, 0.001f);
+        Assert.AreEqual(140, verticalCold.OpacityDurationMs);
+
+        var verticalSwitch = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeEntranceMorphParams(
+            isHorizontalSource: false,
+            isCardSwitch: true,
+            recoverOpacity: 0.0f);
+        Assert.AreEqual(0.64f, verticalSwitch.MinScaleFloor, 0.001f);
+        Assert.AreEqual(0.78f, verticalSwitch.StartOpacity, 0.001f);
+        Assert.AreEqual(95, verticalSwitch.OpacityDurationMs);
+
+        var horizontalSwitch = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeEntranceMorphParams(
+            isHorizontalSource: true,
+            isCardSwitch: true,
+            recoverOpacity: 0.4f);
+        Assert.AreEqual(0.82f, horizontalSwitch.MinScaleFloor, 0.001f);
+        Assert.AreEqual(0.78f, horizontalSwitch.StartOpacity, 0.001f);
+        Assert.AreEqual(95, horizontalSwitch.OpacityDurationMs);
+
+        var recoverOverride = LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.ComputeEntranceMorphParams(
+            isHorizontalSource: false,
+            isCardSwitch: true,
+            recoverOpacity: 0.9f);
+        Assert.AreEqual(0.9f, recoverOverride.StartOpacity, 0.001f);
+    }
+
+    [TestMethod]
+    public void VideoHoverPreviewHost_DualGhostSlotPool_SelectsIdleSlotWithoutAbortingActive()
+    {
+        int cursor = 0;
+
+        // A -> B: primary is idle -> chooses slot 0
+        Assert.AreEqual(0, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: false, secondaryActive: false, ref cursor));
+
+        // B -> C while A's collapse (slot 0) is active: must choose idle secondary slot 1
+        Assert.AreEqual(1, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: true, secondaryActive: false, ref cursor));
+
+        // Secondary busy while primary freed: reuses primary slot 0
+        Assert.AreEqual(0, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: false, secondaryActive: true, ref cursor));
+
+        // Both busy during 4-card sweep: round-robins 0 -> 1 -> 0 cleanly
+        Assert.AreEqual(0, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: true, secondaryActive: true, ref cursor));
+        Assert.AreEqual(1, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: true, secondaryActive: true, ref cursor));
+        Assert.AreEqual(0, LumiereMediaPlayer.Controls.HoverPreviewGeometryHelper.SelectNextGhostSlotIndex(
+            primaryActive: true, secondaryActive: true, ref cursor));
+    }
+
+    [TestMethod]
+    public void VideoHoverPreviewHost_AndMediaCard_OverhangHandoff_AndBackdropCrossfade_AreWired()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        Assert.IsFalse(string.IsNullOrEmpty(projectRoot), "Could not locate Lumiere project root");
+
+        var hostXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Controls", "VideoHoverPreviewHost.xaml"));
+        Assert.IsTrue(hostXaml.Contains("PointerMoved=\"OnCardPointerMoved\""),
+            "VideoHoverPreviewHost CardBorder must hook PointerMoved for overhanging neighbor handoff");
+        Assert.IsTrue(hostXaml.Contains("MinHeight=\"96\""),
+            "MetadataContainerBorder MinHeight must allow tightened horizontal compact previews");
+
+        var hostCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+        Assert.IsTrue(hostCs.Contains("OnCardPointerMoved("), "VideoHoverPreviewHost must implement OnCardPointerMoved");
+        Assert.IsTrue(hostCs.Contains("IsPointInsidePreviewInteractiveSafeZone("),
+            "VideoHoverPreviewHost must guard active thumbnail, metadata, and mute controls in interactive safe zone");
+        Assert.IsTrue(hostCs.Contains("VisualTreeHelper.FindElementsInHostCoordinates("),
+            "VideoHoverPreviewHost must probe ContentFrame visual tree under overhanging wings");
+        Assert.IsTrue(hostCs.Contains("OnNeighborHandoffTimerTick(") && hostCs.Contains("CancelNeighborHandoff()"),
+            "VideoHoverPreviewHost must debounce and cancel overhanging neighbor handoffs");
+        Assert.IsTrue(hostCs.Contains("ApplyPreviewPosterAndBackdrop(") && hostCs.Contains("CrossfadePosterOpacity("),
+            "VideoHoverPreviewHost must support instant portrait AlignmentY.Top with 16:9 backdrop crossfade");
+        Assert.IsTrue(hostCs.Contains("AcquireAvailableGhostSlot()") && hostCs.Contains("_secondaryGhostSlot"),
+            "VideoHoverPreviewHost must maintain a 2-slot ghost pool for rapid A->B->C sweeps");
+        Assert.IsTrue(hostCs.Contains("new GridLength(_compactMediaHeight"),
+            "VideoHoverPreviewHost must preserve orientation-specific compact media row heights across modal collapse");
+
+        var cardCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Controls", "MediaCard.xaml.cs"));
+        Assert.IsTrue(cardCs.Contains("LogoGradientScrim") && cardCs.Contains("LogoImageElement") && cardCs.Contains("InCardTypographyContainer"),
+            "MediaCard.SetHoveredTitleHidden must also suppress in-card bottom-left logos and typography overlays");
+        Assert.IsTrue(cardCs.Contains("CanAcceptHoverPreviewHandoff()") &&
+                      cardCs.Contains("IsPointOverThumbnail(") &&
+                      cardCs.Contains("ActivatePreviewHandoff(") &&
+                      cardCs.Contains("ResetHoverVisuals()"),
+            "MediaCard must expose handoff eligibility, thumbnail bounds, activation, and hover reset helpers");
+    }
+
+    [TestMethod]
+    public void StartupProfiler_ClassifiesColdAndWarmLaunches_AndRanksTopDeltas()
+    {
+        Assert.AreEqual("COLD", LumiereMediaPlayer.Helpers.StartupProfiler.ClassifyLaunchType(3378, 5830.0));
+        Assert.AreEqual("COLD", LumiereMediaPlayer.Helpers.StartupProfiler.ClassifyLaunchType(250, 1200.0));
+        Assert.AreEqual("WARM_SLOW", LumiereMediaPlayer.Helpers.StartupProfiler.ClassifyLaunchType(120, 2900.0));
+        Assert.AreEqual("WARM", LumiereMediaPlayer.Helpers.StartupProfiler.ClassifyLaunchType(69, 1561.0));
+
+        var phases = new List<(string Name, double DeltaMs, double CumMs)>
+        {
+            ("ModuleInit", 11.6, 11.6),
+            ("App.ctor.Start", 309.2, 320.8),
+            ("MainWin.ctor.Enter", 100.0, 420.8),
+            ("TBar.Start", 410.8, 831.6),
+            ("FirstRender", 77.2, 908.8),
+        };
+
+        string line = LumiereMediaPlayer.Helpers.StartupProfiler.BuildStartupSummaryLine(
+            procStartToModuleInitMs: 3378,
+            phases: phases,
+            buildConfig: "Release",
+            isPackaged: true,
+            hasReadyToRun: false);
+
+        Assert.IsTrue(line.Contains("[StartupProfile][COLD]"), $"Expected COLD tag, got: {line}");
+        Assert.IsTrue(line.Contains("Config=Release | Pkg=MSIX | R2R=No"), $"Expected metadata, got: {line}");
+        Assert.IsTrue(line.Contains("TotalWall~=4287ms (PreMod=3378ms + Managed=909ms)"), $"Expected wall sum, got: {line}");
+        Assert.IsTrue(line.Contains("Top=[ProcStartToModuleInit:3378.0ms, MainWin.ctor.Enter->TBar.Start:410.8ms, ModuleInit->App.ctor.Start:309.2ms]"),
+            $"Expected Top 3 contributors ranked descending, got: {line}");
+    }
+
+    [TestMethod]
+    public void Tier1Startup_SystemAccentProviderAndPublishProfiles_EnableR2RAndAvoidComThrow()
+    {
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var projectRoot = dir?.FullName ?? "";
+        Assert.IsFalse(string.IsNullOrEmpty(projectRoot), "Could not locate Lumiere project root");
+
+        var x64PubXml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Properties", "PublishProfiles", "win-x64.pubxml"));
+        Assert.IsTrue(x64PubXml.Contains("PublishReadyToRun") && x64PubXml.Contains(">true</PublishReadyToRun>"),
+            "win-x64.pubxml must enable PublishReadyToRun for non-Debug builds");
+        Assert.IsFalse(x64PubXml.Contains(@"bin\\\win-x64"),
+            "win-x64.pubxml PublishDir must not contain literal empty property triple-backslashes");
+
+        var arm64PubXml = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Properties", "PublishProfiles", "win-arm64.pubxml"));
+        Assert.IsTrue(arm64PubXml.Contains("PublishReadyToRun") && arm64PubXml.Contains(">true</PublishReadyToRun>"),
+            "win-arm64.pubxml must enable PublishReadyToRun for non-Debug builds");
+
+        var accentProviderCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Services", "Theme", "SystemAccentProvider.cs"));
+        Assert.IsTrue(accentProviderCs.Contains("QueryNativeHighContrast()"),
+            "SystemAccentProvider must query SPI_GETHIGHCONTRAST cleanly");
+        Assert.IsFalse(accentProviderCs.Contains("new AccessibilitySettings()"),
+            "SystemAccentProvider must not attach WinRT AccessibilitySettings.HighContrastChanged on desktop WinUI 3");
+
+        // Verify pure state-transition logic without mutating shared static SystemAccentProvider cache
+        bool cached = false;
+        bool initialized = false;
+        bool initial = LumiereMediaPlayer.Services.Theme.SystemAccentProvider.ComputeHighContrastTransition(
+            ref cached, ref initialized, false, out bool changedInit);
+        Assert.IsFalse(initial);
+        Assert.IsFalse(changedInit);
+        Assert.IsTrue(initialized);
+
+        bool afterEnable = LumiereMediaPlayer.Services.Theme.SystemAccentProvider.ComputeHighContrastTransition(
+            ref cached, ref initialized, true, out bool changedToTrue);
+        Assert.IsTrue(afterEnable);
+        Assert.IsTrue(changedToTrue);
+
+        bool afterSame = LumiereMediaPlayer.Services.Theme.SystemAccentProvider.ComputeHighContrastTransition(
+            ref cached, ref initialized, true, out bool changedRepeated);
+        Assert.IsTrue(afterSame);
+        Assert.IsFalse(changedRepeated);
     }
 }
 

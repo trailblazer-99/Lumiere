@@ -364,7 +364,7 @@ namespace LumiereMediaPlayer.Pages
                     Region = ViewModel.SelectedRegion,
                     IsFromLibrary = isFromLibrary
                 },
-                new DrillInNavigationTransitionInfo());
+                Helpers.ThemeHelper.GetDetailNavigationTransition());
         }
 
         // ── TRENDING CAROUSEL ──────────────────────────────────────────────────────────────────
@@ -444,6 +444,20 @@ namespace LumiereMediaPlayer.Pages
             {
                 try
                 {
+                    if (!Helpers.ThemeHelper.IsAnimationEnabled)
+                    {
+                        if (border.Child is Grid noAnimGrid)
+                        {
+                            var hoverOverlay = noAnimGrid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
+                            if (hoverOverlay != null) hoverOverlay.Opacity = 1.0;
+                        }
+                        if (ThemeResourceHelper.TryGetThemeBrush("AccentFillColorDefaultBrush", out var noAnimAccent))
+                        {
+                            border.BorderBrush = noAnimAccent;
+                        }
+                        return;
+                    }
+
                     var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(border);
                     if (visual == null) return;
                     var compositor = visual.Compositor;
@@ -511,6 +525,20 @@ namespace LumiereMediaPlayer.Pages
             {
                 try
                 {
+                    if (!Helpers.ThemeHelper.IsAnimationEnabled)
+                    {
+                        if (border.Child is Grid noAnimGrid)
+                        {
+                            var hoverOverlay = noAnimGrid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
+                            if (hoverOverlay != null) hoverOverlay.Opacity = 0.0;
+                        }
+                        if (ThemeResourceHelper.TryGetThemeBrush("CardStrokeColorDefaultBrush", out var noAnimDefault))
+                        {
+                            border.BorderBrush = noAnimDefault;
+                        }
+                        return;
+                    }
+
                     var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(border);
                     if (visual == null) return;
                     var compositor = visual.Compositor;

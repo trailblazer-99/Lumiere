@@ -11,6 +11,7 @@ using LumiereMediaPlayer.Services.Theme;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.Graphics.Display;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -78,6 +79,7 @@ public sealed class LiquidGlassVideoFrameService
     private volatile bool _hasFullscreenCenterOverlay;
     private long _lastFrostedRenderTicks;
     private volatile int _hostDisplayPixelWidth;
+    private volatile int _activeSwapChainPixelWidth;
 
     private GpuEnvironmentInfo? _cachedGpuEnv;
     private int _gpuDetectStarted;
@@ -88,6 +90,7 @@ public sealed class LiquidGlassVideoFrameService
     private bool _cachedProfileBatterySaver;
     private uint _cachedProfileVideoW;
     private int _cachedProfileDisplayW;
+    private ulong _cachedProfileDisplayLuid;
     private GpuEnvironmentInfo? _cachedProfileEnv;
     private bool _cachedProfileFullscreen;
     private LiquidGlassGpuProfile? _cachedResolvedProfile;
@@ -126,6 +129,10 @@ public sealed class LiquidGlassVideoFrameService
     private ColorMatrixEffect? _videoHdrWhiteNormalizeEffect;
     private TableTransferEffect? _videoHdrRolloffTransferEffect;
     private GammaTransferEffect? _videoHdrGammaEncodeEffect;
+    private PixelShaderEffect? _videoFrostedToneMapEffect;
+    private CanvasDevice? _videoFrostedToneMapDevice;
+    private HdrToneMappingShaderParams? _lastFrostedToneParams;
+    private PixelShaderEffect? _lastFrostedToneEffect;
     private ColorSourceEffect? _videoAcrylicBlackEffect;
     private ColorSourceEffect? _videoAcrylicTintColorEffect;
     private CompositeEffect? _videoAcrylicCompositeEffect;
@@ -507,10 +514,22 @@ public sealed class LiquidGlassVideoFrameService
 
         try
         {
-            if (App.Services == null ||
-                AppServices.HdrPipeline?.IsHdrActive != true ||
-                AppServices.DisplayManager?.IsHdrActive != true ||
-                EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic)
+            if (App.Services == null)
+            {
+                return false;
+            }
+
+            var hdr = AppServices.HdrPipeline;
+            var dm = AppServices.DisplayManager;
+            var settings = AppServices.Settings?.Current;
+            bool isHdrRelevant = hdr?.IsHdrActive == true
+                              || (hdr is HdrPipelineService hp && hp.IsContentHdr)
+                              || dm?.IsHdrActive == true
+                              || dm?.IsWcgActive == true
+                              || settings?.HdrMode == Models.HdrMode.ForceOn
+                              || settings?.HdrMode == Models.HdrMode.ForceSdr;
+
+            if (!isHdrRelevant)
             {
                 return false;
             }
@@ -521,6 +540,60 @@ public sealed class LiquidGlassVideoFrameService
         {
             return false;
         }
+    }
+
+    internal static bool ShouldSwapChainUseHdrScRgb()
+    {
+        try
+        {
+            if (App.Services == null || AppServices.DisplayManager == null)
+            {
+                return false;
+            }
+
+            var dm = AppServices.DisplayManager;
+            bool advancedColorDesktop = dm.IsHdrActive || dm.IsWcgActive;
+            return advancedColorDesktop && AppServices.Settings?.Current?.HdrMode != Models.HdrMode.ForceSdr;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal void UpdateActiveSwapChainPixelWidth(int widthPx)
+    {
+        _activeSwapChainPixelWidth = widthPx > 0 ? widthPx : 0;
+    }
+
+    internal void InvalidateFrostedVideoCache()
+    {
+        lock (_frostedLock)
+        {
+            _frostedVideoVersion = -1;
+        }
+        FrostedBlurInvalidationCount++;
+    }
+
+    internal static int ComputeOptimalCaptureWidth(
+        int natW,
+        int natH,
+        int tierMaxCaptureWidth,
+        int swapChainPixelWidth,
+        bool isFullscreen,
+        out int targetH)
+    {
+        int capW = Math.Max(640, tierMaxCaptureWidth);
+        if (!isFullscreen && swapChainPixelWidth >= 320)
+        {
+            capW = Math.Clamp(Math.Max(swapChainPixelWidth, 1280), 640, tierMaxCaptureWidth);
+        }
+
+        int targetW = Math.Min(natW, capW);
+        targetW = Math.Max(2, (targetW / 2) * 2);
+        double ratio = (double)targetW / Math.Max(1, natW);
+        targetH = Math.Max(2, ((int)Math.Round(natH * ratio) / 2) * 2);
+        return targetW;
     }
 
     private void EnsureGpuProfileInitialized()
@@ -562,6 +635,7 @@ public sealed class LiquidGlassVideoFrameService
             bool isFullscreen = Helpers.ThemeHelper.IsFullscreenPresentationActive;
             uint videoW = NaturalVideoWidth;
             int displayW = _hostDisplayPixelWidth;
+            ulong displayLuid = App.Services != null ? AppServices.DisplayManager.MonitorAdapterLuid : 0UL;
             var gpuEnv = _cachedGpuEnv;
             CanvasDevice? device = null;
             try
@@ -593,6 +667,7 @@ public sealed class LiquidGlassVideoFrameService
                     _cachedProfileBatterySaver == batterySaver &&
                     _cachedProfileVideoW == videoW &&
                     _cachedProfileDisplayW == displayW &&
+                    _cachedProfileDisplayLuid == displayLuid &&
                     ReferenceEquals(_cachedProfileEnv, gpuEnv) &&
                     _cachedProfileFullscreen == isFullscreen)
                 {
@@ -606,7 +681,8 @@ public sealed class LiquidGlassVideoFrameService
                     batterySaver,
                     videoW,
                     _cachedActiveAdapter,
-                    (uint)Math.Max(0, displayW));
+                    (uint)Math.Max(0, displayW),
+                    displayLuid);
 
                 // Pace windowed frosted Glassy blurs at ~60Hz max to curb GPU churn while keeping fullscreen HUD fluid
                 if (!isFullscreen && profile.MinFrostedIntervalMs == 0)
@@ -618,6 +694,7 @@ public sealed class LiquidGlassVideoFrameService
                 _cachedProfileBatterySaver = batterySaver;
                 _cachedProfileVideoW = videoW;
                 _cachedProfileDisplayW = displayW;
+                _cachedProfileDisplayLuid = displayLuid;
                 _cachedProfileEnv = gpuEnv;
                 _cachedProfileFullscreen = isFullscreen;
                 _cachedResolvedProfile = profile;
@@ -639,8 +716,14 @@ public sealed class LiquidGlassVideoFrameService
         bool batterySaverActive,
         uint videoWidth,
         ActiveDxgiAdapterInfo? activeAdapter,
-        uint displayPixelWidth = 0)
+        uint displayPixelWidth = 0,
+        ulong displayAdapterLuid = 0)
     {
+        bool isCrossAdapter = activeAdapter != null &&
+                                activeAdapter.AdapterLuid != 0 &&
+                                displayAdapterLuid != 0 &&
+                                activeAdapter.AdapterLuid != displayAdapterLuid;
+
         if (batterySaverActive || preference == GpuPreference.PowerSaving)
         {
             return new LiquidGlassGpuProfile(
@@ -650,15 +733,20 @@ public sealed class LiquidGlassVideoFrameService
                 MaxAcrylicFrostedWidth: 512,
                 MaxSamplerOffsetCap: 48,
                 PreferBalancedBlur: false,
-                MinFrostedIntervalMs: 33);
+                MinFrostedIntervalMs: 33,
+                IsCrossAdapterCopy: isCrossAdapter);
         }
 
         // If Windows bound our Win2D/DXGI device to an integrated / low-VRAM GPU (e.g. dual-GPU laptop under Auto),
-        // avoid escalating to Ultra 4K capture + unthrottled Balanced blur passes based solely on WMI discrete GPU presence.
+        // scale cleanly up to the physical monitor width (QHD/4K) when non-software hardware is active, while respecting 1920 cap at FHD/unknown.
         if (activeAdapter != null && activeAdapter.IsLowVramOrIntegrated)
         {
+            int maxAllowed = isCrossAdapter ? 2560 : 3840;
+            int maxCap = (!activeAdapter.IsSoftwareAdapter && displayPixelWidth > 1920)
+                ? Math.Clamp((int)displayPixelWidth, 1280, maxAllowed)
+                : DefaultMaxCaptureWidth;
             int iGpuCaptureCap = displayPixelWidth > 0
-                ? Math.Clamp((int)displayPixelWidth, 1280, DefaultMaxCaptureWidth)
+                ? Math.Clamp((int)displayPixelWidth, 1280, maxCap)
                 : DefaultMaxCaptureWidth;
             return new LiquidGlassGpuProfile(
                 LiquidGlassGpuQualityTier.Balanced,
@@ -667,13 +755,22 @@ public sealed class LiquidGlassVideoFrameService
                 MaxAcrylicFrostedWidth: MaxAcrylicFrostedWidth,
                 MaxSamplerOffsetCap: 72,
                 PreferBalancedBlur: false,
-                MinFrostedIntervalMs: 33);
+                MinFrostedIntervalMs: 33,
+                IsCrossAdapterCopy: isCrossAdapter);
         }
 
         if (gpuEnv?.DiscreteGpu is { } discrete)
         {
             // WMI AdapterRAM is uint32 and caps around 4095 MB for >= 4 GB discrete GPUs.
-            int captureCap = (discrete.DedicatedMemoryMB >= 3500 && videoWidth > 2560) ? 3840 : 2560;
+            int captureCap = discrete.DedicatedMemoryMB >= 3500
+                ? ((videoWidth > 3840 && displayPixelWidth > 3840 && !isCrossAdapter)
+                    ? Math.Min((int)displayPixelWidth, 5120)
+                    : ((videoWidth > 2560 || displayPixelWidth > 2560) ? 3840 : 2560))
+                : 2560;
+            if (isCrossAdapter && captureCap > 3840)
+            {
+                captureCap = 3840;
+            }
             return new LiquidGlassGpuProfile(
                 LiquidGlassGpuQualityTier.Ultra,
                 MaxCaptureWidth: captureCap,
@@ -681,12 +778,15 @@ public sealed class LiquidGlassVideoFrameService
                 MaxAcrylicFrostedWidth: 768,
                 MaxSamplerOffsetCap: 96,
                 PreferBalancedBlur: true,
-                MinFrostedIntervalMs: 0);
+                MinFrostedIntervalMs: 0,
+                IsCrossAdapterCopy: isCrossAdapter);
         }
 
         if (preference == GpuPreference.HighPerformance && gpuEnv == null)
         {
-            int captureCap = videoWidth > 2560 ? 3840 : 2560;
+            int captureCap = (videoWidth > 3840 && displayPixelWidth > 3840)
+                ? Math.Min((int)displayPixelWidth, 5120)
+                : ((videoWidth > 2560 || displayPixelWidth > 2560) ? 3840 : 2560);
             return new LiquidGlassGpuProfile(
                 LiquidGlassGpuQualityTier.Ultra,
                 MaxCaptureWidth: captureCap,
@@ -694,17 +794,22 @@ public sealed class LiquidGlassVideoFrameService
                 MaxAcrylicFrostedWidth: 768,
                 MaxSamplerOffsetCap: 96,
                 PreferBalancedBlur: true,
-                MinFrostedIntervalMs: 0);
+                MinFrostedIntervalMs: 0,
+                IsCrossAdapterCopy: isCrossAdapter);
         }
 
+        int balancedCap = displayPixelWidth > 1920
+            ? Math.Clamp((int)displayPixelWidth, 1280, 3840)
+            : DefaultMaxCaptureWidth;
         return new LiquidGlassGpuProfile(
             LiquidGlassGpuQualityTier.Balanced,
-            MaxCaptureWidth: DefaultMaxCaptureWidth,
+            MaxCaptureWidth: balancedCap,
             MaxFrostedWidth: DefaultMaxFrostedWidth,
             MaxAcrylicFrostedWidth: MaxAcrylicFrostedWidth,
             MaxSamplerOffsetCap: 72,
             PreferBalancedBlur: false,
-            MinFrostedIntervalMs: 0);
+            MinFrostedIntervalMs: 0,
+            IsCrossAdapterCopy: isCrossAdapter);
     }
 
     internal static unsafe bool EnsureD3D11MultithreadProtected(CanvasDevice? device)
@@ -746,7 +851,9 @@ public sealed class LiquidGlassVideoFrameService
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected] Error: {ex.Message}");
+                var msg = $"[LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected] Error: {ex.Message}";
+                System.Diagnostics.Debug.WriteLine(msg);
+                Streaming.AntiGravityLogger.Log(msg);
                 return false;
             }
         }
@@ -869,10 +976,38 @@ public sealed class LiquidGlassVideoFrameService
         Helpers.ThemeHelper.IsFullscreenPresentationActive
         && EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic;
 
-    public static bool IsVideoFrameServerNeededForPresentation(bool isFullscreenPresentation) =>
-        isFullscreenPresentation
+    public static bool IsVideoFrameServerNeededForPresentation(bool isFullscreenPresentation)
+    {
+        var settings = TryGetAppSettings();
+        if (settings != null && settings.ColorBlindMode != Models.ColorBlindMode.Off)
+        {
+            return true;
+        }
+
+        bool backdropNeedsFrameServer = isFullscreenPresentation
             ? EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent
-            : TryGetAppSettings()?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+            : settings?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+
+        if (backdropNeedsFrameServer)
+        {
+            return true;
+        }
+
+        bool isContentHdr = App.Services != null &&
+            (AppServices.HdrPipeline?.IsHdrActive == true ||
+             (AppServices.HdrPipeline is HdrPipelineService hp && hp.IsContentHdr) ||
+             (AppServices.Playback?.CurrentTrack is { } tr &&
+              !string.IsNullOrEmpty(tr.HdrFormat) &&
+              !tr.HdrFormat.Equals("SDR", StringComparison.OrdinalIgnoreCase)));
+
+        bool displayHdrOrEdr = App.Services != null &&
+            (AppServices.DisplayManager?.IsHdrActive == true || AppServices.DisplayManager?.CanStreamHdr == true);
+
+        return HdrToneMappingCoordinator.RequiresToneMappingShaderOutsideGlass(
+            settings,
+            isContentHdr,
+            displayHdrOrEdr);
+    }
 
     public static bool IsVideoFrameServerNeededForVideo =>
         IsVideoFrameServerNeededForPresentation(Helpers.ThemeHelper.IsFullscreenPresentationActive);
@@ -942,7 +1077,8 @@ public sealed class LiquidGlassVideoFrameService
         int MaxAcrylicFrostedWidth,
         int MaxSamplerOffsetCap,
         bool PreferBalancedBlur,
-        long MinFrostedIntervalMs);
+        long MinFrostedIntervalMs,
+        bool IsCrossAdapterCopy = false);
 
     public static bool IsHighContrastActive
     {
@@ -1040,7 +1176,9 @@ public sealed class LiquidGlassVideoFrameService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[LiquidGlassVideoFrameService.AttachMediaPlayer] Error: {ex.Message}");
+            var msg = $"[LiquidGlassVideoFrameService.AttachMediaPlayer] Error: {ex.Message}";
+            System.Diagnostics.Debug.WriteLine(msg);
+            Streaming.AntiGravityLogger.Log(msg);
         }
     }
 
@@ -1269,7 +1407,17 @@ public sealed class LiquidGlassVideoFrameService
     /// </summary>
     public static Rect ComputeVideoRenderRect(double hostWidth, double hostHeight, double videoWidth, double videoHeight, Stretch stretch)
     {
-        var mode = stretch switch
+        var activeAspect = App.Services != null
+            ? (AppServices.PlaybackViewModel?.SelectedAspectRatio ?? AppServices.Settings?.Current?.DefaultAspectRatio ?? AspectRatioOption.Auto)
+            : AspectRatioOption.Auto;
+
+        if (activeAspect is AspectRatioOption.Ratio16x9 or AspectRatioOption.Ratio4x3 or AspectRatioOption.Ratio21x9)
+        {
+            return Helpers.VideoAspectLayoutHelper.ComputeForcedAspectRect(hostWidth, hostHeight, activeAspect);
+        }
+
+        Stretch effectiveStretch = activeAspect == AspectRatioOption.Fill ? Stretch.Fill : stretch;
+        var mode = effectiveStretch switch
         {
             Stretch.None => LiquidGlassStretchMode.None,
             Stretch.Fill => LiquidGlassStretchMode.Fill,
@@ -1606,29 +1754,60 @@ public sealed class LiquidGlassVideoFrameService
                 }
 
                 ICanvasImage satSource = scaledOrRaw;
-                if (rawFrame.Format == DirectXPixelFormat.R16G16B16A16Float)
+                bool isHdrFrostedSource = rawFrame.Format == DirectXPixelFormat.R16G16B16A16Float;
+                var toneSettings = TryGetAppSettings();
+                var hdrSvc = App.Services != null ? AppServices.HdrPipeline as HdrPipelineService : null;
+                bool isContentHdr = hdrSvc?.IsContentHdr == true || (App.Services != null && AppServices.HdrPipeline?.IsHdrActive == true);
+                if (isHdrFrostedSource || (!isContentHdr && toneSettings?.HdrMode == Models.HdrMode.ForceOn))
                 {
-                    // Encode linear scRGB HDR into [0..1] perceptual sRGB with extended highlight roll-off before BGRA8 blur.
-                    float invHeadroomScale = 1.0f / (MathF.Max(1.0f, ActiveHdrWhiteScaleForBitmap(rawFrame)) * 4.0f);
-                    _videoHdrWhiteNormalizeEffect ??= new ColorMatrixEffect();
-                    _videoHdrWhiteNormalizeEffect.Source = scaledOrRaw;
-                    _videoHdrWhiteNormalizeEffect.ColorMatrix = new Matrix5x4
+                    if (Controls.LiquidGlassRefractionLens.EnsureShaderEffectInstance(
+                        rawDevice,
+                        HdrToneMappingCoordinator.ShaderBytes,
+                        ref _videoFrostedToneMapEffect,
+                        ref _videoFrostedToneMapDevice))
                     {
-                        M11 = invHeadroomScale,
-                        M22 = invHeadroomScale,
-                        M33 = invHeadroomScale,
-                        M44 = 1f
-                    };
-                    _videoHdrRolloffTransferEffect ??= new TableTransferEffect
+                        var shader = _videoFrostedToneMapEffect!;
+                        shader.Source1 = scaledOrRaw;
+                        shader.Source1Mapping = SamplerCoordinateMapping.OneToOne;
+                        shader.MaxSamplerOffset = 0;
+
+                        var tp = HdrToneMappingCoordinator.ResolveShaderParams(
+                            toneSettings?.ToneMappingMode ?? Models.ToneMappingMode.DisplayAdaptive,
+                            toneSettings?.HdrMode ?? Models.HdrMode.Auto,
+                            hdrSvc?.ContentFormat ?? Models.HdrContentFormat.None,
+                            hdrSvc?.SourceMaxLuminanceNits ?? 1000f,
+                            App.Services != null ? AppServices.DisplayManager : null,
+                            Models.ColorBlindMode.Off,
+                            inputIsLinearFp16: isHdrFrostedSource,
+                            swapChainIsHdrScRgb: false,
+                            sourceMinNits: hdrSvc?.SourceMinLuminanceNits ?? 0.001f,
+                            contentMaxFallNits: hdrSvc?.SourceMaxFallNits ?? 0f);
+                        HdrToneMappingCoordinator.ApplyParams(shader, in tp, ref _lastFrostedToneParams, ref _lastFrostedToneEffect);
+                        satSource = shader;
+                    }
+                    else if (isHdrFrostedSource)
                     {
-                        AlphaDisable = true,
-                        ClampOutput = true,
-                        RedTable = s_hdrRolloffGammaLut,
-                        GreenTable = s_hdrRolloffGammaLut,
-                        BlueTable = s_hdrRolloffGammaLut
-                    };
-                    _videoHdrRolloffTransferEffect.Source = _videoHdrWhiteNormalizeEffect;
-                    satSource = _videoHdrRolloffTransferEffect;
+                        float invHeadroomScale = 1.0f / (MathF.Max(1.0f, ActiveHdrWhiteScaleForBitmap(rawFrame)) * 4.0f);
+                        _videoHdrWhiteNormalizeEffect ??= new ColorMatrixEffect();
+                        _videoHdrWhiteNormalizeEffect.Source = scaledOrRaw;
+                        _videoHdrWhiteNormalizeEffect.ColorMatrix = new Matrix5x4
+                        {
+                            M11 = invHeadroomScale,
+                            M22 = invHeadroomScale,
+                            M33 = invHeadroomScale,
+                            M44 = 1f
+                        };
+                        _videoHdrRolloffTransferEffect ??= new TableTransferEffect
+                        {
+                            AlphaDisable = true,
+                            ClampOutput = true,
+                            RedTable = s_hdrRolloffGammaLut,
+                            GreenTable = s_hdrRolloffGammaLut,
+                            BlueTable = s_hdrRolloffGammaLut
+                        };
+                        _videoHdrRolloffTransferEffect.Source = _videoHdrWhiteNormalizeEffect;
+                        satSource = _videoHdrRolloffTransferEffect;
+                    }
                 }
 
                 _videoBlurSaturation.Source = satSource;
@@ -1736,6 +1915,7 @@ public sealed class LiquidGlassVideoFrameService
                 if (_videoHdrGammaEncodeEffect != null) _videoHdrGammaEncodeEffect.Source = null;
                 if (_videoHdrRolloffTransferEffect != null) _videoHdrRolloffTransferEffect.Source = null;
                 if (_videoHdrWhiteNormalizeEffect != null) _videoHdrWhiteNormalizeEffect.Source = null;
+                if (_videoFrostedToneMapEffect != null) _videoFrostedToneMapEffect.Source1 = null;
                 if (_videoBlurScale != null) _videoBlurScale.Source = null;
                 if (_videoBlurEffect != null) _videoBlurEffect.Source = null;
                 if (_videoBlurSaturation != null) _videoBlurSaturation.Source = null;
@@ -1776,6 +1956,10 @@ public sealed class LiquidGlassVideoFrameService
         TryDisposeEffect(ref _videoHdrGammaEncodeEffect);
         TryDisposeEffect(ref _videoHdrRolloffTransferEffect);
         TryDisposeEffect(ref _videoHdrWhiteNormalizeEffect);
+        TryDisposeEffect(ref _videoFrostedToneMapEffect);
+        _videoFrostedToneMapDevice = null;
+        _lastFrostedToneParams = null;
+        _lastFrostedToneEffect = null;
         TryDisposeEffect(ref _videoBlurScale);
         TryDisposeEffect(ref _videoBlurEffect);
         TryDisposeEffect(ref _videoBlurSaturation);
@@ -1877,14 +2061,13 @@ public sealed class LiquidGlassVideoFrameService
         NaturalVideoHeight = natH;
 
         int maxCaptureWidth = ActiveGpuProfile.MaxCaptureWidth;
-        int targetW = (int)natW;
-        int targetH = (int)natH;
-        if (targetW > maxCaptureWidth)
-        {
-            double ratio = (double)maxCaptureWidth / targetW;
-            targetW = maxCaptureWidth;
-            targetH = Math.Max(2, (int)Math.Round(targetH * ratio));
-        }
+        int targetW = ComputeOptimalCaptureWidth(
+            (int)natW,
+            (int)natH,
+            maxCaptureWidth,
+            _activeSwapChainPixelWidth,
+            Helpers.ThemeHelper.IsFullscreenPresentationActive,
+            out int targetH);
 
         List<CanvasRenderTarget>? toDispose = null;
         lock (_captureLock)
@@ -1911,6 +2094,7 @@ public sealed class LiquidGlassVideoFrameService
                     _mfBack.Format != desiredFormat ||
                     !ReferenceEquals(_mfBack.Device, device))
                 {
+                    Streaming.AntiGravityLogger.Log($"[LiquidGlassVideoFrameService] Allocating capture surface {targetW}x{targetH} ({desiredFormat}, Tier={ActiveGpuProfile.Tier}, fp16Rejected={_fp16CaptureRejectedForTrack})");
                     if (_mfBack != null)
                     {
                         (toDispose ??= new List<CanvasRenderTarget>()).Add(_mfBack);
@@ -1954,6 +2138,7 @@ public sealed class LiquidGlassVideoFrameService
                 {
                     // Single-shot automatic fallback to BGRA8 + ACES tone map if driver/codec rejects FP16 surface
                     _fp16CaptureRejectedForTrack = true;
+                    Streaming.AntiGravityLogger.Log($"[LiquidGlassVideoFrameService] CopyFrameToVideoSurface rejected FP16 ({targetW}x{targetH}); falling back to B8G8R8A8UIntNormalized + shader tone-mapping.");
                     _mfBack.Dispose();
                     _mfBack = new CanvasRenderTarget(
                         device,
@@ -1968,7 +2153,9 @@ public sealed class LiquidGlassVideoFrameService
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[LiquidGlassVideoFrameService.CopyFrame] Handled: {ex.Message}");
+                var msg = $"[LiquidGlassVideoFrameService.CopyFrame] Handled: {ex.Message}";
+                System.Diagnostics.Debug.WriteLine(msg);
+                Streaming.AntiGravityLogger.Log(msg);
                 TryDisposeTarget(ref _mfBack);
                 DisposeTargetList(toDispose);
                 return;
@@ -2059,7 +2246,9 @@ public sealed class LiquidGlassVideoFrameService
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[LiquidGlassVideoFrameService.FrameUpdated] Error: {ex.Message}");
+                var msg = $"[LiquidGlassVideoFrameService.FrameUpdated] Error: {ex.Message}";
+                System.Diagnostics.Debug.WriteLine(msg);
+                Streaming.AntiGravityLogger.Log(msg);
             }
         });
 

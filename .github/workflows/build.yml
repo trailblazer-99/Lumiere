@@ -709,19 +709,40 @@ jobs:
         $utf8NoBom = New-Object System.Text.UTF8Encoding $false
         [System.IO.File]::WriteAllText("$PWD\deploy\LumiereMediaPlayer.appinstaller", $xml, $utf8NoBom)
         
-        # 3. Copy public certificate
+        # 3. Stage website assets, public certificate, and installer script
         Copy-Item "Signing\LumiereMediaPlayer.cer" "deploy\LumiereMediaPlayer.cer"
         Copy-Item "scripts\Install-Lumiere.ps1" "deploy\install.ps1"
-        
-        # 4. Generate final index.html from template (pointing direct download link to GitHub Release URL)
-        $html = Get-Content "Signing\index.html" -Raw -Encoding utf8
+        Copy-Item -Path "website\*" -Destination "deploy\" -Recurse -Force
+        [System.IO.File]::WriteAllText("$PWD\deploy\.nojekyll", "", $utf8NoBom)
+
+        $bundleFilePath = "$PWD\deploy\$bundleFilename"
+        $bundleSizeMb = [math]::Round((Get-Item $bundleFilePath).Length / 1MB, 2)
+        $bundleSha256 = (Get-FileHash -Path $bundleFilePath -Algorithm SHA256).Hash
+        $releaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+
+        & ".\scripts\Generate-ReleasesJson.ps1" `
+          -ChangelogPath "CHANGELOG.md" `
+          -OutputPath "deploy\releases.json" `
+          -Version $packageVersion `
+          -ReleaseTag "v$packageVersion" `
+          -BundleUrl $releaseDownloadUrl `
+          -BundleSizeMb "$bundleSizeMb" `
+          -Sha256 $bundleSha256 `
+          -ReleaseDate $releaseDate `
+          -Repository $env:GITHUB_REPOSITORY `
+          -IncludeGitHubApi
+
+        # 4. Generate final index.html from Fluent 2 portal template
+        $html = Get-Content "website\index.html" -Raw -Encoding utf8
         $html = $html -replace "APP_INSTALLER_FILENAME", "LumiereMediaPlayer.appinstaller"
         $html = $html -replace "MSIX_BUNDLE_FILENAME", $releaseDownloadUrl
         $html = $html -replace "APP_VERSION", $packageVersion
-        $html | Out-File "deploy\index.html" -Encoding utf8
-        
+        $html = $html -replace "BUNDLE_SHA256", $bundleSha256
+        $html = $html -replace "RELEASE_DATE", $releaseDate
+        [System.IO.File]::WriteAllText("$PWD\deploy\index.html", $html, $utf8NoBom)
+
         # 5. Delete the large msixbundle from deploy folder to prevent git commit limit failures
-        Remove-Item "deploy\$bundleFilename" -Force
+        Remove-Item $bundleFilePath -Force
 
     # Deploy the contents of the deploy/ folder to the gh-pages branch
     - name: Deploy to GitHub Pages

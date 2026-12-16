@@ -82,8 +82,16 @@ public static class UpdateService
     public static AppUpdateInfo? LastCheckResult { get; set; }
 
     /// <summary>
+    /// Raised whenever <see cref="CheckForUpdatesAsync(CancellationToken)"/> produces a new check result.
+    /// </summary>
+    public static event Action<AppUpdateInfo>? UpdateChecked;
+
+    private static readonly TimeSpan AutoCheckMinimumInterval = TimeSpan.FromHours(12);
+    private const string LastAutoUpdateCheckTicksKey = "LastAutoUpdateCheckUtcTicks";
+
+    /// <summary>
     /// Detects if this machine is the authoring / development workstation where Lumiere is built.
-    /// On this device, automated update prompts and replacements are safely suppressed.
+    /// Packaged MSIX builds always bypass this check so Store/sideloaded updates still work on dev machines.
     /// </summary>
     public static bool IsDevelopmentDevice
     {
@@ -91,6 +99,11 @@ public static class UpdateService
         {
             try
             {
+                if (IsCurrentProcessPackaged())
+                {
+                    return false;
+                }
+
                 if (Directory.Exists(@"V:\Projects\Lumiere\Services") &&
                     File.Exists(@"V:\Projects\Lumiere\LumiereMediaPlayer.csproj"))
                 {
@@ -199,8 +212,13 @@ public static class UpdateService
         return false;
     }
 
-    public static async Task<AppUpdateInfo> CheckForUpdatesAsync()
+    public static Task<AppUpdateInfo> CheckForUpdatesAsync() =>
+        CheckForUpdatesAsync(CancellationToken.None);
+
+    public static async Task<AppUpdateInfo> CheckForUpdatesAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var result = new AppUpdateInfo
         {
             DeviceArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
@@ -229,7 +247,7 @@ public static class UpdateService
         {
             result.CheckSucceeded = false;
             result.StatusMessage = "No active network connection detected on device.";
-            LastCheckResult = result;
+            PublishCheckResult(result);
             return result;
         }
 
@@ -237,7 +255,8 @@ public static class UpdateService
         bool primarySucceeded = false;
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
             using var response = await _httpClient.GetAsync(AppInstallerUrl, cts.Token);
             if (response.IsSuccessStatusCode)
             {
@@ -250,7 +269,7 @@ public static class UpdateService
                     var versionAttr = rootElement.Attribute("Version");
                     if (versionAttr != null && TryParseVersion(versionAttr.Value, out var latestVersion) && latestVersion != null)
                     {
-                        result.LatestVersion = latestVersion.ToString();
+                        result.LatestVersion = FormatDisplayVersion(latestVersion);
                         result.IsUpdateAvailable = latestVersion > currentVersion;
                         result.CheckSucceeded = true;
                         primarySucceeded = true;
@@ -271,21 +290,26 @@ public static class UpdateService
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             System.Diagnostics.Debug.WriteLine("[UpdateService] Primary appinstaller check timed out, falling back to GitHub API.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[UpdateService] Primary appinstaller check failed: {ex.Message}");
         }
 
-        // 4. Fallback check: GitHub Releases API
-        if (!primarySucceeded)
+        // 4. Fallback check: GitHub Releases API (also fetches release notes when primary succeeds if needed)
+        if (!primarySucceeded && !cancellationToken.IsCancellationRequested)
         {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(6));
                 using var request = new HttpRequestMessage(HttpMethod.Get, GitHubReleasesApiUrl);
                 request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/vnd.github.v3+json"));
 
@@ -301,7 +325,7 @@ public static class UpdateService
                         string tagName = tagProp.GetString() ?? string.Empty;
                         if (TryParseVersion(tagName, out var latestVersion) && latestVersion != null)
                         {
-                            result.LatestVersion = latestVersion.ToString();
+                            result.LatestVersion = FormatDisplayVersion(latestVersion);
                             result.IsUpdateAvailable = latestVersion > currentVersion;
                             result.CheckSucceeded = true;
                         }
@@ -324,26 +348,44 @@ public static class UpdateService
 
                     if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == System.Text.Json.JsonValueKind.Array)
                     {
+                        string? archMsixUri = null;
                         foreach (var asset in assetsProp.EnumerateArray())
                         {
                             if (asset.TryGetProperty("name", out var assetNameProp) &&
                                 asset.TryGetProperty("browser_download_url", out var downloadUrlProp))
                             {
                                 string name = assetNameProp.GetString() ?? string.Empty;
+                                string uri = downloadUrlProp.GetString() ?? string.Empty;
                                 if (name.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
                                     name.EndsWith(".appinstaller", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    result.DownloadUri = downloadUrlProp.GetString() ?? string.Empty;
+                                    result.DownloadUri = uri;
                                     break;
                                 }
+
+                                if (archMsixUri == null &&
+                                    name.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) &&
+                                    name.Contains(result.DeviceArchitecture, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    archMsixUri = uri;
+                                }
                             }
+                        }
+
+                        if (string.IsNullOrWhiteSpace(result.DownloadUri) && !string.IsNullOrWhiteSpace(archMsixUri))
+                        {
+                            result.DownloadUri = archMsixUri;
                         }
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 System.Diagnostics.Debug.WriteLine("[UpdateService] Fallback GitHub API check timed out.");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -372,8 +414,87 @@ public static class UpdateService
                 : "Unable to reach update servers. Please try again later.";
         }
 
-        LastCheckResult = result;
+        PublishCheckResult(result);
         return result;
+    }
+
+    private static void PublishCheckResult(AppUpdateInfo result)
+    {
+        LastCheckResult = result;
+        try
+        {
+            UpdateChecked?.Invoke(result);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[UpdateService] UpdateChecked listener failed: {ex.Message}");
+        }
+    }
+
+    internal static bool IsMeteredConnection()
+    {
+        try
+        {
+            var profile = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile();
+            var cost = profile?.GetConnectionCost()?.NetworkCostType;
+            return cost == Windows.Networking.Connectivity.NetworkCostType.Fixed ||
+                   cost == Windows.Networking.Connectivity.NetworkCostType.Variable;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool ShouldRunScheduledAutoCheck(DateTimeOffset? nowUtc = null, DateTimeOffset? lastCheckedUtcOverride = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        var last = lastCheckedUtcOverride ?? GetLastAutoCheckUtc();
+        if (!last.HasValue) return true;
+        return now - last.Value >= AutoCheckMinimumInterval;
+    }
+
+    internal static DateTimeOffset? GetLastAutoCheckUtc()
+    {
+        try
+        {
+            if (IsCurrentProcessPackaged())
+            {
+                var values = Windows.Storage.ApplicationData.Current.LocalSettings.Values;
+                if (values.TryGetValue(LastAutoUpdateCheckTicksKey, out var raw) && raw is long ticks && ticks > 0)
+                {
+                    return new DateTimeOffset(ticks, TimeSpan.Zero);
+                }
+                return null;
+            }
+
+            string file = Path.Combine(GetUpdateDownloadDirectory(), "last_auto_check_utc.txt");
+            if (File.Exists(file) && long.TryParse(File.ReadAllText(file).Trim(), out long fileTicks) && fileTicks > 0)
+            {
+                return new DateTimeOffset(fileTicks, TimeSpan.Zero);
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    internal static void RecordAutoCheckUtc(DateTimeOffset? checkedAtUtc = null)
+    {
+        long ticks = (checkedAtUtc ?? DateTimeOffset.UtcNow).UtcTicks;
+        try
+        {
+            if (IsCurrentProcessPackaged())
+            {
+                Windows.Storage.ApplicationData.Current.LocalSettings.Values[LastAutoUpdateCheckTicksKey] = ticks;
+                return;
+            }
+
+            string dir = GetUpdateDownloadDirectory();
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "last_auto_check_utc.txt"), ticks.ToString());
+        }
+        catch { }
     }
 
     public static async Task<UpdatePipelineHealthReport> RunPipelineHealthCheckAsync()
@@ -1025,6 +1146,20 @@ public static class UpdateService
     {
         try
         {
+            // Persist current resume timestamp before ForceApplicationShutdown tears down the process.
+            try
+            {
+                if (LumiereMediaPlayer.App.Services != null)
+                {
+                    await InvokeOnUiThreadAsync(() =>
+                    {
+                        try { AppServices.Playback?.SaveCurrentResumePosition(); } catch { }
+                        return Task.FromResult(true);
+                    }).ConfigureAwait(false);
+                }
+            }
+            catch { }
+
             var packageManager = new Windows.Management.Deployment.PackageManager();
             var deploymentOp = packageManager.AddPackageAsync(
                 new Uri(localPackagePath),

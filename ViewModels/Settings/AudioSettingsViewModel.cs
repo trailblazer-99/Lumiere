@@ -24,11 +24,29 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool VoiceClarityEnabled { get; set; }
     [ObservableProperty] public partial bool NightModeEnabled { get; set; }
     [ObservableProperty] public partial bool AiEqualizerMatcherEnabled { get; set; }
+    [ObservableProperty] public partial string SelectedReverbPreset { get; set; } = "None";
 
     public int SelectedEqualizerIndex
     {
         get => (int)SelectedEqualizer;
         set { if (value >= 0 && SelectedEqualizer != (EqualizerPreset)value) SelectedEqualizer = (EqualizerPreset)value; }
+    }
+
+    public int SelectedReverbPresetIndex
+    {
+        get
+        {
+            int idx = Array.FindIndex(AudioDspManager.ReverbPresets,
+                p => string.Equals(p, SelectedReverbPreset, StringComparison.OrdinalIgnoreCase));
+            return idx >= 0 ? idx : 0;
+        }
+        set
+        {
+            if (value >= 0 && value < AudioDspManager.ReverbPresets.Length)
+            {
+                SelectedReverbPreset = AudioDspManager.ReverbPresets[value];
+            }
+        }
     }
 
     public string DefaultVolumeText => $"{(int)DefaultVolume}%";
@@ -82,20 +100,42 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         VoiceClarityEnabled = c.VoiceClarityEnabled;
         NightModeEnabled = c.NightModeEnabled;
         AiEqualizerMatcherEnabled = c.AiEqualizerMatcherEnabled;
+        SelectedReverbPreset = AudioDspManager.NormalizeReverbPreset(c.SelectedReverbPreset);
 
         _isSyncing = false;
 
         OnPropertyChanged(nameof(SelectedEqualizerIndex));
+        OnPropertyChanged(nameof(SelectedReverbPresetIndex));
         OnPropertyChanged(nameof(DefaultVolumeText));
         OnPropertyChanged(nameof(CrossfadeDurationText));
+        if (App.MainWindowContent != null)
+        {
+            try
+            {
+                Microsoft.UI.Xaml.ElementSoundPlayer.State = c.EnableSoundEffects
+                    ? Microsoft.UI.Xaml.ElementSoundPlayerState.On
+                    : Microsoft.UI.Xaml.ElementSoundPlayerState.Off;
+            }
+            catch { }
+        }
     }
 
     partial void OnSelectedEqualizerChanged(EqualizerPreset value)
     {
         if (_isSyncing) return;
         _settingsService.Current.Equalizer = value;
+        if (value == EqualizerPreset.Custom)
+        {
+            _settingsService.Current.CustomEqualizerGains = _settingsService.Current.SavedCustomEqualizerGains;
+        }
+        else
+        {
+            _settingsService.Current.CustomEqualizerGains =
+                AudioDspManager.FormatGainsCsv(AudioDspManager.GetPresetGainsDb(value));
+        }
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedEqualizerIndex));
+        try { AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects(); } catch { }
     }
 
     partial void OnDefaultVolumeChanged(double value)
@@ -170,6 +210,21 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.AiEqualizerMatcherEnabled = value;
             _settingsService.Save();
+            try
+            {
+                (AppServices.PlaybackViewModel?.Session as Services.PlaybackSession)?.RefreshAiEqualizerMatch(value);
+            }
+            catch { }
         }
+    }
+
+    partial void OnSelectedReverbPresetChanged(string value)
+    {
+        if (_isSyncing) return;
+        var normalized = AudioDspManager.NormalizeReverbPreset(value);
+        _settingsService.Current.SelectedReverbPreset = normalized;
+        _settingsService.Save();
+        OnPropertyChanged(nameof(SelectedReverbPresetIndex));
+        try { AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects(); } catch { }
     }
 }

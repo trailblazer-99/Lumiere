@@ -643,6 +643,21 @@ namespace LumiereMediaPlayer.Models.Streaming
 
         [JsonPropertyName("images")]
         public TmdbImagesResponse? Images { get; set; }
+
+        [JsonPropertyName("created_by")]
+        public List<TmdbCreator>? CreatedBy { get; set; }
+    }
+
+    public class TmdbCreator
+    {
+        [JsonPropertyName("id")]
+        public int Id { get; set; }
+
+        [JsonPropertyName("name")]
+        public string? Name { get; set; }
+
+        [JsonPropertyName("profile_path")]
+        public string? ProfilePath { get; set; }
     }
 
     public class TmdbNetwork

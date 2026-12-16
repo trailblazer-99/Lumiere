@@ -67,14 +67,28 @@ namespace LumiereMediaPlayer.Services.Streaming
             return "US";
         }
 
+        public static void ClearLocationCache()
+        {
+            LocationRegionService.Instance.ClearCache();
+        }
+
         public static async Task<string> GetCurrentRegionAsync()
         {
-            var settings = LumiereMediaPlayer.AppServices.Settings?.Current;
+            var settings = LumiereMediaPlayer.App.Services != null
+                ? LumiereMediaPlayer.AppServices.Settings?.Current
+                : null;
             if (settings?.UseLocationForRegion == true)
             {
                 try
                 {
-                    var locationRegion = await LocationRegionService.Instance.RequestAndDetectRegionAsync();
+                    var cachedLocation = LocationRegionService.Instance.CurrentRegion;
+                    if (IsValidIsoRegion(cachedLocation))
+                    {
+                        _cachedRegion = NormalizeIsoRegion(cachedLocation);
+                        return _cachedRegion;
+                    }
+
+                    var locationRegion = await LocationRegionService.Instance.RequestAndDetectRegionAsync(forceRefresh: false);
                     if (IsValidIsoRegion(locationRegion))
                     {
                         _cachedRegion = NormalizeIsoRegion(locationRegion);

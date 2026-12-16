@@ -146,7 +146,7 @@ public static class WindowBackdropManager
             {
                 return;
             }
-            bool flag = effectiveTheme == ElementTheme.Light || (effectiveTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
+            bool flag = Helpers.ThemeHelper.ResolveIsLight(effectiveTheme);
             Color color;
             Color color2;
             Color color3;
@@ -261,33 +261,33 @@ public static class WindowBackdropManager
                     break;
                 case AppThemeBackdrop.Fluent:
                     // Authentic Fluent 2 Layered Design over MicaAlt shell:
-                    // Luminous LayerOnMicaBaseAlt canvas + elevated cards + tactile directional controls
+                    // Crisp elevated cards & tactile controls over a softly tinted LayerOnMicaBaseAlt canvas
                     if (flag)
                     {
-                        // Light: CardBackgroundFillColorDefaultBrush — crisp white card over Layer 1
+                        // Light: CardBackgroundFillColorDefaultBrush — crisp white card over tinted Layer 1
                         color = Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255);
                         // CardBackgroundFillColorSecondaryBrush
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(224, 246, 246, 250);
+                        color2 = Microsoft.UI.ColorHelper.FromArgb(236, 245, 246, 250);
                         // CardStrokeColorDefaultBrush
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(16, 0, 0, 0);
-                        // LayerFillColorDefaultBrush — LayerOnMicaBaseAlt luminous content sheet
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(204, 252, 252, 254);
+                        color3 = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0);
+                        // LayerFillColorDefaultBrush — LayerOnMicaBaseAlt tinted canvas so white cards separate clearly
+                        color4 = Microsoft.UI.ColorHelper.FromArgb(204, 244, 245, 249);
                         // ControlFillColorDefaultBrush
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(245, 255, 255, 255);
+                        color5 = Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252);
                         // ControlFillColorSecondaryBrush — hover
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(255, 245, 245, 249);
+                        color6 = Microsoft.UI.ColorHelper.FromArgb(255, 239, 241, 246);
                         // ControlFillColorTertiaryBrush — pressed
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(255, 236, 236, 242);
+                        color7 = Microsoft.UI.ColorHelper.FromArgb(255, 229, 232, 239);
                         // ControlStrokeColorDefaultBrush
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(22, 0, 0, 0);
+                        color8 = Microsoft.UI.ColorHelper.FromArgb(34, 0, 0, 0);
                         // TextControlBackground
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(224, 255, 255, 255);
+                        color9 = Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252);
                         // TextControlBackgroundPointerOver
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(242, 252, 252, 254);
+                        color10 = Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 255);
                         // TextControlBackgroundFocused
                         color11 = Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255);
                         // TextControlBorderBrush
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(28, 0, 0, 0);
+                        color12 = Microsoft.UI.ColorHelper.FromArgb(38, 0, 0, 0);
                     }
                     else
                     {
@@ -504,10 +504,19 @@ public static class WindowBackdropManager
             SetScopedBrush("LiquidGlassControlFill", color5, themeKey);
             SetScopedBrush("LiquidGlassControlPointerOverFill", color6, themeKey);
             SetScopedBrush("LiquidGlassControlPressedFill", color7, themeKey);
-            Color color13 = (flag ? Microsoft.UI.ColorHelper.FromArgb(9, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(15, byte.MaxValue, byte.MaxValue, byte.MaxValue));
-            Color color14 = (flag ? Microsoft.UI.ColorHelper.FromArgb(6, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(10, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            Color color13 = (flag ? Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            Color color14 = (flag ? Microsoft.UI.ColorHelper.FromArgb(12, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             SetScopedBrush("SubtleFillColorSecondaryBrush", color13, themeKey);
             SetScopedBrush("SubtleFillColorTertiaryBrush", color14, themeKey);
+            Color comboHover = flag ? Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(22, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+            Color comboPressed = flag ? Microsoft.UI.ColorHelper.FromArgb(12, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(14, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+            Color comboSelectedHover = flag ? Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(28, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+            SetScopedBrush("ComboBoxItemBackgroundPointerOver", comboHover, themeKey);
+            SetScopedBrush("ComboBoxItemBackgroundPressed", comboPressed, themeKey);
+            SetScopedBrush("ComboBoxItemBackgroundSelected", comboHover, themeKey);
+            SetScopedBrush("ComboBoxItemBackgroundSelectedUnfocused", comboPressed, themeKey);
+            SetScopedBrush("ComboBoxItemBackgroundSelectedPointerOver", comboSelectedHover, themeKey);
+            SetScopedBrush("ComboBoxItemBackgroundSelectedPressed", comboPressed, themeKey);
             SetScopedBrush("ExpanderHeaderBackground", color, themeKey);
             SetScopedBrush("ExpanderHeaderBackgroundPointerOver", color6, themeKey);
             SetScopedBrush("ExpanderHeaderBackgroundPressed", color7, themeKey);
@@ -1104,12 +1113,12 @@ public static class WindowBackdropManager
 
     public static Brush GetFluentLayerBackgroundBrush(bool isLight) =>
         new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(204, 252, 252, 254)
+            ? Microsoft.UI.ColorHelper.FromArgb(204, 244, 245, 249)
             : Microsoft.UI.ColorHelper.FromArgb(148, 34, 34, 40));
 
     public static Brush GetFluentLayerBorderBrush(bool isLight) =>
         new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(16, 0, 0, 0)
+            ? Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0)
             : Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255));
 
     public static Brush GetStudioLayerBackgroundBrush(bool isLight, AppThemeBackdrop studioBase) =>
@@ -1139,9 +1148,9 @@ public static class WindowBackdropManager
         };
         if (isLight)
         {
-            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(16, 0, 0, 0) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.94, Color = Microsoft.UI.ColorHelper.FromArgb(16, 0, 0, 0) });
-            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(32, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 0.94, Color = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(44, 0, 0, 0) });
         }
         else
         {
@@ -1161,9 +1170,9 @@ public static class WindowBackdropManager
         };
         if (isLight)
         {
-            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(15, 0, 0, 0) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.90, Color = Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0) });
-            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(41, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(30, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 0.90, Color = Microsoft.UI.ColorHelper.FromArgb(36, 0, 0, 0) });
+            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(60, 0, 0, 0) });
         }
         else
         {
@@ -1199,12 +1208,12 @@ public static class WindowBackdropManager
             : null;
         Brush? controlBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(245, 255, 255, 255)
+                ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252)
                 : Microsoft.UI.ColorHelper.FromArgb(220, 56, 56, 64))
             : null;
         Brush? inputBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(224, 255, 255, 255)
+                ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252)
                 : Microsoft.UI.ColorHelper.FromArgb(204, 32, 32, 38))
             : null;
         Brush? cardBorder = effectiveEnable ? CreateFluentCardElevationBorderBrush(isLight) : null;
@@ -1475,12 +1484,7 @@ public static class WindowBackdropManager
             controlFg: controlFg);
     }
 
-    private static bool IsLightElementTheme(ElementTheme theme) => theme switch
-    {
-        ElementTheme.Default => Application.Current?.RequestedTheme == ApplicationTheme.Light,
-        ElementTheme.Light => true,
-        _ => false
-    };
+    private static bool IsLightElementTheme(ElementTheme theme) => Helpers.ThemeHelper.ResolveIsLight(theme);
 
     private static Color GetContrastForegroundColor(Color background)
     {

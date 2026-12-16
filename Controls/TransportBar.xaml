@@ -271,11 +271,18 @@
                     Style="{StaticResource TransportIconButtonStyle}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
-                    ToolTipService.ToolTip="Skip back 10 seconds">
-                    <FontIcon x:Name="SkipBackIcon" FontSize="16" Glyph="&#xED3C;" />
-                    <Button.KeyboardAccelerators>
-                        <KeyboardAccelerator Key="Left" Modifiers="Control" />
-                    </Button.KeyboardAccelerators>
+                    ToolTipService.ToolTip="Skip back 10 seconds (Ctrl+Left)">
+                    <Grid Width="24" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <FontIcon x:Name="SkipBackIcon" FontSize="16" Glyph="&#xED3C;" />
+                        <TextBlock x:Name="SkipBackBadgeText"
+                                   FontSize="8.5"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Bottom"
+                                   Margin="0,0,-1,-1"
+                                   IsHitTestVisible="False"
+                                   Visibility="Collapsed" />
+                    </Grid>
                 </Button>
                 <Button
                     x:Name="ReplayButton"
@@ -284,12 +291,9 @@
                     Style="{StaticResource TransportIconButtonStyle}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
-                    ToolTipService.ToolTip="Replay from beginning"
+                    ToolTipService.ToolTip="Replay from beginning (Ctrl+R)"
                     VerticalAlignment="Center">
                     <FontIcon x:Name="ReplayIcon" FontSize="16" Glyph="&#xE72C;" />
-                    <Button.KeyboardAccelerators>
-                        <KeyboardAccelerator Key="R" Modifiers="Control" />
-                    </Button.KeyboardAccelerators>
                 </Button>
 
                 <!-- Play/Pause Button -->
@@ -319,9 +323,7 @@
                             Opacity="0"
                             IsHitTestVisible="False"
                             HorizontalAlignment="Center"
-                            VerticalAlignment="Center">
-                            <animatedvisuals:LottieLogo1/>
-                        </AnimatedVisualPlayer>
+                            VerticalAlignment="Center" />
 
                         <!-- Static Play/Pause FontIcon -->
                         <FontIcon
@@ -351,11 +353,18 @@
                     Style="{StaticResource TransportIconButtonStyle}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
-                    ToolTipService.ToolTip="Skip forward 30 seconds">
-                    <FontIcon x:Name="SkipForwardIcon" FontSize="16" Glyph="&#xED3D;" />
-                    <Button.KeyboardAccelerators>
-                        <KeyboardAccelerator Key="Right" Modifiers="Control" />
-                    </Button.KeyboardAccelerators>
+                    ToolTipService.ToolTip="Skip forward 30 seconds (Ctrl+Right)">
+                    <Grid Width="24" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <FontIcon x:Name="SkipForwardIcon" FontSize="16" Glyph="&#xED3D;" />
+                        <TextBlock x:Name="SkipForwardBadgeText"
+                                   FontSize="8.5"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Bottom"
+                                   Margin="0,0,-1,-1"
+                                   IsHitTestVisible="False"
+                                   Visibility="Collapsed" />
+                    </Grid>
                 </Button>
                 <Button
                     x:Name="NextButton"
@@ -415,7 +424,7 @@
                     Visibility="Collapsed">
                     <FontIcon x:Name="LumexStreamIcon" FontSize="16" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                     <Button.Flyout>
-                        <Flyout x:Name="LumexFlyout" Placement="Top" helpers:FlyoutHelper.FollowBackdrop="True">
+                        <Flyout x:Name="LumexFlyout" Placement="Top" Opening="OnLumexFlyoutOpening" helpers:FlyoutHelper.FollowBackdrop="True">
                             <Flyout.FlyoutPresenterStyle>
                                 <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                                     <Setter Property="Padding" Value="14,12" />
@@ -426,7 +435,6 @@
                                     <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
                                 </Style>
                             </Flyout.FlyoutPresenterStyle>
-                            <animatedvisuals:LumexStreamFlyout x:Name="LumexStreamFlyoutContent" />
                         </Flyout>
                     </Button.Flyout>
                 </Button>
@@ -487,7 +495,7 @@
                             </Flyout.FlyoutPresenterStyle>
                             <Grid x:Name="VolumeFlyoutContentGrid" Height="32" VerticalAlignment="Center" PointerWheelChanged="OnVolumeButtonPointerWheelChanged">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="Auto" MinWidth="32" />
                                     <ColumnDefinition Width="8" />
                                     <ColumnDefinition Width="130" />
                                     <ColumnDefinition Width="8" />
@@ -501,8 +509,8 @@
                                     Style="{StaticResource TransportIconButtonStyle}"
                                     AutomationProperties.Name="Volume"
                                     Click="OnVolumeClick"
-                                    Width="32"
-                                    Height="32"
+                                    MinWidth="32"
+                                    MinHeight="32"
                                     Padding="0"
                                     CornerRadius="7"
                                     Background="Transparent"
@@ -671,26 +679,20 @@
                     <FontIcon x:Name="MoreIcon" FontSize="16" Glyph="&#xE712;" />
                     <Button.Flyout>
                         <MenuFlyout x:Name="MoreMenuFlyout" Placement="Top" Opening="OnMoreMenuOpening" Opened="OnMoreMenuOpened" helpers:FlyoutHelper.FollowBackdrop="True" MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
-                            <MenuFlyoutItem x:Name="MenuPropertiesItem" Text="Properties" Click="OnInfoClick">
+                            <MenuFlyoutItem x:Name="MenuPropertiesItem" Text="Properties" Click="OnInfoClick" KeyboardAcceleratorTextOverride="Ctrl+I">
                                 <MenuFlyoutItem.Icon>
                                     <FontIcon Glyph="&#xE946;" />
                                 </MenuFlyoutItem.Icon>
-                                <MenuFlyoutItem.KeyboardAccelerators>
-                                    <KeyboardAccelerator Key="I" Modifiers="Control" />
-                                </MenuFlyoutItem.KeyboardAccelerators>
                             </MenuFlyoutItem>
                              <MenuFlyoutItem x:Name="MenuClipchampItem" Text="Edit with Clipchamp" Click="OnEditWithClipchampClick">
                                  <MenuFlyoutItem.Icon>
                                      <FontIcon Glyph="&#xE78B;" />
                                  </MenuFlyoutItem.Icon>
                              </MenuFlyoutItem>
-                             <MenuFlyoutItem x:Name="MenuEqualiserItem" Text="Equaliser" Click="OnEqualiserClick">
+                             <MenuFlyoutItem x:Name="MenuEqualiserItem" Text="Equaliser" Click="OnEqualiserClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+E">
                                  <MenuFlyoutItem.Icon>
                                      <FontIcon Glyph="&#xE9F9;" />
                                  </MenuFlyoutItem.Icon>
-                                 <MenuFlyoutItem.KeyboardAccelerators>
-                                     <KeyboardAccelerator Key="E" Modifiers="Control,Shift" />
-                                 </MenuFlyoutItem.KeyboardAccelerators>
                              </MenuFlyoutItem>
                              
                              <MenuFlyoutSubItem x:Name="MenuSpeedSubItem" Text="Speed">
@@ -718,13 +720,10 @@
                                   <ToggleMenuFlyoutItem x:Name="SleepEndItem" Text="End of Current Track" Click="OnSleepTimerItemClick" Tag="end"/>
                               </MenuFlyoutSubItem>
 
-                             <MenuFlyoutItem x:Name="MenuCastItem" Text="Cast to device" Click="OnCastToDeviceClick">
+                             <MenuFlyoutItem x:Name="MenuCastItem" Text="Cast to device" Click="OnCastToDeviceClick" KeyboardAcceleratorTextOverride="Ctrl+K">
                                  <MenuFlyoutItem.Icon>
                                      <FontIcon Glyph="&#xEC15;" />
                                  </MenuFlyoutItem.Icon>
-                                 <MenuFlyoutItem.KeyboardAccelerators>
-                                     <KeyboardAccelerator Key="K" Modifiers="Control" />
-                                 </MenuFlyoutItem.KeyboardAccelerators>
                              </MenuFlyoutItem>
 
                              <MenuFlyoutSubItem x:Name="AudioDevicesSubItem" Text="Audio output device">
@@ -751,13 +750,10 @@
                                     <FontIcon Glyph="&#xE8EE;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem x:Name="MenuResponsiveFullscreenItem" Text="Fullscreen" Click="OnFullscreenClick" Visibility="Collapsed">
+                            <MenuFlyoutItem x:Name="MenuResponsiveFullscreenItem" Text="Fullscreen" Click="OnFullscreenClick" Visibility="Collapsed" KeyboardAcceleratorTextOverride="F11">
                                 <MenuFlyoutItem.Icon>
                                     <FontIcon Glyph="&#xE740;" />
                                 </MenuFlyoutItem.Icon>
-                                <MenuFlyoutItem.KeyboardAccelerators>
-                                    <KeyboardAccelerator Key="F11" />
-                                </MenuFlyoutItem.KeyboardAccelerators>
                             </MenuFlyoutItem>
                             <MenuFlyoutItem x:Name="MenuResponsivePipItem" Text="Picture in Picture" Click="OnPipClick" Visibility="Collapsed">
                                 <MenuFlyoutItem.Icon>

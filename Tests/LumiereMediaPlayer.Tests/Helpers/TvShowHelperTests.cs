@@ -404,5 +404,44 @@ public class TvShowHelperTests
         Assert.AreEqual("p1", vm.UpNextVideos[0].Id);
         Assert.AreEqual("p2", vm.UpNextVideos[1].Id);
     }
+
+    [TestMethod]
+    public void ConsolidateVideoLibrary_GroupsUnnumberedEpisodesResolvedViaTmdbSeriesTitle()
+    {
+        TvShowHelper.InvalidateConsolidatedCache();
+
+        var ep1 = new MediaItem
+        {
+            Id = "ep-num",
+            Title = "Star Wars - Visions - S01E01",
+            SourcePath = @"D:\Star Wars - Visions - S01E01.mkv",
+            Kind = MediaKind.Video
+        };
+
+        var ep8 = new MediaItem
+        {
+            Id = "ep-name-only",
+            Title = "Star Wars - Visions - Lop & Ocho",
+            SourcePath = @"D:\Star Wars - Visions - Lop & Ocho.mkv",
+            SeriesTitle = "Star Wars: Visions",
+            SeasonNumber = 1,
+            EpisodeNumber = 8,
+            EpisodeTitle = "Lop & Ocho",
+            PosterUrl = "https://image.tmdb.org/t/p/w500/visions_poster.jpg",
+            Kind = MediaKind.Video
+        };
+
+        var consolidated = TvShowHelper.ConsolidateVideoLibrary(new[] { ep8, ep1 });
+
+        Assert.AreEqual(1, consolidated.Count);
+        var series = consolidated[0];
+        Assert.IsTrue(series.IsSeries);
+        Assert.AreEqual("2 Episodes", series.ReleaseYear);
+        Assert.AreEqual(2, series.Episodes!.Count);
+        Assert.AreEqual(1, series.Episodes[0].EpisodeNumber);
+        Assert.AreEqual(8, series.Episodes[1].EpisodeNumber);
+        Assert.AreEqual("Lop & Ocho", series.Episodes[1].EpisodeTitle);
+        Assert.AreEqual("https://image.tmdb.org/t/p/w500/visions_poster.jpg", series.PosterUrl);
+    }
 }
 

@@ -2405,4 +2405,113 @@ public class RemediationRegressionTests
         Assert.IsTrue(watchmodeCs.Contains("AggregateCredits") || watchmodeCs.Contains("/aggregate_credits"), "WatchmodeService must use TMDB aggregate_credits for TV cast & crew.");
         Assert.IsTrue(tmdbCs.Contains("/aggregate_credits") || tmdbCs.Contains("append_to_response=aggregate_credits"), "TmdbService must query TMDB aggregate_credits for TV cast & crew.");
     }
+
+    [TestMethod]
+    public void Wave8StabilityLoggingAndAutoSuggestGuards_Invariants_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        // 1. PillAutoSuggestBoxStyle must delegate QueryIcon solely to TextBoxStyle's single QueryButton
+        string stylesXaml = File.ReadAllText(Path.Combine(root, "Styles", "MediaPlayerStyles.xaml"));
+        int pillBoxIdx = stylesXaml.IndexOf("x:Key=\"PillAutoSuggestBoxStyle\"", StringComparison.Ordinal);
+        Assert.IsTrue(pillBoxIdx >= 0, "PillAutoSuggestBoxStyle must exist.");
+        int pillBoxEnd = stylesXaml.IndexOf("</Style>", pillBoxIdx, StringComparison.Ordinal);
+        string pillBoxBlock = stylesXaml[pillBoxIdx..pillBoxEnd];
+        Assert.IsTrue(pillBoxBlock.Contains("PillAutoSuggestBoxTextBoxStyle"),
+            "PillAutoSuggestBoxStyle must use PillAutoSuggestBoxTextBoxStyle instead of a custom ControlTemplate with duplicate QueryButton.");
+        Assert.IsFalse(pillBoxBlock.Contains("x:Name=\"QueryButton\""),
+            "PillAutoSuggestBoxStyle must not declare a second QueryButton alongside DefaultAutoSuggestBoxStyle's TextBox QueryButton.");
+        Assert.IsTrue(stylesXaml.Contains("x:Key=\"PillAutoSuggestBoxTextBoxStyle\"") && stylesXaml.Contains("x:Name=\"QueryButton\""),
+            "PillAutoSuggestBoxTextBoxStyle must provide the single concentric QueryButton.");
+
+        // 2. VisualDiagnosticsHelper Translation guards
+        string vdhCs = File.ReadAllText(Path.Combine(root, "Helpers", "VisualDiagnosticsHelper.cs"));
+        string themeHelperCs = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"));
+        string hoverCs = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+        Assert.IsTrue(vdhCs.Contains("SetTranslationEnabled(") &&
+                      vdhCs.Contains("EnableTranslation(") &&
+                      vdhCs.Contains("MarkTranslationEnabled(") &&
+                      vdhCs.Contains("SafeStopVisualAnimations("),
+            "VisualDiagnosticsHelper must expose guarded Translation helpers.");
+        Assert.IsTrue(themeHelperCs.Contains("VisualDiagnosticsHelper.SafeStopVisualAnimations(") &&
+                      hoverCs.Contains("VisualDiagnosticsHelper.SafeStopVisualAnimations("),
+            "ThemeHelper and VideoHoverPreviewHost must use VisualDiagnosticsHelper.SafeStopVisualAnimations.");
+        Assert.IsFalse(themeHelperCs.Contains("StopAnimation(\"Translation\")") || hoverCs.Contains("StopAnimation(\"Translation\")"),
+            "ThemeHelper and VideoHoverPreviewHost must not call raw unguarded StopAnimation(\"Translation\").");
+
+        // 3. Deferred WM_CLOSE shutdown & badge clearing guard
+        string mainWindowCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string chromeCs = File.ReadAllText(Path.Combine(root, "MainWindow.WindowChrome.cs"));
+        string streamingSettingsCs = File.ReadAllText(Path.Combine(root, "ViewModels", "Settings", "StreamingSettingsViewModel.cs"));
+        Assert.IsTrue(mainWindowCs.Contains("args.Cancel = true;") &&
+                      mainWindowCs.Contains("BeginDeferredShutdown()") &&
+                      mainWindowCs.Contains("DispatcherQueue.TryEnqueue(") &&
+                      chromeCs.Contains("!_isCloseFinalized && !_isClosingAnimated && !_isCleanedUp"),
+            "MainWindow must defer AppWindow.Closing teardown cleanly and guard OnAppWindowChanged deep working-set trim.");
+        Assert.IsTrue(mainWindowCs.Contains("_hasActiveAppBadge") &&
+                      mainWindowCs.Contains("if (!_isBadgeNotificationSupported || !_hasActiveAppBadge)"),
+            "MainWindow.ClearAppBadge must guard against redundant BadgeNotificationManager.ClearBadge calls.");
+        Assert.IsTrue(streamingSettingsCs.Contains("CheckHardwareStatusAsync()") &&
+                      streamingSettingsCs.Contains("catch"),
+            "StreamingSettingsViewModel.CheckHardwareStatusAsync must shield async hardware/dispatcher updates.");
+
+        // 4. HDR & FrameServer AntiGravityLogger disk logging wiring (state-transition deduplicated)
+        string hdrCs = File.ReadAllText(Path.Combine(root, "Services", "HdrPipelineService.cs"));
+        string dispCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "AdvancedColorDisplayManager.cs"));
+        string fsCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "FrameServerPresenterController.cs"));
+        string lgCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        Assert.IsTrue(hdrCs.Contains("LogHdr(") && hdrCs.Contains("_lastLoggedDisplayCapSummary") &&
+                      hdrCs.Contains("AntiGravityLogger.Log("),
+            "HdrPipelineService must mirror deduplicated [HDR] diagnostics to AntiGravityLogger.");
+        Assert.IsTrue(dispCs.Contains("LogHdrDisplay(") && dispCs.Contains("_lastLoggedDisplaySummary") &&
+                      dispCs.Contains("AntiGravityLogger.Log("),
+            "AdvancedColorDisplayManager must mirror deduplicated [HDR Display] snapshots to AntiGravityLogger.");
+        Assert.IsTrue(fsCs.Contains("LogFrameServer(") && fsCs.Contains("_lastLoggedPresenterState") &&
+                      fsCs.Contains("_lastLoggedSurfaceActive") && fsCs.Contains("AntiGravityLogger.Log("),
+            "FrameServerPresenterController must mirror transition/shader state to AntiGravityLogger.");
+        Assert.IsTrue(lgCs.Contains("[LiquidGlassVideoFrameService]") && lgCs.Contains("AntiGravityLogger.Log("),
+            "LiquidGlassVideoFrameService must log surface/multithread diagnostics to AntiGravityLogger.");
+    }
+
+    [TestMethod]
+    public void VideoDockingAndMiniPreview_SurfaceReparentingAndResizeGuards_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string fsCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "FrameServerPresenterController.cs"));
+        string hostCs = File.ReadAllText(Path.Combine(root, "MainWindow.PlaybackHost.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string videoPageCs = File.ReadAllText(Path.Combine(root, "Pages", "VideoPage.xaml.cs"));
+        string transportCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml.cs"));
+
+        Assert.IsTrue(fsCs.Contains("_frameServerSwapChainPanel.Loaded += (_, _) => RenderFrameServerSwapChain();") &&
+                      fsCs.Contains("QueuePostLayoutRenderFrameServerSwapChain()") &&
+                      fsCs.Contains("SnapshotFrameServerHostMetricsCore(") &&
+                      fsCs.Contains("sizeMismatch"),
+            "FrameServerPresenterController must handle Loaded, fallback parent dimensions on reparent, post-layout resize, and fast-path size mismatches.");
+
+        Assert.IsTrue(hostCs.Contains("ResetFloatingVideoContainerToCollapsed()") &&
+                      hostCs.Contains("ScheduleMpoSurfaceRebindIfNeeded(") &&
+                      videoPageCs.Contains("mainWin.DockGlobalVideoPlayerToPageHost(VideoPlayerHost);") &&
+                      videoPageCs.Contains("mainWin.SyncFrameServerVideoSurfaceFast();"),
+            "VideoPage and PlaybackHost must coordinate collapsed floating resets, FrameServer sync, and paused MPO rebinding across page transitions.");
+
+        Assert.IsTrue(mainCs.Contains("TransportControls?.UpdateLayout();") &&
+                      mainCs.Contains("point.X < 8.0") &&
+                      mainCs.Contains("FloatingVideoContainer.UpdateLayout();") &&
+                      !transportCs.Contains("MiniAlbumArt.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);"),
+            "SyncFloatingVideoPlayer must flush layout and guard X/Y bounds while TransportBar preserves card backing beneath the mini-player.");
+    }
 }

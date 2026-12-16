@@ -88,6 +88,55 @@ public static class SecureStorageHelper
         }
     }
 
+    /// <summary>
+    /// Reads multiple secrets in a single <see cref="PasswordVault.RetrieveAll"/> pass.
+    /// </summary>
+    public static System.Collections.Generic.Dictionary<string, string> GetSecrets(params string[] keys)
+    {
+        var results = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (keys == null || keys.Length == 0)
+        {
+            return results;
+        }
+
+        try
+        {
+            var wanted = new System.Collections.Generic.HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+            var vault = new PasswordVault();
+            System.Collections.Generic.IReadOnlyList<PasswordCredential> list;
+            try
+            {
+                list = vault.RetrieveAll();
+            }
+            catch
+            {
+                return results;
+            }
+
+            foreach (var cred in list)
+            {
+                if (string.Equals(cred.Resource, ResourceName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(cred.UserName) &&
+                    wanted.Contains(cred.UserName))
+                {
+                    try
+                    {
+                        cred.RetrievePassword();
+                        results[cred.UserName] = cred.Password ?? string.Empty;
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return results;
+    }
+
     public static void DeleteSecret(string key)
     {
         if (string.IsNullOrWhiteSpace(key)) return;

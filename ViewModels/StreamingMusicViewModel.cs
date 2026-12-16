@@ -24,6 +24,7 @@ namespace LumiereMediaPlayer.ViewModels
         private bool _initialized;
         private bool _suppressReload;
         private bool _hasPendingRegionReload;
+        private bool _hasExplicitRegionBeforeInit;
         private int _surpriseSeed;
 
         public bool IsActiveView { get; set; }
@@ -111,6 +112,40 @@ namespace LumiereMediaPlayer.ViewModels
             foreach (var s in StreamingRegionPreferences.GetMusicSortOptions()) SortOptions.Add(s);
 
             ApplyRegionPreferences(SelectedRegion);
+            LocationRegionService.Instance.RegionChanged += OnLocationRegionChanged;
+        }
+
+        private void OnLocationRegionChanged(string newRegion)
+        {
+            if (string.IsNullOrWhiteSpace(newRegion) ||
+                AppServices.Settings?.Current?.UseLocationForRegion != true)
+            {
+                return;
+            }
+
+            void Apply()
+            {
+                string iso = RegionHelper.NormalizeIsoRegion(newRegion);
+                if (!RegionOptions.Any(r => r.Code == iso) && RegionHelper.IsValidIsoRegion(iso))
+                {
+                    RegionOptions.Add(new RegionItem { Code = iso, Name = iso });
+                }
+
+                if (RegionOptions.Any(r => r.Code == iso) && SelectedRegion != iso)
+                {
+                    SelectedRegion = iso;
+                }
+            }
+
+            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            {
+                dispatcher.TryEnqueue(Apply);
+            }
+            else
+            {
+                Apply();
+            }
         }
 
         private static IMusicApiService ResolveDefaultMusicApiService()
@@ -142,6 +177,11 @@ namespace LumiereMediaPlayer.ViewModels
             catch { }
 
             if (_suppressReload) return;
+
+            if (!_initialized)
+            {
+                _hasExplicitRegionBeforeInit = true;
+            }
 
             if (_initialized)
             {
@@ -217,23 +257,26 @@ namespace LumiereMediaPlayer.ViewModels
 
         public async Task InitializeAndLoadAsync()
         {
-            try
+            if (!_hasExplicitRegionBeforeInit)
             {
-                string active = await RegionHelper.GetCurrentRegionAsync().ConfigureAwait(false);
-                if (!string.Equals(SelectedRegion, active, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    _suppressReload = true;
-                    try
+                    string active = await RegionHelper.GetCurrentRegionAsync().ConfigureAwait(false);
+                    if (!string.Equals(SelectedRegion, active, StringComparison.OrdinalIgnoreCase))
                     {
-                        SelectedRegion = active;
-                    }
-                    finally
-                    {
-                        _suppressReload = false;
+                        _suppressReload = true;
+                        try
+                        {
+                            SelectedRegion = active;
+                        }
+                        finally
+                        {
+                            _suppressReload = false;
+                        }
                     }
                 }
+                catch { }
             }
-            catch { }
 
             _initialized = true;
             await LoadFeedForCurrentStateAsync().ConfigureAwait(false);
@@ -280,6 +323,7 @@ namespace LumiereMediaPlayer.ViewModels
             try
             {
                 _initialized = false;
+                _hasExplicitRegionBeforeInit = false;
                 SearchQuery = string.Empty;
                 ActiveSearchQuery = string.Empty;
                 SearchFilter = "Songs";
@@ -734,6 +778,7 @@ namespace LumiereMediaPlayer.ViewModels
 
         public void Dispose()
         {
+            LocationRegionService.Instance.RegionChanged -= OnLocationRegionChanged;
             CancelLoading();
             GC.SuppressFinalize(this);
         }

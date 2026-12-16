@@ -23,7 +23,8 @@ public sealed record ActiveDxgiAdapterInfo(
     uint VendorId,
     long DedicatedVideoMemoryMB,
     bool IsSoftwareAdapter,
-    bool IsLowVramOrIntegrated);
+    bool IsLowVramOrIntegrated,
+    ulong AdapterLuid = 0);
 
 public sealed class GpuDeviceInfo
 {
@@ -58,9 +59,62 @@ public static class HardwareDetectionService
     private static GpuEnvironmentInfo? _cachedGpuInfo;
     private static readonly object _cacheLock = new();
     private static readonly ConditionalWeakTable<object, ActiveDxgiAdapterInfo> ActiveAdapterCache = new();
+    private static readonly Guid IidDxgiFactory1 = new("770AAE78-F26F-4DBA-A829-253C83D1B387");
     private static readonly Guid IidDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
     private static readonly Guid IidDxgiDevice = new("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
     private static readonly Guid IidDxgiAdapter1 = new("29038F61-3839-4626-91FD-086879011A05");
+
+    [DllImport("dxgi.dll")]
+    private static extern int CreateDXGIFactory1(in Guid riid, out IntPtr ppFactory);
+
+    internal static bool ClassifyIsIntegratedOrLowVram(string name, uint vendorId, long dedicatedVramMb, bool isSoftware)
+    {
+        if (isSoftware)
+        {
+            return true;
+        }
+
+        if (vendorId == 0x10DE /* NVIDIA */ ||
+            name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("GeForce", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("RTX", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("GTX", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Quadro", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("AMD Radeon RX", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Radeon Pro", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Intel discrete GPUs use Arc A/B/Pro branding + >= 3 GB dedicated VRAM; Core Ultra iGPUs are "Intel(R) Arc(TM) Graphics".
+        if (vendorId == 0x8086 || name.Contains("Intel", StringComparison.OrdinalIgnoreCase))
+        {
+            bool isDiscreteIntel = (name.Contains("Arc A", StringComparison.OrdinalIgnoreCase) ||
+                                    name.Contains("Arc B", StringComparison.OrdinalIgnoreCase) ||
+                                    name.Contains("Arc Pro", StringComparison.OrdinalIgnoreCase)) &&
+                                   dedicatedVramMb >= 3072;
+            return !isDiscreteIntel && dedicatedVramMb < 3500;
+        }
+
+        // AMD integrated APUs (Radeon 680M/780M/880M/890M, Vega, "Radeon(TM) Graphics") can reserve 2–4 GB UMA.
+        if (vendorId == 0x1002 || name.Contains("AMD", StringComparison.OrdinalIgnoreCase) || name.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
+        {
+            bool looksLikeApu = name.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("Radeon Graphics", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("780M", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("680M", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("880M", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("890M", StringComparison.OrdinalIgnoreCase) ||
+                                name.Contains("Vega", StringComparison.OrdinalIgnoreCase);
+            if (looksLikeApu && dedicatedVramMb <= 4096)
+            {
+                return true;
+            }
+            return dedicatedVramMb < 2048;
+        }
+
+        return dedicatedVramMb < 2048;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct DxgiAdapterDesc1Native
@@ -158,13 +212,11 @@ public static class HardwareDetectionService
 
                             string name = new string(desc.Description).TrimEnd('\0', ' ');
                             long vramMb = (long)(((ulong)desc.DedicatedVideoMemory) / (1024UL * 1024UL));
+                            ulong adapterLuid = ((ulong)(uint)desc.LuidHigh << 32) | desc.LuidLow;
                             bool isSoftware = (desc.Flags & 2u) != 0; // DXGI_ADAPTER_FLAG_SOFTWARE
-                            bool isLowVramOrIntegrated = isSoftware ||
-                                vramMb < 2048 ||
-                                (desc.VendorId == 0x8086 && vramMb < 3500) ||
-                                (desc.VendorId == 0x1002 && vramMb < 2048);
+                            bool isLowVramOrIntegrated = ClassifyIsIntegratedOrLowVram(name, desc.VendorId, vramMb, isSoftware);
 
-                            var info = new ActiveDxgiAdapterInfo(name, desc.VendorId, vramMb, isSoftware, isLowVramOrIntegrated);
+                            var info = new ActiveDxgiAdapterInfo(name, desc.VendorId, vramMb, isSoftware, isLowVramOrIntegrated, adapterLuid);
                             ActiveAdapterCache.AddOrUpdate(canvasDevice, info);
                             return info;
                         }
@@ -263,50 +315,57 @@ public static class HardwareDetectionService
 
             try
             {
-                using var searcher = new ManagementObjectSearcher("SELECT Name, AdapterRAM, DriverVersion FROM Win32_VideoController");
-                using var coll = searcher.Get();
-
-                foreach (var item in coll)
+                var wmiDrivers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
                 {
-                    using (item)
+                    using var searcher = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController");
+                    using var coll = searcher.Get();
+                    foreach (var item in coll)
                     {
-                        string name = item["Name"]?.ToString()?.Trim() ?? string.Empty;
-                        if (string.IsNullOrWhiteSpace(name)) continue;
-
-                        long ramMb = 0;
-                        if (item["AdapterRAM"] != null && long.TryParse(item["AdapterRAM"].ToString(), out long bytes))
+                        using (item)
                         {
-                            ramMb = bytes / (1024 * 1024);
+                            string wName = item["Name"]?.ToString()?.Trim() ?? string.Empty;
+                            string wDrv = item["DriverVersion"]?.ToString()?.Trim() ?? string.Empty;
+                            if (!string.IsNullOrWhiteSpace(wName) && !string.IsNullOrWhiteSpace(wDrv))
+                            {
+                                wmiDrivers[wName] = wDrv;
+                            }
                         }
+                    }
+                }
+                catch { }
 
-                        string driverVersion = item["DriverVersion"]?.ToString()?.Trim() ?? string.Empty;
+                PopulateEnvironmentFromDxgi(env, wmiDrivers);
 
-                        // Classify GPU as Discrete vs Integrated
-                        GpuType type;
-                        if (name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("GeForce", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Quadro", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("RTX", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("GTX", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("AMD Radeon RX", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Radeon Pro", StringComparison.OrdinalIgnoreCase) ||
-                            name.Contains("Arc", StringComparison.OrdinalIgnoreCase) ||
-                            ramMb > 1024)
+                if (env.AvailableGpus.Count == 0)
+                {
+                    using var searcher = new ManagementObjectSearcher("SELECT Name, AdapterRAM, DriverVersion FROM Win32_VideoController");
+                    using var coll = searcher.Get();
+
+                    foreach (var item in coll)
+                    {
+                        using (item)
                         {
-                            type = GpuType.Discrete;
+                            string name = item["Name"]?.ToString()?.Trim() ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(name)) continue;
+
+                            long ramMb = 0;
+                            if (item["AdapterRAM"] != null && long.TryParse(item["AdapterRAM"].ToString(), out long bytes))
+                            {
+                                ramMb = bytes / (1024 * 1024);
+                            }
+
+                            string driverVersion = item["DriverVersion"]?.ToString()?.Trim() ?? string.Empty;
+                            bool isIntegrated = ClassifyIsIntegratedOrLowVram(name, vendorId: 0u, ramMb, isSoftware: false);
+
+                            env.AvailableGpus.Add(new GpuDeviceInfo
+                            {
+                                Name = name,
+                                Type = isIntegrated ? GpuType.Integrated : GpuType.Discrete,
+                                DedicatedMemoryMB = ramMb,
+                                DriverVersion = driverVersion
+                            });
                         }
-                        else
-                        {
-                            type = GpuType.Integrated;
-                        }
-
-                        env.AvailableGpus.Add(new GpuDeviceInfo
-                        {
-                            Name = name,
-                            Type = type,
-                            DedicatedMemoryMB = ramMb,
-                            DriverVersion = driverVersion
-                        });
                     }
                 }
 
@@ -322,6 +381,87 @@ public static class HardwareDetectionService
 
             return env;
         });
+    }
+
+    private static unsafe void PopulateEnvironmentFromDxgi(
+        GpuEnvironmentInfo env,
+        IReadOnlyDictionary<string, string> driverLookup)
+    {
+        IntPtr pFactory = IntPtr.Zero;
+        try
+        {
+            Guid iidFactory = IidDxgiFactory1;
+            if (CreateDXGIFactory1(in iidFactory, out pFactory) < 0 || pFactory == IntPtr.Zero)
+            {
+                return;
+            }
+
+            var seenLuids = new HashSet<ulong>();
+            IntPtr* vtblFactory = *(IntPtr**)pFactory;
+            var enumAdapters1 = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtblFactory[12];
+
+            for (uint i = 0; ; i++)
+            {
+                IntPtr pAdapter = IntPtr.Zero;
+                if (enumAdapters1(pFactory, i, &pAdapter) < 0 || pAdapter == IntPtr.Zero)
+                {
+                    break;
+                }
+
+                try
+                {
+                    IntPtr* vtblAdapter = *(IntPtr**)pAdapter;
+                    var getDesc1 = (delegate* unmanaged[Stdcall]<IntPtr, DxgiAdapterDesc1Native*, int>)vtblAdapter[10];
+                    DxgiAdapterDesc1Native desc = default;
+                    if (getDesc1(pAdapter, &desc) < 0)
+                    {
+                        continue;
+                    }
+
+                    // Skip Microsoft Basic Render Driver / WARP software adapters
+                    if ((desc.Flags & 2u) != 0)
+                    {
+                        continue;
+                    }
+
+                    ulong luid = ((ulong)(uint)desc.LuidHigh << 32) | desc.LuidLow;
+                    if (luid != 0 && !seenLuids.Add(luid))
+                    {
+                        continue;
+                    }
+
+                    string name = new string(desc.Description).TrimEnd('\0', ' ');
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        continue;
+                    }
+
+                    long vramMb = (long)(((ulong)desc.DedicatedVideoMemory) / (1024UL * 1024UL));
+                    bool isIntegrated = ClassifyIsIntegratedOrLowVram(name, desc.VendorId, vramMb, isSoftware: false);
+                    driverLookup.TryGetValue(name, out string? drv);
+
+                    env.AvailableGpus.Add(new GpuDeviceInfo
+                    {
+                        Name = name,
+                        Type = isIntegrated ? GpuType.Integrated : GpuType.Discrete,
+                        DedicatedMemoryMB = vramMb,
+                        DriverVersion = drv ?? string.Empty
+                    });
+                }
+                finally
+                {
+                    Marshal.Release(pAdapter);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (pFactory != IntPtr.Zero)
+            {
+                Marshal.Release(pFactory);
+            }
+        }
     }
 
     internal static string? TryGetPackagedApplicationUserModelId()
@@ -377,24 +517,20 @@ public static class HardwareDetectionService
 
             foreach (string targetKey in targets)
             {
-                switch (preference)
+                string? existingValue = key.GetValue(targetKey) as string;
+                string? merged = MergeDirectXPreferenceValue(existingValue, preference);
+                if (merged == null)
                 {
-                    case GpuPreference.PowerSaving:
-                        key.SetValue(targetKey, "GpuPreference=1;");
-                        Debug.WriteLine($"[HardwareDetection] Configured Windows GPU preference: PowerSaving (iGPU) for {targetKey}");
-                        break;
-                    case GpuPreference.HighPerformance:
-                        key.SetValue(targetKey, "GpuPreference=2;");
-                        Debug.WriteLine($"[HardwareDetection] Configured Windows GPU preference: HighPerformance (dGPU) for {targetKey}");
-                        break;
-                    case GpuPreference.Auto:
-                    default:
-                        if (key.GetValue(targetKey) != null)
-                        {
-                            key.DeleteValue(targetKey, throwOnMissingValue: false);
-                            Debug.WriteLine($"[HardwareDetection] Reset Windows GPU preference to Auto (Default) for {targetKey}");
-                        }
-                        break;
+                    if (existingValue != null)
+                    {
+                        key.DeleteValue(targetKey, throwOnMissingValue: false);
+                        Debug.WriteLine($"[HardwareDetection] Reset Windows GPU preference to Auto (Default) for {targetKey}");
+                    }
+                }
+                else
+                {
+                    key.SetValue(targetKey, merged);
+                    Debug.WriteLine($"[HardwareDetection] Updated Windows GPU preference ({preference}: {merged}) for {targetKey}");
                 }
             }
         }
@@ -402,6 +538,37 @@ public static class HardwareDetectionService
         {
             Debug.WriteLine($"[HardwareDetection] Failed to update DirectX UserGpuPreferences: {ex.Message}");
         }
+    }
+
+    internal static string? MergeDirectXPreferenceValue(string? existingValue, GpuPreference preference)
+    {
+        var preservedTokens = new List<string>();
+        if (!string.IsNullOrWhiteSpace(existingValue))
+        {
+            foreach (string rawToken in existingValue.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string token = rawToken.Trim();
+                if (token.Length == 0) continue;
+                if (token.StartsWith("GpuPreference=", StringComparison.OrdinalIgnoreCase)) continue;
+                preservedTokens.Add(token);
+            }
+        }
+
+        switch (preference)
+        {
+            case GpuPreference.PowerSaving:
+                preservedTokens.Insert(0, "GpuPreference=1");
+                break;
+            case GpuPreference.HighPerformance:
+                preservedTokens.Insert(0, "GpuPreference=2");
+                break;
+            case GpuPreference.Auto:
+            default:
+                if (preservedTokens.Count == 0) return null;
+                break;
+        }
+
+        return string.Join(";", preservedTokens) + ";";
     }
 
     /// <summary>

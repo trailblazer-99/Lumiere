@@ -34,7 +34,7 @@ public sealed class SettingsService : ISettingsService
     private const string HdrModeKey = "HdrMode";
     private const string AutoBoostHdrBrightnessKey = "AutoBoostHdrBrightness";
     private const string ToneMappingModeKey = "ToneMappingMode";
-    private const string PeakBrightnessNitsKey = "PeakBrightnessNits";
+    private const string LegacyPeakBrightnessNitsKey = "PeakBrightnessNits";
     private const string ShowHdrBadgeKey = "ShowHdrBadge";
 
     // Appearance
@@ -104,6 +104,7 @@ public sealed class SettingsService : ISettingsService
     private const string SleepTimerMinutesKey = "SleepTimerMinutes";
     private const string SleepAtEndOfTrackKey = "SleepAtEndOfTrack";
     private const string CustomEqualizerGainsKey = "CustomEqualizerGains";
+    private const string SavedCustomEqualizerGainsKey = "SavedCustomEqualizerGains";
     private const string SelectedReverbPresetKey = "SelectedReverbPreset";
 
     // Graphics, Navigation, Updates, Streaming & Sports Preferences
@@ -111,6 +112,7 @@ public sealed class SettingsService : ISettingsService
     private const string PreferredStreamingRegionKey = "PreferredStreamingRegion";
     private const string UseLocationForRegionKey = "UseLocationForRegion";
     private const string EnableSwipeNavigationKey = "EnableSwipeNavigation";
+    private const string CreateShellShortcutsKey = "CreateShellShortcuts";
     private const string AutoCheckForUpdatesKey = "AutoCheckForUpdates";
     private const string FavoriteSportsLeaguesKey = "FavoriteSportsLeagues";
     private const string FavoriteSportsTeamsKey = "FavoriteSportsTeams";
@@ -129,7 +131,10 @@ public sealed class SettingsService : ISettingsService
         "LumiereMediaPlayer");
     private static readonly string FallbackSettingsPath = Path.Combine(FallbackSettingsDirectory, "settings.json");
     private readonly object _fileLock = new();
+    private readonly object _secretsLock = new();
     private bool _useFileFallback;
+    private volatile bool _secretsLoaded;
+    private Task? _secretsLoadTask;
     private string? _lastSavedGeminiKey;
 
     public AppSettings Current { get; private set; } = new();
@@ -143,24 +148,34 @@ public sealed class SettingsService : ISettingsService
 
     public void Load()
     {
-        Windows.Foundation.Collections.IPropertySet? values = null;
-        try
-        {
-            values = ApplicationData.Current.LocalSettings.Values;
-        }
-        catch (InvalidOperationException)
+        Helpers.StartupProfiler.Mark("Settings.LoadStart");
+        System.Collections.Generic.IDictionary<string, object>? values = null;
+        if (!Helpers.PackageIdentityHelper.IsPackaged)
         {
             _useFileFallback = true;
             values = LoadFromFileFallback();
         }
-        catch (Exception ex)
+        else
         {
-            System.Diagnostics.Debug.WriteLine($"[SettingsService.Load] Fallback to file: {ex.Message}");
-            _useFileFallback = true;
-            values = LoadFromFileFallback();
+            try
+            {
+                values = ApplicationData.Current.LocalSettings.Values;
+            }
+            catch (InvalidOperationException)
+            {
+                _useFileFallback = true;
+                values = LoadFromFileFallback();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SettingsService.Load] Fallback to file: {ex.Message}");
+                _useFileFallback = true;
+                values = LoadFromFileFallback();
+            }
         }
 
-        var settingsValues = values ?? new Windows.Foundation.Collections.PropertySet();
+        var settingsValues = values ?? new System.Collections.Generic.Dictionary<string, object>(StringComparer.Ordinal);
+        Helpers.StartupProfiler.Mark("Settings.ReadValues");
 
         FullscreenControlsScheme loadedScheme = settingsValues.ContainsKey(FullscreenControlsSchemeKey)
             ? ParseFullscreenControlsScheme(settingsValues, FullscreenControlsSchemeKey, FullscreenControlsScheme.Acrylic)
@@ -176,7 +191,7 @@ public sealed class SettingsService : ISettingsService
                 : [],
 
             // Playback
-            AutoplayOnLaunch = ReadBool(settingsValues, AutoplayOnLaunchKey, true),
+            AutoplayOnLaunch = ReadBool(settingsValues, AutoplayOnLaunchKey, false),
             ResumePlaybackPosition = ReadBool(settingsValues, ResumePlaybackPositionKey, true),
             SkipForwardInterval = ReadInt(settingsValues, SkipForwardIntervalKey, 30),
             SkipBackwardInterval = ReadInt(settingsValues, SkipBackwardIntervalKey, 10),
@@ -199,7 +214,6 @@ public sealed class SettingsService : ISettingsService
             HdrMode = ParseEnum(settingsValues, HdrModeKey, HdrMode.Auto),
             AutoBoostHdrBrightness = ReadBool(settingsValues, AutoBoostHdrBrightnessKey, true),
             ToneMappingMode = ParseEnum(settingsValues, ToneMappingModeKey, ToneMappingMode.DisplayAdaptive),
-            PeakBrightnessNits = ReadInt(settingsValues, PeakBrightnessNitsKey, 1000),
             ShowHdrBadge = ReadBool(settingsValues, ShowHdrBadgeKey, true),
 
             // Appearance
@@ -270,6 +284,13 @@ public sealed class SettingsService : ISettingsService
             SleepTimerMinutes = ReadInt(settingsValues, SleepTimerMinutesKey, 0),
             SleepAtEndOfTrack = ReadBool(settingsValues, SleepAtEndOfTrackKey, false),
             CustomEqualizerGains = settingsValues.TryGetValue(CustomEqualizerGainsKey, out var eqGains) && eqGains is string sEqGains ? sEqGains : "0,0,0,0,0,0,0,0,0,0",
+            SavedCustomEqualizerGains = settingsValues.TryGetValue(SavedCustomEqualizerGainsKey, out var savedEqGains) && savedEqGains is string sSavedEqGains
+                ? sSavedEqGains
+                : (ParseEnum(settingsValues, EqualizerPresetKey, EqualizerPreset.Flat) == EqualizerPreset.Custom &&
+                   settingsValues.TryGetValue(CustomEqualizerGainsKey, out var legacyCustom) &&
+                   legacyCustom is string sLegacyCustom
+                    ? sLegacyCustom
+                    : "0,0,0,0,0,0,0,0,0,0"),
             SelectedReverbPreset = settingsValues.TryGetValue(SelectedReverbPresetKey, out var reverb) && reverb is string sReverb ? sReverb : "None",
 
             // Graphics, Navigation, Updates, Streaming & Sports Preferences
@@ -277,6 +298,7 @@ public sealed class SettingsService : ISettingsService
             PreferredStreamingRegion = settingsValues.TryGetValue(PreferredStreamingRegionKey, out var psr) && psr is string sPsr ? sPsr : string.Empty,
             UseLocationForRegion = ReadBool(settingsValues, UseLocationForRegionKey, false),
             EnableSwipeNavigation = ReadBool(settingsValues, EnableSwipeNavigationKey, true),
+            CreateShellShortcuts = ReadBool(settingsValues, CreateShellShortcutsKey, false),
             AutoCheckForUpdates = ReadBool(settingsValues, AutoCheckForUpdatesKey, false),
             FavoriteSportsLeagues = settingsValues.TryGetValue(FavoriteSportsLeaguesKey, out var fsl) && fsl is string sFsl ? DeserializeFolders(sFsl) : [],
             FavoriteSportsTeams = settingsValues.TryGetValue(FavoriteSportsTeamsKey, out var fst) && fst is string sFst ? DeserializeFolders(sFst) : [],
@@ -290,23 +312,66 @@ public sealed class SettingsService : ISettingsService
             LumexCustomTurnUsername = settingsValues.TryGetValue(LumexCustomTurnUsernameKey, out var luser) && luser is string sLuser ? sLuser : string.Empty,
         };
 
-        var storedTurnCred = Helpers.SecureStorageHelper.GetSecret("LumexTurnCredential");
-        if (!string.IsNullOrEmpty(storedTurnCred))
-        {
-            Current.LumexTurnCredential = storedTurnCred;
-        }
-        _lastSavedTurnCredential = Current.LumexTurnCredential ?? string.Empty;
-
-        var storedGeminiKey = Helpers.SecureStorageHelper.GetSecret("GeminiApiKey");
-        if (!string.IsNullOrEmpty(storedGeminiKey))
-        {
-            Current.GeminiApiKey = storedGeminiKey;
-        }
-        else if (settingsValues.TryGetValue(GeminiApiKeyKey, out var legacyKey) && legacyKey is string sLegacyKey && !string.IsNullOrWhiteSpace(sLegacyKey))
+        if (settingsValues.TryGetValue(GeminiApiKeyKey, out var legacyKey) && legacyKey is string sLegacyKey && !string.IsNullOrWhiteSpace(sLegacyKey))
         {
             Current.GeminiApiKey = sLegacyKey;
         }
         _lastSavedGeminiKey = Current.GeminiApiKey ?? string.Empty;
+        _lastSavedTurnCredential = Current.LumexTurnCredential ?? string.Empty;
+        Helpers.StartupProfiler.Mark("Settings.LoadEnd");
+    }
+
+    /// <summary>
+    /// Loads encrypted vault credentials once without blocking UI startup.
+    /// </summary>
+    public void EnsureSecretsLoaded()
+    {
+        if (_secretsLoaded)
+        {
+            return;
+        }
+
+        lock (_secretsLock)
+        {
+            if (_secretsLoaded)
+            {
+                return;
+            }
+
+            var secrets = Helpers.SecureStorageHelper.GetSecrets("LumexTurnCredential", "GeminiApiKey");
+            if (secrets.TryGetValue("LumexTurnCredential", out var storedTurnCred) && !string.IsNullOrEmpty(storedTurnCred))
+            {
+                if (string.IsNullOrEmpty(Current.LumexTurnCredential))
+                {
+                    Current.LumexTurnCredential = storedTurnCred;
+                }
+                _lastSavedTurnCredential = storedTurnCred;
+            }
+
+            if (secrets.TryGetValue("GeminiApiKey", out var storedGeminiKey) && !string.IsNullOrEmpty(storedGeminiKey))
+            {
+                if (string.IsNullOrEmpty(Current.GeminiApiKey))
+                {
+                    Current.GeminiApiKey = storedGeminiKey;
+                }
+                _lastSavedGeminiKey = storedGeminiKey;
+            }
+
+            _secretsLoaded = true;
+        }
+    }
+
+    public Task EnsureSecretsLoadedAsync()
+    {
+        if (_secretsLoaded)
+        {
+            return Task.CompletedTask;
+        }
+
+        lock (_secretsLock)
+        {
+            return _secretsLoadTask ??= Task.Run(EnsureSecretsLoaded);
+        }
     }
 
     private Microsoft.UI.Xaml.DispatcherTimer? _saveDebounceTimer;
@@ -339,9 +404,9 @@ public sealed class SettingsService : ISettingsService
         ExecuteSave();
     }
 
-    private Windows.Foundation.Collections.IPropertySet LoadFromFileFallback()
+    private System.Collections.Generic.Dictionary<string, object> LoadFromFileFallback()
     {
-        var propSet = new Windows.Foundation.Collections.PropertySet();
+        var propSet = new System.Collections.Generic.Dictionary<string, object>(StringComparer.Ordinal);
         try
         {
             string? json = null;
@@ -396,6 +461,8 @@ public sealed class SettingsService : ISettingsService
 
     private void ExecuteSave()
     {
+        EnsureSecretsLoaded();
+
         string currentTurnCred = Current.LumexTurnCredential ?? string.Empty;
         if (!string.Equals(_lastSavedTurnCredential, currentTurnCred, StringComparison.Ordinal))
         {
@@ -474,7 +541,7 @@ public sealed class SettingsService : ISettingsService
         values[HdrModeKey] = Current.HdrMode.ToString();
         values[AutoBoostHdrBrightnessKey] = Current.AutoBoostHdrBrightness;
         values[ToneMappingModeKey] = Current.ToneMappingMode.ToString();
-        values[PeakBrightnessNitsKey] = Current.PeakBrightnessNits;
+        values.Remove(LegacyPeakBrightnessNitsKey);
         values[ShowHdrBadgeKey] = Current.ShowHdrBadge;
 
         // Appearance
@@ -491,7 +558,7 @@ public sealed class SettingsService : ISettingsService
         values[CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets);
         values[AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar;
         values[FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString();
-        values[LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || Current.LiquidGlassRefraction;
+        values[LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
         values[LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount;
         values[LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount;
         values[LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount;
@@ -546,6 +613,7 @@ public sealed class SettingsService : ISettingsService
         values[SleepTimerMinutesKey] = Current.SleepTimerMinutes;
         values[SleepAtEndOfTrackKey] = Current.SleepAtEndOfTrack;
         values[CustomEqualizerGainsKey] = Current.CustomEqualizerGains;
+        values[SavedCustomEqualizerGainsKey] = Current.SavedCustomEqualizerGains;
         values[SelectedReverbPresetKey] = Current.SelectedReverbPreset;
 
         // Graphics, Navigation, Updates, Streaming & Sports Preferences
@@ -553,6 +621,7 @@ public sealed class SettingsService : ISettingsService
         values[PreferredStreamingRegionKey] = Current.PreferredStreamingRegion ?? string.Empty;
         values[UseLocationForRegionKey] = Current.UseLocationForRegion;
         values[EnableSwipeNavigationKey] = Current.EnableSwipeNavigation;
+        values[CreateShellShortcutsKey] = Current.CreateShellShortcuts;
         values[AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates;
         values[FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues);
         values[FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams);
@@ -599,7 +668,6 @@ public sealed class SettingsService : ISettingsService
                 [HdrModeKey] = Current.HdrMode.ToString(),
                 [AutoBoostHdrBrightnessKey] = Current.AutoBoostHdrBrightness,
                 [ToneMappingModeKey] = Current.ToneMappingMode.ToString(),
-                [PeakBrightnessNitsKey] = Current.PeakBrightnessNits,
                 [ShowHdrBadgeKey] = Current.ShowHdrBadge,
 
                 // Appearance
@@ -614,7 +682,7 @@ public sealed class SettingsService : ISettingsService
                 [CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets),
                 [AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar,
                 [FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString(),
-                [LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || Current.LiquidGlassRefraction,
+                [LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy,
                 [LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount,
                 [LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount,
                 [LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount,
@@ -668,6 +736,7 @@ public sealed class SettingsService : ISettingsService
                 [SleepTimerMinutesKey] = Current.SleepTimerMinutes,
                 [SleepAtEndOfTrackKey] = Current.SleepAtEndOfTrack,
                 [CustomEqualizerGainsKey] = Current.CustomEqualizerGains,
+                [SavedCustomEqualizerGainsKey] = Current.SavedCustomEqualizerGains,
                 [SelectedReverbPresetKey] = Current.SelectedReverbPreset,
 
                 // Graphics, Navigation, Updates, Streaming & Sports Preferences
@@ -675,6 +744,7 @@ public sealed class SettingsService : ISettingsService
                 [PreferredStreamingRegionKey] = Current.PreferredStreamingRegion ?? string.Empty,
                 [UseLocationForRegionKey] = Current.UseLocationForRegion,
                 [EnableSwipeNavigationKey] = Current.EnableSwipeNavigation,
+                [CreateShellShortcutsKey] = Current.CreateShellShortcuts,
                 [AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates,
                 [FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues),
                 [FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams),
@@ -709,28 +779,52 @@ public sealed class SettingsService : ISettingsService
         Save();
     }
 
-    public void AddLibraryFolder(string path)
+    public static string NormalizeFolderPath(string path)
     {
-        if (!Current.LibraryFolders.Contains(path, StringComparer.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        try
         {
-            Current.LibraryFolders.Add(path);
+            string full = Path.GetFullPath(path.Trim());
+            string root = Path.GetPathRoot(full) ?? string.Empty;
+            return full.Length > root.Length
+                ? Path.TrimEndingDirectorySeparator(full)
+                : full;
+        }
+        catch
+        {
+            return path.Trim();
+        }
+    }
+
+    public void AddLibraryFolder(string path) => AddLibraryFolder(path, skipBackgroundScan: false);
+
+    public void AddLibraryFolder(string path, bool skipBackgroundScan)
+    {
+        string normalized = NormalizeFolderPath(path);
+        if (string.IsNullOrWhiteSpace(normalized)) return;
+
+        if (!Current.LibraryFolders.Any(p => string.Equals(NormalizeFolderPath(p), normalized, StringComparison.OrdinalIgnoreCase)))
+        {
+            Current.LibraryFolders.Add(normalized);
             Save();
-            _ = Task.Run(async () =>
+            MediaLibraryService.StartWatchingDirectory(normalized);
+            if (!skipBackgroundScan)
             {
-                try
-                {
-                    var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(path);
-                    await MediaLibraryService.ScanFolderAsync(folder);
-                }
-                catch { /* folder may not exist or be accessible */ }
-            });
+                _ = Task.Run(() => MediaLibraryService.ScanFolderPathAsync(normalized));
+            }
         }
     }
 
     public void RemoveLibraryFolder(string path)
     {
-        Current.LibraryFolders.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        string normalized = NormalizeFolderPath(path);
+        if (string.IsNullOrWhiteSpace(normalized)) return;
+
+        Current.LibraryFolders.RemoveAll(p =>
+            string.Equals(NormalizeFolderPath(p), normalized, StringComparison.OrdinalIgnoreCase));
         Save();
+        MediaLibraryService.StopWatchingDirectory(normalized);
+        _ = MediaLibraryService.RemoveTracksUnderFolderAsync(normalized, Current.LibraryFolders.ToList());
     }
 
     public void ResetSettings()
@@ -749,10 +843,10 @@ public sealed class SettingsService : ISettingsService
                     CrossfadeEnabledKey, CrossfadeDurationKey,
                     EqualizerPresetKey, DefaultVolumeKey,
                     DefaultAspectRatioKey, EnableHoverVideoPreviewKey, PreciseSeekThumbnailsKey,
-                    HdrModeKey, AutoBoostHdrBrightnessKey, ToneMappingModeKey, PeakBrightnessNitsKey, ShowHdrBadgeKey,
+                    HdrModeKey, AutoBoostHdrBrightnessKey, ToneMappingModeKey, LegacyPeakBrightnessNitsKey, ShowHdrBadgeKey,
                     BackdropTypeKey, StudioWindowBaseKey, StudioNavRailKey, StudioCanvasKey, StudioTransportBarKey,
                     AccentColorKey, CustomAccentColorHexKey, ActiveThemePresetIdKey, CustomThemePresetsKey,
-                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, LiquidGlassBlurAmountKey, LiquidGlassRefractionAmountKey, LiquidGlassPassThroughAmountKey, LiquidGlassSheenAmountKey, AutoHideTransportBarInStreamingKey,
+                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, LiquidGlassBlurAmountKey, LiquidGlassRefractionAmountKey, LiquidGlassPassThroughAmountKey, LiquidGlassSheenAmountKey, AutoHideTransportBarInStreamingKey, CardOrientationKey,
                     ShowOpenFilesOnHomeKey, OpenFilePositionCornerKey,
                     EnableSoundEffectsKey, AutomaticLibraryScanKey,
                     RememberPlaybackPositionPerTrackKey, EnableAppLockKey, AppLockWhenMinimizedKey,
@@ -763,12 +857,31 @@ public sealed class SettingsService : ISettingsService
                     AiLyricsTranslationEnabledKey, AiTranslationTargetLanguageKey, AiSemanticSearchEnabledKey, GeminiApiKeyKey,
                     UseLocalAiKey, OllamaModelNameKey,
                     AiEqualizerMatcherEnabledKey, VoiceClarityEnabledKey, NightModeEnabledKey,
-                    SleepTimerMinutesKey, SleepAtEndOfTrackKey, CustomEqualizerGainsKey, SelectedReverbPresetKey,
+                    SleepTimerMinutesKey, SleepAtEndOfTrackKey, CustomEqualizerGainsKey, SavedCustomEqualizerGainsKey, SelectedReverbPresetKey,
                     PreferredGpuKey, PreferredStreamingRegionKey, UseLocationForRegionKey, EnableSwipeNavigationKey,
-                    AutoCheckForUpdatesKey, FavoriteSportsLeaguesKey, FavoriteSportsTeamsKey
+                    CreateShellShortcutsKey, AutoCheckForUpdatesKey, FavoriteSportsLeaguesKey, FavoriteSportsTeamsKey,
+                    LumexDisplayNameKey, LumexSharingEnabledKey, LumexMaxConcurrentPeersKey, LumexMaxUploadMbpsKey,
+                    LumexAllowLiveTranscodingKey, LumexStunServersKey, LumexCustomTurnUrlKey, LumexCustomTurnUsernameKey
                 ];
 
                 foreach (var key in allKeys)
+                {
+                    s.Values.Remove(key);
+                }
+
+                var dynamicKeys = new System.Collections.Generic.List<string>();
+                foreach (var pair in s.Values)
+                {
+                    if (pair.Key.StartsWith("TrackPos_", StringComparison.Ordinal) ||
+                        pair.Key.StartsWith("Search_", StringComparison.Ordinal) ||
+                        pair.Key.StartsWith("Recent_", StringComparison.Ordinal) ||
+                        string.Equals(pair.Key, "LastPlayedTrackId", StringComparison.Ordinal) ||
+                        string.Equals(pair.Key, "LastPlayedTrackFallback", StringComparison.Ordinal))
+                    {
+                        dynamicKeys.Add(pair.Key);
+                    }
+                }
+                foreach (var key in dynamicKeys)
                 {
                     s.Values.Remove(key);
                 }
@@ -779,8 +892,14 @@ public sealed class SettingsService : ISettingsService
             System.Diagnostics.Debug.WriteLine($"[SettingsService.ResetSettings] Error: {ex.Message}");
         }
 
+        Services.Search.SearchHistoryService.ClearHistory();
+        try { if (AppServices.HistoryService != null) _ = AppServices.HistoryService.ClearHistoryAsync(); } catch { }
+        try { Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear(); } catch { }
+
         Helpers.SecureStorageHelper.DeleteSecret("GeminiApiKey");
         _lastSavedGeminiKey = string.Empty;
+        Helpers.SecureStorageHelper.DeleteSecret("LumexTurnCredential");
+        _lastSavedTurnCredential = string.Empty;
 
         lock (_fileLock)
         {
@@ -793,6 +912,7 @@ public sealed class SettingsService : ISettingsService
         Load();
         Save();
         MediaLibraryService.ClearLibrary();
+        SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async System.Threading.Tasks.Task ResetPlaybackHistoryAndCacheAsync()
@@ -835,7 +955,9 @@ public sealed class SettingsService : ISettingsService
             var keysToRemove = new System.Collections.Generic.List<string>();
             foreach (var pair in localSettings.Values)
             {
-                if (pair.Key.StartsWith("TrackPos_"))
+                if (pair.Key.StartsWith("TrackPos_", StringComparison.Ordinal) ||
+                    string.Equals(pair.Key, "LastPlayedTrackId", StringComparison.Ordinal) ||
+                    string.Equals(pair.Key, "LastPlayedTrackFallback", StringComparison.Ordinal))
                 {
                     keysToRemove.Add(pair.Key);
                 }
@@ -862,19 +984,18 @@ public sealed class SettingsService : ISettingsService
         }
         catch { }
 
-        MediaLibraryService.ClearLibrary();
         SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     // ── Helper methods ─────────────────────────────────────────────────
 
-    private static bool ReadBool(Windows.Foundation.Collections.IPropertySet s, string key, bool defaultValue) =>
+    private static bool ReadBool(System.Collections.Generic.IDictionary<string, object> s, string key, bool defaultValue) =>
         s.TryGetValue(key, out var v) && v is bool b ? b : defaultValue;
 
-    private static int ReadInt(Windows.Foundation.Collections.IPropertySet s, string key, int defaultValue) =>
+    private static int ReadInt(System.Collections.Generic.IDictionary<string, object> s, string key, int defaultValue) =>
         s.TryGetValue(key, out var v) && (v is int i || (v is double d && (i = (int)d) == i)) ? (v is int val ? val : (int)(double)v) : defaultValue;
 
-    private static double ReadDouble(Windows.Foundation.Collections.IPropertySet s, string key, double defaultValue)
+    private static double ReadDouble(System.Collections.Generic.IDictionary<string, object> s, string key, double defaultValue)
     {
         if (!s.TryGetValue(key, out var v) || v is null) return defaultValue;
         if (v is double d) return d;
@@ -885,7 +1006,7 @@ public sealed class SettingsService : ISettingsService
         return defaultValue;
     }
 
-    private static T ParseEnum<T>(Windows.Foundation.Collections.IPropertySet s, string key, T defaultValue) where T : struct, Enum
+    private static T ParseEnum<T>(System.Collections.Generic.IDictionary<string, object> s, string key, T defaultValue) where T : struct, Enum
     {
         if (s.TryGetValue(key, out var v) && v is string str && Enum.TryParse<T>(str, out var result))
             return result;
@@ -893,7 +1014,7 @@ public sealed class SettingsService : ISettingsService
     }
 
     private static FullscreenControlsScheme ParseFullscreenControlsScheme(
-        Windows.Foundation.Collections.IPropertySet s,
+        System.Collections.Generic.IDictionary<string, object> s,
         string key,
         FullscreenControlsScheme defaultValue) =>
         ParseFullscreenControlsSchemeValue(s.TryGetValue(key, out var v) ? v : null, defaultValue);

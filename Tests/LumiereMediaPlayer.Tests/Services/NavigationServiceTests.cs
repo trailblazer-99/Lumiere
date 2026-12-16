@@ -925,4 +925,76 @@ public class NavigationServiceTests
             typeof(LumiereMediaPlayer.Pages.StreamingMoviesPage)));
         Assert.IsFalse(LumiereMediaPlayer.Services.Theme.WindowBackdropManager.ShouldSkipFluentPageTopPadding(null));
     }
+
+    [TestMethod]
+    public void ShouldCenterCollapsedRailIcons_CentersBothWindowedAndMaximizedCollapsedRails()
+    {
+        // Windowed collapsed rail (LeftCompact) and maximized ("fullscreen") collapsed rail (Left)
+        Assert.IsTrue(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: false,
+            isPaneVisible: true,
+            isCompactOrLeftPaneMode: true,
+            isMinimalDisplayMode: false,
+            viewportHeight: 900.0,
+            contentHeight: 350.0));
+
+        // Open pane must remain top-aligned
+        Assert.IsFalse(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: true,
+            isPaneVisible: true,
+            isCompactOrLeftPaneMode: true,
+            isMinimalDisplayMode: false,
+            viewportHeight: 900.0,
+            contentHeight: 350.0));
+
+        // Minimal / hidden pane or overflowing scroll viewport must not center
+        Assert.IsFalse(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: false,
+            isPaneVisible: true,
+            isCompactOrLeftPaneMode: false,
+            isMinimalDisplayMode: true,
+            viewportHeight: 680.0,
+            contentHeight: 350.0));
+
+        Assert.IsFalse(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: false,
+            isPaneVisible: true,
+            isCompactOrLeftPaneMode: true,
+            isMinimalDisplayMode: true,
+            viewportHeight: 680.0,
+            contentHeight: 350.0));
+
+        Assert.IsFalse(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: false,
+            isPaneVisible: false,
+            isCompactOrLeftPaneMode: true,
+            isMinimalDisplayMode: false,
+            viewportHeight: 900.0,
+            contentHeight: 350.0));
+
+        Assert.IsFalse(NavigationService.ShouldCenterCollapsedRailIcons(
+            isPaneOpen: false,
+            isPaneVisible: true,
+            isCompactOrLeftPaneMode: true,
+            isMinimalDisplayMode: false,
+            viewportHeight: 352.0,
+            contentHeight: 350.0));
+
+        // Regression check that MainWindow enables centering for both LeftCompact and Left rails and preserves _isNavPaneExpanded
+        var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        var mainCs = System.IO.File.ReadAllText(System.IO.Path.Combine(dir?.FullName ?? "", "MainWindow.xaml.cs"));
+        Assert.IsTrue(
+            mainCs.Contains("RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.LeftCompact ||") &&
+            mainCs.Contains("RootNavigationView.PaneDisplayMode == NavigationViewPaneDisplayMode.Left") &&
+            mainCs.Contains("NavigationService.ShouldCenterCollapsedRailIcons("),
+            "UpdateCollapsedRailIconAlignment must handle both LeftCompact and maximized Left collapsed rails via ShouldCenterCollapsedRailIcons.");
+        Assert.IsTrue(
+            mainCs.Contains("RootNavigationView.IsPaneOpen != _isNavPaneExpanded") &&
+            mainCs.Contains("RootNavigationView.IsPaneOpen = _isNavPaneExpanded;"),
+            "Maximized responsive/refresh layout paths must preserve collapsed _isNavPaneExpanded state.");
+    }
 }

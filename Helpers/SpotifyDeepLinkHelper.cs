@@ -371,7 +371,7 @@ namespace LumiereMediaPlayer.Helpers
                     return wdResult;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return (null, string.Empty);
             }
@@ -573,7 +573,7 @@ namespace LumiereMediaPlayer.Helpers
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return (null, string.Empty);
             }

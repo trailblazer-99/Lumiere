@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using Microsoft.UI.Xaml;
@@ -18,9 +19,38 @@ public static class SystemAccentProvider
 {
     private const string PersonalizeSubKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private const string DwmSubKey = @"Software\Microsoft\Windows\DWM";
+    private const uint SPI_GETHIGHCONTRAST = 0x0042;
+    private const uint HCF_HIGHCONTRASTON = 0x00000001;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct HIGHCONTRAST
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public IntPtr lpszDefaultScheme;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref HIGHCONTRAST pvParam, uint fWinIni);
+
+    private static bool QueryNativeHighContrast()
+    {
+        try
+        {
+            var hc = new HIGHCONTRAST { cbSize = (uint)Marshal.SizeOf<HIGHCONTRAST>() };
+            if (SystemParametersInfo(SPI_GETHIGHCONTRAST, hc.cbSize, ref hc, 0))
+            {
+                return (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+            }
+        }
+        catch
+        {
+        }
+        return false;
+    }
 
     private static UISettings? _uiSettings;
-    private static AccessibilitySettings? _accessibilitySettings;
     private static volatile bool _cachedHighContrast;
     private static volatile bool _accessibilityInitialized;
     private static volatile bool _cachedTransparencyEnabled = true;
@@ -34,6 +64,29 @@ public static class SystemAccentProvider
     public static event Action? SystemAccentColorValuesChanged;
     public static event Action? TransparencyEffectsChanged;
     public static event Action? HighContrastChanged;
+
+    internal static bool ComputeHighContrastTransition(
+        ref bool cachedState,
+        ref bool initialized,
+        bool newState,
+        out bool changed)
+    {
+        bool prevState = cachedState;
+        cachedState = newState;
+        changed = initialized && prevState != newState;
+        initialized = true;
+        return newState;
+    }
+
+    internal static bool RefreshCachedHighContrastState(Func<bool> queryHighContrast, out bool changed)
+    {
+        bool cached = _cachedHighContrast;
+        bool init = _accessibilityInitialized;
+        bool result = ComputeHighContrastTransition(ref cached, ref init, queryHighContrast(), out changed);
+        _cachedHighContrast = cached;
+        _accessibilityInitialized = init;
+        return result;
+    }
 
     private static void EnsureAccessibilityInitialized()
     {
@@ -49,13 +102,10 @@ public static class SystemAccentProvider
             }
             try
             {
-                _accessibilitySettings = new AccessibilitySettings();
-                _cachedHighContrast = _accessibilitySettings.HighContrast;
-                _accessibilitySettings.HighContrastChanged += (s, _) =>
-                {
-                    try { _cachedHighContrast = s.HighContrast; } catch { }
-                    HighContrastChanged?.Invoke();
-                };
+                // Desktop WinUI 3 apps (both unpackaged and runFullTrust MSIX) can safely query
+                // SPI_GETHIGHCONTRAST directly without WinRT AccessibilitySettings.HighContrastChanged,
+                // which throws first-chance COMException 0x80070490 without a CoreWindow.
+                _cachedHighContrast = QueryNativeHighContrast();
             }
             catch
             {
@@ -289,6 +339,16 @@ public static class SystemAccentProvider
                 uiSettings.ColorValuesChanged += (sender, args) =>
                 {
                     InvalidateSystemAccentCache();
+                    bool hcChanged = false;
+                    try
+                    {
+                        RefreshCachedHighContrastState(QueryNativeHighContrast, out hcChanged);
+                    }
+                    catch { }
+                    if (hcChanged)
+                    {
+                        HighContrastChanged?.Invoke();
+                    }
                     SystemAccentColorValuesChanged?.Invoke();
                     if (onColorValuesChanged != null)
                     {

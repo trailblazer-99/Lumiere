@@ -36,7 +36,9 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
     public TvEpisodeQueueOverlay()
     {
+        StartupProfiler.Mark("TvQ.Start");
         this.InitializeComponent();
+        StartupProfiler.Mark("TvQ.InitComp");
         if (DrawerContainer != null)
         {
             DrawerContainer.SizeChanged += OnDrawerContainerSizeChanged;
@@ -470,9 +472,10 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
     private void AnimateExit()
     {
-        if (DrawerContainer == null)
+        if (DrawerContainer == null || !ThemeHelper.IsAnimationEnabled)
         {
-            this.Visibility = Visibility.Collapsed;
+            CollapseDrawerOverlay();
+            _isHiding = false;
             return;
         }
 

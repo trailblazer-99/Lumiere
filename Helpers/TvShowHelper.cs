@@ -223,6 +223,17 @@ public static class TvShowHelper
             }
 
             var info = ExtractTvEpisodeInfo(video);
+            if (info == null &&
+                !string.IsNullOrWhiteSpace(video.SeriesTitle) &&
+                video.SeasonNumber > 0 &&
+                video.EpisodeNumber > 0)
+            {
+                string epTitle = !string.IsNullOrWhiteSpace(video.EpisodeTitle)
+                    ? video.EpisodeTitle.Trim()
+                    : $"Episode {video.EpisodeNumber}";
+                info = new TvEpisodeInfo(video.SeriesTitle.Trim(), video.SeasonNumber, video.EpisodeNumber, epTitle);
+            }
+
             if (info != null)
             {
                 video.SeriesTitle = info.SeriesTitle;
