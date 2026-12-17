@@ -143,7 +143,9 @@ public sealed partial class MediaCard : UserControl
     }
 
     public Visibility LocationRepVisibility => VisibilityHelper.FromBoolean(!string.IsNullOrWhiteSpace(LocationRep) || (Item?.HasLocationRep == true));
-    public Visibility LumexBadgeVisibility => VisibilityHelper.FromBoolean((Item ?? (DataContext as MediaItem))?.IsLumexStream == true);
+    public Visibility LumexBadgeVisibility => VisibilityHelper.FromBoolean(
+        (Item ?? (DataContext as MediaItem)) is { IsLumexStream: true } m &&
+        !string.Equals(m.Album, "Lumex Local Share", StringComparison.Ordinal));
     public string EffectiveLocationRep => !string.IsNullOrWhiteSpace(LocationRep) ? LocationRep : (Item?.LocationRep ?? string.Empty);
     public string EffectiveToolTip => Item?.SourcePath ?? EffectiveLocationRep;
 

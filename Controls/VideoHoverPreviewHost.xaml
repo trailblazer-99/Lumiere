@@ -347,6 +347,27 @@
                                         FontSize="16"
                                         Glyph="&#xE762;" />
                                 </Button>
+
+                                <!-- Remove from Lumex Shares Button (visible only for locally shared items on Lumex) -->
+                                <Button
+                                    x:Name="LumexRemoveButton"
+                                    AutomationProperties.Name="Remove from Lumex shares"
+                                    Width="32"
+                                    Height="32"
+                                    Padding="0"
+                                    CornerRadius="16"
+                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    ToolTipService.ToolTip="Remove from Lumex shares"
+                                    Visibility="Collapsed"
+                                    Click="OnLumexRemoveClicked">
+                                    <FontIcon
+                                        x:Name="LumexRemoveIcon"
+                                        FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                        FontSize="16"
+                                        Glyph="&#xE74D;" />
+                                </Button>
                             </StackPanel>
 
                             <!-- Right: More Options & Close Button -->

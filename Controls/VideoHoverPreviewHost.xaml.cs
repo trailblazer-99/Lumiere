@@ -701,7 +701,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         ApplyPreviewPosterAndBackdrop(sourceCard, item);
 
         // Badges
-        if (LumexBadgeBorder != null) LumexBadgeBorder.Visibility = item.IsLumexStream ? Visibility.Visible : Visibility.Collapsed;
+        bool showRemoteLumexBadge = item.IsLumexStream && !string.Equals(item.Album, "Lumex Local Share", StringComparison.Ordinal);
+        if (LumexBadgeBorder != null) LumexBadgeBorder.Visibility = showRemoteLumexBadge ? Visibility.Visible : Visibility.Collapsed;
+        bool showLumexRemove = item.IsLumexStream &&
+            App.MainWindowInstance?.ContentFrame?.Content is Pages.LumexPage &&
+            AppServices.LumexViewModel?.FindPooledCardForMedia(item)?.CanRemoveLocal == true;
+        if (LumexRemoveButton != null) LumexRemoveButton.Visibility = showLumexRemove ? Visibility.Visible : Visibility.Collapsed;
+        if (PreviewSelectButton != null) PreviewSelectButton.Visibility = showLumexRemove ? Visibility.Collapsed : Visibility.Visible;
         bool hasHdr = !string.IsNullOrWhiteSpace(item.HdrFormat) &&
                       !item.HdrFormat.Equals("SDR", StringComparison.OrdinalIgnoreCase);
         if (HdrBadgeBorder != null) HdrBadgeBorder.Visibility = hasHdr ? Visibility.Visible : Visibility.Collapsed;
@@ -817,7 +823,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private async Task StartPreviewPlaybackAsync(MediaItem targetItem, CancellationToken ct)
     {
         if (targetItem == null || !IsPreviewActive) return;
-        if (targetItem.IsLumexStream) return;
+        if (targetItem.IsLumexStream &&
+            (string.IsNullOrWhiteSpace(targetItem.SourcePath) ||
+             string.Equals(targetItem.Album, "Lumex P2P", StringComparison.Ordinal) ||
+             targetItem.SourcePath.StartsWith("http", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
         if (AppServices.PlaybackViewModel.IsVideoPlayerActive) return;
 
         var path = targetItem.SourcePath ?? targetItem.FilePath;
@@ -1158,6 +1170,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             MoreOptionsButton.BorderBrush = actionBtnBorder;
         }
         if (MoreOptionsIcon != null) MoreOptionsIcon.Foreground = iconAccentBrush;
+
+        if (LumexRemoveButton != null)
+        {
+            LumexRemoveButton.Background = actionBtnBg;
+            LumexRemoveButton.BorderBrush = actionBtnBorder;
+        }
+        if (LumexRemoveIcon != null) LumexRemoveIcon.Foreground = iconAccentBrush;
 
         if (EpisodesDropdownButton != null)
         {
@@ -3386,15 +3405,31 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
     }
 
-    private static async Task PlayLumexFromPreviewAsync(MediaItem itemToPlay)
+    private static async Task PlayLumexFromPreviewAsync(MediaItem itemToPlay, MediaItem? specificEpisode = null)
     {
         try
         {
-            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(itemToPlay).ConfigureAwait(false);
+            await AppServices.LumexPlayback.PlayFromHoverPreviewAsync(itemToPlay, specificEpisode).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[VideoHoverPreview] Failed to play Lumex item: {ex.Message}");
+        }
+    }
+
+    private async void OnLumexRemoveClicked(object sender, RoutedEventArgs e)
+    {
+        var item = _activeItem;
+        ClosePreview();
+        if (item == null) return;
+
+        try
+        {
+            await AppServices.LumexViewModel.RemovePooledCardByMediaAsync(item);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[VideoHoverPreview] Failed to remove Lumex item: {ex.Message}");
         }
     }
 
@@ -4511,8 +4546,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     private void PlayEpisode(MediaItem episode)
     {
+        if (episode == null) return;
         var activeSeries = (_activeItem?.IsSeries == true && _activeItem.Episodes?.Count > 0) ? _activeItem : (_effectiveParentSeries ?? _activeItem);
         ClosePreview();
+        if (episode.IsLumexStream || activeSeries?.IsLumexStream == true)
+        {
+            _ = PlayLumexFromPreviewAsync(activeSeries ?? episode, episode);
+            return;
+        }
         if (AppServices.VideoViewModel != null)
         {
             AppServices.VideoViewModel.PlayEpisodeFromSeries(activeSeries, episode);

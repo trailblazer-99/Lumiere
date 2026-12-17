@@ -1991,7 +1991,14 @@ public sealed partial class MainWindow : Window
         catch { }
         try
         {
-            RootGrid.Focus(FocusState.Programmatic);
+            if (ContentFrame?.Content is Pages.HomePage homePage)
+            {
+                homePage.FocusPrimaryOpenFilesButton();
+            }
+            else
+            {
+                RootGrid.Focus(FocusState.Programmatic);
+            }
         }
         catch
         {

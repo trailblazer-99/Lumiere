@@ -54,8 +54,8 @@ public static class LumexLibraryConsolidator
             });
 
             string epTitle = !string.IsNullOrWhiteSpace(parsed?.EpisodeTitle)
-                ? parsed.EpisodeTitle
-                : $"Episode {episode}";
+                ? CleanTrailingEpisodeIndexSuffix(parsed.EpisodeTitle)
+                : ExtractEpisodeTitleFallback(item.Title, episode);
 
             return new LumexEpisodeEntry(entry, series, season, episode, epTitle);
         }
@@ -76,7 +76,42 @@ public static class LumexLibraryConsolidator
             extracted.SeriesTitle,
             extracted.SeasonNumber,
             extracted.EpisodeNumber,
-            extracted.EpisodeTitle);
+            CleanTrailingEpisodeIndexSuffix(extracted.EpisodeTitle));
+    }
+
+    private static string ExtractEpisodeTitleFallback(string rawTitle, int episodeNumber)
+    {
+        if (string.IsNullOrWhiteSpace(rawTitle))
+        {
+            return $"Episode {episodeNumber}";
+        }
+
+        string cleaned = VideoMetadataHelper.CleanVideoTitle(rawTitle, stripYear: false);
+        var match = System.Text.RegularExpressions.Regex.Match(
+            cleaned,
+            @"^(?:Episode|Ep)\s*\d{1,3}\s+(?<epTitle>.+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (match.Success && !string.IsNullOrWhiteSpace(match.Groups["epTitle"].Value))
+        {
+            return CleanTrailingEpisodeIndexSuffix(match.Groups["epTitle"].Value.Trim());
+        }
+
+        return CleanTrailingEpisodeIndexSuffix(cleaned);
+    }
+
+    private static string CleanTrailingEpisodeIndexSuffix(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return title;
+        }
+
+        string trimmed = System.Text.RegularExpressions.Regex.Replace(
+            title.Trim(),
+            @"(?<=[A-Za-z])[\s._-]*\d{3}$|(?<=\S)\s+\d{3}$",
+            string.Empty).Trim();
+
+        return string.IsNullOrWhiteSpace(trimmed) ? title.Trim() : trimmed;
     }
 
     public static IReadOnlyList<LumexLibraryCardEntry> ConsolidateAndSort(IReadOnlyList<PooledMediaEntry> entries)
@@ -193,23 +228,33 @@ public static class LumexLibraryConsolidator
         LumexEpisodeEntry ep,
         string? resolvedPosterUrl = null,
         string? resolvedBackdropUrl = null,
-        string? resolvedLogoUrl = null)
+        string? resolvedLogoUrl = null,
+        string? episodeTitleOverride = null,
+        string? episodeStillUrl = null,
+        string? localSourcePath = null)
     {
         PooledMediaSource best = ep.Entry.BestSource;
         VirtualMediaItem vItem = ep.Entry.PrimaryItem;
         string? peerId = !best.OwnerPeerId.IsEmpty ? best.OwnerPeerId.Value : null;
+        string effectiveEpTitle = !string.IsNullOrWhiteSpace(episodeTitleOverride)
+            ? episodeTitleOverride.Trim()
+            : ep.EpisodeTitle;
+        LumexEpisodeEntry effectiveEntry = string.Equals(effectiveEpTitle, ep.EpisodeTitle, StringComparison.Ordinal)
+            ? ep
+            : ep with { EpisodeTitle = effectiveEpTitle };
 
         return new MediaItem
         {
             Id = BuildStableLumexItemId(peerId, best.Item.VirtualMediaId, vItem.Title, vItem.FileSizeBytes),
-            Title = FormatEpisodeDisplayTitle(ep),
+            Title = FormatEpisodeDisplayTitle(effectiveEntry),
             SeriesTitle = ep.SeriesTitle,
             SeasonNumber = ep.SeasonNumber,
             EpisodeNumber = ep.EpisodeNumber,
-            EpisodeTitle = ep.EpisodeTitle,
-            Artist = best.IsLocal ? "Local Share" : $"Lumex • {best.OwnerDisplayName}",
-            Album = "Lumex P2P",
-            SourcePath = string.Empty,
+            EpisodeTitle = effectiveEpTitle,
+            EpisodeStillUrl = episodeStillUrl,
+            Artist = best.IsLocal ? "Your Share" : $"Lumex • {best.OwnerDisplayName}",
+            Album = best.IsLocal ? "Lumex Local Share" : "Lumex P2P",
+            SourcePath = localSourcePath ?? string.Empty,
             Kind = MediaKind.Video,
             Codec = vItem.VideoCodec,
             Resolution = vItem.ResolutionLabel,

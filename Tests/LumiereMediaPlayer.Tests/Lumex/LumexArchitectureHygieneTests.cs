@@ -68,8 +68,16 @@ public class LumexArchitectureHygieneTests
             "LumexPage.xaml pooled library must use MediaCard with poster, backdrop, and title logo parity.");
         Assert.IsTrue(lumexXaml.Contains("x:Name=\"HostPerformanceButton\"") && lumexXaml.Contains("x:Name=\"HostPerformanceFlyout\""),
             "LumexPage.xaml must include the host live stream performance button and telemetry flyout.");
-        Assert.IsTrue(lumexXaml.Contains("Click=\"OnRemovePooledItemClick\""),
-            "LumexPage.xaml must let users remove videos directly from the Lumex home page.");
+        Assert.IsFalse(lumexXaml.Contains("Click=\"OnRemovePooledItemClick\""),
+            "LumexPage.xaml must keep poster cards clean without floating dustbin buttons over artwork.");
+
+        string hoverXamlCheck = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml"));
+        Assert.IsTrue(hoverXamlCheck.Contains("x:Name=\"LumexRemoveButton\"") && hoverXamlCheck.Contains("Click=\"OnLumexRemoveClicked\""),
+            "VideoHoverPreviewHost.xaml must host the Lumex share removal button in the hover action bar.");
+
+        string hoverCsCheck = File.ReadAllText(Path.Combine(root, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+        Assert.IsTrue(hoverCsCheck.Contains("PlayFromHoverPreviewAsync"),
+            "VideoHoverPreviewHost must route both hovered card play and episode play through Lumex playback.");
 
         string lumexPageCs = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml.cs"));
         Assert.IsTrue(lumexPageCs.Contains("UpdateCardOrientationLayout") && lumexPageCs.Contains("OnPooledCardRightTapped"),
@@ -713,6 +721,93 @@ public class LumexArchitectureHygieneTests
         string settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "SettingsPage.xaml"));
         Assert.IsTrue(mainWindowXaml.Contains("x:Name=\"PaneBetaBadge\""));
         Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsBetaBadge\""));
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task LumexLocalShareProvider_ConsolidatesNamedEpisodeFolderIntoSingleSeriesBanner()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_knight_{Guid.NewGuid():N}");
+        string storeDir = Path.Combine(tempDir, "store");
+        string showDir = Path.Combine(tempDir, "A Knight Of The Seven Kingdoms");
+        Directory.CreateDirectory(storeDir);
+        Directory.CreateDirectory(showDir);
+
+        string[] filenames =
+        [
+            "Episode 1 - The Hedge Knight-001.mkv",
+            "Episode 2 -Hard Salt Beef-002.mkv",
+            "Episode 3 - The Squire-003.mkv",
+            "Episode 4 - Seven-004.mkv",
+            "Episode 5 - In The Name Of The Mother-006.mkv",
+            "Episode 6 - The Morrow-005.mkv"
+        ];
+
+        foreach (string name in filenames)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(showDir, name), new byte[2048]);
+        }
+
+        try
+        {
+            var guard = new Lumiere.Infrastructure.Streaming.Storage.CanonicalShareGuard();
+            var provider = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guard, storeDir);
+            await provider.LoadAndIndexSharesAsync();
+            await provider.AddSharedFolderAsync(showDir);
+
+            var peerId = new Lumiere.Domain.Streaming.Models.PeerId("local_host");
+            var rawItems = provider.GetLocalPoolableLibraryItems();
+            Assert.AreEqual(6, rawItems.Count);
+
+            var pooled = rawItems
+                .Select(i => new Lumiere.Domain.Streaming.Policies.PooledMediaEntry(
+                    $"key:{i.VirtualMediaId:N}",
+                    i,
+                    new[]
+                    {
+                        new Lumiere.Domain.Streaming.Policies.PooledMediaSource(
+                            peerId,
+                            "Host",
+                            IsLocal: true,
+                            IsOnline: true,
+                            Lumiere.Domain.Streaming.Models.TransportLinkType.LocalHost,
+                            i)
+                    }))
+                .ToList();
+
+            var cards = LumiereMediaPlayer.Helpers.LumexLibraryConsolidator.ConsolidateAndSort(pooled);
+            Assert.AreEqual(1, cards.Count, "All 6 episodes inside one show folder must consolidate under one series banner.");
+            Assert.IsTrue(cards[0].IsSeries);
+            Assert.AreEqual("A Knight Of The Seven Kingdoms", cards[0].Title);
+            Assert.AreEqual("6 Episodes", cards[0].SeasonSubtitle);
+            Assert.AreEqual(6, cards[0].Episodes.Count);
+            Assert.AreEqual((1, 2, 3, 4, 5, 6),
+                (cards[0].Episodes[0].EpisodeNumber,
+                 cards[0].Episodes[1].EpisodeNumber,
+                 cards[0].Episodes[2].EpisodeNumber,
+                 cards[0].Episodes[3].EpisodeNumber,
+                 cards[0].Episodes[4].EpisodeNumber,
+                 cards[0].Episodes[5].EpisodeNumber));
+            Assert.AreEqual("The Hedge Knight", cards[0].Episodes[0].EpisodeTitle);
+            Assert.AreEqual("In The Name Of The Mother", cards[0].Episodes[4].EpisodeTitle);
+            Assert.AreEqual("The Morrow", cards[0].Episodes[5].EpisodeTitle);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void HomePage_RestoresInitialFocusToOpenFilesButtonInsteadOfHamburger()
+    {
+        string root = GetProjectRoot();
+        string homeCs = File.ReadAllText(Path.Combine(root, "Pages", "HomePage.xaml.cs"));
+        string mainWinCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+
+        Assert.IsTrue(homeCs.Contains("FocusPrimaryOpenFilesButton()") && homeCs.Contains("OpenFileButton.Focus(FocusState.Programmatic)"),
+            "HomePage.xaml.cs must focus OpenFileButton/FloatingOpenFileButton on initial load.");
+        Assert.IsTrue(mainWinCs.Contains("ContentFrame?.Content is Pages.HomePage homePage"),
+            "MainWindow.OnWindowLoaded must hand initial focus to HomePage Open Files instead of RootGrid -> Hamburger.");
     }
 
     private static string GetProjectRoot()

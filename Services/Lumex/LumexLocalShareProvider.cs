@@ -64,6 +64,8 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
     private readonly ConcurrentDictionary<Guid, string> _localBackdropUrls = new();
     private readonly ConcurrentDictionary<Guid, string> _localLogoUrls = new();
     private readonly ConcurrentDictionary<Guid, string> _localReleaseYears = new();
+    private readonly ConcurrentDictionary<Guid, string> _localEpisodeTitles = new();
+    private readonly ConcurrentDictionary<Guid, string> _localEpisodeStills = new();
     private readonly ConcurrentDictionary<Guid, byte> _enrichedMediaIds = new();
 
     private List<PersistedShareEntry> _persistedShares = new();
@@ -110,6 +112,12 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
 
     public string? TryGetLocalReleaseYear(Guid virtualMediaId) =>
         _localReleaseYears.TryGetValue(virtualMediaId, out string? year) ? year : null;
+
+    public string? TryGetLocalEpisodeTitle(Guid virtualMediaId) =>
+        _localEpisodeTitles.TryGetValue(virtualMediaId, out string? epTitle) ? epTitle : null;
+
+    public string? TryGetLocalEpisodeStillUrl(Guid virtualMediaId) =>
+        _localEpisodeStills.TryGetValue(virtualMediaId, out string? stillUrl) ? stillUrl : null;
 
     public event EventHandler? SharesUpdated;
 
@@ -699,6 +707,15 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             _localLogoUrls[virtualId] = wireLogoUrl;
         }
 
+        if (libraryMatch != null && !string.IsNullOrWhiteSpace(libraryMatch.EpisodeTitle))
+        {
+            _localEpisodeTitles[virtualId] = libraryMatch.EpisodeTitle.Trim();
+        }
+        if (libraryMatch != null && !string.IsNullOrWhiteSpace(libraryMatch.EpisodeStillUrl))
+        {
+            _localEpisodeStills[virtualId] = libraryMatch.EpisodeStillUrl;
+        }
+
         string? releaseYear = !string.IsNullOrWhiteSpace(libraryMatch?.ReleaseYear)
             ? libraryMatch.ReleaseYear
             : ext.TrimStart('.').ToUpperInvariant();
@@ -814,18 +831,43 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 string? httpBackdropUrl = item.BackdropUrl;
                 string? httpLogoUrl = item.LogoUrl;
                 string? resolvedYear = item.ReleaseYear;
+                string? resolvedSeries = item.SeriesTitle;
+                int? resolvedSeason = item.SeasonNumber;
+                int? resolvedEpisode = item.EpisodeNumber;
 
-                if ((string.IsNullOrWhiteSpace(httpPosterUrl) || string.IsNullOrWhiteSpace(httpBackdropUrl) || string.IsNullOrWhiteSpace(httpLogoUrl)) &&
+                bool needsTmdbLookup = string.IsNullOrWhiteSpace(httpPosterUrl) ||
+                    string.IsNullOrWhiteSpace(httpBackdropUrl) ||
+                    string.IsNullOrWhiteSpace(httpLogoUrl) ||
+                    string.IsNullOrWhiteSpace(resolvedSeries) ||
+                    !_localEpisodeStills.ContainsKey(item.VirtualMediaId);
+
+                if (needsTmdbLookup &&
                     _tmdbService != null &&
                     !VideoMetadataHelper.IsLikelyPersonalOrScreenRecording(item.Title, filePath))
                 {
-                    var tmdbArt = await TryResolveTmdbArtworkAsync(item.Title, filePath).ConfigureAwait(false);
+                    var tmdbArt = await TryResolveTmdbArtworkAsync(item.Title, filePath, item).ConfigureAwait(false);
                     httpPosterUrl ??= tmdbArt.PosterUrl;
                     httpBackdropUrl ??= tmdbArt.BackdropUrl;
                     httpLogoUrl ??= tmdbArt.LogoUrl;
                     if (!string.IsNullOrWhiteSpace(tmdbArt.ReleaseYear))
                     {
                         resolvedYear = tmdbArt.ReleaseYear;
+                    }
+                    if (string.IsNullOrWhiteSpace(resolvedSeries) && !string.IsNullOrWhiteSpace(tmdbArt.SeriesTitle))
+                    {
+                        resolvedSeries = tmdbArt.SeriesTitle;
+                        resolvedSeason ??= tmdbArt.SeasonNumber;
+                        resolvedEpisode ??= tmdbArt.EpisodeNumber;
+                    }
+                    if (!string.IsNullOrWhiteSpace(tmdbArt.EpisodeTitle))
+                    {
+                        _localEpisodeTitles[item.VirtualMediaId] = tmdbArt.EpisodeTitle;
+                        anyChanged = true;
+                    }
+                    if (!string.IsNullOrWhiteSpace(tmdbArt.EpisodeStillUrl))
+                    {
+                        _localEpisodeStills[item.VirtualMediaId] = tmdbArt.EpisodeStillUrl;
+                        anyChanged = true;
                     }
                 }
 
@@ -866,7 +908,10 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     !string.Equals(httpPosterUrl, item.PosterUrl, StringComparison.Ordinal) ||
                     !string.Equals(httpBackdropUrl, item.BackdropUrl, StringComparison.Ordinal) ||
                     !string.Equals(httpLogoUrl, item.LogoUrl, StringComparison.Ordinal) ||
-                    !string.Equals(resolvedYear, item.ReleaseYear, StringComparison.Ordinal))
+                    !string.Equals(resolvedYear, item.ReleaseYear, StringComparison.Ordinal) ||
+                    !string.Equals(resolvedSeries, item.SeriesTitle, StringComparison.Ordinal) ||
+                    resolvedSeason != item.SeasonNumber ||
+                    resolvedEpisode != item.EpisodeNumber)
                 {
                     long updatedBitrate = resolvedDuration > TimeSpan.Zero && item.FileSizeBytes > 0
                         ? Math.Max(500_000, (long)((item.FileSizeBytes * 8.0) / resolvedDuration.TotalSeconds))
@@ -874,6 +919,9 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
 
                     var updatedItem = item with
                     {
+                        SeriesTitle = resolvedSeries,
+                        SeasonNumber = resolvedSeason,
+                        EpisodeNumber = resolvedEpisode,
                         Duration = resolvedDuration,
                         Width = resolvedW,
                         Height = resolvedH,
@@ -932,11 +980,22 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         return replaced;
     }
 
-    private async Task<(string? PosterUrl, string? BackdropUrl, string? LogoUrl, string? ReleaseYear)> TryResolveTmdbArtworkAsync(string title, string filePath)
+    private sealed record TmdbResolvedShareMetadata(
+        string? PosterUrl,
+        string? BackdropUrl,
+        string? LogoUrl,
+        string? ReleaseYear,
+        string? SeriesTitle = null,
+        int? SeasonNumber = null,
+        int? EpisodeNumber = null,
+        string? EpisodeTitle = null,
+        string? EpisodeStillUrl = null);
+
+    private async Task<TmdbResolvedShareMetadata> TryResolveTmdbArtworkAsync(string title, string filePath, VirtualMediaItem? existing = null)
     {
         if (_tmdbService == null)
         {
-            return (null, null, null, null);
+            return new TmdbResolvedShareMetadata(null, null, null, null);
         }
 
         try
@@ -948,7 +1007,15 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 year = yearMatch.Groups[1].Value;
             }
 
-            var probe = new MediaItem { Title = title, SourcePath = filePath, Kind = MediaKind.Video };
+            var probe = new MediaItem
+            {
+                Title = title,
+                SourcePath = filePath,
+                Kind = MediaKind.Video,
+                SeriesTitle = existing?.SeriesTitle,
+                SeasonNumber = existing?.SeasonNumber ?? 0,
+                EpisodeNumber = existing?.EpisodeNumber ?? 0
+            };
             var ep = VideoMetadataHelper.TryCreateEpisodeLookup(probe);
             if (ep != null)
             {
@@ -956,7 +1023,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 var show = VideoMetadataHelper.SelectBestMatch(tvResults, ep.SeriesTitle, year);
                 if (show == null)
                 {
-                    return (null, null, null, null);
+                    return new TmdbResolvedShareMetadata(null, null, null, null);
                 }
 
                 var (cleanBackdrop, showLogo) = await _tmdbService.GetTvShowBackdropAndLogoAsync(show.Id).ConfigureAwait(false);
@@ -965,20 +1032,43 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 string? releaseYear = !string.IsNullOrWhiteSpace(show.FirstAirDate) && show.FirstAirDate.Length >= 4
                     ? show.FirstAirDate.Substring(0, 4)
                     : year;
-                return (posterUrl, backdropUrl, showLogo, releaseYear);
+
+                string? episodeTitle = null;
+                string? episodeStillUrl = null;
+                try
+                {
+                    var tmdbEp = await _tmdbService.GetTvEpisodeAsync(show.Id, ep.SeasonNumber, ep.EpisodeNumber).ConfigureAwait(false);
+                    if (tmdbEp != null)
+                    {
+                        episodeTitle = !string.IsNullOrWhiteSpace(tmdbEp.Name) ? tmdbEp.Name.Trim() : null;
+                        episodeStillUrl = !string.IsNullOrWhiteSpace(tmdbEp.StillPath) ? $"https://image.tmdb.org/t/p/w300{tmdbEp.StillPath}" : null;
+                    }
+                }
+                catch { }
+
+                return new TmdbResolvedShareMetadata(
+                    posterUrl,
+                    backdropUrl,
+                    showLogo,
+                    releaseYear,
+                    !string.IsNullOrWhiteSpace(show.Name) ? show.Name.Trim() : ep.SeriesTitle,
+                    ep.SeasonNumber,
+                    ep.EpisodeNumber,
+                    episodeTitle,
+                    episodeStillUrl);
             }
 
             string cleanTitle = VideoMetadataHelper.CleanVideoTitle(title);
             if (string.IsNullOrWhiteSpace(cleanTitle))
             {
-                return (null, null, null, null);
+                return new TmdbResolvedShareMetadata(null, null, null, null);
             }
 
             var movies = await _tmdbService.SearchMoviesAsync(cleanTitle).ConfigureAwait(false);
             var best = VideoMetadataHelper.SelectBestMatch(movies, cleanTitle, year);
             if (best == null)
             {
-                return (null, null, null, null);
+                return new TmdbResolvedShareMetadata(null, null, null, null);
             }
 
             var (movieBackdrop, movieLogo) = await _tmdbService.GetMovieBackdropAndLogoAsync(best.Id).ConfigureAwait(false);
@@ -987,11 +1077,11 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             string? mYear = !string.IsNullOrWhiteSpace(best.ReleaseDate) && best.ReleaseDate.Length >= 4
                 ? best.ReleaseDate.Substring(0, 4)
                 : year;
-            return (mPoster, mBackdrop, movieLogo, mYear);
+            return new TmdbResolvedShareMetadata(mPoster, mBackdrop, movieLogo, mYear);
         }
         catch { }
 
-        return (null, null, null, null);
+        return new TmdbResolvedShareMetadata(null, null, null, null);
     }
 
     private async Task<string?> ExtractAndCacheFrameThumbnailAsync(Guid virtualMediaId, string filePath, double seekSeconds, CancellationToken ct)

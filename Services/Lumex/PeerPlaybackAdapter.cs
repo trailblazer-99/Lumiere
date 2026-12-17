@@ -33,6 +33,11 @@ public interface IPeerPlaybackAdapter : IDisposable
         bool preferRemote = false,
         CancellationToken ct = default);
 
+    Task<bool> PlayFromHoverPreviewAsync(
+        MediaItem itemToPlay,
+        MediaItem? specificEpisode = null,
+        CancellationToken ct = default);
+
     Task<bool> TryPlayHistoryItemAsync(MediaItem historyItem, CancellationToken ct = default);
 
     Task StopRemotePlaybackAsync();
@@ -92,6 +97,83 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         _activeSeriesQueue = null;
         return PlayPooledSourceInternalAsync(source, preference, overrideDirectOverRelay, seriesQueue: null, seriesEpisodeInfo: null, ct);
+    }
+
+    public async Task<bool> PlayFromHoverPreviewAsync(
+        MediaItem itemToPlay,
+        MediaItem? specificEpisode = null,
+        CancellationToken ct = default)
+    {
+        if (itemToPlay == null)
+        {
+            return false;
+        }
+
+        await AppServices.LumexViewModel.EnsureInitializedAsync().ConfigureAwait(false);
+
+        var catalog = _mesh.BuildPooledCatalog();
+        var consolidated = LumexLibraryConsolidator.ConsolidateAndSort(catalog);
+        Guid? targetMediaId = specificEpisode?.LumexVirtualMediaId ?? itemToPlay.LumexVirtualMediaId;
+
+        if (targetMediaId.HasValue)
+        {
+            var matchedSeries = consolidated.FirstOrDefault(g =>
+                g.IsSeries &&
+                g.Episodes.Any(ep => ep.Entry.Sources.Any(s => s.Item.VirtualMediaId == targetMediaId.Value)));
+
+            if (matchedSeries != null)
+            {
+                int idx = -1;
+                for (int i = 0; i < matchedSeries.Episodes.Count; i++)
+                {
+                    if (matchedSeries.Episodes[i].Entry.Sources.Any(s => s.Item.VirtualMediaId == targetMediaId.Value))
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+
+                if (idx >= 0)
+                {
+                    if (!matchedSeries.Episodes[idx].Entry.BestSource.IsOnline)
+                    {
+                        NotifyPeerOfflineForHoverPlay(matchedSeries.Episodes[idx].Entry.BestSource);
+                        return false;
+                    }
+
+                    await PlayPooledSeriesAsync(matchedSeries.Episodes, idx, StreamQualityPreference.Auto, overrideDirectOverRelay: false, ct).ConfigureAwait(false);
+                    return true;
+                }
+            }
+
+            var matchedEntry = catalog.FirstOrDefault(e => e.Sources.Any(s => s.Item.VirtualMediaId == targetMediaId.Value));
+            if (matchedEntry != null)
+            {
+                if (!matchedEntry.BestSource.IsOnline)
+                {
+                    NotifyPeerOfflineForHoverPlay(matchedEntry.BestSource);
+                    return false;
+                }
+
+                await PlayPooledEntryAsync(matchedEntry, StreamQualityPreference.Auto, preferRemote: false, ct).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        return await TryPlayHistoryItemAsync(specificEpisode ?? itemToPlay, ct).ConfigureAwait(false);
+    }
+
+    private void NotifyPeerOfflineForHoverPlay(PooledMediaSource source)
+    {
+        if (!source.OwnerPeerId.IsEmpty)
+        {
+            _ = _mesh.ConnectToPeerAsync(source.OwnerPeerId, CancellationToken.None);
+        }
+
+        _ = _dispatcher.EnqueueAsync(() =>
+        {
+            AppServices.LumexViewModel.StatusMessage = $"Host peer '{source.OwnerDisplayName}' is offline. Click Connect on {source.OwnerDisplayName} first.";
+        });
     }
 
     public Task PlayPooledEntryAsync(

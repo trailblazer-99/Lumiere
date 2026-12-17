@@ -89,8 +89,13 @@ public partial class PooledItemCardModel : ObservableObject
 
         if (DisplayMedia != null)
         {
+            bool isLocal = entry.BestSource.IsLocal;
+            string? peerId = !entry.BestSource.OwnerPeerId.IsEmpty ? entry.BestSource.OwnerPeerId.Value : null;
+            string targetAlbum = isLocal ? "Lumex Local Share" : "Lumex P2P";
+
             if (!string.Equals(DisplayMedia.Title, title, StringComparison.Ordinal)) DisplayMedia.Title = title;
             if (!string.Equals(DisplayMedia.Artist, subtitle, StringComparison.Ordinal)) DisplayMedia.Artist = subtitle;
+            if (!string.Equals(DisplayMedia.Album, targetAlbum, StringComparison.Ordinal)) DisplayMedia.Album = targetAlbum;
             if (!string.Equals(DisplayMedia.LocationRep, peerSourceLabel, StringComparison.Ordinal)) DisplayMedia.LocationRep = peerSourceLabel;
             if (!string.Equals(DisplayMedia.ReleaseYear, releaseYear, StringComparison.Ordinal)) DisplayMedia.ReleaseYear = releaseYear;
             if (!string.Equals(DisplayMedia.Resolution, targetRes, StringComparison.Ordinal)) DisplayMedia.Resolution = targetRes;
@@ -98,6 +103,8 @@ public partial class PooledItemCardModel : ObservableObject
             if (!string.Equals(DisplayMedia.Codec, targetCodec, StringComparison.Ordinal)) DisplayMedia.Codec = targetCodec;
             if (DisplayMedia.FileSize != entry.PrimaryItem.FileSizeBytes) DisplayMedia.FileSize = entry.PrimaryItem.FileSizeBytes;
             if (DisplayMedia.Duration != entry.PrimaryItem.Duration) DisplayMedia.Duration = entry.PrimaryItem.Duration;
+            DisplayMedia.LumexVirtualMediaId = entry.BestSource.Item.VirtualMediaId;
+            DisplayMedia.LumexPeerId = peerId;
         }
 
         PosterUrl = posterUrl;
@@ -145,7 +152,8 @@ public partial class PooledItemCardModel : ObservableObject
         string? posterUrl,
         string? backdropUrl = null,
         string? logoUrl = null,
-        string? releaseYear = null)
+        string? releaseYear = null,
+        string? sourcePath = null)
     {
         Entry = entry;
         Title = title;
@@ -168,6 +176,8 @@ public partial class PooledItemCardModel : ObservableObject
             Kind = MediaKind.Video,
             Title = title,
             Artist = subtitle,
+            Album = entry.BestSource.IsLocal ? "Lumex Local Share" : "Lumex P2P",
+            SourcePath = sourcePath ?? string.Empty,
             LocationRep = peerSourceLabel,
             PosterUrl = posterUrl,
             BackdropUrl = backdropUrl,
@@ -177,7 +187,9 @@ public partial class PooledItemCardModel : ObservableObject
             HdrFormat = string.IsNullOrWhiteSpace(hdrBadge) ? "SDR" : hdrBadge,
             Codec = string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec) ? "Unknown" : entry.PrimaryItem.VideoCodec.ToUpperInvariant(),
             FileSize = entry.PrimaryItem.FileSizeBytes,
-            Duration = entry.PrimaryItem.Duration
+            Duration = entry.PrimaryItem.Duration,
+            LumexVirtualMediaId = entry.BestSource.Item.VirtualMediaId,
+            LumexPeerId = !entry.BestSource.OwnerPeerId.IsEmpty ? entry.BestSource.OwnerPeerId.Value : null
         };
 
         PosterUrl = posterUrl;
@@ -429,6 +441,45 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         }
 
         return _consolidatedGroupsByCardKey.TryGetValue(card.Entry.GroupKey, out var group) ? group : null;
+    }
+
+    public PooledItemCardModel? FindPooledCardForMedia(MediaItem? item)
+    {
+        if (item == null)
+        {
+            return null;
+        }
+
+        Guid? targetId = item.LumexVirtualMediaId;
+        foreach (var card in FilteredPooledItems)
+        {
+            if (ReferenceEquals(card.DisplayMedia, item))
+            {
+                return card;
+            }
+
+            if (targetId.HasValue &&
+                (card.Entry.Sources.Any(s => s.Item.VirtualMediaId == targetId.Value) ||
+                 (TryGetCardGroup(card) is { IsSeries: true } group &&
+                  group.Episodes.Any(ep => ep.Entry.Sources.Any(s => s.Item.VirtualMediaId == targetId.Value)))))
+            {
+                return card;
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<bool> RemovePooledCardByMediaAsync(MediaItem? item)
+    {
+        var card = FindPooledCardForMedia(item);
+        if (card == null || !card.CanRemoveLocal)
+        {
+            return false;
+        }
+
+        await RemovePooledCardAsync(card);
+        return true;
     }
 
     [RelayCommand]
@@ -1054,9 +1105,14 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 ? group.Episodes.All(ep => ep.Entry.BestSource.IsLocal && ep.Entry.Sources.Count == 1)
                 : (best.IsLocal && entry.Sources.Count == 1);
 
+            string cardSourcePath = best.IsLocal
+                ? (_localShares.TryGetLocalFilePath(best.Item.VirtualMediaId) ?? string.Empty)
+                : string.Empty;
+
             PooledItemCardModel card;
             if (existingByKey.TryGetValue(entry.GroupKey, out var reusableCard) &&
-                reusableCard.Entry.PrimaryItem.VirtualMediaId == entry.PrimaryItem.VirtualMediaId)
+                reusableCard.Entry.PrimaryItem.VirtualMediaId == entry.PrimaryItem.VirtualMediaId &&
+                string.Equals(reusableCard.DisplayMedia.SourcePath ?? string.Empty, cardSourcePath, StringComparison.OrdinalIgnoreCase))
             {
                 existingByKey.Remove(entry.GroupKey);
                 reusableCard.UpdateFrom(
@@ -1096,7 +1152,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     posterUrl,
                     backdropUrl,
                     logoUrl,
-                    releaseYear);
+                    releaseYear,
+                    cardSourcePath);
             }
 
             if (group.IsSeries)
@@ -1104,7 +1161,21 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 card.DisplayMedia.IsSeries = true;
                 card.DisplayMedia.SeriesTitle = group.Title;
                 card.DisplayMedia.Episodes = group.Episodes
-                    .Select(ep => LumexLibraryConsolidator.ToQueueEpisodeMediaItem(ep, posterUrl, backdropUrl, logoUrl))
+                    .Select(ep =>
+                    {
+                        var epBest = ep.Entry.BestSource;
+                        string? localPath = epBest.IsLocal ? _localShares.TryGetLocalFilePath(epBest.Item.VirtualMediaId) : null;
+                        string? epStill = _localShares.TryGetLocalEpisodeStillUrl(epBest.Item.VirtualMediaId);
+                        string? epTitleOverride = _localShares.TryGetLocalEpisodeTitle(epBest.Item.VirtualMediaId);
+                        return LumexLibraryConsolidator.ToQueueEpisodeMediaItem(
+                            ep,
+                            posterUrl,
+                            backdropUrl,
+                            logoUrl,
+                            epTitleOverride,
+                            epStill,
+                            localPath);
+                    })
                     .ToList();
             }
             else

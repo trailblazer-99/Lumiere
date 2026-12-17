@@ -345,6 +345,34 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         PageContent.Opacity = 1.0;
         RecentSection.Opacity = 1.0;
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
+        FocusPrimaryOpenFilesButton();
+    }
+
+    internal void FocusPrimaryOpenFilesButton()
+    {
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            try
+            {
+                if (!IsLoaded)
+                {
+                    return;
+                }
+
+                if (OpenFileButton != null && OpenFileButton.Visibility == Visibility.Visible)
+                {
+                    OpenFileButton.Focus(FocusState.Programmatic);
+                }
+                else if (FloatingOpenFileContainer != null &&
+                         FloatingOpenFileContainer.Visibility == Visibility.Visible &&
+                         FloatingOpenFileButton != null &&
+                         FloatingOpenFileButton.Visibility == Visibility.Visible)
+                {
+                    FloatingOpenFileButton.Focus(FocusState.Programmatic);
+                }
+            }
+            catch { }
+        });
     }
 
     private void UpdateRecentEmptyState()

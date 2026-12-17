@@ -573,48 +573,27 @@
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="vm:PooledItemCardModel">
-                                <Grid HorizontalAlignment="Center" VerticalAlignment="Top">
-                                    <Button
-                                        Style="{StaticResource CardButtonStyle}"
-                                        HorizontalAlignment="Left"
-                                        HorizontalContentAlignment="Stretch"
-                                        Tag="{x:Bind}"
-                                        Click="OnPlayPooledItemClick"
-                                        RightTapped="OnPooledCardRightTapped">
-                                        <controls:MediaCard
-                                            UseCustomContextMenu="True"
-                                            Item="{x:Bind DisplayMedia}"
-                                            CardWidth="150"
-                                            CardHeight="225"
-                                            AccentColor="{x:Bind DisplayMedia.AccentColor}"
-                                            PosterUrl="{x:Bind PosterUrl, Mode=OneWay}"
-                                            BackdropUrl="{x:Bind BackdropUrl, Mode=OneWay}"
-                                            LogoUrl="{x:Bind LogoUrl, Mode=OneWay}"
-                                            LocationRep="{x:Bind PeerSourceLabel, Mode=OneWay}"
-                                            Subtitle="{x:Bind Subtitle, Mode=OneWay}"
-                                            Title="{x:Bind Title, Mode=OneWay}" />
-                                    </Button>
-
-                                    <!-- Quick Remove Button (only on locally shared videos; sibling of card Button, never nested) -->
-                                    <Button
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Top"
-                                        Margin="8"
-                                        Width="28"
-                                        Height="28"
-                                        Padding="0"
-                                        CornerRadius="14"
-                                        Background="#CC0D1117"
-                                        BorderBrush="#55FFFFFF"
-                                        BorderThickness="1"
-                                        Visibility="{x:Bind CanRemoveLocal, Mode=OneWay}"
-                                        Tag="{x:Bind}"
-                                        Click="OnRemovePooledItemClick"
-                                        AutomationProperties.Name="Remove video from Lumex shares"
-                                        ToolTipService.ToolTip="Remove video from Lumex shares">
-                                        <FontIcon Glyph="&#xE74D;" FontSize="12" Foreground="#FFFFFFFF" />
-                                    </Button>
-                                </Grid>
+                                <Button
+                                    Style="{StaticResource CardButtonStyle}"
+                                    HorizontalAlignment="Center"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalAlignment="Top"
+                                    Tag="{x:Bind}"
+                                    Click="OnPlayPooledItemClick"
+                                    RightTapped="OnPooledCardRightTapped">
+                                    <controls:MediaCard
+                                        UseCustomContextMenu="True"
+                                        Item="{x:Bind DisplayMedia}"
+                                        CardWidth="150"
+                                        CardHeight="225"
+                                        AccentColor="{x:Bind DisplayMedia.AccentColor}"
+                                        PosterUrl="{x:Bind PosterUrl, Mode=OneWay}"
+                                        BackdropUrl="{x:Bind BackdropUrl, Mode=OneWay}"
+                                        LogoUrl="{x:Bind LogoUrl, Mode=OneWay}"
+                                        LocationRep="{x:Bind PeerSourceLabel, Mode=OneWay}"
+                                        Subtitle="{x:Bind Subtitle, Mode=OneWay}"
+                                        Title="{x:Bind Title, Mode=OneWay}" />
+                                </Button>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>

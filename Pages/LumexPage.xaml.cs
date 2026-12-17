@@ -265,21 +265,6 @@ public sealed partial class LumexPage : Page
         }
     }
 
-    private async void OnRemovePooledItemClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is FrameworkElement { Tag: PooledItemCardModel card })
-            {
-                await ViewModel.RemovePooledCardCommand.ExecuteAsync(card);
-            }
-        }
-        catch (Exception ex)
-        {
-            ViewModel.StatusMessage = ex.Message;
-        }
-    }
-
     private void OnPooledCardRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (sender is not FrameworkElement element || element.Tag is not PooledItemCardModel card)
