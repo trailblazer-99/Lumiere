@@ -157,7 +157,7 @@ export async function getReleaseFeed(): Promise<ReleaseFeedPayload> {
       if (Array.isArray(apiReleases) && apiReleases.length > 0) {
         const mapped: ReleaseAssetSummary[] = apiReleases.map((rel) => {
           const tag = rel.tag_name || '';
-          const version = tag.replace(/^v/, '').replace(/-test$/, '');
+          const version = tag.replace(/^v/, '').replace(/-(test|beta)$/, '');
           const bundle = (rel.assets || []).find((a) => a.name.endsWith('.msixbundle'));
           const cer = (rel.assets || []).find((a) => a.name.endsWith('.cer'));
           const logMatch = changelog.find((c) => c.version === version);

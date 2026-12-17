@@ -96,7 +96,7 @@ export function ReleasesFeed({ releases }: { releases: ReleaseAssetSummary[] }) 
             Stable (main)
           </ToggleButton>
           <ToggleButton size="small" checked={channel === 'preview'} onClick={() => setChannel('preview')}>
-            Pre-release (Test)
+            Beta (beta)
           </ToggleButton>
         </div>
 
@@ -116,7 +116,7 @@ export function ReleasesFeed({ releases }: { releases: ReleaseAssetSummary[] }) 
               <div className={styles.topRow}>
                 <Body1Strong>{rel.name}</Body1Strong>
                 <Badge appearance="tint" color={rel.prerelease ? 'warning' : 'success'}>
-                  {rel.prerelease ? 'Pre-release (Test)' : 'Stable'}
+                  {rel.prerelease ? 'Beta' : 'Stable'}
                 </Badge>
               </div>
               <Caption1 style={{ display: 'block', color: tokens.colorNeutralForeground3, marginTop: '4px', marginBottom: '10px' }}>

@@ -96,7 +96,7 @@ if ($IncludeGitHubApi) {
             $bundleAsset = $rel.assets | Where-Object { $_.name -like "*.msixbundle" } | Select-Object -First 1
             $cerAsset = $rel.assets | Where-Object { $_.name -like "*.cer" } | Select-Object -First 1
             $tagStr = [string]$rel.tag_name
-            $verClean = ($tagStr -replace '^v', '' -replace '-test$', '')
+            $verClean = ($tagStr -replace '^v', '' -replace '-(test|beta)$', '')
             $matchingChangelog = $changelogEntries | Where-Object { $_.version -eq $verClean } | Select-Object -First 1
 
             $sizeStr = if ($bundleAsset) { "$([math]::Round($bundleAsset.size / 1MB, 1)) MB" } else { "" }
@@ -144,7 +144,7 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
         version       = $Version
         name          = "Lumière Media Player v$Version"
         date          = $effectiveDate
-        prerelease    = ($normTag -like "*-test*")
+        prerelease    = ($normTag -match '-(test|beta)\b')
         htmlUrl       = "https://github.com/$Repository/releases/tag/$normTag"
         bundleUrl     = if ($BundleUrl) { $BundleUrl } else { "https://github.com/$Repository/releases/latest" }
         bundleName    = if ($BundleUrl) { [System.IO.Path]::GetFileName($BundleUrl) } else { "" }

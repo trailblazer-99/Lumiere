@@ -166,7 +166,7 @@ export function ReleaseDetailClient({
         <article className={styles.card}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
             <Badge appearance="tint" color={release.prerelease ? 'warning' : 'success'}>
-              {release.prerelease ? 'Pre-release (Test)' : 'Stable Release'}
+              {release.prerelease ? 'Beta Pre-release' : 'Stable Release'}
             </Badge>
             <Badge appearance="outline">{release.tag}</Badge>
             {release.date && <Caption1>{release.date}</Caption1>}

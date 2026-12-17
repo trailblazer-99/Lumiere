@@ -2,7 +2,7 @@ name: Deploy GitHub Pages Website
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
     paths:
       - 'website/**'
       - 'CHANGELOG.md'
@@ -21,11 +21,11 @@ jobs:
 
     steps:
     - name: Checkout Source Branch
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Fetch Existing gh-pages Installer Artifacts
       continue-on-error: true
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         ref: gh-pages
         path: existing_pages

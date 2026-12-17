@@ -48,7 +48,7 @@ const ERROR_SOLUTIONS: Record<ErrorCode, { title: string; cause: string; fix: st
   },
   'higher-version': {
     title: 'A higher version of this app is already installed',
-    cause: 'A newer Test pre-release or local developer build is currently installed on this PC.',
+    cause: 'A newer Beta pre-release or local developer build is currently installed on this PC.',
     fix: 'Open Windows Settings > Apps > Installed apps, uninstall Lumière Media Player first, then run the installer.',
   },
 };

@@ -2,9 +2,9 @@ name: Lumiere Media Player CI/CD
 
 on:
   push:
-    branches: [ main, master, dev, Test ]
+    branches: [ main, beta ]
   pull_request:
-    branches: [ main, master, dev ]
+    branches: [ main, beta ]
   workflow_dispatch:
     inputs:
       build_target:
@@ -23,21 +23,21 @@ jobs:
   # Job 1: Build check for Pull Requests and development branch pushes (fast build check)
   verify-build:
     name: Verify Build (x64 Release)
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && github.ref != 'refs/heads/Test')
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta')
     runs-on: windows-latest
     timeout-minutes: 20
 
     steps:
     - name: Checkout Source Code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Setup .NET SDK
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
         dotnet-version: '10.0.x'
 
     - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v2
+      uses: microsoft/setup-msbuild@v3
 
     - name: Create Config File from Template
       run: copy appsettings.json.example appsettings.json
@@ -106,16 +106,16 @@ jobs:
 
     # Upload compiled packages as a downloadable GitHub Artifact
     - name: Upload Build Package Artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: LumiereMediaPlayer-PR-Packages-${{ github.run_number }}
         path: AppPackages/**/*.msix
         retention-days: 14
 
-  # Job 2: Build, Sign, and Release Package (GitHub Pages deploy on main/master; signed pre-release on Test)
+  # Job 2: Build, Sign, and Release Package (GitHub Pages deploy on main; signed pre-release on beta)
   deploy-release:
     name: Build, Sign, and Release (${{ github.ref_name }})
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/Test')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta')
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -123,15 +123,15 @@ jobs:
 
     steps:
     - name: Checkout Source Code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Setup .NET SDK
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
         dotnet-version: '10.0.x'
 
     - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v2
+      uses: microsoft/setup-msbuild@v3
 
     - name: Create Release Config File
       shell: powershell
@@ -546,25 +546,25 @@ jobs:
           Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
         }
 
-    # Compute release metadata (production releases on main/master; pre-releases on Test)
+    # Compute release metadata (production releases on main; pre-releases on beta)
     - name: Prepare Release Metadata
       id: release_meta
       shell: powershell
       run: |
         $version = "1.0.1.$env:GITHUB_RUN_NUMBER"
-        $isTest = ($env:GITHUB_REF -eq "refs/heads/Test")
+        $isBeta = ($env:GITHUB_REF -eq "refs/heads/beta")
         $utf8NoBom = New-Object System.Text.UTF8Encoding $false
         $brandName = "Lumi$([char]0x00E8)re Media Player"
         $shortSha = if ($env:GITHUB_SHA -and $env:GITHUB_SHA.Length -ge 7) { $env:GITHUB_SHA.Substring(0, 7) } else { $env:GITHUB_SHA }
 
-        if ($isTest) {
-          $releaseTag = "v$version-test"
-          $releaseName = "$brandName v$version (Test)"
+        if ($isBeta) {
+          $releaseTag = "v$version-beta"
+          $releaseName = "$brandName v$version (Beta)"
           $prerelease = "true"
           $bodyLines = @(
-            "Test branch pre-release build of $brandName v$version (commit ``$shortSha``)."
+            "Beta branch pre-release build of $brandName v$version (commit ``$shortSha``)."
             ""
-            '> **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.'
+            '> **Note:** Built from the `beta` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.'
             ""
             "### Installation Instructions"
             ""
@@ -605,7 +605,7 @@ jobs:
 
     # Create a GitHub Release and upload the msixbundle (GitHub Releases allows files > 100MB)
     - name: Create GitHub Release
-      uses: softprops/action-gh-release@v2
+      uses: softprops/action-gh-release@v3
       with:
         files: |
           deploy/*.msixbundle
@@ -647,9 +647,9 @@ jobs:
 
     # Upload signed bundle and certificate as a downloadable GitHub Artifact
     - name: Upload Release Package Artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
-        name: LumiereMediaPlayer-${{ github.ref == 'refs/heads/Test' && 'Test' || 'Release' }}-Bundle-${{ github.run_number }}
+        name: LumiereMediaPlayer-${{ github.ref == 'refs/heads/beta' && 'Beta' || 'Release' }}-Bundle-${{ github.run_number }}
         path: |
           deploy/*.msixbundle
           Signing/LumiereMediaPlayer.cer
@@ -658,7 +658,7 @@ jobs:
     # Generate .appinstaller, replace placeholders in index.html, and stage web files
     # We remove the heavy .msixbundle from the deploy folder so it isn't pushed to gh-pages branch
     - name: Prepare Deployment Website
-      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+      if: github.ref == 'refs/heads/main'
       shell: powershell
       run: |
         # 1. Parse repository path
@@ -746,7 +746,7 @@ jobs:
 
     # Deploy the contents of the deploy/ folder to the gh-pages branch
     - name: Deploy to GitHub Pages
-      if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+      if: github.ref == 'refs/heads/main'
       uses: peaceiris/actions-gh-pages@v4
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
