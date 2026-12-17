@@ -1,6 +1,6 @@
 {
     "repository":  "trailblazer-99/Lumiere",
-    "generatedAtUtc":  "2026-12-16T16:51:49.0473132Z",
+    "generatedAtUtc":  "2026-12-17T05:19:34.5940468Z",
     "latestVersion":  "1.0.1.168",
     "changelog":  [
                       {
@@ -8,17 +8,31 @@
                           "date":  "",
                           "sections":  [
                                            {
+                                               "heading":  "Fixed",
+                                               "items":  [
+                                                             "Lumex Collection \u0026 Clean Shutdown Stability: Prevented unloaded ItemsRepeater collection-reset crashes (0x80004005 / 0xC000027B) by enabling page caching, detaching repeaters on unload, and reconciling Lumex collections in place; ensured clean WebRTC transport/runtime teardown during shutdown.",
+                                                             "Dependencies: Upgraded Microsoft.WindowsAppSDK to 2.7.2, Windows.SDK.BuildTools to 10.0.28000.3231, Concentus to 2.2.3, Azure Functions Worker SDK/HTTP extensions, MSTest 4.5.3, and web/ Next.js patch packages."
+                                                         ]
+                                           }
+                                       ]
+                      },
+                      {
+                          "version":  "1.0.1.168",
+                          "date":  "2026-12-16",
+                          "sections":  [
+                                           {
                                                "heading":  "Added",
                                                "items":  [
                                                              "Smart TMDB TV \u0026 Episode-Name Matching: Automatically resolves TV show posters, backdrops, logos, and exact episode metadata even for unnumbered files containing Show - Episode Name or show/season folders.",
-                                                             "Dual Fluent Design 2 Web Portals: Upgraded GitHub Pages installer portal (website/) and interactive Next.js + Fluent UI React 9 portal (web/)."
+                                                             "Dual Fluent Design 2 Web Portals: Upgraded GitHub Pages installer portal (website/) and interactive Next.js + Fluent UI React 9 portal (web/).",
+                                                             "Lumex P2P Quality \u0026 Source Badges: Added Lumex source badges on MediaCard and hover preview cards with unified cross-quality identity matching."
                                                          ]
                                            },
                                            {
                                                "heading":  "Improved \u0026 Fixed",
                                                "items":  [
                                                              "Lumex Cross-Device LAN Streaming: Stabilized Media Foundation DXGI handling, CMAF moof timestamp rebase, variable timeline seeking, TrueHD audio fallback, peer poster sync, and pooled Fluent cards.",
-                                                             "Settings \u0026 Theme Polish: Fixed horizontal ComboBox layout shifts across Settings controls, resolved Light-theme Fluent contrast/popup styling, and eliminated the FocusVisualPrimaryThickness startup exception."
+                                                             "Startup \u0026 Settings Polish: Applied Tier 1 cold-start optimizations, fixed horizontal ComboBox layout shifts across Settings controls, resolved the FocusVisualPrimaryThickness startup exception, and fixed Settings update button readiness (CanInstallUpdate)."
                                                          ]
                                            }
                                        ]
@@ -51,28 +65,29 @@
                          "tag":  "v1.0.1.168",
                          "version":  "1.0.1.168",
                          "name":  "Lumière Media Player v1.0.1.168",
-                         "date":  "2026-12-16",
+                         "date":  "2026-12-17",
                          "prerelease":  false,
                          "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.168",
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.168/LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
-                         "bundleSize":  "253.99 MB",
-                         "sha256":  "3FB0FF20D13F6B45739AC301D8E40757456E6D80CDFFAAC0FCC6BDE8E9BA91EA",
-                         "downloadCount":  0,
+                         "bundleSize":  "",
+                         "sha256":  "Available in GitHub Release",
+                         "downloadCount":  4,
                          "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
                          "sections":  [
                                           {
                                               "heading":  "Added",
                                               "items":  [
                                                             "Smart TMDB TV \u0026 Episode-Name Matching: Automatically resolves TV show posters, backdrops, logos, and exact episode metadata even for unnumbered files containing Show - Episode Name or show/season folders.",
-                                                            "Dual Fluent Design 2 Web Portals: Upgraded GitHub Pages installer portal (website/) and interactive Next.js + Fluent UI React 9 portal (web/)."
+                                                            "Dual Fluent Design 2 Web Portals: Upgraded GitHub Pages installer portal (website/) and interactive Next.js + Fluent UI React 9 portal (web/).",
+                                                            "Lumex P2P Quality \u0026 Source Badges: Added Lumex source badges on MediaCard and hover preview cards with unified cross-quality identity matching."
                                                         ]
                                           },
                                           {
                                               "heading":  "Improved \u0026 Fixed",
                                               "items":  [
                                                             "Lumex Cross-Device LAN Streaming: Stabilized Media Foundation DXGI handling, CMAF moof timestamp rebase, variable timeline seeking, TrueHD audio fallback, peer poster sync, and pooled Fluent cards.",
-                                                            "Settings \u0026 Theme Polish: Fixed horizontal ComboBox layout shifts across Settings controls, resolved Light-theme Fluent contrast/popup styling, and eliminated the FocusVisualPrimaryThickness startup exception."
+                                                            "Startup \u0026 Settings Polish: Applied Tier 1 cold-start optimizations, fixed horizontal ComboBox layout shifts across Settings controls, resolved the FocusVisualPrimaryThickness startup exception, and fixed Settings update button readiness (CanInstallUpdate)."
                                                         ]
                                           }
                                       ]
@@ -87,7 +102,7 @@
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.167/LumiereMediaPlayer_1.0.1.167_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.167_x64_arm64.msixbundle",
                          "bundleSize":  "254 MB",
-                         "downloadCount":  2,
+                         "downloadCount":  3,
                          "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.167/LumiereMediaPlayer.cer",
                          "sections":  {
 
