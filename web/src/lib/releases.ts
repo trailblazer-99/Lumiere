@@ -115,22 +115,22 @@ interface GitHubReleaseDto {
 }
 
 function buildFallbackReleases(changelog: ChangelogEntry[]): ReleaseAssetSummary[] {
-  const v156 = changelog.find((c) => c.version === '1.0.1.156');
+  const v168 = changelog.find((c) => c.version === '1.0.1.168');
   return [
     {
-      tag: 'v1.0.1.156',
-      version: '1.0.1.156',
-      name: 'Lumière Media Player v1.0.1.156',
-      date: v156?.date || '2026-11-13',
+      tag: 'v1.0.1.168',
+      version: '1.0.1.168',
+      name: 'Lumière Media Player v1.0.1.168',
+      date: v168?.date || '2026-12-16',
       prerelease: false,
-      htmlUrl: `https://github.com/${REPOSITORY}/releases/tag/v1.0.1.156`,
-      bundleUrl: `https://github.com/${REPOSITORY}/releases/download/v1.0.1.156/LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle`,
-      bundleName: 'LumiereMediaPlayer_1.0.1.156_x64_arm64.msixbundle',
+      htmlUrl: `https://github.com/${REPOSITORY}/releases/tag/v1.0.1.168`,
+      bundleUrl: `https://github.com/${REPOSITORY}/releases/download/v1.0.1.168/LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle`,
+      bundleName: 'LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle',
       bundleSize: '',
       sha256: '',
       downloadCount: 0,
       cerUrl: DEFAULT_CER_URL,
-      sections: v156?.sections ?? FALLBACK_CHANGELOG[1].sections,
+      sections: v168?.sections ?? FALLBACK_CHANGELOG[1].sections,
     },
   ];
 }

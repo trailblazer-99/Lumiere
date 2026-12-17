@@ -5,13 +5,20 @@ Releases are published as signed multi-architecture Windows packages (`x64` & `A
 
 ## [Unreleased]
 
+### Fixed
+- **Lumex Collection & Clean Shutdown Stability:** Prevented unloaded `ItemsRepeater` collection-reset crashes (`0x80004005` / `0xC000027B`) by enabling page caching, detaching repeaters on unload, and reconciling Lumex collections in place; ensured clean WebRTC transport/runtime teardown during shutdown.
+- **Dependencies:** Upgraded `Microsoft.WindowsAppSDK` to `2.7.2`, `Windows.SDK.BuildTools` to `10.0.28000.3231`, `Concentus` to `2.2.3`, Azure Functions Worker SDK/HTTP extensions, MSTest `4.5.3`, and `web/` Next.js patch packages.
+
+## [1.0.1.168] - 2026-12-16
+
 ### Added
 - **Smart TMDB TV & Episode-Name Matching:** Automatically resolves TV show posters, backdrops, logos, and exact episode metadata even for unnumbered files containing `Show - Episode Name` or show/season folders.
 - **Dual Fluent Design 2 Web Portals:** Upgraded GitHub Pages installer portal (`website/`) and interactive Next.js + Fluent UI React 9 portal (`web/`).
+- **Lumex P2P Quality & Source Badges:** Added Lumex source badges on `MediaCard` and hover preview cards with unified cross-quality identity matching.
 
 ### Improved & Fixed
 - **Lumex Cross-Device LAN Streaming:** Stabilized Media Foundation DXGI handling, CMAF `moof` timestamp rebase, variable timeline seeking, TrueHD audio fallback, peer poster sync, and pooled Fluent cards.
-- **Settings & Theme Polish:** Fixed horizontal `ComboBox` layout shifts across Settings controls, resolved Light-theme Fluent contrast/popup styling, and eliminated the `FocusVisualPrimaryThickness` startup exception.
+- **Startup & Settings Polish:** Applied Tier 1 cold-start optimizations, fixed horizontal `ComboBox` layout shifts across Settings controls, resolved the `FocusVisualPrimaryThickness` startup exception, and fixed Settings update button readiness (`CanInstallUpdate`).
 
 ## [1.0.1.156] - 2026-11-13
 

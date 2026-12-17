@@ -997,7 +997,8 @@ public class LumexInfrastructureAndCoordinationTests
     [TestMethod]
     public async Task SeekAwareBufferController_UsesLowLatencyChunks_AndReportsHealthyBeforeAndDuringIdle()
     {
-        Assert.AreEqual(512 * 1024, SeekAwareBufferController.ChunkSizeBytes);
+        int chunkSizeBytes = SeekAwareBufferController.ChunkSizeBytes;
+        Assert.AreEqual(512 * 1024, chunkSizeBytes);
 
         var conn = new LoopbackPairConnection { RemotePeerId = new PeerId("beef") };
         await using var buffer = new SeekAwareBufferController(Guid.NewGuid(), Guid.NewGuid(), 100_000_000, conn);

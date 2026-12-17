@@ -61,17 +61,31 @@ export const FALLBACK_CHANGELOG: ChangelogEntry[] = [
     date: '',
     sections: [
       {
+        heading: 'Fixed',
+        items: [
+          'Lumex collection lifecycle & clean WebRTC shutdown stability.',
+          'Updated WindowsAppSDK (2.7.2), BuildTools, Concentus, Azure Functions SDK, MSTest 4.5.3, and web patches.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.0.1.168',
+    date: '2026-12-16',
+    sections: [
+      {
         heading: 'Added',
         items: [
           'Smart TMDB TV & Episode-Name Matching for unnumbered Show - Episode Name files and show folders.',
           'Dual Fluent Design 2 Web Portals (GitHub Pages distribution hub and Vercel interactive Next.js experience).',
+          'Lumex P2P quality unification and MediaCard / hover preview source badges.',
         ],
       },
       {
         heading: 'Improved & Fixed',
         items: [
           'Lumex Cross-Device LAN Streaming: Media Foundation DXGI fix, CMAF moof rebase, variable seeking, and TrueHD fallback.',
-          'Settings & Theme Polish: Fixed ComboBox layout shift, Light Fluent popup contrast, and FocusVisualPrimaryThickness crash.',
+          'Startup optimization & Settings polish: Fixed ComboBox layout shift, FocusVisualPrimaryThickness crash, and update install button state.',
         ],
       },
     ],
