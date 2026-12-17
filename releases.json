@@ -1,6 +1,6 @@
 {
     "repository":  "trailblazer-99/Lumiere",
-    "generatedAtUtc":  "2026-12-17T05:33:58.0505772Z",
+    "generatedAtUtc":  "2026-12-17T11:24:38.6624717Z",
     "latestVersion":  "1.0.1.169",
     "changelog":  [
                       {
@@ -70,9 +70,9 @@
                          "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.169",
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.169/LumiereMediaPlayer_1.0.1.169_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.169_x64_arm64.msixbundle",
-                         "bundleSize":  "264.94 MB",
-                         "sha256":  "2633C09D76EE98BDB556710E85EFB9DE9040928F64708C5DC33A217678F3F8EA",
-                         "downloadCount":  0,
+                         "bundleSize":  "",
+                         "sha256":  "Available in GitHub Release",
+                         "downloadCount":  1,
                          "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
                          "sections":  {
                                           "heading":  "Fixed",
@@ -92,7 +92,7 @@
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.168/LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
                          "bundleSize":  "254 MB",
-                         "downloadCount":  6,
+                         "downloadCount":  7,
                          "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.168/LumiereMediaPlayer.cer",
                          "sections":  [
                                           {
