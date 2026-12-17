@@ -24,6 +24,7 @@ public sealed partial class LumexPage : Page
     {
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -58,6 +59,7 @@ public sealed partial class LumexPage : Page
                 _subscribed = true;
             }
 
+            AttachActiveRepeaters();
             UpdateCardOrientationLayout();
             StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
@@ -72,6 +74,9 @@ public sealed partial class LumexPage : Page
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         StopHostTelemetryTimer();
+        _isPerfFlyoutOpen = false;
+        DetachRepeaters();
+        try { App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview(); } catch { }
         if (_subscribed)
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -81,6 +86,37 @@ public sealed partial class LumexPage : Page
             }
             _subscribed = false;
         }
+    }
+
+    private void AttachActiveRepeaters()
+    {
+        try
+        {
+            if (PooledItemsRepeater != null && !ReferenceEquals(PooledItemsRepeater.ItemsSource, ViewModel.FilteredPooledItems))
+            {
+                PooledItemsRepeater.ItemsSource = ViewModel.FilteredPooledItems;
+            }
+            if (TrustedPeersRepeater != null && !ReferenceEquals(TrustedPeersRepeater.ItemsSource, ViewModel.TrustedPeers))
+            {
+                TrustedPeersRepeater.ItemsSource = ViewModel.TrustedPeers;
+            }
+            if (ActiveViewersRepeater != null)
+            {
+                ActiveViewersRepeater.ItemsSource = _isPerfFlyoutOpen ? ViewModel.ActiveViewers : null;
+            }
+        }
+        catch { }
+    }
+
+    private void DetachRepeaters()
+    {
+        try
+        {
+            if (PooledItemsRepeater != null) PooledItemsRepeater.ItemsSource = null;
+            if (TrustedPeersRepeater != null) TrustedPeersRepeater.ItemsSource = null;
+            if (ActiveViewersRepeater != null) ActiveViewersRepeater.ItemsSource = null;
+        }
+        catch { }
     }
 
     private void OnPooledItemElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -133,6 +169,14 @@ public sealed partial class LumexPage : Page
     private void OnHostPerfFlyoutOpening(object sender, object e)
     {
         _isPerfFlyoutOpen = true;
+        try
+        {
+            if (ActiveViewersRepeater != null && !ReferenceEquals(ActiveViewersRepeater.ItemsSource, ViewModel.ActiveViewers))
+            {
+                ActiveViewersRepeater.ItemsSource = ViewModel.ActiveViewers;
+            }
+        }
+        catch { }
         ViewModel.RefreshHostTelemetry();
         SyncHostTelemetryTimerState();
     }
@@ -140,6 +184,14 @@ public sealed partial class LumexPage : Page
     private void OnHostPerfFlyoutClosed(object sender, object e)
     {
         _isPerfFlyoutOpen = false;
+        try
+        {
+            if (ActiveViewersRepeater != null)
+            {
+                ActiveViewersRepeater.ItemsSource = null;
+            }
+        }
+        catch { }
         SyncHostTelemetryTimerState();
     }
 

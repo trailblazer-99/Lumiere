@@ -137,7 +137,7 @@
                                 <ToggleSwitch Grid.Column="1" MinWidth="0" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.IsSharingEnabled, Mode=TwoWay}" OnContent="On" OffContent="Paused" />
                             </Grid>
 
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ShareRoots, Mode=OneWay}">
+                            <ItemsRepeater x:Name="ShareRootsRepeater" ItemsSource="{x:Bind ViewModel.ShareRoots, Mode=OneWay}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -202,7 +202,7 @@
                     <TextBlock Text="Paired Peer Access &amp; Active Streams" FontSize="16" FontWeight="SemiBold" />
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
                         <StackPanel Spacing="12">
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
+                            <ItemsRepeater x:Name="SettingsTrustedPeersRepeater" ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
@@ -234,7 +234,7 @@
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
 
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveViewers, Mode=OneWay}">
+                            <ItemsRepeater x:Name="SettingsActiveViewersRepeater" ItemsSource="{x:Bind ViewModel.ActiveViewers, Mode=OneWay}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>

@@ -184,34 +184,41 @@ public partial class App : Application
         MainWindowContent = null!;
     }
 
+    private static int _terminateProcessOnce;
+
     /// <summary>
-    /// Gracefully initiates WinUI application shutdown and guarantees swift process termination
-    /// after a brief grace period so no background tasks, COM objects, or zombie processes linger.
+    /// Gracefully stops native WebRTC/Lumex networking, flushes logs, and exits cleanly
+    /// without re-entrantly tearing down WinUI CoreMessagingXP dispatchers.
     /// </summary>
     public static void TerminateProcessCleanly()
     {
-        LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log("[App.TerminateProcessCleanly] Initiating deferred graceful shutdown.");
-        try
+        if (Interlocked.Exchange(ref _terminateProcessOnce, 1) != 0)
         {
-            if (MainDispatcher != null)
-            {
-                MainDispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                {
-                    try { Current?.Exit(); } catch { }
-                });
-            }
-            else
-            {
-                try { Current?.Exit(); } catch { }
-            }
+            return;
         }
-        catch { }
+
+        LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log("[App.TerminateProcessCleanly] Initiating deferred graceful shutdown.");
 
         Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(850).ConfigureAwait(false);
+                if (Services != null)
+                {
+                    await AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(350)).ConfigureAwait(false);
+                }
+            }
+            catch { }
+
+            try
+            {
+                Lumiere.Infrastructure.Streaming.Transport.LibDataChannelPeerTransport.ShutdownNativeRuntime();
+            }
+            catch { }
+
+            try
+            {
+                await Task.Delay(150).ConfigureAwait(false);
             }
             catch { }
 

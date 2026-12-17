@@ -15,6 +15,7 @@ public sealed partial class LumexSettingsPage : Page
     {
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -37,6 +38,7 @@ public sealed partial class LumexSettingsPage : Page
                 ViewModel.PropertyChanged += OnViewModelPropertyChanged;
                 _subscribed = true;
             }
+            AttachRepeaters();
             SettingsStatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
         }
@@ -48,11 +50,43 @@ public sealed partial class LumexSettingsPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        DetachRepeaters();
         if (_subscribed)
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _subscribed = false;
         }
+    }
+
+    private void AttachRepeaters()
+    {
+        try
+        {
+            if (ShareRootsRepeater != null && !ReferenceEquals(ShareRootsRepeater.ItemsSource, ViewModel.ShareRoots))
+            {
+                ShareRootsRepeater.ItemsSource = ViewModel.ShareRoots;
+            }
+            if (SettingsTrustedPeersRepeater != null && !ReferenceEquals(SettingsTrustedPeersRepeater.ItemsSource, ViewModel.TrustedPeers))
+            {
+                SettingsTrustedPeersRepeater.ItemsSource = ViewModel.TrustedPeers;
+            }
+            if (SettingsActiveViewersRepeater != null && !ReferenceEquals(SettingsActiveViewersRepeater.ItemsSource, ViewModel.ActiveViewers))
+            {
+                SettingsActiveViewersRepeater.ItemsSource = ViewModel.ActiveViewers;
+            }
+        }
+        catch { }
+    }
+
+    private void DetachRepeaters()
+    {
+        try
+        {
+            if (ShareRootsRepeater != null) ShareRootsRepeater.ItemsSource = null;
+            if (SettingsTrustedPeersRepeater != null) SettingsTrustedPeersRepeater.ItemsSource = null;
+            if (SettingsActiveViewersRepeater != null) SettingsActiveViewersRepeater.ItemsSource = null;
+        }
+        catch { }
     }
 
     private void OnBackToLumexClick(object sender, RoutedEventArgs e)

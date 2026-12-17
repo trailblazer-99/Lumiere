@@ -2196,12 +2196,19 @@ public sealed partial class MainWindow : Window
         }
         try
         {
+            VideoHoverPreviewControl?.ClosePreview();
+        }
+        catch
+        {
+        }
+        try
+        {
             App.CancelBackgroundTasks();
             MediaLibraryService.CancelScanning();
             _playback.Session.CancelThumbnailPrefetch();
             AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryBannerChanged;
             AppServices.LumexMesh.MeshStateChanged -= OnLumexMeshBadgeChanged;
-            AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(300)).GetAwaiter().GetResult();
+            AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(350)).GetAwaiter().GetResult();
         }
         catch
         {

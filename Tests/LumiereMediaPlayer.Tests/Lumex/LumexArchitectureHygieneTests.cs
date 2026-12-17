@@ -417,6 +417,119 @@ public class LumexArchitectureHygieneTests
         Assert.AreEqual("C:\\cache\\poster.jpg", card.DisplayMedia.PosterUrl);
     }
 
+    [TestMethod]
+    public void LumexPages_CacheAndDetachRepeaters_AndViewModelReconcilesInPlaceWithoutReset()
+    {
+        string root = GetProjectRoot();
+
+        string lumexPageCs = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml.cs"));
+        Assert.IsTrue(lumexPageCs.Contains("NavigationCacheMode") && lumexPageCs.Contains("DetachRepeaters"),
+            "LumexPage must cache navigation state and detach ItemsRepeaters on unload so background updates never hit detached repeaters.");
+
+        string lumexSettingsCs = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml.cs"));
+        Assert.IsTrue(lumexSettingsCs.Contains("NavigationCacheMode") && lumexSettingsCs.Contains("DetachRepeaters"),
+            "LumexSettingsPage must cache navigation state and detach ItemsRepeaters on unload.");
+
+        string dispatcherCs = File.ReadAllText(Path.Combine(root, "Services", "UiDispatcherQueue.cs"));
+        Assert.IsTrue(dispatcherCs.Contains("ExecuteSafe"),
+            "UiDispatcherQueue.TryEnqueue must guard against unhandled UI exceptions reaching CoreMessagingXP fail-fast.");
+
+        string vmCs = File.ReadAllText(Path.Combine(root, "ViewModels", "Lumex", "LumexViewModel.cs"));
+        Assert.IsFalse(vmCs.Contains("FilteredPooledItems.Clear(")
+            || vmCs.Contains("ShareRoots.Clear(")
+            || vmCs.Contains("TrustedPeers.Clear(")
+            || vmCs.Contains("ActiveViewers.Clear("),
+            "LumexViewModel must reconcile UI collections in place without destructive .Clear() resets.");
+        Assert.IsTrue(vmCs.Contains("UpdateInPlace(") && vmCs.Contains("ReconcileCollectionByEquality"),
+            "LumexViewModel must reconcile pooled cards and record lists in place.");
+    }
+
+    [TestMethod]
+    public void PooledItemCardModel_UpdateFrom_PreservesReferenceAndUpdatesFieldsAndDisplayMedia()
+    {
+        var mediaGuid = Guid.NewGuid();
+        var item = new Lumiere.Domain.Streaming.Models.VirtualMediaItem(
+            mediaGuid,
+            Guid.NewGuid(),
+            "The Odyssey",
+            null,
+            null,
+            null,
+            30_000_000_000,
+            TimeSpan.FromMinutes(150),
+            ".mkv",
+            "hevc",
+            "eac3",
+            18_000_000,
+            3840,
+            2160,
+            23.976,
+            "HDR10",
+            null,
+            [],
+            [],
+            DateTimeOffset.UtcNow);
+
+        var offlineSource = new Lumiere.Domain.Streaming.Policies.PooledMediaSource(
+            new Lumiere.Domain.Streaming.Models.PeerId("peer1"),
+            "GOURAV-HP",
+            IsLocal: false,
+            IsOnline: false,
+            Lumiere.Domain.Streaming.Models.TransportLinkType.Offline,
+            item);
+
+        var entryOffline = new Lumiere.Domain.Streaming.Policies.PooledMediaEntry("odyssey-2026", item, [offlineSource]);
+        var card = new PooledItemCardModel(
+            entryOffline,
+            "The Odyssey",
+            "Offline • 4K UHD",
+            "GOURAV-HP",
+            "4K UHD",
+            "HDR10",
+            "Offline",
+            "27.94 GB",
+            isOnline: false,
+            isLocalOnly: false,
+            canRemoveLocal: false,
+            Guid.Empty,
+            posterUrl: null);
+
+        var displayRef = card.DisplayMedia;
+
+        var onlineSource = offlineSource with
+        {
+            IsOnline = true,
+            LinkType = Lumiere.Domain.Streaming.Models.TransportLinkType.LanDirect
+        };
+        var entryOnline = new Lumiere.Domain.Streaming.Policies.PooledMediaEntry("odyssey-2026", item, [onlineSource]);
+
+        card.UpdateFrom(
+            entryOnline,
+            "The Odyssey",
+            "2026 • 4K UHD",
+            "GOURAV-HP",
+            "4K UHD",
+            "HDR10",
+            "LAN Direct",
+            "27.94 GB",
+            isOnline: true,
+            isLocalOnly: false,
+            canRemoveLocal: true,
+            mediaGuid,
+            posterUrl: "C:\\posters\\odyssey.jpg",
+            backdropUrl: "C:\\backdrops\\odyssey.jpg",
+            logoUrl: "C:\\logos\\odyssey.png",
+            releaseYear: "2026");
+
+        Assert.AreSame(displayRef, card.DisplayMedia);
+        Assert.IsTrue(card.IsOnline);
+        Assert.IsTrue(card.CanRemoveLocal);
+        Assert.AreEqual("2026 • 4K UHD", card.Subtitle);
+        Assert.AreEqual("LAN Direct", card.LinkBadge);
+        Assert.AreEqual("C:\\posters\\odyssey.jpg", card.DisplayMedia.PosterUrl);
+        Assert.AreEqual("2026", card.DisplayMedia.ReleaseYear);
+    }
+
     private static string GetProjectRoot()
     {
         var currentDir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

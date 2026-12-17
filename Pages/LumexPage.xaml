@@ -181,7 +181,7 @@
                                         <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.HasActiveViewers, Mode=OneWay}">
                                             <MenuFlyoutSeparator />
                                             <TextBlock Text="Active Viewer Streams" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.ActiveViewers, Mode=OneWay}">
+                                            <ItemsRepeater x:Name="ActiveViewersRepeater" ItemsSource="{x:Bind ViewModel.ActiveViewers, Mode=OneWay}">
                                                 <ItemsRepeater.Layout>
                                                     <StackLayout Spacing="6" />
                                                 </ItemsRepeater.Layout>
@@ -344,7 +344,7 @@
                         CornerRadius="8"
                         Padding="12"
                         Visibility="{x:Bind ViewModel.HasTrustedPeers, Mode=OneWay}">
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
+                        <ItemsRepeater x:Name="TrustedPeersRepeater" ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinColumnSpacing="12" MinRowSpacing="10" MinItemWidth="290" MinItemHeight="66" ItemsJustification="Start" />
                             </ItemsRepeater.Layout>
@@ -481,9 +481,9 @@
                                             PosterUrl="{x:Bind PosterUrl, Mode=OneWay}"
                                             BackdropUrl="{x:Bind BackdropUrl, Mode=OneWay}"
                                             LogoUrl="{x:Bind LogoUrl, Mode=OneWay}"
-                                            LocationRep="{x:Bind PeerSourceLabel}"
-                                            Subtitle="{x:Bind Subtitle}"
-                                            Title="{x:Bind Title}" />
+                                            LocationRep="{x:Bind PeerSourceLabel, Mode=OneWay}"
+                                            Subtitle="{x:Bind Subtitle, Mode=OneWay}"
+                                            Title="{x:Bind Title, Mode=OneWay}" />
                                     </Button>
 
                                     <!-- Quick Remove Button (only on locally shared videos; sibling of card Button, never nested) -->
@@ -498,7 +498,7 @@
                                         Background="#B3000000"
                                         BorderBrush="#33FFFFFF"
                                         BorderThickness="1"
-                                        Visibility="{x:Bind CanRemoveLocal}"
+                                        Visibility="{x:Bind CanRemoveLocal, Mode=OneWay}"
                                         Tag="{x:Bind}"
                                         Click="OnRemovePooledItemClick"
                                         AutomationProperties.Name="Remove video from Lumex shares"

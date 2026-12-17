@@ -13,6 +13,7 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Lumex;
@@ -22,25 +23,87 @@ namespace LumiereMediaPlayer.ViewModels.Lumex;
 
 public partial class PooledItemCardModel : ObservableObject
 {
-    public PooledMediaEntry Entry { get; }
-    public string Title { get; }
-    public string Subtitle { get; }
-    public string PeerSourceLabel { get; }
-    public string ResolutionBadge { get; }
-    public string HdrBadge { get; }
-    public string LinkBadge { get; }
-    public string FileSizeText { get; }
-    public bool IsOnline { get; }
-    public bool IsLocalOnly { get; }
-    public bool CanRemoveLocal { get; }
-    public Guid LocalVirtualMediaId { get; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRemoteSource))]
+    public partial PooledMediaEntry Entry { get; set; }
+
+    [ObservableProperty] public partial string Title { get; set; }
+    [ObservableProperty] public partial string Subtitle { get; set; }
+    [ObservableProperty] public partial string PeerSourceLabel { get; set; }
+    [ObservableProperty] public partial string ResolutionBadge { get; set; }
+    [ObservableProperty] public partial string HdrBadge { get; set; }
+    [ObservableProperty] public partial string LinkBadge { get; set; }
+    [ObservableProperty] public partial string FileSizeText { get; set; }
+    [ObservableProperty] public partial bool IsOnline { get; set; }
+    [ObservableProperty] public partial bool IsLocalOnly { get; set; }
+    [ObservableProperty] public partial bool CanRemoveLocal { get; set; }
+    [ObservableProperty] public partial Guid LocalVirtualMediaId { get; set; }
 
     [ObservableProperty] public partial string? PosterUrl { get; set; }
     [ObservableProperty] public partial string? BackdropUrl { get; set; }
     [ObservableProperty] public partial string? LogoUrl { get; set; }
-    public string? ReleaseYear { get; }
+    [ObservableProperty] public partial string? ReleaseYear { get; set; }
     public MediaItem DisplayMedia { get; }
     public bool HasRemoteSource => Entry.Sources.Any(s => !s.IsLocal);
+
+    /// <summary>
+    /// Updates observable card fields in place so <see cref="ItemsRepeater"/> preserves realized containers cleanly.
+    /// </summary>
+    public void UpdateFrom(
+        PooledMediaEntry entry,
+        string title,
+        string subtitle,
+        string peerSourceLabel,
+        string resolutionBadge,
+        string hdrBadge,
+        string linkBadge,
+        string fileSizeText,
+        bool isOnline,
+        bool isLocalOnly,
+        bool canRemoveLocal,
+        Guid localVirtualMediaId,
+        string? posterUrl,
+        string? backdropUrl,
+        string? logoUrl,
+        string? releaseYear)
+    {
+        Entry = entry;
+        Title = title;
+        Subtitle = subtitle;
+        PeerSourceLabel = peerSourceLabel;
+        ResolutionBadge = resolutionBadge;
+        HdrBadge = hdrBadge;
+        LinkBadge = linkBadge;
+        FileSizeText = fileSizeText;
+        IsOnline = isOnline;
+        IsLocalOnly = isLocalOnly;
+        CanRemoveLocal = canRemoveLocal;
+        LocalVirtualMediaId = localVirtualMediaId;
+        ReleaseYear = releaseYear;
+
+        string targetRes = string.IsNullOrWhiteSpace(resolutionBadge) ? "Video" : resolutionBadge;
+        string targetHdr = string.IsNullOrWhiteSpace(hdrBadge) ? "SDR" : hdrBadge;
+        string targetCodec = string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)
+            ? "Unknown"
+            : entry.PrimaryItem.VideoCodec.ToUpperInvariant();
+
+        if (DisplayMedia != null)
+        {
+            if (!string.Equals(DisplayMedia.Title, title, StringComparison.Ordinal)) DisplayMedia.Title = title;
+            if (!string.Equals(DisplayMedia.Artist, subtitle, StringComparison.Ordinal)) DisplayMedia.Artist = subtitle;
+            if (!string.Equals(DisplayMedia.LocationRep, peerSourceLabel, StringComparison.Ordinal)) DisplayMedia.LocationRep = peerSourceLabel;
+            if (!string.Equals(DisplayMedia.ReleaseYear, releaseYear, StringComparison.Ordinal)) DisplayMedia.ReleaseYear = releaseYear;
+            if (!string.Equals(DisplayMedia.Resolution, targetRes, StringComparison.Ordinal)) DisplayMedia.Resolution = targetRes;
+            if (!string.Equals(DisplayMedia.HdrFormat, targetHdr, StringComparison.Ordinal)) DisplayMedia.HdrFormat = targetHdr;
+            if (!string.Equals(DisplayMedia.Codec, targetCodec, StringComparison.Ordinal)) DisplayMedia.Codec = targetCodec;
+            if (DisplayMedia.FileSize != entry.PrimaryItem.FileSizeBytes) DisplayMedia.FileSize = entry.PrimaryItem.FileSizeBytes;
+            if (DisplayMedia.Duration != entry.PrimaryItem.Duration) DisplayMedia.Duration = entry.PrimaryItem.Duration;
+        }
+
+        PosterUrl = posterUrl;
+        BackdropUrl = backdropUrl;
+        LogoUrl = logoUrl;
+    }
 
     partial void OnPosterUrlChanged(string? value)
     {
@@ -654,17 +717,16 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 _allPooled = _mesh.BuildPooledCatalog().ToList();
                 ApplyPoolFiltersCore();
 
-                ShareRoots.Clear();
-                foreach (var root in _localShares.GetShareRoots())
-                {
-                    ShareRoots.Add(new ShareRootDisplayModel(
+                var nextShareRoots = _localShares.GetShareRoots()
+                    .Select(root => new ShareRootDisplayModel(
                         root.ShareId,
                         root.DisplayName,
                         root.Kind == ShareKind.FolderLibrary ? "Shared Folder" : "Selected Videos",
-                        root.ItemCount));
-                }
+                        root.ItemCount))
+                    .ToList();
+                ReconcileCollectionByEquality(ShareRoots, nextShareRoots);
 
-                TrustedPeers.Clear();
+                var nextPeers = new List<TrustedPeerDisplayModel>();
                 int connectedCount = 0;
                 int connectingCount = 0;
 
@@ -690,7 +752,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                         _ => "Connect"
                     };
 
-                    TrustedPeers.Add(new TrustedPeerDisplayModel(
+                    nextPeers.Add(new TrustedPeerDisplayModel(
                         peer.Id,
                         peer.DisplayName,
                         peer.Id.ShortLabel,
@@ -703,6 +765,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                         peer.AllowLiveTranscode,
                         peer));
                 }
+
+                ReconcileCollectionByEquality(TrustedPeers, nextPeers);
 
                 var firstOnlinePeer = TrustedPeers.FirstOrDefault(p => p.IsOnline);
                 if (firstOnlinePeer != null &&
@@ -738,10 +802,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         var snapshot = _mesh.Host.GetPerformanceSnapshot();
         var viewers = _mesh.Host.GetActiveViewers();
 
-        ActiveViewers.Clear();
-        foreach (var v in viewers)
-        {
-            ActiveViewers.Add(new ActiveViewerDisplayModel(
+        var nextViewers = viewers
+            .Select(v => new ActiveViewerDisplayModel(
                 v.SessionId,
                 v.ViewerPeerId,
                 v.ViewerDisplayName,
@@ -751,8 +813,9 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 FormatBytes(v.BytesServed),
                 v.ProfileLabel,
                 FormatBitrate(v.CurrentUploadBps),
-                v.PeerRttMs > 0 ? $"{v.PeerRttMs} ms" : "-- ms"));
-        }
+                v.PeerRttMs > 0 ? $"{v.PeerRttMs} ms" : "-- ms"))
+            .ToList();
+        ReconcileCollectionByEquality(ActiveViewers, nextViewers);
 
         ActiveViewerCount = snapshot.ActiveViewerCount;
         HasActiveViewers = snapshot.ActiveViewerCount > 0;
@@ -809,7 +872,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
     private void ApplyPoolFiltersCore()
     {
-        FilteredPooledItems.Clear();
+        var existingByKey = new Dictionary<string, PooledItemCardModel>(FilteredPooledItems.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var existing in FilteredPooledItems)
+        {
+            existingByKey.TryAdd(existing.Entry.GroupKey, existing);
+        }
+
+        var nextCards = new List<PooledItemCardModel>(_allPooled.Count);
         string q = SearchQuery?.Trim() ?? string.Empty;
 
         foreach (var entry in _allPooled)
@@ -841,27 +910,86 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             else if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)) subtitleParts.Add(entry.PrimaryItem.VideoCodec.ToUpperInvariant());
             if (entry.PrimaryItem.FileSizeBytes > 0) subtitleParts.Add(FormatBytes(entry.PrimaryItem.FileSizeBytes));
             string subtitle = string.Join(" • ", subtitleParts);
+            string linkBadge = FormatLinkBadge(best.LinkType);
+            string fileSizeText = FormatBytes(entry.PrimaryItem.FileSizeBytes);
+            bool isOnline = entry.IsAnySourceOnline;
+            bool isLocalOnly = best.IsLocal && entry.Sources.Count == 1;
 
-            FilteredPooledItems.Add(new PooledItemCardModel(
-                entry,
-                entry.PrimaryItem.Title,
-                subtitle,
-                peerSourceLabel,
-                entry.PrimaryItem.ResolutionLabel,
-                entry.PrimaryItem.HdrFormat,
-                FormatLinkBadge(best.LinkType),
-                FormatBytes(entry.PrimaryItem.FileSizeBytes),
-                entry.IsAnySourceOnline,
-                best.IsLocal && entry.Sources.Count == 1,
-                canRemoveLocal,
-                localMediaId,
-                posterUrl,
-                backdropUrl,
-                logoUrl,
-                releaseYear));
+            if (existingByKey.TryGetValue(entry.GroupKey, out var reusableCard) &&
+                reusableCard.Entry.PrimaryItem.VirtualMediaId == entry.PrimaryItem.VirtualMediaId)
+            {
+                existingByKey.Remove(entry.GroupKey);
+                reusableCard.UpdateFrom(
+                    entry,
+                    entry.PrimaryItem.Title,
+                    subtitle,
+                    peerSourceLabel,
+                    entry.PrimaryItem.ResolutionLabel,
+                    entry.PrimaryItem.HdrFormat,
+                    linkBadge,
+                    fileSizeText,
+                    isOnline,
+                    isLocalOnly,
+                    canRemoveLocal,
+                    localMediaId,
+                    posterUrl,
+                    backdropUrl,
+                    logoUrl,
+                    releaseYear);
+                nextCards.Add(reusableCard);
+            }
+            else
+            {
+                nextCards.Add(new PooledItemCardModel(
+                    entry,
+                    entry.PrimaryItem.Title,
+                    subtitle,
+                    peerSourceLabel,
+                    entry.PrimaryItem.ResolutionLabel,
+                    entry.PrimaryItem.HdrFormat,
+                    linkBadge,
+                    fileSizeText,
+                    isOnline,
+                    isLocalOnly,
+                    canRemoveLocal,
+                    localMediaId,
+                    posterUrl,
+                    backdropUrl,
+                    logoUrl,
+                    releaseYear));
+            }
         }
 
+        FilteredPooledItems.UpdateInPlace(nextCards);
         IsPoolEmpty = FilteredPooledItems.Count == 0;
+    }
+
+    private static void ReconcileCollectionByEquality<T>(ObservableCollection<T> target, IReadOnlyList<T> next)
+        where T : class
+    {
+        if (next.Count == 0)
+        {
+            while (target.Count > 0)
+            {
+                target.RemoveAt(target.Count - 1);
+            }
+            return;
+        }
+
+        // Reuse identical instances so UpdateInPlace skips NotifyCollectionChanged on unchanged elements.
+        var existingByEquality = new Dictionary<T, T>(target.Count);
+        foreach (var existing in target)
+        {
+            existingByEquality.TryAdd(existing, existing);
+        }
+
+        var reconciled = new List<T>(next.Count);
+        foreach (var candidate in next)
+        {
+            reconciled.Add(existingByEquality.TryGetValue(candidate, out var preserved) ? preserved : candidate);
+        }
+
+        target.UpdateInPlace(reconciled);
     }
 
     private string? ResolveBackdropUrl(PooledMediaEntry entry, PooledMediaSource? localSource)

@@ -49,6 +49,25 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         EnsureGlobalSctpInit();
     }
 
+    /// <summary>
+    /// Stops native libdatachannel worker threads during final process shutdown after all sessions are disposed.
+    /// </summary>
+    public static void ShutdownNativeRuntime()
+    {
+        if (Interlocked.Exchange(ref _globalInitialized, 0) == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            rtcCleanup();
+        }
+        catch
+        {
+        }
+    }
+
     private static unsafe void EnsureGlobalSctpInit()
     {
         if (Interlocked.Exchange(ref _globalInitialized, 1) != 0)
@@ -712,7 +731,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             }
         }
 
-        public void NotifyLocalDescription(string sdp) => _latestLocalSdp = sdp;
+        public void NotifyLocalDescription(string sdp)
+        {
+            if (!_disposed) _latestLocalSdp = sdp;
+        }
 
         private unsafe string GetCurrentLocalDescription()
         {
@@ -723,11 +745,13 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         public void NotifyGatheringComplete()
         {
+            if (_disposed) return;
             _gatheringTcs.TrySetResult(GetCurrentLocalDescription());
         }
 
         public void NotifyConnectionState(RtcState state)
         {
+            if (_disposed) return;
             if (state == RtcState.Connected)
             {
                 RefreshLinkClassification(HasPortMap);
@@ -741,6 +765,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         public void NotifyChannelOpened(RtcChannelBinding binding)
         {
+            if (_disposed) return;
             binding.IsOpen = true;
             if (binding.IsControlChannel)
             {
@@ -758,7 +783,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         {
             binding.IsOpen = false;
             binding.NotifyBufferedAmountLow();
-            if (binding.IsControlChannel)
+            if (!_disposed && binding.IsControlChannel)
             {
                 RaiseDisconnectedOnce("Control channel closed");
             }
@@ -774,6 +799,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         public void DispatchMessage(RtcChannelBinding binding, byte[] payload)
         {
+            if (_disposed) return;
             if (binding.IsControlChannel)
             {
                 ControlMessageReceived?.Invoke(this, payload);
@@ -910,8 +936,15 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             if (_disposed) return ValueTask.CompletedTask;
             _disposed = true;
 
+            _gatheringTcs.TrySetCanceled();
+            _connectedTcs.TrySetCanceled();
+
             _sessionsByToken.TryRemove(CallbackToken, out _);
             try { rtcSetUserPointer(PeerConnectionId, null); } catch { }
+            try { rtcSetLocalDescriptionCallback(PeerConnectionId, null!); } catch { }
+            try { rtcSetGatheringStateChangeCallback(PeerConnectionId, null!); } catch { }
+            try { rtcSetStateChangeCallback(PeerConnectionId, null!); } catch { }
+            try { rtcSetDataChannelCallback(PeerConnectionId, null!); } catch { }
 
             foreach (var binding in _channels.Values)
             {
@@ -919,6 +952,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 binding.NotifyBufferedAmountLow();
                 _channelsByToken.TryRemove(binding.CallbackToken, out _);
                 try { rtcSetUserPointer(binding.ChannelId, null); } catch { }
+                try { rtcSetOpenCallback(binding.ChannelId, null!); } catch { }
+                try { rtcSetClosedCallback(binding.ChannelId, null!); } catch { }
+                try { rtcSetMessageCallback(binding.ChannelId, null!); } catch { }
+                try { rtcSetBufferedAmountLowCallback(binding.ChannelId, null!); } catch { }
                 try { rtcDeleteDataChannel(binding.ChannelId); } catch { }
             }
             _channels.Clear();

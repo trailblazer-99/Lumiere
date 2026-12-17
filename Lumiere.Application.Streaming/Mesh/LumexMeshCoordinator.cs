@@ -63,6 +63,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
     private bool _started;
     private int _disposed;
+    private Task? _shutdownTask;
 
     private sealed class PeerLinkEntry
     {
@@ -947,26 +948,24 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// Fast deterministic shutdown designed to complete well inside MainWindow's 850 ms exit timeout.
+    /// Fast deterministic shutdown designed to complete well inside MainWindow's exit timeout
+    /// while closing active WebRTC DataChannels/PeerConnections cleanly.
     /// </summary>
-    public async Task ShutdownAsync(TimeSpan budget)
+    public Task ShutdownAsync(TimeSpan budget)
     {
         if (Volatile.Read(ref _disposed) != 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        try { _lifetimeCts.Cancel(); } catch { }
-
-        using var cts = new CancellationTokenSource(budget);
-        try
+        Task? inFlight;
+        lock (_initLock)
         {
-            var stopTask = Task.WhenAll(
-                _viewer.StopAsync(),
-                _hostShare.DisposeAsync().AsTask());
-            await stopTask.WaitAsync(cts.Token).ConfigureAwait(false);
+            _shutdownTask ??= ShutdownCoreAsync(budget);
+            inFlight = _shutdownTask;
         }
-        catch { }
+
+        return inFlight;
     }
 
     public async ValueTask DisposeAsync()
@@ -976,13 +975,17 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             return;
         }
 
+        await ShutdownAsync(TimeSpan.FromMilliseconds(350)).ConfigureAwait(false);
+
+        try { _lifetimeCts.Dispose(); } catch { }
+        try { _initLock.Dispose(); } catch { }
+        try { _connectLock.Dispose(); } catch { }
+        try { _pollLock.Dispose(); } catch { }
+    }
+
+    private async Task ShutdownCoreAsync(TimeSpan budget)
+    {
         try { _lifetimeCts.Cancel(); } catch { }
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
-        try
-        {
-            await Task.WhenAll(_viewer.StopAsync(), _hostShare.DisposeAsync().AsTask()).WaitAsync(cts.Token).ConfigureAwait(false);
-        }
-        catch { }
 
         foreach (var kvp in _pendingPosters)
         {
@@ -990,9 +993,36 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         }
         _pendingPosters.Clear();
 
-        _lifetimeCts.Dispose();
-        _connectLock.Dispose();
-        await _transport.DisposeAsync().ConfigureAwait(false);
-        await _viewer.DisposeAsync().ConfigureAwait(false);
+        using var cts = new CancellationTokenSource(budget);
+        try
+        {
+            var peerCloseTasks = _peerLinks.Values
+                .Select(l => l.Connection)
+                .Where(c => c != null)
+                .Select(c => SafeDisposeAsync(c!));
+
+            await Task.WhenAll(
+                _viewer.StopAsync(),
+                SafeDisposeAsync(_hostShare),
+                Task.WhenAll(peerCloseTasks)).WaitAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch { }
+
+        try
+        {
+            await Task.WhenAll(
+                SafeDisposeAsync(_transport),
+                SafeDisposeAsync(_viewer)).WaitAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    private static async Task SafeDisposeAsync(IAsyncDisposable disposable)
+    {
+        try
+        {
+            await disposable.DisposeAsync().ConfigureAwait(false);
+        }
+        catch { }
     }
 }

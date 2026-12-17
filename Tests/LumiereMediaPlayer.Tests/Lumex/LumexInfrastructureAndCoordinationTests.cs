@@ -927,8 +927,15 @@ public class LumexInfrastructureAndCoordinationTests
             return Task.FromResult<IPeerConnection>(match);
         }
 
+        public int DisposeCount => _disposeCount;
+        private int _disposeCount;
+
         public Task AddIceCandidateAsync(PeerId remotePeerId, string candidateJson, CancellationToken ct) => Task.CompletedTask;
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref _disposeCount);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class StaticCatalogProvider : ILocalShareCatalogProvider
@@ -1544,6 +1551,29 @@ public class LumexInfrastructureAndCoordinationTests
         {
             File.Delete(tmpFile);
         }
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_ShutdownAsync_DisposesTransportOnceIdempotently()
+    {
+        var transport = new InMemorySignalTransport(new ConcurrentDictionary<(PeerId A, PeerId B), (LoopbackPairConnection CA, LoopbackPairConnection CB)>());
+        var guard = new CanonicalShareGuard();
+        await using var host = new HostShareManager(new RandomAccess64FileReader(), guard, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var bridge = new LoopbackRangeHttpServer();
+        await using var viewer = new ViewerStreamCoordinator(bridge);
+        await using var coordinator = new LumexMeshCoordinator(
+            new InMemoryPeerStore("ShutdownHost"),
+            new InMemorySignalingBus(),
+            transport,
+            host,
+            viewer,
+            new StaticCatalogProvider([]));
+
+        await coordinator.InitializeAsync("ShutdownHost");
+        await coordinator.ShutdownAsync(TimeSpan.FromMilliseconds(350));
+        await coordinator.ShutdownAsync(TimeSpan.FromMilliseconds(350));
+
+        Assert.AreEqual(1, transport.DisposeCount, "ShutdownAsync must dispose underlying transport cleanly and idempotently before process exit.");
     }
 
     private sealed class RecordingTranscoder(List<double> recordedStarts) : IHardwareTranscoder

@@ -35,12 +35,25 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
         var q = ResolveQueue();
         if (q != null)
         {
-            return q.TryEnqueue(() => action());
+            return q.TryEnqueue(() => ExecuteSafe(action));
         }
 
         // Headless test runner fallback
         Task.Run(action);
         return true;
+    }
+
+    private static void ExecuteSafe(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && ex is not AccessViolationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[UiDispatcherQueue] Unhandled callback error: {ex}");
+            try { App.LogCrash("UiDispatcherQueue", ex.Message, ex.ToString()); } catch { }
+        }
     }
 
     public Task EnqueueAsync(Action action)
