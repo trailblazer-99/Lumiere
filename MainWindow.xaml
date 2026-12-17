@@ -66,6 +66,21 @@
                             TextTrimming="CharacterEllipsis"
                             Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                             VerticalAlignment="Center" />
+                        <Border
+                            x:Name="PaneBetaBadge"
+                            Visibility="Collapsed"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Padding="6,1"
+                            VerticalAlignment="Center">
+                            <TextBlock
+                                Text="BETA"
+                                FontSize="9"
+                                FontWeight="Bold"
+                                CharacterSpacing="60"
+                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                VerticalAlignment="Center" />
+                        </Border>
                     </StackPanel>
                 </Grid>
             </NavigationView.PaneHeader>
@@ -1022,6 +1037,21 @@
                     VerticalAlignment="Center"
                     TextTrimming="CharacterEllipsis"
                     MaxWidth="240" />
+                <Border
+                    x:Name="CenteredBetaBadge"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    Padding="6,1"
+                    VerticalAlignment="Center">
+                    <TextBlock
+                        Text="BETA"
+                        FontSize="9"
+                        FontWeight="Bold"
+                        CharacterSpacing="60"
+                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                        VerticalAlignment="Center" />
+                </Border>
             </StackPanel>
 
             <!-- Custom back button for video overlay mode -->

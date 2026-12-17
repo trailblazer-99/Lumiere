@@ -897,7 +897,11 @@ public sealed partial class MainWindow
 
     private void ConfigureWindow()
     {
-        Title = "Lumière Media Player";
+        string appTitle = Services.UpdateService.GetAppDisplayTitle();
+        Title = appTitle;
+        Visibility betaBadgeVisibility = Services.UpdateService.IsBetaBuild ? Visibility.Visible : Visibility.Collapsed;
+        if (PaneBetaBadge != null) PaneBetaBadge.Visibility = betaBadgeVisibility;
+        if (CenteredBetaBadge != null) CenteredBetaBadge.Visibility = betaBadgeVisibility;
         ExtendsContentIntoTitleBar = true;
         if (AppWindowTitleBar.IsCustomizationSupported())
         {

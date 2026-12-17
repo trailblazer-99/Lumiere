@@ -55,7 +55,11 @@ public interface IPlaybackSession : IDisposable
         string? logoUrl = null,
         string? releaseYear = null,
         string? lumexPeerId = null,
-        Guid? lumexVirtualMediaId = null);
+        Guid? lumexVirtualMediaId = null,
+        string? seriesTitle = null,
+        int seasonNumber = 0,
+        int episodeNumber = 0,
+        string? episodeTitle = null);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);

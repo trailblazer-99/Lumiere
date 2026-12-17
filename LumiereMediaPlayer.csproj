@@ -30,6 +30,22 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Label="ReleaseChannel">
+    <_GitHeadFile>$(MSBuildProjectDirectory)\.git\HEAD</_GitHeadFile>
+    <_GitHeadText Condition="'$(AppReleaseChannel)' == '' and Exists('$(_GitHeadFile)')">$([System.IO.File]::ReadAllText('$(_GitHeadFile)').Trim())</_GitHeadText>
+    <AppReleaseChannel Condition="'$(AppReleaseChannel)' == '' and '$(_GitHeadText)' == 'ref: refs/heads/beta'">Beta</AppReleaseChannel>
+    <AppReleaseChannel Condition="'$(AppReleaseChannel)' == ''">Stable</AppReleaseChannel>
+    <DefineConstants Condition="'$(AppReleaseChannel)' == 'Beta'">$(DefineConstants);LUMIERE_BETA_BUILD</DefineConstants>
+    <InformationalVersion Condition="'$(InformationalVersion)' == '' and '$(AppReleaseChannel)' == 'Beta'">$(Version)-beta</InformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>ReleaseChannel</_Parameter1>
+      <_Parameter2>$(AppReleaseChannel)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <PropertyGroup Condition="'$(Platform)' == 'AnyCPU'">
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishProfile>win-x64.pubxml</PublishProfile>

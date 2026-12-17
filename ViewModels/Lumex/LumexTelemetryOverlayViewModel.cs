@@ -9,6 +9,7 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Viewer;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Lumex;
 
@@ -165,7 +166,43 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         if (_mesh == null || !IsStreamingRemote) return;
 
         var pooled = _mesh.BuildPooledCatalog();
-        foreach (var entry in pooled)
+        var consolidated = LumexLibraryConsolidator.ConsolidateAndSort(pooled);
+
+        var currentSeries = consolidated.FirstOrDefault(g =>
+            g.IsSeries &&
+            g.Episodes.Any(ep => ep.Entry.Sources.Any(s => s.Item.VirtualMediaId == _currentMediaId)));
+
+        var orderedEntries = new System.Collections.Generic.List<(PooledMediaEntry Entry, string Title)>();
+
+        if (currentSeries != null)
+        {
+            foreach (var ep in currentSeries.Episodes)
+            {
+                orderedEntries.Add((ep.Entry, LumexLibraryConsolidator.FormatEpisodeDisplayTitle(ep)));
+            }
+        }
+
+        foreach (var group in consolidated)
+        {
+            if (ReferenceEquals(group, currentSeries))
+            {
+                continue;
+            }
+
+            if (group.IsSeries)
+            {
+                foreach (var ep in group.Episodes)
+                {
+                    orderedEntries.Add((ep.Entry, $"{group.Title} · {LumexLibraryConsolidator.FormatEpisodeDisplayTitle(ep)}"));
+                }
+            }
+            else
+            {
+                orderedEntries.Add((group.PrimaryEntry, group.Title));
+            }
+        }
+
+        foreach (var (entry, displayTitle) in orderedEntries)
         {
             // Surface online remote videos from paired peers so Up Next feels like a live streaming queue.
             var remoteSource = entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline);
@@ -194,7 +231,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 
             PooledQueueItems.Add(new LumexQueueItemModel(
                 entry,
-                entry.PrimaryItem.Title,
+                displayTitle,
                 remoteSource.OwnerDisplayName,
                 entry.PrimaryItem.ResolutionLabel,
                 hdrBadge,

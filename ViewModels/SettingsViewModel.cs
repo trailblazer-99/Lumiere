@@ -239,6 +239,7 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public bool HighContrastMode { get => General.HighContrastMode; set => General.HighContrastMode = value; }
     public double TextScale { get => General.TextScale; set => General.TextScale = value; }
     public string TextScaleText => General.TextScaleText;
+    public bool IsBetaChannel => General.IsBetaChannel;
     public string AppVersionDisplay => General.AppVersionDisplay;
     public bool ReduceMotion { get => General.ReduceMotion; set => General.ReduceMotion = value; }
     public bool ScreenReaderOptimization { get => General.ScreenReaderOptimization; set => General.ScreenReaderOptimization = value; }

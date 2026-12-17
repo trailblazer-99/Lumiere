@@ -1900,7 +1900,24 @@
                         </Grid.ColumnDefinitions>
                         <Image x:Name="SettingsBrandIcon" Grid.Column="0" Width="48" Height="48" UseLayoutRounding="True" Source="ms-appx:///Assets/Icons/Lumiere_Dark_Blue_small.png" VerticalAlignment="Top" Margin="0,2,0,0" Stretch="Uniform" />
                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Top">
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="Lumi&#232;re Media Player"/>
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="Lumi&#232;re Media Player" VerticalAlignment="Center" />
+                                <Border
+                                    x:Name="SettingsBetaBadge"
+                                    Visibility="{x:Bind ViewModel.IsBetaChannel, Mode=OneWay}"
+                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    Padding="7,2"
+                                    VerticalAlignment="Center">
+                                    <TextBlock
+                                        Text="BETA"
+                                        FontSize="10"
+                                        FontWeight="Bold"
+                                        CharacterSpacing="60"
+                                        Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                        VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
                                 <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" VerticalAlignment="Center" Text="{x:Bind ViewModel.AppVersionDisplay, Mode=OneWay}"/>
                                 <Button Content="Copy version info" Click="OnCopyVersionInfoClick" FontSize="12" Padding="10,4" VerticalAlignment="Center"/>

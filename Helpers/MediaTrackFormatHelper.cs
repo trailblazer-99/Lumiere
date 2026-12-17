@@ -825,23 +825,23 @@ public static class MediaTrackFormatHelper
                     t.TransferCharacteristics = (int)ReadUint(buf, pos, (int)len);
                     break;
                 case 0x55BC: // MaxCLL (Content Light Level in nits)
-                {
-                    ulong cll = ReadUint(buf, pos, (int)len);
-                    if (cll > 0 && cll <= 20000)
                     {
-                        t.MaxCllNits = cll;
+                        ulong cll = ReadUint(buf, pos, (int)len);
+                        if (cll > 0 && cll <= 20000)
+                        {
+                            t.MaxCllNits = cll;
+                        }
+                        break;
                     }
-                    break;
-                }
                 case 0x55BD: // MaxFALL (Frame-Average Light Level in nits)
-                {
-                    ulong fall = ReadUint(buf, pos, (int)len);
-                    if (fall > 0 && fall <= 20000)
                     {
-                        t.MaxFallNits = fall;
+                        ulong fall = ReadUint(buf, pos, (int)len);
+                        if (fall > 0 && fall <= 20000)
+                        {
+                            t.MaxFallNits = fall;
+                        }
+                        break;
                     }
-                    break;
-                }
                 case 0x55D0: // MasteringMetadata
                     ParseMasteringMetadataInternal(buf, pos, elemEnd, t);
                     break;
@@ -885,23 +885,23 @@ public static class MediaTrackFormatHelper
             switch (elemId)
             {
                 case 0x55D9: // LuminanceMax
-                {
-                    float lumMax = ReadEbmlFloat(buf, pos, (int)len);
-                    if (lumMax >= 100f && lumMax <= 20000f)
                     {
-                        t.MasteringMaxLuminanceNits = lumMax;
+                        float lumMax = ReadEbmlFloat(buf, pos, (int)len);
+                        if (lumMax >= 100f && lumMax <= 20000f)
+                        {
+                            t.MasteringMaxLuminanceNits = lumMax;
+                        }
+                        break;
                     }
-                    break;
-                }
                 case 0x55DA: // LuminanceMin
-                {
-                    float lumMin = ReadEbmlFloat(buf, pos, (int)len);
-                    if (lumMin >= 0f && lumMin <= 20f)
                     {
-                        t.MasteringMinLuminanceNits = lumMin;
+                        float lumMin = ReadEbmlFloat(buf, pos, (int)len);
+                        if (lumMin >= 0f && lumMin <= 20f)
+                        {
+                            t.MasteringMinLuminanceNits = lumMin;
+                        }
+                        break;
                     }
-                    break;
-                }
             }
 
             pos = elemEnd;

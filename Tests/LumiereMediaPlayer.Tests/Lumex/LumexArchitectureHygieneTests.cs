@@ -113,6 +113,39 @@ public class LumexArchitectureHygieneTests
     }
 
     [TestMethod]
+    public void LumexUi_AlignsToWinUi3FluentDesign_AndPreventsClippingAndCrushing()
+    {
+        string root = GetProjectRoot();
+        string lumexXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml"));
+        string lumexSettingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
+        string flyoutXaml = File.ReadAllText(Path.Combine(root, "Controls", "LumexStreamFlyout.xaml"));
+
+        // LumexPage header wraps cleanly and clears floating TransportBar at bottom
+        Assert.IsTrue(lumexXaml.Contains("<controls:WrapPanel") && lumexXaml.Contains("Padding=\"0,0,0,104\""),
+            "LumexPage.xaml must wrap header elements cleanly and keep bottom clearance above TransportBar.");
+        Assert.IsTrue(lumexXaml.Contains("MinItemWidth=\"340\""),
+            "LumexPage.xaml TrustedPeersRepeater must allocate >= 340 DIP per peer card so display names/status are not crushed.");
+        Assert.IsTrue(lumexXaml.Contains("TextOnAccentFillColorPrimaryBrush"),
+            "LumexPage.xaml AccentButtonStyle buttons must override global FontIcon tint with TextOnAccentFillColorPrimaryBrush.");
+        Assert.IsFalse(lumexXaml.Contains("Width=\"340\"\r\n                    Height=\"36\"") || lumexXaml.Contains("Width=\"340\"\n                    Height=\"36\""),
+            "LumexPage.xaml search box must use MaxWidth + Stretch instead of a rigid Width=340 that clips on narrow windows.");
+
+        // LumexSettingsPage uses Lumiere SettingsCard/SectionHeader conventions and stacks narrow columns
+        Assert.IsTrue(lumexSettingsXaml.Contains("SettingsCardTopStyle") && lumexSettingsXaml.Contains("SectionHeaderTextStyle"),
+            "LumexSettingsPage.xaml must reuse SettingsPage SettingsCard* and SectionHeaderTextStyle tokens.");
+        Assert.IsTrue(lumexSettingsXaml.Contains("CustomTurnUserBox.(Grid.Row)") && lumexSettingsXaml.Contains("UploadCapNumberBox.(Grid.Row)"),
+            "LumexSettingsPage.xaml NarrowState must stack multi-column NumberBox and TURN inputs to avoid horizontal crushing.");
+        Assert.IsTrue(lumexSettingsXaml.Contains("Padding=\"0,0,0,104\""),
+            "LumexSettingsPage.xaml must reserve bottom clearance above TransportBar.");
+        Assert.IsTrue(lumexSettingsXaml.Contains("TextOnAccentFillColorPrimaryBrush"),
+            "LumexSettingsPage.xaml AccentButtonStyle Share Video Files icon/text must use TextOnAccentFillColorPrimaryBrush.");
+
+        // LumexStreamFlyout uses SDK typography and corner tokens cleanly
+        Assert.IsTrue(flyoutXaml.Contains("ControlCornerRadius") && flyoutXaml.Contains("OverlayCornerRadius") && flyoutXaml.Contains("CaptionTextStyle"),
+            "LumexStreamFlyout.xaml must align to WinUI 3 ControlCornerRadius/OverlayCornerRadius and CaptionTextStyle tokens.");
+    }
+
+    [TestMethod]
     public void MediaItem_LumexIdentityKey_MatchesAcrossQualitiesAndPorts()
     {
         var mediaGuid = Guid.NewGuid();
@@ -528,6 +561,158 @@ public class LumexArchitectureHygieneTests
         Assert.AreEqual("LAN Direct", card.LinkBadge);
         Assert.AreEqual("C:\\posters\\odyssey.jpg", card.DisplayMedia.PosterUrl);
         Assert.AreEqual("2026", card.DisplayMedia.ReleaseYear);
+    }
+
+    [TestMethod]
+    public void LumexLibraryConsolidator_GroupsTvShowsAndSortsEpisodesLikeMainApp()
+    {
+        var onlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("peer_online");
+        var offlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("peer_offline");
+
+        Lumiere.Domain.Streaming.Policies.PooledMediaEntry MakeEntry(string key, string title, bool isOnline, string? series = null, int? season = null, int? ep = null)
+        {
+            var owner = isOnline ? onlinePeer : offlinePeer;
+            var item = new Lumiere.Domain.Streaming.Models.VirtualMediaItem(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                title,
+                series,
+                season,
+                ep,
+                2_000_000_000,
+                TimeSpan.FromMinutes(45),
+                ".mkv",
+                "hevc",
+                "eac3",
+                8_000_000,
+                1920,
+                1080,
+                23.976,
+                "SDR",
+                null,
+                [],
+                [],
+                DateTimeOffset.UtcNow);
+            var src = new Lumiere.Domain.Streaming.Policies.PooledMediaSource(
+                owner,
+                isOnline ? "HostOnline" : "HostOffline",
+                IsLocal: false,
+                IsOnline: isOnline,
+                isOnline ? Lumiere.Domain.Streaming.Models.TransportLinkType.LanDirect : Lumiere.Domain.Streaming.Models.TransportLinkType.Offline,
+                item);
+            return new Lumiere.Domain.Streaming.Policies.PooledMediaEntry(key, item, [src]);
+        }
+
+        var raw = new[]
+        {
+            MakeEntry("ep-s2e1", "Breaking.Bad.S02E01.Seven.Thirty-Seven.1080p", isOnline: true, "Breaking Bad", 2, 1),
+            MakeEntry("ep-s1e2", "Breaking.Bad.S01E02.Cat.in.the.Bag.1080p", isOnline: true),
+            MakeEntry("ep-s1e1", "Breaking.Bad.S01E01.Pilot.1080p", isOnline: true, "Breaking Bad", 1, 1),
+            MakeEntry("movie-dune", "Dune Part Two", isOnline: true),
+            MakeEntry("ep-andor", "Andor.S01E01.Kassa.1080p", isOnline: false, "Andor", 1, 1)
+        };
+
+        var consolidated = LumiereMediaPlayer.Helpers.LumexLibraryConsolidator.ConsolidateAndSort(raw);
+        Assert.AreEqual(3, consolidated.Count, "3 TV episodes of Breaking Bad must consolidate into 1 show + 1 movie + 1 offline show.");
+
+        Assert.AreEqual("Breaking Bad", consolidated[0].Title);
+        Assert.IsTrue(consolidated[0].IsSeries);
+        Assert.AreEqual("2 Seasons • 3 Episodes", consolidated[0].SeasonSubtitle);
+        Assert.AreEqual(3, consolidated[0].Episodes.Count);
+        Assert.AreEqual((1, 1), (consolidated[0].Episodes[0].SeasonNumber, consolidated[0].Episodes[0].EpisodeNumber));
+        Assert.AreEqual((1, 2), (consolidated[0].Episodes[1].SeasonNumber, consolidated[0].Episodes[1].EpisodeNumber));
+        Assert.AreEqual((2, 1), (consolidated[0].Episodes[2].SeasonNumber, consolidated[0].Episodes[2].EpisodeNumber));
+
+        Assert.AreEqual("Dune Part Two", consolidated[1].Title);
+        Assert.IsFalse(consolidated[1].IsSeries);
+
+        Assert.AreEqual("Andor", consolidated[2].Title);
+        Assert.IsTrue(consolidated[2].IsSeries);
+        Assert.IsFalse(consolidated[2].IsAnyOnline);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task LumexLocalShareProvider_PopulatesTvEpisodeMetadataAndBatchRemovesSeries()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_tv_{Guid.NewGuid():N}");
+        string storeDir = Path.Combine(tempDir, "store");
+        string showDir = Path.Combine(tempDir, "Severance", "Season 1");
+        Directory.CreateDirectory(storeDir);
+        Directory.CreateDirectory(showDir);
+
+        string ep1 = Path.Combine(showDir, "Severance.S01E01.Good.News.About.Hell.mkv");
+        string ep2 = Path.Combine(showDir, "Severance.S01E02.Half.Loop.mkv");
+        string movie = Path.Combine(tempDir, "Arrival (2016) 1080p.mkv");
+        await File.WriteAllBytesAsync(ep1, new byte[2048]);
+        await File.WriteAllBytesAsync(ep2, new byte[2048]);
+        await File.WriteAllBytesAsync(movie, new byte[2048]);
+
+        try
+        {
+            var guard = new Lumiere.Infrastructure.Streaming.Storage.CanonicalShareGuard();
+            var provider = new LumiereMediaPlayer.Services.Lumex.LumexLocalShareProvider(guard, storeDir);
+            await provider.LoadAndIndexSharesAsync();
+            await provider.AddSharedFolderAsync(tempDir);
+
+            var items = provider.GetLocalPoolableLibraryItems();
+            Assert.AreEqual(3, items.Count);
+
+            var tvItems = items.Where(i => i.SeriesTitle != null).OrderBy(i => i.EpisodeNumber).ToList();
+            Assert.AreEqual(2, tvItems.Count);
+            Assert.AreEqual("Severance", tvItems[0].SeriesTitle);
+            Assert.AreEqual(1, tvItems[0].SeasonNumber);
+            Assert.AreEqual(1, tvItems[0].EpisodeNumber);
+            Assert.AreEqual(2, tvItems[1].EpisodeNumber);
+
+            bool removed = await provider.RemoveLocalMediaRangeAsync(tvItems.Select(t => t.VirtualMediaId));
+            Assert.IsTrue(removed);
+            Assert.AreEqual(1, provider.GetLocalPoolableLibraryItems().Count);
+            Assert.AreEqual("Arrival (2016) 1080p", provider.GetLocalPoolableLibraryItems()[0].Title);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void LumexUi_ConnectedPeerDisplaysDisconnectToggle()
+    {
+        string root = GetProjectRoot();
+        string lumexVm = File.ReadAllText(Path.Combine(root, "ViewModels", "Lumex", "LumexViewModel.cs"));
+        string lumexXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml"));
+        string coordinatorCs = File.ReadAllText(Path.Combine(root, "Lumiere.Application.Streaming", "Mesh", "LumexMeshCoordinator.cs"));
+
+        Assert.IsTrue(lumexVm.Contains("PeerLinkStatus.Connected => \"Disconnect\""));
+        Assert.IsTrue(lumexVm.Contains("_mesh.IsPeerConnectedOrConnecting(peerId)"));
+        Assert.IsTrue(coordinatorCs.Contains("public bool IsPeerConnectedOrConnecting(PeerId peerId)"));
+        Assert.IsTrue(lumexXaml.Contains("Content=\"{x:Bind ActionLabel}\""));
+        Assert.IsTrue(lumexXaml.Contains("MinWidth=\"96\""));
+    }
+
+    [TestMethod]
+    public void BetaBranchBuild_MarksAppDisplayTitleAndWorkflowAsBeta()
+    {
+        string root = GetProjectRoot();
+        string headPath = Path.Combine(root, ".git", "HEAD");
+        string headRef = File.Exists(headPath) ? File.ReadAllText(headPath).Trim() : string.Empty;
+
+        if (string.Equals(headRef, "ref: refs/heads/beta", StringComparison.Ordinal))
+        {
+            Assert.IsTrue(UpdateService.IsBetaBuild, "Builds from the beta branch must identify as Beta at runtime.");
+            Assert.AreEqual("Beta", UpdateService.GetCurrentReleaseChannel());
+            Assert.IsTrue(UpdateService.GetAppDisplayTitle().Contains("(Beta)", StringComparison.Ordinal));
+        }
+
+        string buildYml = File.ReadAllText(Path.Combine(root, ".github", "workflows", "build.yml"));
+        Assert.IsTrue(buildYml.Contains("$appDisplayName = if ($isBeta) { \"$brandName (Beta)\" } else { $brandName }"));
+        Assert.IsTrue(buildYml.Contains("AppReleaseChannel"));
+        Assert.IsTrue(buildYml.Contains("_Beta_x64_arm64.msixbundle"));
+
+        string mainWindowXaml = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        string settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "SettingsPage.xaml"));
+        Assert.IsTrue(mainWindowXaml.Contains("x:Name=\"PaneBetaBadge\""));
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"SettingsBetaBadge\""));
     }
 
     private static string GetProjectRoot()

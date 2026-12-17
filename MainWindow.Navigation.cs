@@ -164,18 +164,18 @@ public sealed partial class MainWindow
                 ContentFrame.ForwardStack.Clear();
                 _streamingHierarchy.ResetToRoot(0);
             }
-                if (pageType != typeof(VideoPage))
+            if (pageType != typeof(VideoPage))
+            {
+                MediaItem? mediaItem = _playback?.CurrentTrack;
+                if ((mediaItem == null || !mediaItem.IsVideo || _playback?.IsVideoPlayerActive != true) && FloatingVideoContainer != null)
                 {
-                    MediaItem? mediaItem = _playback?.CurrentTrack;
-                    if ((mediaItem == null || !mediaItem.IsVideo || _playback?.IsVideoPlayerActive != true) && FloatingVideoContainer != null)
-                    {
-                        FloatingVideoContainer.Visibility = Visibility.Collapsed;
-                    }
-                    if (!_isInitializingWindow)
-                    {
-                        MemoryTrimHelper.TrimWorkingSetAsync(300);
-                    }
+                    FloatingVideoContainer.Visibility = Visibility.Collapsed;
                 }
+                if (!_isInitializingWindow)
+                {
+                    MemoryTrimHelper.TrimWorkingSetAsync(300);
+                }
+            }
             AntiGravityLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
             bool navSuccess = ContentFrame.Navigate(pageType, parameter, infoOverride);
             if (!navSuccess)

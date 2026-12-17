@@ -1094,11 +1094,11 @@ public sealed partial class SettingsPage : Page
         if (!reduceMotion && SettingsSearchIconTransform != null)
         {
             _highlightCts?.Cancel();
-        _highlightCts?.Dispose();
-        _highlightCts = null;
-        RestoreHighlightedCard();
+            _highlightCts?.Dispose();
+            _highlightCts = null;
+            RestoreHighlightedCard();
 
-        _searchEnterStoryboard?.Stop();
+            _searchEnterStoryboard?.Stop();
 
             var scaleXAnim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimationUsingKeyFrames();
             var scaleYAnim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimationUsingKeyFrames();

@@ -482,11 +482,26 @@ internal sealed class FrameServerPresenterController : IDisposable
                                         _colorBlindVideoEffect ??= new ColorMatrixEffect();
                                         _colorBlindVideoEffect.ColorMatrix = new Matrix5x4
                                         {
-                                            M11 = m[0],  M12 = m[1],  M13 = m[2],  M14 = m[3],
-                                            M21 = m[4],  M22 = m[5],  M23 = m[6],  M24 = m[7],
-                                            M31 = m[8],  M32 = m[9],  M33 = m[10], M34 = m[11],
-                                            M41 = m[12], M42 = m[13], M43 = m[14], M44 = m[15],
-                                            M51 = m[16], M52 = m[17], M53 = m[18], M54 = m[19]
+                                            M11 = m[0],
+                                            M12 = m[1],
+                                            M13 = m[2],
+                                            M14 = m[3],
+                                            M21 = m[4],
+                                            M22 = m[5],
+                                            M23 = m[6],
+                                            M24 = m[7],
+                                            M31 = m[8],
+                                            M32 = m[9],
+                                            M33 = m[10],
+                                            M34 = m[11],
+                                            M41 = m[12],
+                                            M42 = m[13],
+                                            M43 = m[14],
+                                            M44 = m[15],
+                                            M51 = m[16],
+                                            M52 = m[17],
+                                            M53 = m[18],
+                                            M54 = m[19]
                                         };
                                         _colorBlindEffectMode = cbMode;
                                     }

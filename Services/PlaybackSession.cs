@@ -723,7 +723,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
             _mediaPlayer.IsMuted = IsMuted;
             // Audio effects depend on an active media source / user preset and are applied when playback loads.
-        StartupProfiler.Mark("PbSess.AudioFx");
+            StartupProfiler.Mark("PbSess.AudioFx");
             return;
         }
 
@@ -2396,6 +2396,12 @@ public sealed class PlaybackSession : IPlaybackSession
 
     public async Task PlayTrackAsync(MediaItem track)
     {
+        if (track.IsLumexStream && string.IsNullOrWhiteSpace(track.SourcePath))
+        {
+            _ = AppServices.LumexPlayback.TryPlayHistoryItemAsync(track);
+            return;
+        }
+
         _hasExplicitPlaybackStarted = true;
         try
         {
@@ -2525,7 +2531,11 @@ public sealed class PlaybackSession : IPlaybackSession
         string? logoUrl = null,
         string? releaseYear = null,
         string? lumexPeerId = null,
-        Guid? lumexVirtualMediaId = null)
+        Guid? lumexVirtualMediaId = null,
+        string? seriesTitle = null,
+        int seasonNumber = 0,
+        int episodeNumber = 0,
+        string? episodeTitle = null)
     {
         if (streamUri == null) return;
 
@@ -2548,6 +2558,10 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             Id = stableId,
             Title = title ?? string.Empty,
+            SeriesTitle = seriesTitle,
+            SeasonNumber = seasonNumber,
+            EpisodeNumber = episodeNumber,
+            EpisodeTitle = episodeTitle,
             Artist = peerSubtitle,
             Album = "Lumex P2P",
             SourcePath = streamUri.ToString(),
@@ -3752,7 +3766,7 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             _runtimeAiMatchedPreset = null;
             // Audio effects depend on an active media source / user preset and are applied when playback loads.
-        StartupProfiler.Mark("PbSess.AudioFx");
+            StartupProfiler.Mark("PbSess.AudioFx");
             return;
         }
         var track = CurrentTrack;
@@ -3790,7 +3804,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     if (CurrentTrack == track && AppServices.Settings.Current.AiEqualizerMatcherEnabled)
                     {
                         // Audio effects depend on an active media source / user preset and are applied when playback loads.
-        StartupProfiler.Mark("PbSess.AudioFx");
+                        StartupProfiler.Mark("PbSess.AudioFx");
                     }
                 });
             }

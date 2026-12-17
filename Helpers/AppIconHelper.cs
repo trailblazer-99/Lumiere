@@ -764,236 +764,236 @@ public static class AppIconHelper
                 _lastSyncedVariant = variantName;
                 _lastSyncedCreateShortcuts = createShortcutsNow;
 
-            string icoFileName = $"{variantName}.ico";
-            string pngFileName = $"{variantName}.png";
-            string smallPngFileName = $"{variantName}_small.png";
+                string icoFileName = $"{variantName}.ico";
+                string pngFileName = $"{variantName}.png";
+                string smallPngFileName = $"{variantName}_small.png";
 
-            string? icoPath = ResolveDiskPath(icoFileName);
-            string? pngPath = ResolveDiskPath(pngFileName);
-            string? smallPngPath = ResolveDiskPath(smallPngFileName);
+                string? icoPath = ResolveDiskPath(icoFileName);
+                string? pngPath = ResolveDiskPath(pngFileName);
+                string? smallPngPath = ResolveDiskPath(smallPngFileName);
 
-            if (icoPath == null || !File.Exists(icoPath))
-            {
-                icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square44x44Logo.ico");
+                if (icoPath == null || !File.Exists(icoPath))
+                {
+                    icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Square44x44Logo.ico");
+                    if (!File.Exists(icoPath))
+                    {
+                        try
+                        {
+                            var pPkg = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "Assets", "Square44x44Logo.ico");
+                            if (File.Exists(pPkg)) icoPath = pPkg;
+                        }
+                        catch { }
+                    }
+                }
+
                 if (!File.Exists(icoPath))
+                {
+                    Debug.WriteLine($"[AppIconHelper] Cannot sync shell assets: {icoFileName} not found");
+                    return;
+                }
+
+                var frames = ExtractIcoFrames(icoPath);
+
+                // 1. Gather candidate writable asset directories across app execution and application data
+                var assetDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                try
+                {
+                    string baseDir = Path.Combine(AppContext.BaseDirectory, "Assets");
+                    if (Directory.Exists(baseDir)) assetDirs.Add(baseDir);
+                }
+                catch { }
+
+                try
+                {
+                    string localFolderAssets = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "Assets");
+                    assetDirs.Add(localFolderAssets);
+                }
+                catch { }
+
+                try
+                {
+                    string localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets");
+                    assetDirs.Add(localAppData);
+                }
+                catch { }
+
+                // 2. Synchronize all icons and tiles into each asset directory
+                foreach (var dir in assetDirs)
                 {
                     try
                     {
-                        var pPkg = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "Assets", "Square44x44Logo.ico");
-                        if (File.Exists(pPkg)) icoPath = pPkg;
+                        SafeCopyFile(icoPath, Path.Combine(dir, "Square44x44Logo.ico"));
+                        SafeCopyFile(icoPath, Path.Combine(dir, "LumiereIcon.ico"));
+
+                        if (frames.TryGetValue(16, out var f16))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-16_altform-unplated.png"), f16);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-16_altform-lightunplated.png"), f16);
+                        }
+                        if (frames.TryGetValue(20, out var f20))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-20_altform-unplated.png"), f20);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-20_altform-lightunplated.png"), f20);
+                        }
+                        if (frames.TryGetValue(24, out var f24))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-24_altform-unplated.png"), f24);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-24_altform-lightunplated.png"), f24);
+                        }
+                        if (frames.TryGetValue(32, out var f32))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-32_altform-unplated.png"), f32);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-32_altform-lightunplated.png"), f32);
+                        }
+                        if (frames.TryGetValue(48, out var f48))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-48_altform-unplated.png"), f48);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-48_altform-lightunplated.png"), f48);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.png"), f48);
+                            SafeWriteBytes(Path.Combine(dir, "StoreLogo.png"), f48);
+                            SafeWriteBytes(Path.Combine(dir, "LockScreenLogo.scale-200.png"), f48);
+                        }
+                        if (frames.TryGetValue(64, out var f64))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.scale-200.png"), f64);
+                        }
+                        if (frames.TryGetValue(128, out var f128))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square150x150Logo.png"), f128);
+                        }
+                        if (frames.TryGetValue(256, out var f256))
+                        {
+                            SafeWriteBytes(Path.Combine(dir, "Square150x150Logo.scale-200.png"), f256);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-256_altform-unplated.png"), f256);
+                            SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-256_altform-lightunplated.png"), f256);
+                            SafeWriteBytes(Path.Combine(dir, "LumiereIcon.png"), f256);
+                        }
+
+                        if (pngPath != null && File.Exists(pngPath))
+                        {
+                            SafeCopyFile(pngPath, Path.Combine(dir, "SplashScreen.png"));
+                            SafeCopyFile(pngPath, Path.Combine(dir, "SplashScreen.scale-200.png"));
+                            SafeCopyFile(pngPath, Path.Combine(dir, "Wide310x150Logo.png"));
+                            SafeCopyFile(pngPath, Path.Combine(dir, "Wide310x150Logo.scale-200.png"));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[AppIconHelper] Asset folder sync failed for {dir}: {ex.Message}");
+                    }
+                }
+
+                string? targetExePath = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(targetExePath) || !File.Exists(targetExePath))
+                {
+                    targetExePath = Path.Combine(AppContext.BaseDirectory, "LumiereMediaPlayer.exe");
+                }
+
+                string? packageFamilyName = null;
+                try
+                {
+                    packageFamilyName = Windows.ApplicationModel.Package.Current?.Id?.FamilyName;
+                }
+                catch { }
+
+                // Guarantee a permanent, un-sandboxed icon copy in local app data for Explorer shell shortcut resolution
+                string userIconsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons");
+                Directory.CreateDirectory(userIconsDir);
+                string stableIcoPath = Path.Combine(userIconsDir, $"{variantName}.ico");
+                SafeCopyFile(icoPath, stableIcoPath);
+                string effectiveShortcutIco = File.Exists(stableIcoPath) ? stableIcoPath : icoPath;
+
+                if (File.Exists(targetExePath) || !string.IsNullOrEmpty(packageFamilyName))
+                {
+                    // Only CREATE new shortcuts if user has explicitly opted in
+                    bool createShortcuts = false;
+                    try
+                    {
+                        createShortcuts = AppServices.Settings?.Current?.CreateShellShortcuts ?? false;
+                    }
+                    catch { }
+
+                    // User Desktop (e.g. OneDrive Desktop or regular Desktop)
+                    try
+                    {
+                        string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                        if (!string.IsNullOrEmpty(userDesktop) && Directory.Exists(userDesktop))
+                        {
+                            string desktopLnk = Path.Combine(userDesktop, "Lumière Media Player.lnk");
+                            if (createShortcuts)
+                            {
+                                UpdateOrCreateShortcut(desktopLnk, targetExePath, effectiveShortcutIco, packageFamilyName);
+                            }
+                            UpdateExistingShortcuts(userDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
+                    }
+                    catch { }
+
+                    // Local UserProfile Desktop (if distinct from redirected Desktop)
+                    try
+                    {
+                        string altDesktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
+                        if (Directory.Exists(altDesktop))
+                        {
+                            UpdateExistingShortcuts(altDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
+                    }
+                    catch { }
+
+                    // Common Desktop
+                    try
+                    {
+                        string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+                        if (!string.IsNullOrEmpty(commonDesktop) && Directory.Exists(commonDesktop))
+                        {
+                            UpdateExistingShortcuts(commonDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
+                    }
+                    catch { }
+
+                    // User Start Menu Programs
+                    try
+                    {
+                        string startPrograms = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
+                        if (Directory.Exists(startPrograms))
+                        {
+                            if (createShortcuts)
+                            {
+                                string startMenuLnk = Path.Combine(startPrograms, "Lumière Media Player.lnk");
+                                UpdateOrCreateShortcut(startMenuLnk, targetExePath, effectiveShortcutIco, packageFamilyName);
+                            }
+                            UpdateExistingShortcuts(startPrograms, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
+                    }
+                    catch { }
+
+                    // Common Start Menu Programs
+                    try
+                    {
+                        string commonStart = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs");
+                        if (Directory.Exists(commonStart))
+                        {
+                            UpdateExistingShortcuts(commonStart, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
+                    }
+                    catch { }
+
+                    // Taskbar Pinned Shortcuts
+                    try
+                    {
+                        string taskbar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+                        if (Directory.Exists(taskbar))
+                        {
+                            UpdateExistingShortcuts(taskbar, targetExePath, effectiveShortcutIco, packageFamilyName);
+                        }
                     }
                     catch { }
                 }
-            }
 
-            if (!File.Exists(icoPath))
-            {
-                Debug.WriteLine($"[AppIconHelper] Cannot sync shell assets: {icoFileName} not found");
-                return;
-            }
-
-            var frames = ExtractIcoFrames(icoPath);
-
-            // 1. Gather candidate writable asset directories across app execution and application data
-            var assetDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            try
-            {
-                string baseDir = Path.Combine(AppContext.BaseDirectory, "Assets");
-                if (Directory.Exists(baseDir)) assetDirs.Add(baseDir);
-            }
-            catch { }
-
-            try
-            {
-                string localFolderAssets = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "Assets");
-                assetDirs.Add(localFolderAssets);
-            }
-            catch { }
-
-            try
-            {
-                string localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets");
-                assetDirs.Add(localAppData);
-            }
-            catch { }
-
-            // 2. Synchronize all icons and tiles into each asset directory
-            foreach (var dir in assetDirs)
-            {
-                try
-                {
-                    SafeCopyFile(icoPath, Path.Combine(dir, "Square44x44Logo.ico"));
-                    SafeCopyFile(icoPath, Path.Combine(dir, "LumiereIcon.ico"));
-
-                    if (frames.TryGetValue(16, out var f16))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-16_altform-unplated.png"), f16);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-16_altform-lightunplated.png"), f16);
-                    }
-                    if (frames.TryGetValue(20, out var f20))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-20_altform-unplated.png"), f20);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-20_altform-lightunplated.png"), f20);
-                    }
-                    if (frames.TryGetValue(24, out var f24))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-24_altform-unplated.png"), f24);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-24_altform-lightunplated.png"), f24);
-                    }
-                    if (frames.TryGetValue(32, out var f32))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-32_altform-unplated.png"), f32);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-32_altform-lightunplated.png"), f32);
-                    }
-                    if (frames.TryGetValue(48, out var f48))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-48_altform-unplated.png"), f48);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-48_altform-lightunplated.png"), f48);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.png"), f48);
-                        SafeWriteBytes(Path.Combine(dir, "StoreLogo.png"), f48);
-                        SafeWriteBytes(Path.Combine(dir, "LockScreenLogo.scale-200.png"), f48);
-                    }
-                    if (frames.TryGetValue(64, out var f64))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.scale-200.png"), f64);
-                    }
-                    if (frames.TryGetValue(128, out var f128))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square150x150Logo.png"), f128);
-                    }
-                    if (frames.TryGetValue(256, out var f256))
-                    {
-                        SafeWriteBytes(Path.Combine(dir, "Square150x150Logo.scale-200.png"), f256);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-256_altform-unplated.png"), f256);
-                        SafeWriteBytes(Path.Combine(dir, "Square44x44Logo.targetsize-256_altform-lightunplated.png"), f256);
-                        SafeWriteBytes(Path.Combine(dir, "LumiereIcon.png"), f256);
-                    }
-
-                    if (pngPath != null && File.Exists(pngPath))
-                    {
-                        SafeCopyFile(pngPath, Path.Combine(dir, "SplashScreen.png"));
-                        SafeCopyFile(pngPath, Path.Combine(dir, "SplashScreen.scale-200.png"));
-                        SafeCopyFile(pngPath, Path.Combine(dir, "Wide310x150Logo.png"));
-                        SafeCopyFile(pngPath, Path.Combine(dir, "Wide310x150Logo.scale-200.png"));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[AppIconHelper] Asset folder sync failed for {dir}: {ex.Message}");
-                }
-            }
-
-            string? targetExePath = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(targetExePath) || !File.Exists(targetExePath))
-            {
-                targetExePath = Path.Combine(AppContext.BaseDirectory, "LumiereMediaPlayer.exe");
-            }
-
-            string? packageFamilyName = null;
-            try
-            {
-                packageFamilyName = Windows.ApplicationModel.Package.Current?.Id?.FamilyName;
-            }
-            catch { }
-
-            // Guarantee a permanent, un-sandboxed icon copy in local app data for Explorer shell shortcut resolution
-            string userIconsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons");
-            Directory.CreateDirectory(userIconsDir);
-            string stableIcoPath = Path.Combine(userIconsDir, $"{variantName}.ico");
-            SafeCopyFile(icoPath, stableIcoPath);
-            string effectiveShortcutIco = File.Exists(stableIcoPath) ? stableIcoPath : icoPath;
-
-            if (File.Exists(targetExePath) || !string.IsNullOrEmpty(packageFamilyName))
-            {
-                // Only CREATE new shortcuts if user has explicitly opted in
-                bool createShortcuts = false;
-                try
-                {
-                    createShortcuts = AppServices.Settings?.Current?.CreateShellShortcuts ?? false;
-                }
-                catch { }
-
-                // User Desktop (e.g. OneDrive Desktop or regular Desktop)
-                try
-                {
-                    string userDesktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                    if (!string.IsNullOrEmpty(userDesktop) && Directory.Exists(userDesktop))
-                    {
-                        string desktopLnk = Path.Combine(userDesktop, "Lumière Media Player.lnk");
-                        if (createShortcuts)
-                        {
-                            UpdateOrCreateShortcut(desktopLnk, targetExePath, effectiveShortcutIco, packageFamilyName);
-                        }
-                        UpdateExistingShortcuts(userDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-
-                // Local UserProfile Desktop (if distinct from redirected Desktop)
-                try
-                {
-                    string altDesktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop");
-                    if (Directory.Exists(altDesktop))
-                    {
-                        UpdateExistingShortcuts(altDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-
-                // Common Desktop
-                try
-                {
-                    string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-                    if (!string.IsNullOrEmpty(commonDesktop) && Directory.Exists(commonDesktop))
-                    {
-                        UpdateExistingShortcuts(commonDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-
-                // User Start Menu Programs
-                try
-                {
-                    string startPrograms = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
-                    if (Directory.Exists(startPrograms))
-                    {
-                        if (createShortcuts)
-                        {
-                            string startMenuLnk = Path.Combine(startPrograms, "Lumière Media Player.lnk");
-                            UpdateOrCreateShortcut(startMenuLnk, targetExePath, effectiveShortcutIco, packageFamilyName);
-                        }
-                        UpdateExistingShortcuts(startPrograms, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-
-                // Common Start Menu Programs
-                try
-                {
-                    string commonStart = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs");
-                    if (Directory.Exists(commonStart))
-                    {
-                        UpdateExistingShortcuts(commonStart, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-
-                // Taskbar Pinned Shortcuts
-                try
-                {
-                    string taskbar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-                    if (Directory.Exists(taskbar))
-                    {
-                        UpdateExistingShortcuts(taskbar, targetExePath, effectiveShortcutIco, packageFamilyName);
-                    }
-                }
-                catch { }
-            }
-
-            // 4. Invalidate Windows Shell icon caches (Start Menu, Taskbar, Desktop, Search)
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
-            Debug.WriteLine($"[AppIconHelper] Successfully synchronized shell assets and shortcuts for variant '{variantName}'");
+                // 4. Invalidate Windows Shell icon caches (Start Menu, Taskbar, Desktop, Search)
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
+                Debug.WriteLine($"[AppIconHelper] Successfully synchronized shell assets and shortcuts for variant '{variantName}'");
             }
             catch (Exception ex)
             {

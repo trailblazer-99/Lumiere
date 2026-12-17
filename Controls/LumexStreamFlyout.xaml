@@ -7,23 +7,23 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <StackPanel Width="290" Spacing="10">
+    <StackPanel MinWidth="290" MaxWidth="324" Spacing="10">
         <!-- Connection Header & Link Badge -->
         <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Spacing="1">
-                <TextBlock Text="Lumex Peer Stream" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                <TextBlock Text="{x:Bind ViewModel.PeerDisplayName, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="Lumex Peer Stream" Style="{StaticResource BodyStrongTextStyle}" />
+                <TextBlock Text="{x:Bind ViewModel.PeerDisplayName, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="6" Grid.Column="1" VerticalAlignment="Center">
-                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
-                    <TextBlock Text="{x:Bind ViewModel.CompactQualityPillText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Border Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,3">
+                    <TextBlock Text="{x:Bind ViewModel.CompactQualityPillText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 </Border>
-                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
-                    <TextBlock Text="{x:Bind ViewModel.LinkBadgeText, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                <Border Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="8,3">
+                    <TextBlock Text="{x:Bind ViewModel.LinkBadgeText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                 </Border>
             </StackPanel>
         </Grid>
@@ -31,8 +31,8 @@
         <MenuFlyoutSeparator />
 
         <!-- Quality Selector -->
-        <TextBlock Text="Stream Quality" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-        <StackPanel x:Name="QualityOptionsPanel" Spacing="4">
+        <TextBlock Text="Stream Quality" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" />
+        <StackPanel x:Name="QualityOptionsPanel" Spacing="2">
             <RadioButton Content="Auto (Adaptive)" GroupName="LumexFlyoutQuality" Tag="Auto" Click="OnQualityOptionClick" IsChecked="True" />
             <RadioButton Content="Full Quality (Direct)" GroupName="LumexFlyoutQuality" Tag="FullQualityDirect" Click="OnQualityOptionClick" />
             <RadioButton Content="1080p High (12 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pHigh" Click="OnQualityOptionClick" />
@@ -45,7 +45,7 @@
         <TextBlock
             Visibility="{x:Bind ViewModel.HasStatusNotice, Mode=OneWay}"
             Text="{x:Bind ViewModel.StatusNotice, Mode=OneWay}"
-            FontSize="11"
+            Style="{StaticResource CaptionTextStyle}"
             FontWeight="SemiBold"
             Foreground="{ThemeResource AccentFillColorDefaultBrush}"
             TextWrapping="Wrap" />
@@ -53,7 +53,7 @@
         <MenuFlyoutSeparator />
 
         <!-- Live Telemetry (2-4 Hz Throttled) -->
-        <TextBlock Text="Live Stream Telemetry" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        <TextBlock Text="Live Stream Telemetry" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" />
         <Grid ColumnSpacing="12" RowSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -68,18 +68,18 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.ActiveTierText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" Style="{StaticResource CaptionTextStyle}" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.ActiveTierText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="Transfer vs Source" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="1" Grid.Column="1" FontSize="12" FontWeight="SemiBold">
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Transfer vs Source" Style="{StaticResource CaptionTextStyle}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}">
                 <Run Text="{x:Bind ViewModel.TransferRateText, Mode=OneWay}" />
                 <Run Text=" / " />
                 <Run Text="{x:Bind ViewModel.SourceBitrateText, Mode=OneWay}" />
             </TextBlock>
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" Style="{StaticResource CaptionTextStyle}" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
             <ProgressBar
                 Grid.Row="3"
@@ -89,11 +89,11 @@
                 Value="{x:Bind ViewModel.BufferPercent, Mode=OneWay}"
                 Margin="0,2,0,4" />
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="Peer Latency" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" />
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Peer Latency" Style="{StaticResource CaptionTextStyle}" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" MaxWidth="150" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" Style="{StaticResource CaptionTextStyle}" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxWidth="160" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind ViewModel.EncoderText, Mode=OneWay}" />
         </Grid>
 
         <!-- Low-Throughput / Relay Warning + One-Click Variable Fallback -->
@@ -102,11 +102,17 @@
             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
             BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
             BorderThickness="1"
-            CornerRadius="6"
+            CornerRadius="{ThemeResource OverlayCornerRadius}"
             Padding="10,8">
-            <StackPanel Spacing="6">
-                <TextBlock Text="{x:Bind ViewModel.WarningBannerText, Mode=OneWay}" FontSize="11" TextWrapping="Wrap" />
-                <Button Style="{StaticResource AccentButtonStyle}" Content="Switch to Variable Quality" HorizontalAlignment="Stretch" Command="{x:Bind ViewModel.SwitchToVariableFallbackCommand}" />
+            <StackPanel Spacing="8">
+                <TextBlock Text="{x:Bind ViewModel.WarningBannerText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                <Button
+                    Style="{StaticResource AccentButtonStyle}"
+                    Content="Switch to Variable Quality"
+                    Height="32"
+                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                    HorizontalAlignment="Stretch"
+                    Command="{x:Bind ViewModel.SwitchToVariableFallbackCommand}" />
             </StackPanel>
         </Border>
     </StackPanel>

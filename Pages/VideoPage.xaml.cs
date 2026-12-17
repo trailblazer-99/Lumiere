@@ -1886,9 +1886,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
     {
         if (dataContext is not LumexQueueItemModel item || item.IsCurrent) return;
 
-        var source = item.Entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline)
-                     ?? item.Entry.BestSource;
-        await AppServices.LumexPlayback.PlayPooledSourceAsync(source, LumexTelemetry.SelectedPreference);
+        await AppServices.LumexPlayback.PlayPooledEntryAsync(item.Entry, LumexTelemetry.SelectedPreference, preferRemote: true);
     }
 }
 

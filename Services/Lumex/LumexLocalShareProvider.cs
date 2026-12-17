@@ -266,23 +266,42 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         SharesUpdated?.Invoke(this, EventArgs.Empty);
     }
 
-    public async Task<bool> RemoveLocalMediaAsync(Guid virtualMediaId, CancellationToken ct = default)
+    public Task<bool> RemoveLocalMediaAsync(Guid virtualMediaId, CancellationToken ct = default) =>
+        RemoveLocalMediaRangeAsync(new[] { virtualMediaId }, ct);
+
+    public async Task<bool> RemoveLocalMediaRangeAsync(IEnumerable<Guid> virtualMediaIds, CancellationToken ct = default)
     {
-        (Guid ShareId, string FilePath)? target = null;
+        var requestedIds = virtualMediaIds?.Where(id => id != Guid.Empty).ToHashSet() ?? new HashSet<Guid>();
+        if (requestedIds.Count == 0)
+        {
+            return false;
+        }
+
+        var targetsByShare = new Dictionary<Guid, List<string>>();
+        var removedIds = new List<Guid>();
         lock (_builtShares)
         {
             foreach (var (root, _, entries) in _builtShares)
             {
-                var match = entries.FirstOrDefault(e => e.Item.VirtualMediaId == virtualMediaId);
-                if (match.Item != null)
+                foreach (var entry in entries)
                 {
-                    target = (root.ShareId, match.FilePath);
-                    break;
+                    if (!requestedIds.Contains(entry.Item.VirtualMediaId))
+                    {
+                        continue;
+                    }
+
+                    if (!targetsByShare.TryGetValue(root.ShareId, out var list))
+                    {
+                        list = new List<string>();
+                        targetsByShare[root.ShareId] = list;
+                    }
+                    list.Add(entry.FilePath);
+                    removedIds.Add(entry.Item.VirtualMediaId);
                 }
             }
         }
 
-        if (target == null)
+        if (targetsByShare.Count == 0)
         {
             return false;
         }
@@ -291,54 +310,66 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         bool modified = false;
         try
         {
-            int idx = _persistedShares.FindIndex(s => s.ShareId == target.Value.ShareId);
-            if (idx < 0)
+            foreach (var (shareId, filePaths) in targetsByShare)
             {
-                return false;
-            }
-
-            var share = _persistedShares[idx];
-            if (share.Kind == ShareKind.Files)
-            {
-                var remaining = share.FilePaths
-                    .Where(p => !string.Equals(Path.GetFullPath(p), Path.GetFullPath(target.Value.FilePath), StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                if (remaining.Count == 0)
+                int idx = _persistedShares.FindIndex(s => s.ShareId == shareId);
+                if (idx < 0)
                 {
-                    _persistedShares.RemoveAt(idx);
-                    if (!string.IsNullOrEmpty(share.FalToken))
+                    continue;
+                }
+
+                var targetSet = filePaths.Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var share = _persistedShares[idx];
+                if (share.Kind == ShareKind.Files)
+                {
+                    var remaining = share.FilePaths
+                        .Where(p => !targetSet.Contains(Path.GetFullPath(p)))
+                        .ToList();
+
+                    if (remaining.Count == 0)
                     {
-                        try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch { }
+                        _persistedShares.RemoveAt(idx);
+                        if (!string.IsNullOrEmpty(share.FalToken))
+                        {
+                            try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch { }
+                        }
                     }
+                    else
+                    {
+                        string updatedName = remaining.Count == 1
+                            ? Path.GetFileNameWithoutExtension(remaining[0])
+                            : $"Shared Files ({remaining.Count})";
+                        _persistedShares[idx] = share with
+                        {
+                            DisplayName = updatedName,
+                            FilePaths = remaining,
+                            UpdatedAtUtc = DateTimeOffset.UtcNow
+                        };
+                    }
+                    modified = true;
                 }
                 else
                 {
-                    string updatedName = remaining.Count == 1
-                        ? Path.GetFileNameWithoutExtension(remaining[0])
-                        : $"Shared Files ({remaining.Count})";
-                    _persistedShares[idx] = share with
+                    var excluded = (share.ExcludedFilePaths ?? Array.Empty<string>()).ToList();
+                    bool shareChanged = false;
+                    foreach (string normPath in targetSet)
                     {
-                        DisplayName = updatedName,
-                        FilePaths = remaining,
-                        UpdatedAtUtc = DateTimeOffset.UtcNow
-                    };
-                }
-                modified = true;
-            }
-            else
-            {
-                string normPath = Path.GetFullPath(target.Value.FilePath);
-                var excluded = (share.ExcludedFilePaths ?? Array.Empty<string>()).ToList();
-                if (!excluded.Any(e => string.Equals(e, normPath, StringComparison.OrdinalIgnoreCase)))
-                {
-                    excluded.Add(normPath);
-                    _persistedShares[idx] = share with
+                        if (!excluded.Any(e => string.Equals(e, normPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            excluded.Add(normPath);
+                            shareChanged = true;
+                        }
+                    }
+
+                    if (shareChanged)
                     {
-                        ExcludedFilePaths = excluded,
-                        UpdatedAtUtc = DateTimeOffset.UtcNow
-                    };
-                    modified = true;
+                        _persistedShares[idx] = share with
+                        {
+                            ExcludedFilePaths = excluded,
+                            UpdatedAtUtc = DateTimeOffset.UtcNow
+                        };
+                        modified = true;
+                    }
                 }
             }
 
@@ -346,8 +377,11 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             {
                 await SaveSharesLockedAsync(ct).ConfigureAwait(false);
                 await RebuildCatalogLockedAsync(ct).ConfigureAwait(false);
-                _enrichedMediaIds.TryRemove(virtualMediaId, out _);
-                _localPosterPathsOrUrls.TryRemove(virtualMediaId, out _);
+                foreach (Guid removedId in removedIds)
+                {
+                    _enrichedMediaIds.TryRemove(removedId, out _);
+                    _localPosterPathsOrUrls.TryRemove(removedId, out _);
+                }
             }
         }
         finally
@@ -687,13 +721,37 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             ? vidTrack.HdrFormat
             : (!string.IsNullOrWhiteSpace(libraryMatch?.HdrFormat) ? libraryMatch.HdrFormat : "SDR");
 
+        TvEpisodeInfo? tvInfo = null;
+        if (libraryMatch != null &&
+            !string.IsNullOrWhiteSpace(libraryMatch.SeriesTitle) &&
+            libraryMatch.SeasonNumber > 0 &&
+            libraryMatch.EpisodeNumber > 0)
+        {
+            tvInfo = new TvEpisodeInfo(
+                libraryMatch.SeriesTitle.Trim(),
+                libraryMatch.SeasonNumber,
+                libraryMatch.EpisodeNumber,
+                !string.IsNullOrWhiteSpace(libraryMatch.EpisodeTitle)
+                    ? libraryMatch.EpisodeTitle.Trim()
+                    : $"Episode {libraryMatch.EpisodeNumber}");
+        }
+        else
+        {
+            tvInfo = TvShowHelper.ExtractTvEpisodeInfo(new MediaItem
+            {
+                Title = baseName,
+                SourcePath = filePath,
+                Kind = MediaKind.Video
+            });
+        }
+
         var item = new VirtualMediaItem(
             VirtualMediaId: virtualId,
             ShareId: shareId,
             Title: baseName,
-            SeriesTitle: null,
-            SeasonNumber: null,
-            EpisodeNumber: null,
+            SeriesTitle: tvInfo?.SeriesTitle,
+            SeasonNumber: tvInfo?.SeasonNumber,
+            EpisodeNumber: tvInfo?.EpisodeNumber,
             FileSizeBytes: fi.Length,
             Duration: duration,
             ContainerExtension: ext,

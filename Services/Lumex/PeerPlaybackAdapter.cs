@@ -7,6 +7,7 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Viewer;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 
 namespace LumiereMediaPlayer.Services.Lumex;
@@ -17,6 +18,19 @@ public interface IPeerPlaybackAdapter : IDisposable
         PooledMediaSource source,
         StreamQualityPreference preference = StreamQualityPreference.Auto,
         bool overrideDirectOverRelay = false,
+        CancellationToken ct = default);
+
+    Task PlayPooledSeriesAsync(
+        IReadOnlyList<LumexEpisodeEntry> episodes,
+        int startIndex = 0,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool overrideDirectOverRelay = false,
+        CancellationToken ct = default);
+
+    Task PlayPooledEntryAsync(
+        PooledMediaEntry entry,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool preferRemote = false,
         CancellationToken ct = default);
 
     Task<bool> TryPlayHistoryItemAsync(MediaItem historyItem, CancellationToken ct = default);
@@ -37,6 +51,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     private readonly IUiDispatcherQueue _dispatcher;
 
     private CancellationTokenSource? _variableSeekCts;
+    private IReadOnlyList<MediaItem>? _activeSeriesQueue;
     private bool _disposed;
 
     public PeerPlaybackAdapter(
@@ -69,21 +84,109 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         }
     }
 
-    public async Task PlayPooledSourceAsync(
+    public Task PlayPooledSourceAsync(
         PooledMediaSource source,
         StreamQualityPreference preference = StreamQualityPreference.Auto,
         bool overrideDirectOverRelay = false,
         CancellationToken ct = default)
     {
+        _activeSeriesQueue = null;
+        return PlayPooledSourceInternalAsync(source, preference, overrideDirectOverRelay, seriesQueue: null, seriesEpisodeInfo: null, ct);
+    }
+
+    public Task PlayPooledEntryAsync(
+        PooledMediaEntry entry,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool preferRemote = false,
+        CancellationToken ct = default)
+    {
+        if (entry == null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var consolidated = LumexLibraryConsolidator.ConsolidateAndSort(_mesh.BuildPooledCatalog());
+        var parentSeries = consolidated.FirstOrDefault(g =>
+            g.IsSeries &&
+            g.Episodes.Any(ep => string.Equals(ep.Entry.GroupKey, entry.GroupKey, StringComparison.OrdinalIgnoreCase)));
+
+        if (parentSeries != null)
+        {
+            int idx = -1;
+            for (int i = 0; i < parentSeries.Episodes.Count; i++)
+            {
+                if (string.Equals(parentSeries.Episodes[i].Entry.GroupKey, entry.GroupKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+
+            if (idx >= 0)
+            {
+                return PlayPooledSeriesAsync(parentSeries.Episodes, idx, preference, overrideDirectOverRelay: false, ct: ct);
+            }
+        }
+
+        var source = preferRemote
+            ? (entry.Sources.FirstOrDefault(s => !s.IsLocal && s.IsOnline) ?? entry.BestSource)
+            : entry.BestSource;
+        return PlayPooledSourceAsync(source, preference, overrideDirectOverRelay: false, ct: ct);
+    }
+
+    public Task PlayPooledSeriesAsync(
+        IReadOnlyList<LumexEpisodeEntry> episodes,
+        int startIndex = 0,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool overrideDirectOverRelay = false,
+        CancellationToken ct = default)
+    {
+        if (episodes == null || episodes.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        int clampedIndex = Math.Clamp(startIndex, 0, episodes.Count - 1);
+        LumexEpisodeEntry targetEp = episodes[clampedIndex];
+        PooledMediaSource targetSource = targetEp.Entry.BestSource;
+
+        var queue = new List<MediaItem>(episodes.Count);
+        foreach (var ep in episodes)
+        {
+            MediaItem qItem = LumexLibraryConsolidator.ToQueueEpisodeMediaItem(
+                ep,
+                ResolvePosterForPlayback(ep.Entry.BestSource.Item),
+                ResolveBackdropForPlayback(ep.Entry.BestSource.Item, null),
+                !string.IsNullOrWhiteSpace(ep.Entry.BestSource.Item.LogoUrl) ? ep.Entry.BestSource.Item.LogoUrl : _localShares.TryGetLocalLogoUrl(ep.Entry.BestSource.Item.VirtualMediaId));
+            queue.Add(qItem);
+        }
+
+        _activeSeriesQueue = queue;
+        return PlayPooledSourceInternalAsync(targetSource, preference, overrideDirectOverRelay, queue, targetEp, ct);
+    }
+
+    private async Task PlayPooledSourceInternalAsync(
+        PooledMediaSource source,
+        StreamQualityPreference preference,
+        bool overrideDirectOverRelay,
+        IReadOnlyList<MediaItem>? seriesQueue,
+        LumexEpisodeEntry? seriesEpisodeInfo,
+        CancellationToken ct)
+    {
         if (source.IsLocal)
         {
             await _mesh.Viewer.StopAsync().ConfigureAwait(false);
-            var localMatch = FindLocalMediaItem(source.Item);
+            var localMatch = FindLocalMediaItem(source.Item, seriesEpisodeInfo);
             if (localMatch != null)
             {
                 await _dispatcher.EnqueueAsync(() =>
                 {
                     _playbackSession.PlayTrack(localMatch);
+                    if (seriesQueue is { Count: > 1 })
+                    {
+                        var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, localMatch, source.Item.VirtualMediaId);
+                        _playbackSession.ReorderQueue(updatedQueue);
+                    }
                     if (localMatch.IsVideo && App.MainWindowInstance != null)
                     {
                         App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
@@ -102,7 +205,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             overrideDirectOverRelay,
             ct).ConfigureAwait(false);
 
-        await DispatchPlayPreparedAsync(prepared, seekSeconds: 0).ConfigureAwait(false);
+        await DispatchPlayPreparedAsync(prepared, seekSeconds: 0, seriesQueue, seriesEpisodeInfo).ConfigureAwait(false);
     }
 
     public async Task<bool> TryPlayHistoryItemAsync(MediaItem historyItem, CancellationToken ct = default)
@@ -136,7 +239,34 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
         if (onlineMatch != null)
         {
-            await PlayPooledSourceAsync(onlineMatch, StreamQualityPreference.Auto, ct: ct).ConfigureAwait(false);
+            IReadOnlyList<MediaItem>? preservedQueue = _activeSeriesQueue;
+            if (preservedQueue == null || preservedQueue.Count <= 1)
+            {
+                var currentQueue = _playbackSession.Queue;
+                if (currentQueue.Count > 1 &&
+                    !string.IsNullOrWhiteSpace(historyItem.SeriesTitle) &&
+                    currentQueue.Any(q => string.Equals(q.SeriesTitle, historyItem.SeriesTitle, StringComparison.OrdinalIgnoreCase)))
+                {
+                    preservedQueue = currentQueue.ToList();
+                    _activeSeriesQueue = preservedQueue;
+                }
+                else
+                {
+                    preservedQueue = null;
+                }
+            }
+
+            var matchEntry = pooled.FirstOrDefault(e => e.Sources.Any(s => s.Item.VirtualMediaId == onlineMatch.Item.VirtualMediaId))
+                ?? new PooledMediaEntry(onlineMatch.Item.VirtualMediaId.ToString("N"), onlineMatch.Item, new[] { onlineMatch });
+            LumexEpisodeEntry? epInfo = LumexLibraryConsolidator.ExtractEpisodeInfo(matchEntry);
+
+            await PlayPooledSourceInternalAsync(
+                onlineMatch,
+                StreamQualityPreference.Auto,
+                overrideDirectOverRelay: false,
+                seriesQueue: preservedQueue,
+                seriesEpisodeInfo: epInfo,
+                ct: ct).ConfigureAwait(false);
             return true;
         }
 
@@ -158,6 +288,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
     public async Task StopRemotePlaybackAsync()
     {
+        _activeSeriesQueue = null;
         await _mesh.Viewer.StopAsync().ConfigureAwait(false);
         AppServices.LumexTelemetryViewModel.NotifyStreamCleared();
     }
@@ -169,7 +300,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         double targetSeconds = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
             ? (prepared.StartPositionSeconds > 0 ? prepared.StartPositionSeconds : _playbackSession.PositionSeconds)
             : 0.0;
-        _ = DispatchPlayPreparedAsync(prepared, targetSeconds);
+        _ = DispatchPlayPreparedAsync(prepared, targetSeconds, _activeSeriesQueue, null);
     }
 
     private void OnVariableSeekRequested(object? sender, double targetStreamSeconds)
@@ -196,7 +327,11 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         });
     }
 
-    private async Task DispatchPlayPreparedAsync(PreparedPeerPlayback prepared, double seekSeconds)
+    private async Task DispatchPlayPreparedAsync(
+        PreparedPeerPlayback prepared,
+        double seekSeconds,
+        IReadOnlyList<MediaItem>? seriesQueue,
+        LumexEpisodeEntry? seriesEpisodeInfo)
     {
         await _dispatcher.EnqueueAsync(() =>
         {
@@ -208,9 +343,19 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 ? prepared.Media.LogoUrl
                 : _localShares.TryGetLocalLogoUrl(prepared.Media.VirtualMediaId);
 
+            LumexEpisodeEntry? epInfo = seriesEpisodeInfo ?? LumexLibraryConsolidator.ExtractEpisodeInfo(
+                new PooledMediaEntry(
+                    prepared.Media.VirtualMediaId.ToString("N"),
+                    prepared.Media,
+                    new[] { new PooledMediaSource(prepared.OwnerPeerId, prepared.PeerDisplayName, false, true, TransportLinkType.WanStunDirectP2P, prepared.Media) }));
+
+            string displayTitle = epInfo != null
+                ? LumexLibraryConsolidator.FormatEpisodeDisplayTitle(epInfo)
+                : prepared.Media.Title;
+
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
-                prepared.Media.Title,
+                displayTitle,
                 peerSubtitle: $"Lumex • {prepared.PeerDisplayName}",
                 codec: prepared.Media.VideoCodec,
                 resolution: prepared.Media.ResolutionLabel,
@@ -224,7 +369,18 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 logoUrl: resolvedLogo,
                 releaseYear: prepared.Media.ReleaseYear,
                 lumexPeerId: !prepared.OwnerPeerId.IsEmpty ? prepared.OwnerPeerId.Value : null,
-                lumexVirtualMediaId: prepared.Media.VirtualMediaId);
+                lumexVirtualMediaId: prepared.Media.VirtualMediaId,
+                seriesTitle: epInfo?.SeriesTitle,
+                seasonNumber: epInfo?.SeasonNumber ?? 0,
+                episodeNumber: epInfo?.EpisodeNumber ?? 0,
+                episodeTitle: epInfo?.EpisodeTitle);
+
+            if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)
+            {
+                var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, _playbackSession.CurrentTrack, prepared.Media.VirtualMediaId);
+                _activeSeriesQueue = updatedQueue;
+                _playbackSession.ReorderQueue(updatedQueue);
+            }
 
             if (seekSeconds > 1.0)
             {
@@ -236,6 +392,24 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
             }
         }).ConfigureAwait(false);
+    }
+
+    private static List<MediaItem> ReplaceMatchingQueueItem(IReadOnlyList<MediaItem> queue, MediaItem activeItem, Guid virtualMediaId)
+    {
+        var updated = new List<MediaItem>(queue.Count);
+        for (int i = 0; i < queue.Count; i++)
+        {
+            MediaItem candidate = queue[i];
+            if (candidate.LumexVirtualMediaId == virtualMediaId || string.Equals(candidate.Id, activeItem.Id, StringComparison.Ordinal))
+            {
+                updated.Add(activeItem);
+            }
+            else
+            {
+                updated.Add(candidate);
+            }
+        }
+        return updated;
     }
 
     private PeerCapabilities DetectLocalViewerCapabilities()
@@ -271,7 +445,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         return _localShares.TryGetLocalBackdropUrl(media.VirtualMediaId) ?? fallbackPoster;
     }
 
-    private MediaItem? FindLocalMediaItem(VirtualMediaItem item)
+    private MediaItem? FindLocalMediaItem(VirtualMediaItem item, LumexEpisodeEntry? seriesEpisodeInfo)
     {
         string? directPath = _localShares.TryGetLocalFilePath(item.VirtualMediaId);
         foreach (var track in MediaLibraryService.AllTracks)
@@ -291,7 +465,13 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             return new MediaItem
             {
                 Id = item.VirtualMediaId.ToString("N"),
-                Title = item.Title,
+                Title = seriesEpisodeInfo != null
+                    ? LumexLibraryConsolidator.FormatEpisodeDisplayTitle(seriesEpisodeInfo)
+                    : item.Title,
+                SeriesTitle = seriesEpisodeInfo?.SeriesTitle ?? item.SeriesTitle,
+                SeasonNumber = seriesEpisodeInfo?.SeasonNumber ?? (item.SeasonNumber ?? 0),
+                EpisodeNumber = seriesEpisodeInfo?.EpisodeNumber ?? (item.EpisodeNumber ?? 0),
+                EpisodeTitle = seriesEpisodeInfo?.EpisodeTitle,
                 Artist = "Local Video",
                 Album = "Lumex Local Share",
                 SourcePath = directPath,

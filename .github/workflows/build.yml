@@ -60,6 +60,7 @@ jobs:
 
     - name: Build Verification (x64 Package)
       run: |
+        $releaseChannel = if ("${{ github.ref }}" -eq "refs/heads/beta" -or "${{ github.base_ref }}" -eq "beta") { "Beta" } else { "Stable" }
         msbuild LumiereMediaPlayer.csproj `
           /p:Configuration=Release `
           /p:Platform=x64 `
@@ -69,11 +70,15 @@ jobs:
           /p:UapAppxPackageBuildMode=SideLoadOnly `
           /p:GenerateAppinstallerFile=false `
           /p:AppxPackageSigningEnabled=false `
+          /p:AppReleaseChannel=$releaseChannel `
           /p:TreatWarningsAsErrors=true
       shell: powershell
 
     - name: Run Unit Tests
-      run: dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release
+      run: |
+        $releaseChannel = if ("${{ github.ref }}" -eq "refs/heads/beta" -or "${{ github.base_ref }}" -eq "beta") { "Beta" } else { "Stable" }
+        dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release -p:AppReleaseChannel=$releaseChannel
+      shell: powershell
 
     - name: Run Codebase Health Sentinel
       shell: powershell
@@ -180,10 +185,16 @@ jobs:
       shell: powershell
 
     - name: Build Core Application (Release Gate)
-      run: dotnet build LumiereMediaPlayer.csproj -c Release -p:Platform=x64 --nologo
+      shell: powershell
+      run: |
+        $releaseChannel = if ($env:GITHUB_REF -eq "refs/heads/beta") { "Beta" } else { "Stable" }
+        dotnet build LumiereMediaPlayer.csproj -c Release -p:Platform=x64 -p:AppReleaseChannel=$releaseChannel --nologo
 
     - name: Run Unit Tests (Release Gate)
-      run: dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release
+      shell: powershell
+      run: |
+        $releaseChannel = if ($env:GITHUB_REF -eq "refs/heads/beta") { "Beta" } else { "Stable" }
+        dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release -p:AppReleaseChannel=$releaseChannel
 
     - name: Run Codebase Health Sentinel (Release Gate)
       shell: powershell
@@ -194,9 +205,19 @@ jobs:
       shell: powershell
       run: |
         $releaseVersion = "1.0.1.$env:GITHUB_RUN_NUMBER"
+        $isBeta = ($env:GITHUB_REF -eq "refs/heads/beta")
+        $brandName = "Lumi$([char]0x00E8)re Media Player"
+        $appDisplayName = if ($isBeta) { "$brandName (Beta)" } else { $brandName }
 
         [xml]$manifest = Get-Content "Package.appxmanifest" -Encoding utf8
         $manifest.Package.Identity.Version = $releaseVersion
+        $manifest.Package.Properties.DisplayName = $appDisplayName
+        $nsMgr = [System.Xml.XmlNamespaceManager]::new($manifest.NameTable)
+        $nsMgr.AddNamespace("uap", "http://schemas.microsoft.com/appx/manifest/uap/windows10")
+        $visualElements = $manifest.SelectSingleNode("//uap:VisualElements", $nsMgr)
+        if ($visualElements) {
+          $visualElements.SetAttribute("DisplayName", $appDisplayName)
+        }
         $manifest.Save("Package.appxmanifest")
 
         [xml]$csproj = Get-Content "LumiereMediaPlayer.csproj" -Encoding utf8
@@ -212,6 +233,7 @@ jobs:
         Write-Output "=== Package.appxmanifest ==="
         [xml]$manifest = Get-Content "Package.appxmanifest" -Encoding utf8
         Write-Output "Manifest Identity version: $($manifest.Package.Identity.Version)"
+        Write-Output "Manifest DisplayName: $($manifest.Package.Properties.DisplayName)"
         Write-Output "=== LumiereMediaPlayer.csproj ==="
         [xml]$csproj = Get-Content "LumiereMediaPlayer.csproj" -Encoding utf8
         Write-Output "Proj version: $($csproj.Project.PropertyGroup[0].Version)"
@@ -221,6 +243,10 @@ jobs:
     # Build x64 package (run platform restore first, then compile without /restore to keep property overrides)
     - name: Build and Package App (x64)
       run: |
+        $isBeta = ($env:GITHUB_REF -eq "refs/heads/beta")
+        $releaseChannel = if ($isBeta) { "Beta" } else { "Stable" }
+        $infoVersion = if ($isBeta) { "1.0.1.$env:GITHUB_RUN_NUMBER-beta" } else { "1.0.1.$env:GITHUB_RUN_NUMBER" }
+
         msbuild LumiereMediaPlayer.csproj -t:restore `
           /p:Configuration=Release `
           /p:Platform=x64 `
@@ -228,6 +254,8 @@ jobs:
           /p:ApplicationVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:AppxPackageVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:ApplicationDisplayVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
+          /p:InformationalVersion="$infoVersion" `
+          /p:AppReleaseChannel="$releaseChannel" `
           /p:TreatWarningsAsErrors=true `
           /p:AppxAutoIncrementPackageRevision=False
 
@@ -245,13 +273,18 @@ jobs:
           /p:ApplicationVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:AppxPackageVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:ApplicationDisplayVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
-          /p:TreatWarningsAsErrors=true `
+          /p:InformationalVersion="$infoVersion" `
+          /p:AppReleaseChannel="$releaseChannel" `
           /p:AppxAutoIncrementPackageRevision=False
       shell: powershell
 
     # Build ARM64 package (run platform restore first, then compile without /restore to keep property overrides)
     - name: Build and Package App (ARM64)
       run: |
+        $isBeta = ($env:GITHUB_REF -eq "refs/heads/beta")
+        $releaseChannel = if ($isBeta) { "Beta" } else { "Stable" }
+        $infoVersion = if ($isBeta) { "1.0.1.$env:GITHUB_RUN_NUMBER-beta" } else { "1.0.1.$env:GITHUB_RUN_NUMBER" }
+
         msbuild LumiereMediaPlayer.csproj -t:restore `
           /p:Configuration=Release `
           /p:Platform=ARM64 `
@@ -259,6 +292,8 @@ jobs:
           /p:ApplicationVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:AppxPackageVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:ApplicationDisplayVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
+          /p:InformationalVersion="$infoVersion" `
+          /p:AppReleaseChannel="$releaseChannel" `
           /p:TreatWarningsAsErrors=true `
           /p:AppxAutoIncrementPackageRevision=False
 
@@ -275,6 +310,8 @@ jobs:
           /p:ApplicationVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:AppxPackageVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
           /p:ApplicationDisplayVersion="1.0.1.$env:GITHUB_RUN_NUMBER" `
+          /p:InformationalVersion="$infoVersion" `
+          /p:AppReleaseChannel="$releaseChannel" `
           /p:TreatWarningsAsErrors=true `
           /p:AppxAutoIncrementPackageRevision=False
       shell: powershell
@@ -298,6 +335,7 @@ jobs:
           if (Test-Path temp_unpack\extracted\AppxManifest.xml) {
             [xml]$xml = Get-Content temp_unpack\extracted\AppxManifest.xml -Encoding utf8
             Write-Output "Extracted AppxManifest Package Identity Version: $($xml.Package.Identity.Version)"
+            Write-Output "Extracted AppxManifest Package DisplayName: $($xml.Package.Properties.DisplayName)"
           } else {
             Write-Output "AppxManifest.xml not found in unpacked package."
           }
@@ -437,7 +475,12 @@ jobs:
 
         # 3. Create MSIXBundle
         New-Item -ItemType Directory -Force -Path deploy
-        $bundleFilename = "LumiereMediaPlayer_1.0.1.$($env:GITHUB_RUN_NUMBER)_x64_arm64.msixbundle"
+        $isBeta = ($env:GITHUB_REF -eq "refs/heads/beta")
+        $bundleFilename = if ($isBeta) {
+          "LumiereMediaPlayer_1.0.1.$($env:GITHUB_RUN_NUMBER)_Beta_x64_arm64.msixbundle"
+        } else {
+          "LumiereMediaPlayer_1.0.1.$($env:GITHUB_RUN_NUMBER)_x64_arm64.msixbundle"
+        }
         $bundleInputPath = [System.IO.Path]::GetFullPath("AppPackages\BundleSources")
         $bundlePath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path "deploy\$bundleFilename"))
         Write-Output "Bundling packages to: $bundlePath"
@@ -558,6 +601,7 @@ jobs:
         $shortSha = if ($env:GITHUB_SHA -and $env:GITHUB_SHA.Length -ge 7) { $env:GITHUB_SHA.Substring(0, 7) } else { $env:GITHUB_SHA }
 
         if ($isBeta) {
+          $bundleFilename = "LumiereMediaPlayer_${version}_Beta_x64_arm64.msixbundle"
           $releaseTag = "v$version-beta"
           $releaseName = "$brandName v$version (Beta)"
           $prerelease = "true"
@@ -568,7 +612,7 @@ jobs:
             ""
             "### Installation Instructions"
             ""
-            "1. Download ``LumiereMediaPlayer_${version}_x64_arm64.msixbundle`` from **Assets** below."
+            "1. Download ``$bundleFilename`` from **Assets** below."
             '2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click > **Install Certificate** > **Local Machine** > **Trusted People**.'
             '3. Double-click the `.msixbundle` to install or upgrade cleanly in place.'
           )
@@ -636,7 +680,7 @@ jobs:
           "| Property | Value |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| :--- | :--- |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **Package Bundle** | $($bundleFile.Name) |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
-          "| **Version** | v1.0.1.$env:GITHUB_RUN_NUMBER |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
+          "| **Version** | v1.0.1.$env:GITHUB_RUN_NUMBER$(if ($env:GITHUB_REF -eq 'refs/heads/beta') { ' (Beta)' }) |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **Total Size** | **$sizeMb MB** |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **SHA256 Checksum** | $hash |" | Out-File -FilePath $summaryPath -Append -Encoding utf8
           "| **Signing Certificate** | Signing/LumiereMediaPlayer.cer |" | Out-File -FilePath $summaryPath -Append -Encoding utf8

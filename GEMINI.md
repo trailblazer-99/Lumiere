@@ -24,12 +24,13 @@ This repository implements **Lumière Media Player**, a native WinUI 3 / .NET 10
 
 ### 4. Build, Testing & Release Standards
 - Debug x64 & Release x64 compilation: 0 warnings, 0 errors (`dotnet build LumiereMediaPlayer.csproj -c Debug|Release -p:Platform=x64 --no-restore`).
-- Unit tests: Full suite passes cleanly with zero skips/failures — currently 449/449 (`dotnet test Tests/LumiereMediaPlayer.Tests/LumiereMediaPlayer.Tests.csproj -c Release -p:Platform=x64`).
-- Sentinel health suite: 35/35 pass (`powershell -ExecutionPolicy Bypass -File tools/MonitoringKit/AppHealthCheck.ps1 -Quick`).
-- AppX Synchronization: Sync both Debug and Release AppX packages via Robocopy (`scratch/sync_appx.ps1`).
+- Unit tests: Full suite passes cleanly with zero skips/failures (`dotnet test Tests/LumiereMediaPlayer.Tests/LumiereMediaPlayer.Tests.csproj -c Release -p:Platform=x64`).
+- Sentinel health suite: All static checks pass (`powershell -ExecutionPolicy Bypass -File tools/MonitoringKit/AppHealthCheck.ps1 -Quick`).
 - Shader Recompilation: Recompile `.hlsl` shaders via Windows SDK `fxc.exe` whenever `.hlsl` sources are modified before building.
 - Strict Git Guardrail: ABSOLUTELY ZERO git commits under any circumstances (User manages all git commits).
 - Scope Guardrail: Completely exclude YouTube (`StreamingYouTube*`) and Twitch (`StreamingTwitch*`) integration files from refactoring, and keep `MediaCard` grid items and tooltips free of Win2D Glassy lenses.
+- Lumex P2P & Repeater Safety: Keep `LumexPage`/`LumexSettingsPage` cached (`NavigationCacheMode.Enabled`), detach `ItemsRepeater.ItemsSource` on unload, reconcile collections in place, and shut down WebRTC cleanly via `LumexMeshCoordinator.ShutdownAsync` + `LibDataChannelPeerTransport.ShutdownNativeRuntime()`.
+- Project Sync Currency: Check `[Project Sync]` injected commit/working-tree deltas whenever resuming chats or when `HEAD` changes, and re-read modified files + `CHANGELOG.md` before relying on prior turn assumptions.
 
 ### 5. WinUI 3 Navigation Pane & Layout Rules
 - SplitView Pane Divider: Never place a dividing border directly on `_paneRoot` (its layout width is fixed at 256px). Place the moving border on `ContentGrid` (`BorderThickness = new Thickness(1, 0, 0, 0)`).

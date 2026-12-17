@@ -303,13 +303,72 @@ public sealed partial class LumexPage : Page
             ThemeHelper.UpdateFlyoutPresenterInstance(flyout);
         };
 
+        var seriesGroup = ViewModel.TryGetCardGroup(card);
+        bool isSeries = seriesGroup is { IsSeries: true, Episodes.Count: > 0 };
+
         var playAuto = new MenuFlyoutItem
         {
-            Text = card.HasRemoteSource ? "Stream (Auto)" : "Play",
+            Text = isSeries
+                ? (card.HasRemoteSource ? "Stream Series (Auto)" : "Play Series")
+                : (card.HasRemoteSource ? "Stream (Auto)" : "Play"),
             Icon = new FontIcon { Glyph = "\uE768" }
         };
         playAuto.Click += (_, _) => _ = SafePlayPreferenceAsync(card, StreamQualityPreference.Auto);
         flyout.Items.Add(playAuto);
+
+        if (isSeries && seriesGroup != null)
+        {
+            var episodesMenu = new MenuFlyoutSubItem
+            {
+                Text = $"Episodes ({seriesGroup.Episodes.Count})",
+                Icon = new FontIcon { Glyph = "\uE8FD" }
+            };
+            FlyoutHelper.MakeSubMenuFast(episodesMenu);
+
+            if (seriesGroup.SeasonCount > 1)
+            {
+                foreach (var seasonGroup in seriesGroup.Episodes.GroupBy(ep => ep.SeasonNumber).OrderBy(g => g.Key))
+                {
+                    var seasonSubMenu = new MenuFlyoutSubItem
+                    {
+                        Text = $"Season {seasonGroup.Key} ({seasonGroup.Count()})"
+                    };
+                    FlyoutHelper.MakeSubMenuFast(seasonSubMenu);
+
+                    foreach (var ep in seasonGroup)
+                    {
+                        var capturedEp = ep;
+                        var epItem = new MenuFlyoutItem
+                        {
+                            Text = $"E{capturedEp.EpisodeNumber:D2} · {capturedEp.EpisodeTitle}",
+                            IsEnabled = capturedEp.Entry.IsAnySourceOnline
+                        };
+                        epItem.Click += (_, _) => _ = RunUiActionSafeAsync(() =>
+                            ViewModel.PlaySeriesEpisodeAsync(capturedEp, seriesGroup.Episodes));
+                        seasonSubMenu.Items.Add(epItem);
+                    }
+
+                    episodesMenu.Items.Add(seasonSubMenu);
+                }
+            }
+            else
+            {
+                foreach (var ep in seriesGroup.Episodes)
+                {
+                    var capturedEp = ep;
+                    var epItem = new MenuFlyoutItem
+                    {
+                        Text = LumexLibraryConsolidator.FormatEpisodeDisplayTitle(capturedEp),
+                        IsEnabled = capturedEp.Entry.IsAnySourceOnline
+                    };
+                    epItem.Click += (_, _) => _ = RunUiActionSafeAsync(() =>
+                        ViewModel.PlaySeriesEpisodeAsync(capturedEp, seriesGroup.Episodes));
+                    episodesMenu.Items.Add(epItem);
+                }
+            }
+
+            flyout.Items.Add(episodesMenu);
+        }
 
         if (card.HasRemoteSource)
         {
@@ -370,7 +429,7 @@ public sealed partial class LumexPage : Page
     }
 
     private System.Threading.Tasks.Task SafePlayPreferenceAsync(PooledItemCardModel card, StreamQualityPreference preference)
-        => RunUiActionSafeAsync(() => ViewModel.PlayEntryWithPreferenceAsync(card.Entry, preference));
+        => RunUiActionSafeAsync(() => ViewModel.PlayCardWithPreferenceAsync(card, preference));
 
     private async System.Threading.Tasks.Task RunUiActionSafeAsync(Func<System.Threading.Tasks.Task> action)
     {
@@ -418,31 +477,42 @@ public sealed partial class LumexPage : Page
     {
         try
         {
+            static Microsoft.UI.Xaml.Media.Brush LookupBrush(string key, Microsoft.UI.Xaml.Media.Brush fallback) =>
+                Application.Current?.Resources?.TryGetValue(key, out object? val) == true && val is Microsoft.UI.Xaml.Media.Brush b ? b : fallback;
+
+            var cardBg = LookupBrush("CardBackgroundFillColorDefaultBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent));
+            var cardBorder = LookupBrush("CardStrokeColorDefaultBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray));
+            var subtleFg = LookupBrush("TextFillColorSecondaryBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray));
+
             var codeDisplay = new TextBox
             {
                 IsReadOnly = true,
-                Header = "Invite Code for Your Friend",
+                Header = "Share this invite code",
                 PlaceholderText = "Click Generate Code",
-                Text = ViewModel.ActiveInviteCode
+                Text = ViewModel.ActiveInviteCode,
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
             var joinInput = new TextBox
             {
-                Header = "Friend's Invite Code",
+                Header = "Enter friend's invite code",
                 PlaceholderText = "e.g. A7K9P2QX",
-                Text = ViewModel.JoinInviteCode
+                Text = ViewModel.JoinInviteCode,
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
             var statusLabel = new TextBlock
             {
                 Text = ViewModel.PairingStatusText,
                 FontSize = 12,
+                Foreground = subtleFg,
                 TextWrapping = TextWrapping.Wrap
             };
 
             var generateBtn = new Button
             {
                 Content = "Generate 8-Char Code",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 Style = Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? styleObj) ? styleObj as Style : null
             };
             generateBtn.Click += async (_, _) =>
@@ -459,7 +529,12 @@ public sealed partial class LumexPage : Page
                 }
             };
 
-            var joinBtn = new Button { Content = "Pair & Connect" };
+            var joinBtn = new Button
+            {
+                Content = "Pair & Connect",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Style = Application.Current.Resources.TryGetValue("DefaultButtonStyle", out object? defStyleObj) ? defStyleObj as Style : null
+            };
             joinBtn.Click += async (_, _) =>
             {
                 try
@@ -474,15 +549,37 @@ public sealed partial class LumexPage : Page
                 }
             };
 
-            var leftCard = new StackPanel { Spacing = 8 };
-            leftCard.Children.Add(generateBtn);
-            leftCard.Children.Add(codeDisplay);
+            var leftStack = new StackPanel { Spacing = 10 };
+            leftStack.Children.Add(new TextBlock { Text = "Host This PC", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            leftStack.Children.Add(codeDisplay);
+            leftStack.Children.Add(generateBtn);
 
-            var rightCard = new StackPanel { Spacing = 8 };
-            rightCard.Children.Add(joinInput);
-            rightCard.Children.Add(joinBtn);
+            var leftCard = new Border
+            {
+                Background = cardBg,
+                BorderBrush = cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14),
+                Child = leftStack
+            };
 
-            var grid = new Grid { ColumnSpacing = 16 };
+            var rightStack = new StackPanel { Spacing = 10 };
+            rightStack.Children.Add(new TextBlock { Text = "Join Friend's PC", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            rightStack.Children.Add(joinInput);
+            rightStack.Children.Add(joinBtn);
+
+            var rightCard = new Border
+            {
+                Background = cardBg,
+                BorderBrush = cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14),
+                Child = rightStack
+            };
+
+            var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(leftCard, 0);
@@ -490,7 +587,7 @@ public sealed partial class LumexPage : Page
             grid.Children.Add(leftCard);
             grid.Children.Add(rightCard);
 
-            var container = new StackPanel { Spacing = 14, MinWidth = 460 };
+            var container = new StackPanel { Spacing = 12, MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
             container.Children.Add(grid);
             container.Children.Add(statusLabel);
 

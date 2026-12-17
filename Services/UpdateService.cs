@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -158,9 +159,63 @@ public static class UpdateService
     {
         string arch = RuntimeInformation.ProcessArchitecture.ToString();
         string osVer = Environment.OSVersion.Version.ToString();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"LumiereMediaPlayer/1.0.1 ({arch}; Windows NT {osVer})");
+        string product = IsBetaBuild ? "LumiereMediaPlayer-Beta" : "LumiereMediaPlayer";
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"{product}/1.0.1 ({arch}; Windows NT {osVer})");
         client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
     }
+
+    public const string StableChannelName = "Stable";
+    public const string BetaChannelName = "Beta";
+
+    public static string GetCurrentReleaseChannel()
+    {
+        try
+        {
+            var asm = typeof(UpdateService).Assembly;
+            string? meta = asm.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => string.Equals(a.Key, "ReleaseChannel", StringComparison.OrdinalIgnoreCase))
+                ?.Value;
+            if (string.Equals(meta, BetaChannelName, StringComparison.OrdinalIgnoreCase))
+            {
+                return BetaChannelName;
+            }
+
+            string? infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(infoVer) &&
+                infoVer.Contains("-beta", StringComparison.OrdinalIgnoreCase))
+            {
+                return BetaChannelName;
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            string displayName = Package.Current.DisplayName;
+            if (!string.IsNullOrWhiteSpace(displayName) &&
+                displayName.Contains("Beta", StringComparison.OrdinalIgnoreCase))
+            {
+                return BetaChannelName;
+            }
+        }
+        catch
+        {
+        }
+
+#if LUMIERE_BETA_BUILD
+        return BetaChannelName;
+#else
+        return StableChannelName;
+#endif
+    }
+
+    public static bool IsBetaBuild =>
+        string.Equals(GetCurrentReleaseChannel(), BetaChannelName, StringComparison.OrdinalIgnoreCase);
+
+    public static string GetAppDisplayTitle() =>
+        IsBetaBuild ? "Lumi\u00E8re Media Player (Beta)" : "Lumi\u00E8re Media Player";
 
     internal static string FormatDisplayVersion(Version version) =>
         version.Revision > 0
@@ -222,7 +277,8 @@ public static class UpdateService
         var result = new AppUpdateInfo
         {
             DeviceArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
-            IsDevelopmentDevice = IsDevelopmentDevice
+            IsDevelopmentDevice = IsDevelopmentDevice,
+            Channel = GetCurrentReleaseChannel()
         };
 
         // 1. Determine Current Version & Package Model

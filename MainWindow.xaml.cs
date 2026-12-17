@@ -4942,10 +4942,11 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Title = "Lumière Media Player";
+            string appTitle = Services.UpdateService.GetAppDisplayTitle();
+            Title = appTitle;
             if (AppWindow != null)
             {
-                AppWindow.Title = "Lumière Media Player";
+                AppWindow.Title = appTitle;
             }
             RestoreRowDefinitions();
             MoveTransportControlsToNormalLayout();

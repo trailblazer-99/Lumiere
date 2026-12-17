@@ -259,6 +259,8 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string StatusMessage { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
+    private readonly Dictionary<string, LumexLibraryCardEntry> _consolidatedGroupsByCardKey = new(StringComparer.OrdinalIgnoreCase);
+
     // Live host performance telemetry (surfaced on LumexPage Host Stream Health flyout)
     [ObservableProperty] public partial bool HasActiveViewers { get; set; }
     [ObservableProperty] public partial int ActiveViewerCount { get; set; }
@@ -419,9 +421,40 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         await _localShares.RemoveShareAsync(shareId);
     }
 
+    public LumexLibraryCardEntry? TryGetCardGroup(PooledItemCardModel? card)
+    {
+        if (card == null)
+        {
+            return null;
+        }
+
+        return _consolidatedGroupsByCardKey.TryGetValue(card.Entry.GroupKey, out var group) ? group : null;
+    }
+
     [RelayCommand]
     private async Task RemovePooledCardAsync(PooledItemCardModel card)
     {
+        if (TryGetCardGroup(card) is { IsSeries: true } seriesGroup)
+        {
+            var localIds = seriesGroup.Episodes
+                .SelectMany(ep => ep.Entry.Sources)
+                .Where(s => s.IsLocal)
+                .Select(s => s.Item.VirtualMediaId)
+                .Distinct()
+                .ToList();
+
+            if (localIds.Count == 0)
+            {
+                return;
+            }
+
+            if (await _localShares.RemoveLocalMediaRangeAsync(localIds))
+            {
+                StatusMessage = $"Removed '{card.Title}' ({localIds.Count} episodes) from Lumex shares.";
+            }
+            return;
+        }
+
         if (card.LocalVirtualMediaId == Guid.Empty)
         {
             return;
@@ -492,10 +525,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     {
         try
         {
-            if (_mesh.TryGetActiveConnection(peerId) != null)
+            bool wasConnected = _mesh.TryGetActiveConnection(peerId) != null;
+            if (_mesh.IsPeerConnectedOrConnecting(peerId))
             {
                 await _mesh.DisconnectPeerAsync(peerId);
-                StatusMessage = $"Disconnected peer {peerId.ShortLabel} (pairing stays saved).";
+                StatusMessage = wasConnected
+                    ? $"Disconnected peer {peerId.ShortLabel} (pairing stays saved)."
+                    : $"Cancelled connection attempt to peer {peerId.ShortLabel}.";
                 return;
             }
 
@@ -556,7 +592,88 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private async Task PlayPooledCardAsync(PooledItemCardModel card)
     {
         // Always start cleanly with Auto; user picks or locks resolution directly inside the VideoPlayer.
-        await PlayEntryWithPreferenceAsync(card.Entry, StreamQualityPreference.Auto);
+        await PlayCardWithPreferenceAsync(card, StreamQualityPreference.Auto);
+    }
+
+    public async Task PlayCardWithPreferenceAsync(PooledItemCardModel card, StreamQualityPreference preference, bool overrideRelay = false)
+    {
+        if (TryGetCardGroup(card) is { IsSeries: true, Episodes.Count: > 0 } seriesGroup)
+        {
+            int startIndex = -1;
+            for (int i = 0; i < seriesGroup.Episodes.Count; i++)
+            {
+                if (seriesGroup.Episodes[i].Entry.IsAnySourceOnline)
+                {
+                    startIndex = i;
+                    break;
+                }
+            }
+
+            if (startIndex < 0)
+            {
+                var firstOwner = seriesGroup.Episodes[0].Entry.BestSource.OwnerDisplayName;
+                StatusMessage = $"'{seriesGroup.Title}' is offline ({firstOwner} is not connected). Click Connect on {firstOwner} first.";
+                return;
+            }
+
+            await PlaySeriesEpisodesAsync(seriesGroup.Episodes, startIndex, preference, overrideRelay);
+            return;
+        }
+
+        await PlayEntryWithPreferenceAsync(card.Entry, preference, overrideRelay);
+    }
+
+    public async Task PlaySeriesEpisodeAsync(
+        LumexEpisodeEntry episode,
+        IReadOnlyList<LumexEpisodeEntry> seriesEpisodes,
+        StreamQualityPreference preference = StreamQualityPreference.Auto,
+        bool overrideRelay = false)
+    {
+        if (seriesEpisodes == null || seriesEpisodes.Count == 0)
+        {
+            await PlayEntryWithPreferenceAsync(episode.Entry, preference, overrideRelay);
+            return;
+        }
+
+        int idx = -1;
+        for (int i = 0; i < seriesEpisodes.Count; i++)
+        {
+            if (string.Equals(seriesEpisodes[i].Entry.GroupKey, episode.Entry.GroupKey, StringComparison.OrdinalIgnoreCase))
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        await PlaySeriesEpisodesAsync(seriesEpisodes, Math.Max(0, idx), preference, overrideRelay);
+    }
+
+    private async Task PlaySeriesEpisodesAsync(
+        IReadOnlyList<LumexEpisodeEntry> episodes,
+        int startIndex,
+        StreamQualityPreference preference,
+        bool overrideRelay)
+    {
+        var target = episodes[Math.Clamp(startIndex, 0, episodes.Count - 1)];
+        if (!target.Entry.BestSource.IsOnline)
+        {
+            StatusMessage = $"'{target.SeriesTitle}' S{target.SeasonNumber:D2}E{target.EpisodeNumber:D2} is offline ({target.Entry.BestSource.OwnerDisplayName} is not connected).";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _playbackAdapter.PlayPooledSeriesAsync(episodes, startIndex, preference, overrideRelay);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Unable to start stream: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     public async Task PlayEntryWithPreferenceAsync(PooledMediaEntry entry, StreamQualityPreference preference, bool overrideRelay = false)
@@ -747,7 +864,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
                     string actionLabel = status switch
                     {
-                        PeerLinkStatus.Connected => "Connected",
+                        PeerLinkStatus.Connected => "Disconnect",
                         PeerLinkStatus.Connecting => "Connecting...",
                         _ => "Connect"
                     };
@@ -878,50 +995,73 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             existingByKey.TryAdd(existing.Entry.GroupKey, existing);
         }
 
-        var nextCards = new List<PooledItemCardModel>(_allPooled.Count);
+        var consolidated = LumexLibraryConsolidator.ConsolidateAndSort(_allPooled);
+        _consolidatedGroupsByCardKey.Clear();
+
+        var nextCards = new List<PooledItemCardModel>(consolidated.Count);
         string q = SearchQuery?.Trim() ?? string.Empty;
 
-        foreach (var entry in _allPooled)
+        foreach (var group in consolidated)
         {
-            if (!string.IsNullOrEmpty(q) &&
-                !entry.PrimaryItem.Title.Contains(q, StringComparison.OrdinalIgnoreCase) &&
-                !entry.Sources.Any(s => s.OwnerDisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            _consolidatedGroupsByCardKey[group.PrimaryEntry.GroupKey] = group;
+
+            if (!string.IsNullOrEmpty(q) && !MatchesSearchQuery(group, q))
             {
                 continue;
             }
 
+            PooledMediaEntry entry = group.PrimaryEntry;
             var best = entry.BestSource;
-            var localSource = entry.Sources.FirstOrDefault(s => s.IsLocal);
+            var localSource = group.IsSeries
+                ? group.Episodes.SelectMany(ep => ep.Entry.Sources).FirstOrDefault(s => s.IsLocal)
+                : entry.Sources.FirstOrDefault(s => s.IsLocal);
             bool canRemoveLocal = localSource != null;
             Guid localMediaId = localSource?.Item.VirtualMediaId ?? Guid.Empty;
-            string? posterUrl = ResolvePosterUrlAndTriggerFetch(entry);
-            string? backdropUrl = ResolveBackdropUrl(entry, localSource);
-            string? logoUrl = ResolveLogoUrl(entry, localSource);
-            string? releaseYear = ResolveReleaseYear(entry, localSource);
 
-            string peerSourceLabel = best.IsLocal
-                ? (entry.Sources.Count > 1 ? $"Your Share + {entry.Sources.Count - 1}" : "Your Share")
-                : $"{best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
+            string? posterUrl = ResolvePosterForGroup(group);
+            string? backdropUrl = ResolveBackdropForGroup(group, localSource);
+            string? logoUrl = ResolveLogoForGroup(group, localSource);
+            string? releaseYear = group.IsSeries
+                ? group.SeasonSubtitle
+                : ResolveReleaseYear(entry, localSource);
 
-            var subtitleParts = new List<string>(3);
-            if (!entry.IsAnySourceOnline) subtitleParts.Add("Offline");
-            if (!string.IsNullOrWhiteSpace(releaseYear)) subtitleParts.Add(releaseYear);
-            if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.ResolutionLabel)) subtitleParts.Add(entry.PrimaryItem.ResolutionLabel);
-            else if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)) subtitleParts.Add(entry.PrimaryItem.VideoCodec.ToUpperInvariant());
-            if (entry.PrimaryItem.FileSizeBytes > 0) subtitleParts.Add(FormatBytes(entry.PrimaryItem.FileSizeBytes));
-            string subtitle = string.Join(" • ", subtitleParts);
+            string peerSourceLabel = group.IsSeries
+                ? BuildSeriesSourceLabel(group, best)
+                : best.IsLocal
+                    ? (entry.Sources.Count > 1 ? $"Your Share + {entry.Sources.Count - 1}" : "Your Share")
+                    : $"{best.OwnerDisplayName}" + (entry.OnlineSourceCount > 1 ? $" (+{entry.OnlineSourceCount - 1})" : string.Empty);
+
+            string subtitle;
+            if (group.IsSeries)
+            {
+                subtitle = LumexLibraryConsolidator.FormatSeriesSubtitle(group.SeasonCount, group.Episodes.Count, group.IsAnyOnline);
+            }
+            else
+            {
+                var subtitleParts = new List<string>(3);
+                if (!entry.IsAnySourceOnline) subtitleParts.Add("Offline");
+                if (!string.IsNullOrWhiteSpace(releaseYear)) subtitleParts.Add(releaseYear);
+                if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.ResolutionLabel)) subtitleParts.Add(entry.PrimaryItem.ResolutionLabel);
+                else if (!string.IsNullOrWhiteSpace(entry.PrimaryItem.VideoCodec)) subtitleParts.Add(entry.PrimaryItem.VideoCodec.ToUpperInvariant());
+                if (entry.PrimaryItem.FileSizeBytes > 0) subtitleParts.Add(FormatBytes(entry.PrimaryItem.FileSizeBytes));
+                subtitle = string.Join(" • ", subtitleParts);
+            }
+
             string linkBadge = FormatLinkBadge(best.LinkType);
-            string fileSizeText = FormatBytes(entry.PrimaryItem.FileSizeBytes);
-            bool isOnline = entry.IsAnySourceOnline;
-            bool isLocalOnly = best.IsLocal && entry.Sources.Count == 1;
+            string fileSizeText = FormatBytes(group.IsSeries ? group.TotalFileSizeBytes : entry.PrimaryItem.FileSizeBytes);
+            bool isOnline = group.IsAnyOnline;
+            bool isLocalOnly = group.IsSeries
+                ? group.Episodes.All(ep => ep.Entry.BestSource.IsLocal && ep.Entry.Sources.Count == 1)
+                : (best.IsLocal && entry.Sources.Count == 1);
 
+            PooledItemCardModel card;
             if (existingByKey.TryGetValue(entry.GroupKey, out var reusableCard) &&
                 reusableCard.Entry.PrimaryItem.VirtualMediaId == entry.PrimaryItem.VirtualMediaId)
             {
                 existingByKey.Remove(entry.GroupKey);
                 reusableCard.UpdateFrom(
                     entry,
-                    entry.PrimaryItem.Title,
+                    group.Title,
                     subtitle,
                     peerSourceLabel,
                     entry.PrimaryItem.ResolutionLabel,
@@ -936,13 +1076,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     backdropUrl,
                     logoUrl,
                     releaseYear);
-                nextCards.Add(reusableCard);
+                card = reusableCard;
             }
             else
             {
-                nextCards.Add(new PooledItemCardModel(
+                card = new PooledItemCardModel(
                     entry,
-                    entry.PrimaryItem.Title,
+                    group.Title,
                     subtitle,
                     peerSourceLabel,
                     entry.PrimaryItem.ResolutionLabel,
@@ -956,12 +1096,125 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     posterUrl,
                     backdropUrl,
                     logoUrl,
-                    releaseYear));
+                    releaseYear);
             }
+
+            if (group.IsSeries)
+            {
+                card.DisplayMedia.IsSeries = true;
+                card.DisplayMedia.SeriesTitle = group.Title;
+                card.DisplayMedia.Episodes = group.Episodes
+                    .Select(ep => LumexLibraryConsolidator.ToQueueEpisodeMediaItem(ep, posterUrl, backdropUrl, logoUrl))
+                    .ToList();
+            }
+            else
+            {
+                card.DisplayMedia.IsSeries = false;
+                card.DisplayMedia.SeriesTitle = null;
+                card.DisplayMedia.Episodes = null;
+            }
+
+            nextCards.Add(card);
         }
 
         FilteredPooledItems.UpdateInPlace(nextCards);
         IsPoolEmpty = FilteredPooledItems.Count == 0;
+    }
+
+    private static bool MatchesSearchQuery(LumexLibraryCardEntry group, string query)
+    {
+        if (group.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!group.IsSeries)
+        {
+            return group.PrimaryEntry.Sources.Any(s => s.OwnerDisplayName.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return group.Episodes.Any(ep =>
+            ep.EpisodeTitle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            ep.Entry.PrimaryItem.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            ep.Entry.Sources.Any(s => s.OwnerDisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static string BuildSeriesSourceLabel(LumexLibraryCardEntry group, PooledMediaSource best)
+    {
+        int onlinePeerCount = group.Episodes
+            .SelectMany(ep => ep.Entry.Sources)
+            .Where(s => s.IsOnline && !s.IsLocal)
+            .Select(s => s.OwnerPeerId)
+            .Distinct()
+            .Count();
+
+        if (best.IsLocal)
+        {
+            return onlinePeerCount > 0 ? $"Your Share + {onlinePeerCount}" : "Your Share";
+        }
+
+        return onlinePeerCount > 1 ? $"{best.OwnerDisplayName} (+{onlinePeerCount - 1})" : best.OwnerDisplayName;
+    }
+
+    private string? ResolvePosterForGroup(LumexLibraryCardEntry group)
+    {
+        if (!group.IsSeries)
+        {
+            return ResolvePosterUrlAndTriggerFetch(group.PrimaryEntry);
+        }
+
+        foreach (var ep in group.Episodes)
+        {
+            string? resolved = ResolvePosterUrlAndTriggerFetch(ep.Entry);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveBackdropForGroup(LumexLibraryCardEntry group, PooledMediaSource? localSource)
+    {
+        string? primary = ResolveBackdropUrl(group.PrimaryEntry, localSource);
+        if (!string.IsNullOrWhiteSpace(primary) || !group.IsSeries)
+        {
+            return primary;
+        }
+
+        foreach (var ep in group.Episodes)
+        {
+            var epLocal = ep.Entry.Sources.FirstOrDefault(s => s.IsLocal);
+            string? candidate = ResolveBackdropUrl(ep.Entry, epLocal);
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveLogoForGroup(LumexLibraryCardEntry group, PooledMediaSource? localSource)
+    {
+        string? primary = ResolveLogoUrl(group.PrimaryEntry, localSource);
+        if (!string.IsNullOrWhiteSpace(primary) || !group.IsSeries)
+        {
+            return primary;
+        }
+
+        foreach (var ep in group.Episodes)
+        {
+            var epLocal = ep.Entry.Sources.FirstOrDefault(s => s.IsLocal);
+            string? candidate = ResolveLogoUrl(ep.Entry, epLocal);
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static void ReconcileCollectionByEquality<T>(ObservableCollection<T> target, IReadOnlyList<T> next)
@@ -1129,7 +1382,10 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                 if (_disposed) return;
                 foreach (var card in FilteredPooledItems)
                 {
-                    if (card.Entry.Sources.Any(s => s.Item.VirtualMediaId == virtualMediaId))
+                    bool matches = card.Entry.Sources.Any(s => s.Item.VirtualMediaId == virtualMediaId) ||
+                        (TryGetCardGroup(card) is { IsSeries: true } group &&
+                         group.Episodes.Any(ep => ep.Entry.Sources.Any(s => s.Item.VirtualMediaId == virtualMediaId)));
+                    if (matches)
                     {
                         card.PosterUrl = filePath;
                     }

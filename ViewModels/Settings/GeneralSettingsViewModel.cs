@@ -121,7 +121,11 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
     public string FocusIndicatorThicknessText => $"{FocusIndicatorThickness}px";
     public string TextScaleText => $"{(int)Math.Round(TextScale * 100)}%";
-    public string AppVersionDisplay => $"Version {UpdateService.GetCurrentPackageDisplayVersion()}  •  Built with WinUI 3 & .NET 10";
+    public bool IsBetaChannel => UpdateService.IsBetaBuild;
+    public string AppTitleDisplay => UpdateService.GetAppDisplayTitle();
+    public string AppVersionDisplay => IsBetaChannel
+        ? $"Version {UpdateService.GetCurrentPackageDisplayVersion()} (Beta)  •  Built with WinUI 3 & .NET 10"
+        : $"Version {UpdateService.GetCurrentPackageDisplayVersion()}  •  Built with WinUI 3 & .NET 10";
 
     public int SelectedOpenFilePositionCornerIndex
     {
@@ -171,7 +175,9 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
         _ = CheckWindowsHelloStatusAsync();
 
-        UpdateStatusText = $"Current version: v{UpdateService.GetCurrentPackageDisplayVersion()}";
+        UpdateStatusText = IsBetaChannel
+            ? $"Current version: v{UpdateService.GetCurrentPackageDisplayVersion()} (Beta)"
+            : $"Current version: v{UpdateService.GetCurrentPackageDisplayVersion()}";
         if (UpdateService.LastCheckResult != null)
         {
             ApplyUpdateInfo(UpdateService.LastCheckResult);

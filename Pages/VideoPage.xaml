@@ -529,19 +529,19 @@
                                 Margin="0"
                                 VerticalAlignment="Center"
                                 ToolTipService.ToolTip="Select / Unselect all videos" />
-                            <TextBlock Text="Up Next" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Up Next" Style="{StaticResource SectionHeaderTextStyle}" Margin="0" VerticalAlignment="Center"/>
                             <Border
                                 x:Name="LumexPoolBadge"
                                 Visibility="Collapsed"
-                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                                 BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
                                 BorderThickness="1"
-                                CornerRadius="6"
-                                Padding="7,2"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Padding="8,2"
                                 VerticalAlignment="Center">
                                 <TextBlock
                                     Text="Lumex Pool"
-                                    FontSize="11"
+                                    Style="{StaticResource CaptionTextStyle}"
                                     FontWeight="SemiBold"
                                     Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                             </Border>
@@ -683,10 +683,10 @@
                                     <Border
                                         Grid.Column="0"
                                         Width="36"
-                                        Height="52"
-                                        CornerRadius="5"
+                                        Height="54"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
                                         Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1"
                                         VerticalAlignment="Center">
                                         <Grid>

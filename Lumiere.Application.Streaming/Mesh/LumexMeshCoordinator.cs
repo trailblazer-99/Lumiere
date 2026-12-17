@@ -337,16 +337,20 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
     public async Task DisconnectPeerAsync(PeerId peerId)
     {
+        _pendingOfferTimestamps.TryRemove(peerId, out _);
+
         if (_peerLinks.TryGetValue(peerId, out var entry))
         {
-            if (entry.Connection != null)
-            {
-                try { await entry.Connection.DisposeAsync().ConfigureAwait(false); } catch { }
-                entry.Connection = null;
-            }
+            var connection = entry.Connection;
+            entry.Connection = null;
             entry.Status = PeerLinkStatus.Offline;
             entry.StatusDetail = null;
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
+
+            if (connection != null)
+            {
+                try { await connection.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
         }
     }
 
@@ -447,6 +451,12 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     public IPeerConnection? TryGetActiveConnection(PeerId peerId)
     {
         return _peerLinks.TryGetValue(peerId, out var entry) && entry.IsOnline ? entry.Connection : null;
+    }
+
+    public bool IsPeerConnectedOrConnecting(PeerId peerId)
+    {
+        return _peerLinks.TryGetValue(peerId, out var entry) &&
+               (entry.IsOnline || entry.Status == PeerLinkStatus.Connecting || entry.Connection != null);
     }
 
     public async Task<byte[]?> FetchPeerPosterAsync(PeerId peerId, Guid virtualMediaId, CancellationToken ct = default)
