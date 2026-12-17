@@ -1,7 +1,7 @@
 {
     "repository":  "trailblazer-99/Lumiere",
-    "generatedAtUtc":  "2026-12-17T05:19:34.5940468Z",
-    "latestVersion":  "1.0.1.168",
+    "generatedAtUtc":  "2026-12-17T05:33:58.0505772Z",
+    "latestVersion":  "1.0.1.169",
     "changelog":  [
                       {
                           "version":  "Unreleased",
@@ -62,18 +62,38 @@
                   ],
     "releases":  [
                      {
+                         "tag":  "v1.0.1.169",
+                         "version":  "1.0.1.169",
+                         "name":  "Lumière Media Player v1.0.1.169",
+                         "date":  "2026-12-17",
+                         "prerelease":  false,
+                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.169",
+                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.169/LumiereMediaPlayer_1.0.1.169_x64_arm64.msixbundle",
+                         "bundleName":  "LumiereMediaPlayer_1.0.1.169_x64_arm64.msixbundle",
+                         "bundleSize":  "264.94 MB",
+                         "sha256":  "2633C09D76EE98BDB556710E85EFB9DE9040928F64708C5DC33A217678F3F8EA",
+                         "downloadCount":  0,
+                         "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
+                         "sections":  {
+                                          "heading":  "Fixed",
+                                          "items":  [
+                                                        "Lumex Collection \u0026 Clean Shutdown Stability: Prevented unloaded ItemsRepeater collection-reset crashes (0x80004005 / 0xC000027B) by enabling page caching, detaching repeaters on unload, and reconciling Lumex collections in place; ensured clean WebRTC transport/runtime teardown during shutdown.",
+                                                        "Dependencies: Upgraded Microsoft.WindowsAppSDK to 2.7.2, Windows.SDK.BuildTools to 10.0.28000.3231, Concentus to 2.2.3, Azure Functions Worker SDK/HTTP extensions, MSTest 4.5.3, and web/ Next.js patch packages."
+                                                    ]
+                                      }
+                     },
+                     {
                          "tag":  "v1.0.1.168",
                          "version":  "1.0.1.168",
                          "name":  "Lumière Media Player v1.0.1.168",
-                         "date":  "2026-12-17",
+                         "date":  "2026-12-16",
                          "prerelease":  false,
                          "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.168",
                          "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.168/LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
                          "bundleName":  "LumiereMediaPlayer_1.0.1.168_x64_arm64.msixbundle",
-                         "bundleSize":  "",
-                         "sha256":  "Available in GitHub Release",
-                         "downloadCount":  4,
-                         "cerUrl":  "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer",
+                         "bundleSize":  "254 MB",
+                         "downloadCount":  6,
+                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.168/LumiereMediaPlayer.cer",
                          "sections":  [
                                           {
                                               "heading":  "Added",
@@ -90,7 +110,8 @@
                                                             "Startup \u0026 Settings Polish: Applied Tier 1 cold-start optimizations, fixed horizontal ComboBox layout shifts across Settings controls, resolved the FocusVisualPrimaryThickness startup exception, and fixed Settings update button readiness (CanInstallUpdate)."
                                                         ]
                                           }
-                                      ]
+                                      ],
+                         "body":  "Release of Lumière Media Player v1.0.1.168.\n\n### Installation Instructions\n\n**Option 1: One-Click Web Installer**\nOpen [Web App Installer](https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller) to install via Windows App Installer (future updates remain user-controlled in Settings).\n\n**Option 2: Direct Sideloading (.msixbundle)**\n1. **Enable Developer Mode**: Windows **Settings** \u003e **Privacy \u0026 security** (or Update \u0026 Security) \u003e **For developers** \u003e Turn **Developer Mode** **ON**.\n2. **Install Certificate**: Download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. **Install Package**: Double-click the `.msixbundle` below to install!\n\nFor complete instructions and troubleshooting, see [INSTALL.md](https://github.com/trailblazer-99/Lumiere/blob/main/docs/INSTALL.md).\n"
                      },
                      {
                          "tag":  "v1.0.1.167",
@@ -242,23 +263,6 @@
 
                                       },
                          "body":  "Test branch pre-release build of Lumière Media Player v1.0.1.160 (commit `26fc9f9`).\n\n\u003e **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.\n\n### Installation Instructions\n\n1. Download `LumiereMediaPlayer_1.0.1.160_x64_arm64.msixbundle` from **Assets** below.\n2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. Double-click the `.msixbundle` to install or upgrade cleanly in place.\n"
-                     },
-                     {
-                         "tag":  "v1.0.1.159-test",
-                         "version":  "1.0.1.159",
-                         "name":  "Lumière Media Player v1.0.1.159 (Test)",
-                         "date":  "2026-12-07",
-                         "prerelease":  true,
-                         "htmlUrl":  "https://github.com/trailblazer-99/Lumiere/releases/tag/v1.0.1.159-test",
-                         "bundleUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.159-test/LumiereMediaPlayer_1.0.1.159_x64_arm64.msixbundle",
-                         "bundleName":  "LumiereMediaPlayer_1.0.1.159_x64_arm64.msixbundle",
-                         "bundleSize":  "220.1 MB",
-                         "downloadCount":  1,
-                         "cerUrl":  "https://github.com/trailblazer-99/Lumiere/releases/download/v1.0.1.159-test/LumiereMediaPlayer.cer",
-                         "sections":  {
-
-                                      },
-                         "body":  "Test branch pre-release build of Lumière Media Player v1.0.1.159 (commit `ad6e75e`).\n\n\u003e **Note:** Built from the `Test` branch for cross-PC testing. This pre-release does **not** update the production Web App Installer on `main`.\n\n### Installation Instructions\n\n1. Download `LumiereMediaPlayer_1.0.1.159_x64_arm64.msixbundle` from **Assets** below.\n2. If this PC has never installed the release certificate, download `LumiereMediaPlayer.cer`, right-click \u003e **Install Certificate** \u003e **Local Machine** \u003e **Trusted People**.\n3. Double-click the `.msixbundle` to install or upgrade cleanly in place.\n"
                      }
                  ]
 }
