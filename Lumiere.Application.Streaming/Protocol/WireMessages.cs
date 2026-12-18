@@ -129,6 +129,7 @@ public static class ControlMessageTypes
     public const string SubtitleRequest = "subtitle.req";
     public const string PosterRequest = "poster.req";
     public const string StreamClose = "stream.close";
+    public const string PeerDisconnecting = "peer.disconnect";
     public const string Ping = "ping";
     public const string Pong = "pong";
 }

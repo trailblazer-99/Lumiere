@@ -27,6 +27,9 @@ public class AppUpdateInfo
     public string DeviceArchitecture { get; set; } = string.Empty;
     public bool IsPackaged { get; set; }
     public string Channel { get; set; } = "Stable";
+    public string InstalledChannel { get; set; } = "Stable";
+    public bool IsChannelSwitch { get; set; }
+    public bool IsDowngradeRequired { get; set; }
     public bool IsDevelopmentDevice { get; set; }
 }
 
@@ -76,6 +79,7 @@ public static class UpdateService
     private static readonly HttpClient _downloadHttpClient;
     private const string AppInstallerUrl = "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller";
     private const string GitHubReleasesApiUrl = "https://api.github.com/repos/trailblazer-99/Lumiere/releases/latest";
+    private const string GitHubAllReleasesApiUrl = "https://api.github.com/repos/trailblazer-99/Lumiere/releases?per_page=15";
     private const string GitHubReleasesUrl = "https://github.com/trailblazer-99/Lumiere/releases/latest";
     private static readonly TimeSpan DownloadHeaderTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DownloadReadTimeout = TimeSpan.FromSeconds(45);
@@ -214,6 +218,38 @@ public static class UpdateService
     public static bool IsBetaBuild =>
         string.Equals(GetCurrentReleaseChannel(), BetaChannelName, StringComparison.OrdinalIgnoreCase);
 
+    public static string NormalizeReleaseChannel(string? channel)
+    {
+        if (string.Equals(channel?.Trim(), BetaChannelName, StringComparison.OrdinalIgnoreCase))
+        {
+            return BetaChannelName;
+        }
+
+        if (string.Equals(channel?.Trim(), StableChannelName, StringComparison.OrdinalIgnoreCase))
+        {
+            return StableChannelName;
+        }
+
+        return GetCurrentReleaseChannel();
+    }
+
+    public static string GetConfiguredReleaseChannel()
+    {
+        try
+        {
+            if (LumiereMediaPlayer.App.Services != null)
+            {
+                return NormalizeReleaseChannel(AppServices.Settings?.Current?.UpdateChannel);
+            }
+        }
+        catch
+        {
+            // Ignore when running outside DI / app lifecycle (e.g. isolated unit tests).
+        }
+
+        return GetCurrentReleaseChannel();
+    }
+
     public static string GetAppDisplayTitle() =>
         IsBetaBuild ? "Lumi\u00E8re Media Player (Beta)" : "Lumi\u00E8re Media Player";
 
@@ -268,38 +304,66 @@ public static class UpdateService
     }
 
     public static Task<AppUpdateInfo> CheckForUpdatesAsync() =>
-        CheckForUpdatesAsync(CancellationToken.None);
+        CheckForUpdatesAsync(GetConfiguredReleaseChannel(), CancellationToken.None);
 
-    public static async Task<AppUpdateInfo> CheckForUpdatesAsync(CancellationToken cancellationToken)
+    public static Task<AppUpdateInfo> CheckForUpdatesAsync(CancellationToken cancellationToken) =>
+        CheckForUpdatesAsync(GetConfiguredReleaseChannel(), cancellationToken);
+
+    public static Task<AppUpdateInfo> CheckForUpdatesAsync(string? targetChannel, CancellationToken cancellationToken = default) =>
+        CheckForUpdatesInternalAsync(targetChannel, cancellationToken);
+
+    internal static async Task<AppUpdateInfo> CheckForUpdatesInternalAsync(
+        string? targetChannel,
+        CancellationToken cancellationToken = default,
+        HttpClient? httpClientOverride = null,
+        bool? isDevelopmentDeviceOverride = null,
+        Version? currentVersionOverride = null,
+        bool? isNetworkAvailableOverride = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        string installedChannel = GetCurrentReleaseChannel();
+        string resolvedChannel = NormalizeReleaseChannel(targetChannel);
+        bool isBetaTarget = string.Equals(resolvedChannel, BetaChannelName, StringComparison.OrdinalIgnoreCase);
+        bool isChannelSwitchRequest = !string.Equals(resolvedChannel, installedChannel, StringComparison.OrdinalIgnoreCase);
 
         var result = new AppUpdateInfo
         {
             DeviceArchitecture = RuntimeInformation.ProcessArchitecture.ToString(),
-            IsDevelopmentDevice = IsDevelopmentDevice,
-            Channel = GetCurrentReleaseChannel()
+            IsDevelopmentDevice = isDevelopmentDeviceOverride ?? IsDevelopmentDevice,
+            Channel = resolvedChannel,
+            InstalledChannel = installedChannel
         };
 
         // 1. Determine Current Version & Package Model
         Version currentVersion;
-        try
+        if (currentVersionOverride != null)
         {
-            var packageVersion = Package.Current.Id.Version;
-            currentVersion = new Version(packageVersion.Major, packageVersion.Minor, packageVersion.Build, packageVersion.Revision);
+            currentVersion = currentVersionOverride;
             result.CurrentVersion = FormatDisplayVersion(currentVersion);
-            result.IsPackaged = true;
+            result.IsPackaged = IsCurrentProcessPackaged();
         }
-        catch
+        else
         {
-            result.IsPackaged = false;
-            var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
-            currentVersion = asmVer ?? new Version(1, 0, 1, 0);
-            result.CurrentVersion = FormatDisplayVersion(currentVersion);
+            try
+            {
+                var packageVersion = Package.Current.Id.Version;
+                currentVersion = new Version(packageVersion.Major, packageVersion.Minor, packageVersion.Build, packageVersion.Revision);
+                result.CurrentVersion = FormatDisplayVersion(currentVersion);
+                result.IsPackaged = true;
+            }
+            catch
+            {
+                result.IsPackaged = false;
+                var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
+                currentVersion = asmVer ?? new Version(1, 0, 1, 0);
+                result.CurrentVersion = FormatDisplayVersion(currentVersion);
+            }
         }
 
         // 2. Check network connectivity on device
-        if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+        bool hasNetwork = isNetworkAvailableOverride ?? System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+        if (!hasNetwork)
         {
             result.CheckSucceeded = false;
             result.StatusMessage = "No active network connection detected on device.";
@@ -307,131 +371,91 @@ public static class UpdateService
             return result;
         }
 
-        // 3. Primary check: .appinstaller XML
+        HttpClient client = httpClientOverride ?? _httpClient;
         bool primarySucceeded = false;
-        try
+
+        // 3. Stable channel primary check: .appinstaller XML (gh-pages publishes main/Stable only)
+        if (!isBetaTarget)
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var response = await _httpClient.GetAsync(AppInstallerUrl, cts.Token);
-            if (response.IsSuccessStatusCode)
+            try
             {
-                string xmlContent = await response.Content.ReadAsStringAsync(cts.Token);
-                var doc = XDocument.Parse(xmlContent);
-                var rootElement = doc.Root;
-
-                if (rootElement != null && rootElement.Name.LocalName == "AppInstaller")
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(5));
+                using var response = await client.GetAsync(AppInstallerUrl, cts.Token).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
                 {
-                    var versionAttr = rootElement.Attribute("Version");
-                    if (versionAttr != null && TryParseVersion(versionAttr.Value, out var latestVersion) && latestVersion != null)
-                    {
-                        result.LatestVersion = FormatDisplayVersion(latestVersion);
-                        result.IsUpdateAvailable = latestVersion > currentVersion;
-                        result.CheckSucceeded = true;
-                        primarySucceeded = true;
-                    }
+                    string xmlContent = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                    var doc = XDocument.Parse(xmlContent);
+                    var rootElement = doc.Root;
 
-                    // Extract bundle or package URI
-                    foreach (var element in rootElement.Elements())
+                    if (rootElement != null && rootElement.Name.LocalName == "AppInstaller")
                     {
-                        if (element.Name.LocalName is "MainBundle" or "MainPackage")
+                        foreach (var element in rootElement.Elements())
                         {
-                            var uriAttr = element.Attribute("Uri");
-                            if (uriAttr != null && !string.IsNullOrWhiteSpace(uriAttr.Value))
+                            if (element.Name.LocalName is "MainBundle" or "MainPackage")
                             {
-                                result.DownloadUri = uriAttr.Value;
+                                var uriAttr = element.Attribute("Uri");
+                                if (uriAttr != null && !string.IsNullOrWhiteSpace(uriAttr.Value))
+                                {
+                                    result.DownloadUri = uriAttr.Value;
+                                }
                             }
+                        }
+
+                        var versionAttr = rootElement.Attribute("Version");
+                        if (versionAttr != null && TryParseVersion(versionAttr.Value, out var latestVersion) && latestVersion != null)
+                        {
+                            ApplyVersionAndSwitchState(result, latestVersion, currentVersion, isChannelSwitchRequest);
+                            result.CheckSucceeded = true;
+                            primarySucceeded = true;
                         }
                     }
                 }
             }
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine("[UpdateService] Primary appinstaller check timed out, falling back to GitHub API.");
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[UpdateService] Primary appinstaller check failed: {ex.Message}");
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine("[UpdateService] Primary appinstaller check timed out, falling back to GitHub API.");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[UpdateService] Primary appinstaller check failed: {ex.Message}");
+            }
         }
 
-        // 4. Fallback check: GitHub Releases API (also fetches release notes when primary succeeds if needed)
+        // 4. GitHub Releases API check (primary for Beta pre-releases, fallback for Stable)
         if (!primarySucceeded && !cancellationToken.IsCancellationRequested)
         {
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(6));
-                using var request = new HttpRequestMessage(HttpMethod.Get, GitHubReleasesApiUrl);
+                string apiUrl = isBetaTarget ? GitHubAllReleasesApiUrl : GitHubReleasesApiUrl;
+                using var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
                 request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/vnd.github.v3+json"));
 
-                var response = await _httpClient.SendAsync(request, cts.Token);
+                using var response = await client.SendAsync(request, cts.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
-                    using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
-                    using var jsonDoc = await System.Text.Json.JsonDocument.ParseAsync(stream, cancellationToken: cts.Token);
+                    using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                    using var jsonDoc = await System.Text.Json.JsonDocument.ParseAsync(stream, cancellationToken: cts.Token).ConfigureAwait(false);
                     var root = jsonDoc.RootElement;
 
-                    if (root.TryGetProperty("tag_name", out var tagProp))
+                    if (isBetaTarget)
                     {
-                        string tagName = tagProp.GetString() ?? string.Empty;
-                        if (TryParseVersion(tagName, out var latestVersion) && latestVersion != null)
+                        result.CheckSucceeded = true;
+                        if (root.ValueKind == System.Text.Json.JsonValueKind.Array &&
+                            TryFindLatestBetaRelease(root, out var betaRelease))
                         {
-                            result.LatestVersion = FormatDisplayVersion(latestVersion);
-                            result.IsUpdateAvailable = latestVersion > currentVersion;
-                            result.CheckSucceeded = true;
+                            PopulateReleaseFromJsonElement(betaRelease, result, currentVersion, isChannelSwitchRequest);
                         }
                     }
-
-                    if (root.TryGetProperty("name", out var nameProp))
+                    else if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
                     {
-                        result.ReleaseTitle = nameProp.GetString() ?? string.Empty;
-                    }
-
-                    if (root.TryGetProperty("body", out var bodyProp))
-                    {
-                        result.ReleaseNotes = bodyProp.GetString() ?? string.Empty;
-                    }
-
-                    if (root.TryGetProperty("published_at", out var pubProp) && pubProp.TryGetDateTimeOffset(out var pubDate))
-                    {
-                        result.PublishedAt = pubDate;
-                    }
-
-                    if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == System.Text.Json.JsonValueKind.Array)
-                    {
-                        string? archMsixUri = null;
-                        foreach (var asset in assetsProp.EnumerateArray())
-                        {
-                            if (asset.TryGetProperty("name", out var assetNameProp) &&
-                                asset.TryGetProperty("browser_download_url", out var downloadUrlProp))
-                            {
-                                string name = assetNameProp.GetString() ?? string.Empty;
-                                string uri = downloadUrlProp.GetString() ?? string.Empty;
-                                if (name.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
-                                    name.EndsWith(".appinstaller", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    result.DownloadUri = uri;
-                                    break;
-                                }
-
-                                if (archMsixUri == null &&
-                                    name.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) &&
-                                    name.Contains(result.DeviceArchitecture, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    archMsixUri = uri;
-                                }
-                            }
-                        }
-
-                        if (string.IsNullOrWhiteSpace(result.DownloadUri) && !string.IsNullOrWhiteSpace(archMsixUri))
-                        {
-                            result.DownloadUri = archMsixUri;
-                        }
+                        PopulateReleaseFromJsonElement(root, result, currentVersion, isChannelSwitchRequest);
                     }
                 }
             }
@@ -454,13 +478,25 @@ public static class UpdateService
         {
             if (result.IsDevelopmentDevice)
             {
-                result.StatusMessage = $"Authoring Device: Local build (v{result.CurrentVersion}). Published release is v{result.LatestVersion}.";
+                result.StatusMessage = !string.IsNullOrEmpty(result.LatestVersion)
+                    ? $"Authoring Device: Local build (v{result.CurrentVersion}). Published {resolvedChannel} release is v{result.LatestVersion}."
+                    : $"Authoring Device: Local build (v{result.CurrentVersion}). No {resolvedChannel} releases published.";
+            }
+            else if (result.IsChannelSwitch)
+            {
+                result.StatusMessage = result.IsDowngradeRequired
+                    ? $"Switch to {resolvedChannel}: v{result.LatestVersion} (older than v{result.CurrentVersion}; App Installer may require reinstalling)"
+                    : $"Switch to {resolvedChannel}: v{result.LatestVersion} available";
+            }
+            else if (string.IsNullOrEmpty(result.LatestVersion))
+            {
+                result.StatusMessage = $"No {resolvedChannel} builds are currently published.";
             }
             else
             {
                 result.StatusMessage = result.IsUpdateAvailable
-                    ? $"Update available: v{result.LatestVersion}"
-                    : $"No Updates: Current version v{result.CurrentVersion} is up to date.";
+                    ? $"Update available ({resolvedChannel}): v{result.LatestVersion}"
+                    : $"No Updates: Current version v{result.CurrentVersion} ({resolvedChannel}) is up to date.";
             }
         }
         else
@@ -472,6 +508,104 @@ public static class UpdateService
 
         PublishCheckResult(result);
         return result;
+    }
+
+    private static bool TryFindLatestBetaRelease(System.Text.Json.JsonElement releasesArray, out System.Text.Json.JsonElement betaRelease)
+    {
+        foreach (var entry in releasesArray.EnumerateArray())
+        {
+            if (entry.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+            if (entry.TryGetProperty("draft", out var draftProp) && draftProp.ValueKind == System.Text.Json.JsonValueKind.True) continue;
+
+            bool isPre = entry.TryGetProperty("prerelease", out var preProp) && preProp.ValueKind == System.Text.Json.JsonValueKind.True;
+            string tag = entry.TryGetProperty("tag_name", out var tagProp) ? (tagProp.GetString() ?? string.Empty) : string.Empty;
+            if (isPre || tag.Contains("-beta", StringComparison.OrdinalIgnoreCase))
+            {
+                betaRelease = entry;
+                return true;
+            }
+        }
+
+        betaRelease = default;
+        return false;
+    }
+
+    private static void PopulateReleaseFromJsonElement(
+        System.Text.Json.JsonElement root,
+        AppUpdateInfo result,
+        Version currentVersion,
+        bool isChannelSwitchRequest)
+    {
+        if (root.TryGetProperty("name", out var nameProp))
+        {
+            result.ReleaseTitle = nameProp.GetString() ?? string.Empty;
+        }
+
+        if (root.TryGetProperty("body", out var bodyProp))
+        {
+            result.ReleaseNotes = bodyProp.GetString() ?? string.Empty;
+        }
+
+        if (root.TryGetProperty("published_at", out var pubProp) && pubProp.TryGetDateTimeOffset(out var pubDate))
+        {
+            result.PublishedAt = pubDate;
+        }
+
+        if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            string? archMsixUri = null;
+            foreach (var asset in assetsProp.EnumerateArray())
+            {
+                if (asset.TryGetProperty("name", out var assetNameProp) &&
+                    asset.TryGetProperty("browser_download_url", out var downloadUrlProp))
+                {
+                    string name = assetNameProp.GetString() ?? string.Empty;
+                    string uri = downloadUrlProp.GetString() ?? string.Empty;
+                    if (name.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(".appinstaller", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.DownloadUri = uri;
+                        break;
+                    }
+
+                    if (archMsixUri == null &&
+                        name.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) &&
+                        name.Contains(result.DeviceArchitecture, StringComparison.OrdinalIgnoreCase))
+                    {
+                        archMsixUri = uri;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(result.DownloadUri) && !string.IsNullOrWhiteSpace(archMsixUri))
+            {
+                result.DownloadUri = archMsixUri;
+            }
+        }
+
+        if (root.TryGetProperty("tag_name", out var tagProp))
+        {
+            string tagName = tagProp.GetString() ?? string.Empty;
+            if (TryParseVersion(tagName, out var latestVersion) && latestVersion != null)
+            {
+                ApplyVersionAndSwitchState(result, latestVersion, currentVersion, isChannelSwitchRequest);
+                result.CheckSucceeded = true;
+            }
+        }
+    }
+
+    private static void ApplyVersionAndSwitchState(
+        AppUpdateInfo result,
+        Version latestVersion,
+        Version currentVersion,
+        bool isChannelSwitchRequest)
+    {
+        result.LatestVersion = FormatDisplayVersion(latestVersion);
+        bool hasNewerVersion = latestVersion > currentVersion;
+        bool canSwitchChannel = isChannelSwitchRequest && !string.IsNullOrWhiteSpace(result.DownloadUri);
+        result.IsChannelSwitch = canSwitchChannel;
+        result.IsDowngradeRequired = canSwitchChannel && latestVersion < currentVersion;
+        result.IsUpdateAvailable = hasNewerVersion || canSwitchChannel;
     }
 
     private static void PublishCheckResult(AppUpdateInfo result)

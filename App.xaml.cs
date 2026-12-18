@@ -401,7 +401,7 @@ public partial class App : Application
         await Task.Delay(4000, token);
         if (token.IsCancellationRequested) return;
 
-        var updateInfo = await UpdateService.CheckForUpdatesAsync(token);
+        var updateInfo = await UpdateService.CheckForUpdatesAsync(AppServices.Settings.Current.UpdateChannel, token);
         if (updateInfo.CheckSucceeded)
         {
             UpdateService.RecordAutoCheckUtc();

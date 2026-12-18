@@ -141,6 +141,57 @@ public sealed class LumiereProxySignalingClient : ISignalingChannel
         return list;
     }
 
+    public async Task<IceServerConfigResponse?> FetchIceServersAsync(CancellationToken ct)
+    {
+        if (!IsConfigured) return null;
+
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "lumex/ice-servers");
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var dto = await resp.Content.ReadFromJsonAsync<RawIceConfigDto>(JsonOptions, ct).ConfigureAwait(false);
+            if (dto == null || dto.IceServers == null)
+            {
+                return new IceServerConfigResponse(Array.Empty<IceServerDescriptor>(), dto?.TtlSeconds ?? 0, dto?.Configured ?? false, dto?.QuotaExceeded ?? false);
+            }
+
+            var list = new List<IceServerDescriptor>(dto.IceServers.Count);
+            foreach (var item in dto.IceServers)
+            {
+                if (item.Urls is { Count: > 0 })
+                {
+                    list.Add(new IceServerDescriptor(item.Urls, item.Username, item.Credential));
+                }
+            }
+
+            return new IceServerConfigResponse(list, dto.TtlSeconds, dto.Configured, dto.QuotaExceeded);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private sealed record RawIceServerDto(
+        IReadOnlyList<string>? Urls,
+        string? Username,
+        string? Credential);
+
+    private sealed record RawIceConfigDto(
+        IReadOnlyList<RawIceServerDto>? IceServers,
+        int TtlSeconds,
+        bool Configured,
+        bool QuotaExceeded);
+
     private HttpRequestMessage CreateRequest(HttpMethod method, string relativeRoute, object? body = null)
     {
         var req = new HttpRequestMessage(method, $"{_baseUrl}/{relativeRoute}");

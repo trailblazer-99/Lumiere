@@ -326,7 +326,7 @@ namespace Lumiere.Proxy
                         break;
 
                     case "lumex":
-                        return await LumexSignalingStore.HandleAsync(req, endpointPath, req.HttpContext.RequestAborted);
+                        return await LumexSignalingStore.HandleAsync(req, endpointPath, _httpClient, req.HttpContext.RequestAborted);
 
                     default:
                         _logger.LogWarning("Route '{Service}' not recognized.", service);

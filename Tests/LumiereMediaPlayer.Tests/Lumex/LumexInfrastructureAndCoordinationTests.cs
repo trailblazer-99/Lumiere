@@ -20,6 +20,7 @@ using Lumiere.Application.Streaming.Viewer;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using Lumiere.Infrastructure.Streaming.PlaybackBridge;
+using Lumiere.Infrastructure.Streaming.Signaling;
 using Lumiere.Infrastructure.Streaming.Storage;
 using Lumiere.Infrastructure.Streaming.Transcoding;
 using Lumiere.Infrastructure.Streaming.Transport;
@@ -1907,5 +1908,338 @@ public class LumexInfrastructureAndCoordinationTests
                 Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_DisconnectPeerAsync_ClearsActiveHostAndViewerStreams_OnBothPeers()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_disc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string mediaPath = Path.Combine(tempDir, "shared.mp4");
+        await File.WriteAllBytesAsync(mediaPath, new byte[8192]);
+
+        var bus = new InMemorySignalingBus();
+        var connMap = new ConcurrentDictionary<(PeerId A, PeerId B), (LoopbackPairConnection CA, LoopbackPairConnection CB)>();
+        var transportA = new InMemorySignalTransport(connMap);
+        var transportB = new InMemorySignalTransport(connMap);
+
+        Guid shareId = Guid.NewGuid();
+        Guid mediaId = Guid.NewGuid();
+        var sharedItem = new VirtualMediaItem(
+            mediaId, shareId, "Shared Video", null, null, null,
+            8192, TimeSpan.FromMinutes(10), ".mp4", "h264", "aac",
+            2_000_000, 1920, 1080, 24.0, "SDR", "hash-disc", [], [], DateTimeOffset.UtcNow);
+
+        var guardA = new CanonicalShareGuard();
+        guardA.RebuildIndex([(new VirtualShareRoot(shareId, "Share", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), tempDir, [(sharedItem, mediaPath, Array.Empty<(Guid, string, string)>())])]);
+        var guardB = new CanonicalShareGuard();
+
+        await using var hostA = new HostShareManager(new RandomAccess64FileReader(), guardA, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var hostB = new HostShareManager(new RandomAccess64FileReader(), guardB, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var bridgeA = new LoopbackRangeHttpServer();
+        await using var bridgeB = new LoopbackRangeHttpServer();
+        await using var viewerA = new ViewerStreamCoordinator(bridgeA);
+        await using var viewerB = new ViewerStreamCoordinator(bridgeB);
+
+        await using var meshA = new LumexMeshCoordinator(new InMemoryPeerStore("HostA"), bus, transportA, hostA, viewerA, new StaticCatalogProvider([sharedItem]));
+        await using var meshB = new LumexMeshCoordinator(new InMemoryPeerStore("ViewerB"), bus, transportB, hostB, viewerB, new StaticCatalogProvider([]));
+
+        try
+        {
+            await meshA.InitializeAsync("HostA");
+            await meshB.InitializeAsync("ViewerB");
+
+            var invite = await meshA.CreatePairingInviteAsync();
+            await meshB.AcceptPairingInviteAsync(invite.InviteCode);
+            await meshA.PollPairingCompletionAsync(invite.InviteCode);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (!cts.IsCancellationRequested)
+            {
+                await meshA.PollSignalingOnceAsync(cts.Token);
+                await meshB.PollSignalingOnceAsync(cts.Token);
+                if (meshA.ActiveOnlinePeerCount == 1 &&
+                    meshB.ActiveOnlinePeerCount == 1 &&
+                    meshB.BuildPooledCatalog().Any(e => e.Sources.Any(s => !s.IsLocal && s.IsOnline)))
+                {
+                    break;
+                }
+                await Task.Delay(30, cts.Token);
+            }
+
+            var remoteSource = meshB.BuildPooledCatalog().Single(e => e.Sources.Any(s => !s.IsLocal)).Sources.First(s => !s.IsLocal);
+            _ = await meshB.StartPooledStreamAsync(remoteSource, new PeerCapabilities(), StreamQualityPreference.FullQualityDirect, ct: cts.Token);
+
+            // Trigger an actual range read so HostA registers an active viewer session
+            var hostConn = meshB.TryGetActiveConnection(meshA.LocalIdentity!.Id);
+            Assert.IsNotNull(hostConn);
+            Assert.IsTrue(meshA.HasActiveConnectionsOrStreams);
+            Assert.IsTrue(meshB.HasActiveConnectionsOrStreams);
+            Assert.AreNotEqual(Guid.Empty, viewerB.ActiveSessionId);
+
+            // Viewer B explicitly disconnects from Host A -> BOTH peers must become offline with zero active sessions
+            await meshB.DisconnectPeerAsync(meshA.LocalIdentity!.Id);
+            await Task.Delay(100);
+
+            Assert.IsFalse(meshB.HasActiveConnectionsOrStreams, "Disconnected viewer must not require Disconnect & Exit confirmation.");
+            Assert.AreEqual(Guid.Empty, viewerB.ActiveSessionId);
+            Assert.IsFalse(meshA.HasActiveConnectionsOrStreams, "Host peer must become offline cleanly after remote disconnect.");
+            Assert.AreEqual(0, hostA.GetActiveViewers().Count, "Host active stream sessions must be cleared when viewer disconnects.");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task ViewerStreamCoordinator_QualitySwitchFromVariableBackToDirect_PreservesSeekResumeTimestamp()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_qswitch_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+
+        var shareGuard = new CanonicalShareGuard();
+        var hostId = new PeerId("aaaa1111");
+        var viewerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "Direct Resume Movie", null, null, null,
+            4096, TimeSpan.FromMinutes(90), ".mp4", "h264", "aac",
+            2_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new RecordingTranscoder([]), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerId, trust, hostConn, env, CancellationToken.None));
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        PreparedPeerPlayback? reloaded = null;
+        coordinator.StreamReloadRequested += (_, p) => reloaded = p;
+        double simulatedHlsPos = 0.0;
+        coordinator.AttachPositionProvider(() => simulatedHlsPos);
+
+        try
+        {
+            _ = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Locked720p);
+            await coordinator.SeekVariableStreamAsync(1800.0);
+            Assert.AreEqual(1800.0, coordinator.StreamStartOffsetSeconds, 0.1);
+
+            // Advance 45s inside seeked Variable stream, then switch to Full Quality Direct -> StartPositionSeconds must be 1845.0!
+            simulatedHlsPos = 45.0;
+            reloaded = null;
+            await coordinator.SwitchQualityPreferenceAsync(StreamQualityPreference.FullQualityDirect, overrideDirectOverRelay: true);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(ActivePlaybackTier.DirectByteRange, reloaded.InitialTier);
+            Assert.AreEqual(1845.0, reloaded.StartPositionSeconds, 0.1);
+            Assert.AreEqual(0.0, coordinator.StreamStartOffsetSeconds, 0.001);
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
+    public async Task LumiereProxySignalingClient_FetchIceServersAsync_ParsesCloudflareRelayConfig()
+    {
+        const string json = """
+        {
+          "iceServers": [
+            {
+              "urls": [
+                "stun:stun.cloudflare.com:3478",
+                "turn:turn.cloudflare.com:3478?transport=udp",
+                "turns:turn.cloudflare.com:443?transport=tcp"
+              ],
+              "username": "cf_user_1",
+              "credential": "cf_cred_1"
+            }
+          ],
+          "ttlSeconds": 43200,
+          "configured": true
+        }
+        """;
+
+        using var handler = new StubJsonHttpHandler(json);
+        using var http = new HttpClient(handler);
+        var client = new LumiereProxySignalingClient(http, "https://proxy.example.com/api", "tok123");
+
+        IceServerConfigResponse? result = await client.FetchIceServersAsync(CancellationToken.None);
+
+        Assert.IsNotNull(result);
+        Assert.IsTrue(result.Configured);
+        Assert.IsFalse(result.QuotaExceeded);
+        Assert.AreEqual(43200, result.TtlSeconds);
+        Assert.AreEqual(1, result.IceServers.Count);
+        Assert.AreEqual(3, result.IceServers[0].Urls.Count);
+        Assert.AreEqual("cf_user_1", result.IceServers[0].Username);
+        Assert.AreEqual("cf_cred_1", result.IceServers[0].Credential);
+
+        const string quotaJson = """{ "iceServers": [], "ttlSeconds": 0, "configured": false, "quotaExceeded": true }""";
+        using var quotaHandler = new StubJsonHttpHandler(quotaJson);
+        using var quotaHttp = new HttpClient(quotaHandler);
+        var quotaClient = new LumiereProxySignalingClient(quotaHttp, "https://proxy.example.com/api", "tok123");
+        IceServerConfigResponse? quotaRes = await quotaClient.FetchIceServersAsync(CancellationToken.None);
+        Assert.IsNotNull(quotaRes);
+        Assert.IsFalse(quotaRes.Configured);
+        Assert.IsTrue(quotaRes.QuotaExceeded);
+        Assert.AreEqual(0, quotaRes.IceServers.Count);
+    }
+
+    [TestMethod]
+    public async Task LumexMeshCoordinator_CachesAutoTurnRelay_AndRespectsCustomTurnOverride()
+    {
+        var remotePeer = new PeerId("ccdd1122");
+        var peerStore = new InMemoryPeerStore("LocalHost");
+        using var remoteEcdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        await peerStore.SaveTrustedPeerAsync(
+            new TrustedPeerRecord { Id = remotePeer, DisplayName = "RemotePC", PublicKeyBase64 = Convert.ToBase64String(remoteEcdh.ExportSubjectPublicKeyInfo()) },
+            CancellationToken.None);
+
+        int fetchCount = 0;
+        var signaling = new FakeIceSignalingChannel(() =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            return new IceServerConfigResponse(
+                [new IceServerDescriptor(["turn:turn.cloudflare.com:3478?transport=udp"], "u1", "p1")],
+                43200,
+                true);
+        });
+        var transport = new CapturingEndpointsTransport();
+        var guard = new CanonicalShareGuard();
+        await using var host = new HostShareManager(new RandomAccess64FileReader(), guard, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var bridge = new LoopbackRangeHttpServer();
+        await using var viewer = new ViewerStreamCoordinator(bridge);
+        await using var mesh = new LumexMeshCoordinator(peerStore, signaling, transport, host, viewer, new StaticCatalogProvider([]));
+
+        await mesh.InitializeAsync("LocalHost");
+        Assert.IsTrue(await mesh.ConnectToPeerAsync(remotePeer));
+        Assert.IsNotNull(transport.LastEndpoints?.RelayServers);
+        Assert.AreEqual(1, transport.LastEndpoints!.RelayServers!.Count);
+        Assert.AreEqual(1, fetchCount);
+
+        // Second connect while cached must reuse cached ICE servers without extra proxy hit
+        await mesh.DisconnectPeerAsync(remotePeer);
+        Assert.IsTrue(await mesh.ConnectToPeerAsync(remotePeer));
+        Assert.AreEqual(1, fetchCount);
+
+        // Explicit custom BYO-TURN overrides managed proxy RelayServers
+        await mesh.DisconnectPeerAsync(remotePeer);
+        mesh.UpdateNetworkEndpoints(new PeerLinkEndpoints(string.Empty, ["stun.l.google.com:19302"], "turn:custom.coturn.org:3478", "myuser", "mypass", null));
+        Assert.IsTrue(await mesh.ConnectToPeerAsync(remotePeer));
+        Assert.AreEqual("turn:custom.coturn.org:3478", transport.LastEndpoints?.TurnServerUrl);
+        Assert.IsNull(transport.LastEndpoints?.RelayServers);
+        Assert.AreEqual(1, fetchCount);
+    }
+
+    [TestMethod]
+    public void LibDataChannelPeerTransport_BuildIceServerUrls_FormatsMultiUrlTurnAndRelayServers()
+    {
+        // 1. Comma-separated custom TURN URLs with special characters in credentials
+        var customEndpoints = new PeerLinkEndpoints(
+            string.Empty,
+            ["stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"],
+            "turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp",
+            "user+1@test",
+            "p@ss/word=",
+            51234);
+
+        var customUrls = LibDataChannelPeerTransport.BuildIceServerUrls(customEndpoints);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "stun:stun.l.google.com:19302",
+                "stun:stun.cloudflare.com:3478",
+                "turn:user%2B1%40test:p%40ss%2Fword%3D@relay.example.com:3478",
+                "turns:user%2B1%40test:p%40ss%2Fword%3D@relay.example.com:443?transport=tcp"
+            },
+            customUrls.ToArray());
+
+        // 2. Managed RelayServers fallback when custom TurnServerUrl is empty (preserves STUN without creds + injects TURN creds)
+        var relayEndpoints = new PeerLinkEndpoints(
+            string.Empty,
+            ["stun.l.google.com:19302"],
+            null,
+            null,
+            null,
+            null,
+            RelayServers:
+            [
+                new IceServerDescriptor(
+                    ["stun:stun.cloudflare.com:3478", "turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:5349?transport=tcp"],
+                    "cfUser",
+                    "cfPass")
+            ]);
+
+        var relayUrls = LibDataChannelPeerTransport.BuildIceServerUrls(relayEndpoints);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "stun:stun.l.google.com:19302",
+                "stun:stun.cloudflare.com:3478",
+                "turn:cfUser:cfPass@turn.cloudflare.com:3478?transport=udp",
+                "turns:cfUser:cfPass@turn.cloudflare.com:5349?transport=tcp"
+            },
+            relayUrls.ToArray());
+    }
+
+    private sealed class StubJsonHttpHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+    }
+
+    private sealed class FakeIceSignalingChannel(Func<IceServerConfigResponse> factory) : ISignalingChannel
+    {
+        public bool IsConfigured => true;
+        public Task PublishPairingAsync(PairingMailboxRecord record, CancellationToken ct) => Task.CompletedTask;
+        public Task<PairingMailboxRecord?> AcceptPairingAsync(string inviteCode, PeerId joinerId, string joinerName, string joinerPubKeyBase64, string joinerSignalJson, CancellationToken ct) => Task.FromResult<PairingMailboxRecord?>(null);
+        public Task<PairingMailboxRecord?> PollPairingAsync(string inviteCode, CancellationToken ct) => Task.FromResult<PairingMailboxRecord?>(null);
+        public Task PostSignalAsync(SignalingEnvelope envelope, CancellationToken ct) => Task.CompletedTask;
+        public Task<IReadOnlyList<SignalingEnvelope>> PollSignalsAsync(PeerId recipientId, CancellationToken ct) => Task.FromResult<IReadOnlyList<SignalingEnvelope>>(Array.Empty<SignalingEnvelope>());
+        public Task<IceServerConfigResponse?> FetchIceServersAsync(CancellationToken ct) => Task.FromResult<IceServerConfigResponse?>(factory());
+    }
+
+    private sealed class CapturingEndpointsTransport : IPeerTransport
+    {
+        public PeerLinkEndpoints? LastEndpoints { get; private set; }
+        public Task<(string SdpOrEndpointOffer, TransportLinkType CandidateHint)> CreateOfferAsync(PeerId localPeerId, PeerId remotePeerId, PeerLinkEndpoints endpoints, CancellationToken ct)
+        {
+            LastEndpoints = endpoints;
+            return Task.FromResult(("v=0", TransportLinkType.TurnRelayed));
+        }
+        public Task<(IPeerConnection Connection, string SdpOrEndpointAnswer)> AcceptOfferAsync(PeerId localPeerId, PeerId remotePeerId, string offerPayload, PeerLinkEndpoints endpoints, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IPeerConnection> CompleteOfferAsync(PeerId remotePeerId, string offerIdOrContext, string answerPayload, CancellationToken ct) => throw new NotSupportedException();
+        public Task AddIceCandidateAsync(PeerId remotePeerId, string candidateJson, CancellationToken ct) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

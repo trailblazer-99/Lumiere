@@ -810,6 +810,20 @@ public class LumexArchitectureHygieneTests
             "MainWindow.OnWindowLoaded must hand initial focus to HomePage Open Files instead of RootGrid -> Hamburger.");
     }
 
+    [TestMethod]
+    public void LumexSettingsPage_IncludesCrossNetworkSetupGuideAndFreeAlternatives()
+    {
+        string root = GetProjectRoot();
+        string settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexSettingsPage.xaml"));
+
+        Assert.IsTrue(settingsXaml.Contains("x:Name=\"CrossNetworkGuideExpander\""),
+            "LumexSettingsPage.xaml must expose CrossNetworkGuideExpander setup manual.");
+        Assert.IsTrue(settingsXaml.Contains("Tailscale") && settingsXaml.Contains("ZeroTier") && settingsXaml.Contains("coturn"),
+            "LumexSettingsPage.xaml setup manual must cover free Tailscale/ZeroTier and BYO-TURN/coturn alternatives.");
+        Assert.IsTrue(settingsXaml.Contains("ClearCustomTurnCommand"),
+            "LumexSettingsPage.xaml must allow resetting back to automatic cross-network relay.");
+    }
+
     private static string GetProjectRoot()
     {
         var currentDir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

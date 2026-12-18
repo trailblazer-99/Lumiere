@@ -478,6 +478,165 @@ public class UpdateServiceTests
         Assert.IsTrue(vm.UpdateStatusText.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
     }
 
+    [TestMethod]
+    public void NormalizeReleaseChannel_MapsValuesAndDefaultsToInstalledChannel()
+    {
+        Assert.AreEqual(UpdateService.BetaChannelName, UpdateService.NormalizeReleaseChannel("beta"));
+        Assert.AreEqual(UpdateService.BetaChannelName, UpdateService.NormalizeReleaseChannel(" Beta "));
+        Assert.AreEqual(UpdateService.StableChannelName, UpdateService.NormalizeReleaseChannel("stable"));
+        Assert.AreEqual(UpdateService.StableChannelName, UpdateService.NormalizeReleaseChannel("STABLE"));
+
+        string installed = UpdateService.GetCurrentReleaseChannel();
+        Assert.AreEqual(installed, UpdateService.NormalizeReleaseChannel(null));
+        Assert.AreEqual(installed, UpdateService.NormalizeReleaseChannel(""));
+        Assert.AreEqual(installed, UpdateService.NormalizeReleaseChannel("nightly"));
+    }
+
+    [TestMethod]
+    public async Task CheckForUpdatesInternalAsync_BetaChannel_SelectsLatestNonDraftPrerelease()
+    {
+        const string releasesJson = """
+        [
+          {
+            "tag_name": "v1.0.1.900-beta",
+            "name": "Draft Beta",
+            "draft": true,
+            "prerelease": true,
+            "body": "Should be ignored",
+            "assets": [
+              { "name": "LumiereMediaPlayer_1.0.1.900_Beta_x64_arm64.msixbundle", "browser_download_url": "https://example.com/draft.msixbundle" }
+            ]
+          },
+          {
+            "tag_name": "v1.0.1.400",
+            "name": "Stable Release",
+            "draft": false,
+            "prerelease": false,
+            "body": "Stable notes",
+            "assets": [
+              { "name": "LumiereMediaPlayer_1.0.1.400_x64_arm64.msixbundle", "browser_download_url": "https://example.com/stable.msixbundle" }
+            ]
+          },
+          {
+            "tag_name": "v1.0.1.380-beta",
+            "name": "Beta Build 380",
+            "draft": false,
+            "prerelease": true,
+            "body": "Beta fixes",
+            "assets": [
+              { "name": "LumiereMediaPlayer_1.0.1.380_Beta_x64_arm64.msixbundle", "browser_download_url": "https://example.com/beta380.msixbundle" }
+            ]
+          }
+        ]
+        """;
+
+        using var handler = new StubPackageHttpHandler(req =>
+        {
+            Assert.IsTrue(req.RequestUri!.AbsoluteUri.Contains("/releases?per_page=15", StringComparison.Ordinal));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(releasesJson, System.Text.Encoding.UTF8, "application/json")
+            };
+        });
+        using var client = new HttpClient(handler);
+
+        var info = await UpdateService.CheckForUpdatesInternalAsync(
+            UpdateService.BetaChannelName,
+            CancellationToken.None,
+            httpClientOverride: client,
+            isDevelopmentDeviceOverride: false,
+            currentVersionOverride: new Version(1, 0, 1, 350),
+            isNetworkAvailableOverride: true);
+
+        Assert.IsTrue(info.CheckSucceeded);
+        Assert.AreEqual(UpdateService.BetaChannelName, info.Channel);
+        Assert.AreEqual("1.0.1.380", info.LatestVersion);
+        Assert.AreEqual("https://example.com/beta380.msixbundle", info.DownloadUri);
+        Assert.IsTrue(info.IsUpdateAvailable);
+        Assert.AreEqual(
+            !string.Equals(info.InstalledChannel, UpdateService.BetaChannelName, StringComparison.OrdinalIgnoreCase),
+            info.IsChannelSwitch);
+    }
+
+    [TestMethod]
+    public async Task CheckForUpdatesInternalAsync_StableChannel_QueriesAppInstallerAndSetsDowngradeFlagWhenOlder()
+    {
+        const string appInstallerXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <AppInstaller Uri="https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.appinstaller" Version="1.0.1.300" xmlns="http://schemas.microsoft.com/appx/appinstaller/2021">
+          <MainBundle Name="Lumiere" Version="1.0.1.300" Publisher="CN=Lumiere" Uri="https://example.com/stable300.msixbundle" />
+        </AppInstaller>
+        """;
+
+        using var handler = new StubPackageHttpHandler(req =>
+        {
+            Assert.IsTrue(req.RequestUri!.AbsoluteUri.EndsWith("LumiereMediaPlayer.appinstaller", StringComparison.Ordinal));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(appInstallerXml, System.Text.Encoding.UTF8, "application/xml")
+            };
+        });
+        using var client = new HttpClient(handler);
+
+        var info = await UpdateService.CheckForUpdatesInternalAsync(
+            UpdateService.StableChannelName,
+            CancellationToken.None,
+            httpClientOverride: client,
+            isDevelopmentDeviceOverride: false,
+            currentVersionOverride: new Version(1, 0, 1, 350),
+            isNetworkAvailableOverride: true);
+
+        Assert.IsTrue(info.CheckSucceeded);
+        Assert.AreEqual(UpdateService.StableChannelName, info.Channel);
+        Assert.AreEqual("1.0.1.300", info.LatestVersion);
+        Assert.AreEqual("https://example.com/stable300.msixbundle", info.DownloadUri);
+
+        if (string.Equals(info.InstalledChannel, UpdateService.BetaChannelName, StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.IsTrue(info.IsChannelSwitch);
+            Assert.IsTrue(info.IsDowngradeRequired);
+            Assert.IsTrue(info.IsUpdateAvailable);
+        }
+        else
+        {
+            Assert.IsFalse(info.IsChannelSwitch);
+            Assert.IsFalse(info.IsUpdateAvailable);
+        }
+    }
+
+    [TestMethod]
+    public void SettingsViewModel_SelectedUpdateChannelIndex_PersistsAndAppliesChannelSwitchUi()
+    {
+        var settings = new global::LumiereMediaPlayer.Models.AppSettings { UpdateChannel = UpdateService.StableChannelName };
+        var mockSettings = new Mock<ISettingsService>();
+        mockSettings.Setup(s => s.Current).Returns(settings);
+        var mockDisplay = new Mock<IDisplayManager>();
+
+        var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
+        Assert.AreEqual(0, vm.SelectedUpdateChannelIndex);
+
+        vm.SelectedUpdateChannelIndex = 1;
+        Assert.AreEqual(UpdateService.BetaChannelName, settings.UpdateChannel);
+        Assert.AreEqual(1, vm.SelectedUpdateChannelIndex);
+        mockSettings.Verify(s => s.Save(), Times.AtLeastOnce());
+
+        vm.ApplyUpdateInfo(new AppUpdateInfo
+        {
+            CheckSucceeded = true,
+            IsUpdateAvailable = true,
+            IsChannelSwitch = true,
+            Channel = UpdateService.BetaChannelName,
+            InstalledChannel = UpdateService.StableChannelName,
+            CurrentVersion = "1.0.1.350",
+            LatestVersion = "1.0.1.380",
+            DownloadUri = "https://example.com/beta380.msixbundle"
+        });
+
+        Assert.IsTrue(vm.IsUpdateAvailable);
+        Assert.AreEqual("Switch to Beta", vm.InstallButtonText);
+        Assert.IsTrue(vm.UpdateStatusText.Contains("Switch to Beta", StringComparison.Ordinal));
+    }
+
     private static byte[] CreateSyntheticMsixZipBytes(bool includeSignature, bool includeBlockMap)
     {
         using var ms = new MemoryStream();

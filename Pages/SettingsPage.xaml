@@ -1810,6 +1810,31 @@
                     </Grid>
                 </Border>
 
+                <!-- Update channel selector card -->
+                <Border Style="{StaticResource SettingsCardMiddleStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="36"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE8AB;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                            <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Update channel"/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Switch between Stable releases and Beta pre-releases. Switching installs the chosen channel's package in place." TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ComboBox Grid.Column="2"
+                                  MinWidth="160"
+                                  VerticalAlignment="Center"
+                                  IsEnabled="{x:Bind ViewModel.CanCheckForUpdates, Mode=OneWay}"
+                                  SelectedIndex="{x:Bind ViewModel.SelectedUpdateChannelIndex, Mode=TwoWay}"
+                                  helpers:ComboBoxHelper.FollowBackdrop="True">
+                            <ComboBoxItem Content="Stable"/>
+                            <ComboBoxItem Content="Beta"/>
+                        </ComboBox>
+                    </Grid>
+                </Border>
+
                 <!-- Check for updates automatically toggle card -->
                 <Border Style="{StaticResource SettingsCardMiddleStyle}">
                     <Grid ColumnSpacing="16">

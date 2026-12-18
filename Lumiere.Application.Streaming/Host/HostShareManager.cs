@@ -261,7 +261,13 @@ public sealed class HostShareManager : IAsyncDisposable
         }
     }
 
-    public async Task RevokePeerAsync(PeerId peerId)
+    public Task DisconnectPeerAsync(PeerId peerId) =>
+        ClearPeerRuntimeStateAsync(peerId);
+
+    public Task RevokePeerAsync(PeerId peerId) =>
+        ClearPeerRuntimeStateAsync(peerId);
+
+    private async Task ClearPeerRuntimeStateAsync(PeerId peerId)
     {
         var sessionsToKill = _activeStreams.Values
             .Where(s => s.ViewerPeerId == peerId)

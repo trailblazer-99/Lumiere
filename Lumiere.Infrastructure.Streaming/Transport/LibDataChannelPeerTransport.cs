@@ -120,7 +120,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         SetLocalOfferDescription(session.PeerConnectionId);
 
-        string sdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        string sdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
         return (sdp, endpoints.PortMappedUdpPort.HasValue ? TransportLinkType.PortMappedDirectP2P : TransportLinkType.WanStunDirectP2P);
     }
 
@@ -149,7 +149,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         // Return the SDP answer as soon as local ICE gathering completes so the offerer receives it
         // immediately instead of deadlocking waiting for the DataChannel before sending the answer.
-        string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        string answerSdp = await session.WaitCompleteLocalSdpAsync(TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
         session.RefreshLinkClassification(session.HasPortMap);
         return (session, answerSdp);
     }
@@ -171,7 +171,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             throw new InvalidOperationException($"libdatachannel rtcSetRemoteDescription(answer) failed with code {rc}.");
         }
 
-        await session.WaitConnectedAsync(TimeSpan.FromSeconds(18), ct).ConfigureAwait(false);
+        await session.WaitConnectedAsync(TimeSpan.FromSeconds(22), ct).ConfigureAwait(false);
         session.RefreshLinkClassification(session.HasPortMap);
         return session;
     }
@@ -206,33 +206,77 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         rtcAddRemoteCandidate(pc, candZ.Pointer, midZ.Pointer);
     }
 
-    private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints, bool preferMappedPort)
+    private static void AppendFormattedIceUrl(List<string> target, string rawUrl, string? username, string? credential)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return;
+        }
+
+        string url = rawUrl.Trim();
+        if (!url.StartsWith("turn:", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("turns:", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("stun:", StringComparison.OrdinalIgnoreCase))
+        {
+            url = $"turn:{url}";
+        }
+
+        if ((url.StartsWith("turn:", StringComparison.OrdinalIgnoreCase) || url.StartsWith("turns:", StringComparison.OrdinalIgnoreCase)) &&
+            !string.IsNullOrWhiteSpace(username) &&
+            !string.IsNullOrWhiteSpace(credential) &&
+            !url.Contains('@'))
+        {
+            int colon = url.IndexOf(':');
+            if (colon > 0)
+            {
+                string scheme = url[..colon];
+                string rest = url[(colon + 1)..].TrimStart('/');
+                url = $"{scheme}:{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(credential)}@{rest}";
+            }
+        }
+
+        if (!target.Contains(url, StringComparer.OrdinalIgnoreCase))
+        {
+            target.Add(url);
+        }
+    }
+
+    public static IReadOnlyList<string> BuildIceServerUrls(PeerLinkEndpoints endpoints)
     {
         var iceUrls = new List<string>();
         foreach (string stun in endpoints.StunServers)
         {
             if (!string.IsNullOrWhiteSpace(stun))
             {
-                iceUrls.Add(stun.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) ? stun : $"stun:{stun}");
+                string formatted = stun.Trim();
+                iceUrls.Add(formatted.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) ? formatted : $"stun:{formatted}");
             }
         }
 
         if (!string.IsNullOrWhiteSpace(endpoints.TurnServerUrl))
         {
-            string url = endpoints.TurnServerUrl.Trim();
-            if (!string.IsNullOrWhiteSpace(endpoints.TurnUsername) && !string.IsNullOrWhiteSpace(endpoints.TurnCredential) && !url.Contains('@'))
+            foreach (string rawUrl in endpoints.TurnServerUrl.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                // Format turn:user:pass@host:port cleanly for libdatachannel
-                int colon = url.IndexOf(':');
-                if (colon > 0)
+                AppendFormattedIceUrl(iceUrls, rawUrl, endpoints.TurnUsername, endpoints.TurnCredential);
+            }
+        }
+        else if (endpoints.RelayServers is { Count: > 0 })
+        {
+            foreach (var relay in endpoints.RelayServers)
+            {
+                foreach (string rawUrl in relay.Urls)
                 {
-                    string scheme = url[..colon];
-                    string rest = url[(colon + 1)..].TrimStart('/');
-                    url = $"{scheme}:{Uri.EscapeDataString(endpoints.TurnUsername)}:{Uri.EscapeDataString(endpoints.TurnCredential)}@{rest}";
+                    AppendFormattedIceUrl(iceUrls, rawUrl, relay.Username, relay.Credential);
                 }
             }
-            iceUrls.Add(url);
         }
+
+        return iceUrls;
+    }
+
+    private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints, bool preferMappedPort)
+    {
+        IReadOnlyList<string> iceUrls = BuildIceServerUrls(endpoints);
 
         var pinnedUrls = new Utf8Z[iceUrls.Count];
         byte** serverPtrs = iceUrls.Count > 0 ? (byte**)Marshal.AllocHGlobal(IntPtr.Size * iceUrls.Count) : null;
@@ -244,7 +288,9 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 serverPtrs[i] = pinnedUrls[i].Pointer;
             }
 
-            bool pinMappedPort = preferMappedPort && endpoints.PortMappedUdpPort is > 0 and <= 65535;
+            bool hasMappedPort = preferMappedPort && endpoints.PortMappedUdpPort is > 0 and <= 65535;
+            // With EnableIceUdpMux=0, never pin a 1-port PortRangeBegin==PortRangeEnd;
+            // multi-homed adapters (Wi-Fi + Hotspot + vEthernet + STUN + TURN) need separate ephemeral UDP sockets.
             var config = new RtcConfiguration
             {
                 IceServers = serverPtrs,
@@ -252,27 +298,20 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 CertificateType = RtcCertificateType.Ecdsa,
                 IceTransportPolicy = RtcTransportPolicy.All,
                 EnableIceTcp = 1,
-                EnableIceUdpMux = 0, // Do not force shared mux port 0; use normal ICE UDP sockets per peer session
+                EnableIceUdpMux = 0,
                 Mtu = 1400,
                 MaxMessageSize = MaxMessageSizeBytes,
-                PortRangeBegin = pinMappedPort ? (ushort)endpoints.PortMappedUdpPort!.Value : (ushort)0,
-                PortRangeEnd = pinMappedPort ? (ushort)endpoints.PortMappedUdpPort!.Value : (ushort)0
+                PortRangeBegin = 0,
+                PortRangeEnd = 0
             };
 
             int pc = rtcCreatePeerConnection(&config);
-            if (pc <= 0 && pinMappedPort)
-            {
-                // Fall back to ephemeral UDP ports if the mapped port is already bound by another session.
-                config.PortRangeBegin = 0;
-                config.PortRangeEnd = 0;
-                pc = rtcCreatePeerConnection(&config);
-            }
             if (pc <= 0)
             {
                 throw new InvalidOperationException($"rtcCreatePeerConnection failed ({pc}).");
             }
 
-            var session = new RtcPeerSession(remotePeerId, pc, pinMappedPort);
+            var session = new RtcPeerSession(remotePeerId, pc, hasMappedPort);
             _sessionsByToken[session.CallbackToken] = session;
             void* userPtr = session.CallbackToken.ToPointer();
             rtcSetUserPointer(pc, userPtr);

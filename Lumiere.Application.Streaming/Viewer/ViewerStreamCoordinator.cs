@@ -78,6 +78,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     public StreamSessionState State => _stateMachine.CurrentState;
     public Guid ActiveSessionId => _activeSessionId;
+    public PeerId? ActivePeerId => _activeSessionId != Guid.Empty ? _activeConnection?.RemotePeerId : null;
     public StreamQualityPreference CurrentPreference => _userPreference;
     public double StreamStartOffsetSeconds => _streamStartOffsetSeconds;
 
@@ -137,7 +138,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _isRelayWarning = connection.LinkType == TransportLinkType.TurnRelayed && !overrideDirectOverRelay;
 
             var subtitleUris = await RegisterSidecarSubtitlesAsync(connection, preRes.Manifest, ct).ConfigureAwait(false);
-            double actualStartSeconds = _activeTier == ActivePlaybackTier.DirectByteRange ? 0.0 : Math.Max(0.0, startPositionSeconds);
+            double normalizedStartSeconds = Math.Max(0.0, startPositionSeconds);
+            double actualStartSeconds = _activeTier == ActivePlaybackTier.DirectByteRange ? 0.0 : normalizedStartSeconds;
             _streamStartOffsetSeconds = actualStartSeconds;
             Volatile.Write(ref _highestSegmentRequested, -1);
 
@@ -161,7 +163,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 connection.LinkType,
                 peerDisplayName,
                 _lastWarningMessage,
-                actualStartSeconds,
+                normalizedStartSeconds,
                 connection.RemotePeerId,
                 _outputPreservesHdr);
         }
@@ -557,6 +559,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
         _activeSessionId = Guid.Empty;
         _activeMedia = null;
+        _activeConnection = null;
         _stateMachine.TryTransition(StreamSessionState.TornDown);
         _stateMachine.TryTransition(StreamSessionState.Idle);
     }

@@ -305,9 +305,13 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
     // Network settings (managed inside +1 LumexSettingsPage)
     [ObservableProperty] public partial string StunServersText { get; set; } = "stun.l.google.com:19302, stun.cloudflare.com:3478";
-    [ObservableProperty] public partial string CustomTurnUrl { get; set; } = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCustomTurnConfigured))]
+    public partial string CustomTurnUrl { get; set; } = string.Empty;
     [ObservableProperty] public partial string CustomTurnUsername { get; set; } = string.Empty;
     [ObservableProperty] public partial string CustomTurnCredential { get; set; } = string.Empty;
+
+    public bool HasCustomTurnConfigured => !string.IsNullOrWhiteSpace(CustomTurnUrl);
 
     public LumexViewModel(
         LumexMeshCoordinator mesh,
@@ -636,7 +640,26 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         ApplyNetworkEndpointsFromFields();
         await _mesh.UpdateLocalDisplayNameAsync(cur.LumexDisplayName);
 
-        StatusMessage = "Saved Lumex network & zero-cost NAT settings.";
+        StatusMessage = HasCustomTurnConfigured
+            ? "Saved Lumex network & custom BYO-TURN settings."
+            : "Saved Lumex network settings (automatic cross-network relay active).";
+    }
+
+    [RelayCommand]
+    private void ClearCustomTurn()
+    {
+        CustomTurnUrl = string.Empty;
+        CustomTurnUsername = string.Empty;
+        CustomTurnCredential = string.Empty;
+
+        var cur = _settings.Current;
+        cur.LumexCustomTurnUrl = string.Empty;
+        cur.LumexCustomTurnUsername = string.Empty;
+        cur.LumexTurnCredential = string.Empty;
+        _settings.Save();
+
+        ApplyNetworkEndpointsFromFields();
+        StatusMessage = "Cleared custom TURN settings. Lumex will use the automatic cross-network relay when needed.";
     }
 
     [RelayCommand]

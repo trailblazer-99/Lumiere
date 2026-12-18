@@ -438,45 +438,124 @@
                         <TextBox MinWidth="0" HorizontalAlignment="Stretch" Header="STUN servers (comma-separated, zero-cost)" Text="{x:Bind ViewModel.StunServersText, Mode=TwoWay}" />
                     </Border>
 
-                    <Border Style="{StaticResource SettingsCardBottomStyle}">
-                        <Grid ColumnSpacing="12" RowSpacing="12">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="2*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox
-                                x:Name="CustomTurnUrlBox"
-                                Grid.Row="0"
-                                Grid.Column="0"
-                                MinWidth="0"
-                                HorizontalAlignment="Stretch"
-                                Header="Optional custom TURN URL (strict CGNAT only)"
-                                Text="{x:Bind ViewModel.CustomTurnUrl, Mode=TwoWay}"
-                                PlaceholderText="turn:your-relay.example.com:3478" />
-                            <TextBox
-                                x:Name="CustomTurnUserBox"
-                                Grid.Row="0"
-                                Grid.Column="1"
-                                MinWidth="0"
-                                HorizontalAlignment="Stretch"
-                                Header="TURN username"
-                                Text="{x:Bind ViewModel.CustomTurnUsername, Mode=TwoWay}" />
-                            <PasswordBox
-                                x:Name="CustomTurnCredBox"
-                                Grid.Row="0"
-                                Grid.Column="2"
-                                MinWidth="0"
-                                HorizontalAlignment="Stretch"
-                                Header="TURN credential"
-                                Password="{x:Bind ViewModel.CustomTurnCredential, Mode=TwoWay}" />
-                        </Grid>
+                    <Border Style="{StaticResource SettingsCardMiddleStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Custom TURN Relay (Optional Override)" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        Text="Leave blank to use Lumiere's built-in automatic relay on strict networks / mobile hotspots, or enter your own free TURN credentials below (supports comma-separated turn:/turns: URLs)."
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Content="Use Auto Relay"
+                                    Height="30"
+                                    Padding="10,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind ViewModel.HasCustomTurnConfigured, Mode=OneWay}"
+                                    Command="{x:Bind ViewModel.ClearCustomTurnCommand}" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="12" RowSpacing="12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox
+                                    x:Name="CustomTurnUrlBox"
+                                    Grid.Row="0"
+                                    Grid.Column="0"
+                                    MinWidth="0"
+                                    HorizontalAlignment="Stretch"
+                                    Header="TURN / TURNS URLs (comma-separated)"
+                                    Text="{x:Bind ViewModel.CustomTurnUrl, Mode=TwoWay}"
+                                    PlaceholderText="turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp" />
+                                <TextBox
+                                    x:Name="CustomTurnUserBox"
+                                    Grid.Row="0"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    HorizontalAlignment="Stretch"
+                                    Header="TURN username"
+                                    Text="{x:Bind ViewModel.CustomTurnUsername, Mode=TwoWay}" />
+                                <PasswordBox
+                                    x:Name="CustomTurnCredBox"
+                                    Grid.Row="0"
+                                    Grid.Column="2"
+                                    MinWidth="0"
+                                    HorizontalAlignment="Stretch"
+                                    Header="TURN credential"
+                                    Password="{x:Bind ViewModel.CustomTurnCredential, Mode=TwoWay}" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
+
+                    <!-- Free Cross-Network Setup Manual -->
+                    <Expander x:Name="CrossNetworkGuideExpander" Style="{StaticResource SettingsExpanderStyle}" IsExpanded="False">
+                        <Expander.Header>
+                            <Grid ColumnSpacing="16" HorizontalAlignment="Stretch" Padding="0,12" MinHeight="60">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="36" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE774;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Cross-Network &amp; Mobile Hotspot Setup Guide (Free Options)" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        Text="Step-by-step instructions for automatic relay, Tailscale / ZeroTier direct 4K P2P, or your own free personal TURN server."
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                        </Expander.Header>
+                        <Expander.Content>
+                            <StackPanel Spacing="14" Padding="16,12,16,16">
+                                <!-- Default: Automatic Zero-Config -->
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="1. Built-In Automatic Relay (Default — No Setup Required)" Style="{StaticResource BodyStrongTextStyle}" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        TextWrapping="Wrap"
+                                        Text="Keep the Custom TURN fields above blank. Lumex always attempts direct LAN or STUN peer-to-peer first (consuming zero relay data). When either PC is on a mobile hotspot or strict cellular CGNAT that blocks direct UDP, Lumex automatically fetches short-lived encrypted relay credentials from the Lumiere Proxy and switches bitrate safely to smooth Variable Quality." />
+                                </StackPanel>
+
+                                <MenuFlyoutSeparator />
+
+                                <!-- Alternative A: Tailscale / ZeroTier -->
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="2. Free Alternative: Virtual LAN via Tailscale or ZeroTier (Best for Unlimited Direct 4K)" Style="{StaticResource BodyStrongTextStyle}" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        TextWrapping="Wrap"
+                                        Text="1) Install Tailscale (free personal plan, up to 100 devices) or ZeroTier on both PCs and sign into the same virtual network.&#x0A;2) Open Lumex on each PC and click Connect — no TURN credentials or router port forwarding needed.&#x0A;3) Lumex automatically detects Tailscale/ZeroTier adapters as a direct Virtual LAN link, enabling full original 4K HDR streaming even across different Wi-Fi networks or mobile hotspots with no relay bandwidth limits." />
+                                </StackPanel>
+
+                                <MenuFlyoutSeparator />
+
+                                <!-- Alternative B: Free Personal TURN Server -->
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="3. Free Alternative: Personal BYO-TURN Server (Cloudflare, Metered, or Self-Hosted coturn)" Style="{StaticResource BodyStrongTextStyle}" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        TextWrapping="Wrap"
+                                        Text="• Metered / Managed Free TURN: Create a free TURN account (e.g. Metered 20 GB/mo free tier or Cloudflare Realtime 1 TB/mo free tier), generate TURN credentials, and paste comma-separated URLs such as turn:global.turn.metered.ca:80, turns:global.turn.metered.ca:443?transport=tcp along with username &amp; credential into the Custom TURN fields above.&#x0A;• Self-Hosted coturn: Run coturn on any free Linux/Oracle Cloud VPS or home server with --lt-cred-mech, open UDP/TCP 3478 (and TLS 443 for strict mobile carriers), then enter turn:your-host:3478, turns:your-host:443?transport=tcp above.&#x0A;• Click Save Network Settings at the top-right to apply changes immediately (click Use Auto Relay anytime to revert)." />
+                                </StackPanel>
+                            </StackPanel>
+                        </Expander.Content>
+                    </Expander>
                 </StackPanel>
 
             </StackPanel>

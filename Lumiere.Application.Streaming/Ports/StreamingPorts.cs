@@ -51,7 +51,19 @@ public interface ISignalingChannel
 
     Task PostSignalAsync(SignalingEnvelope envelope, CancellationToken ct);
     Task<IReadOnlyList<SignalingEnvelope>> PollSignalsAsync(PeerId recipientId, CancellationToken ct);
+    Task<IceServerConfigResponse?> FetchIceServersAsync(CancellationToken ct) => Task.FromResult<IceServerConfigResponse?>(null);
 }
+
+public sealed record IceServerDescriptor(
+    IReadOnlyList<string> Urls,
+    string? Username = null,
+    string? Credential = null);
+
+public sealed record IceServerConfigResponse(
+    IReadOnlyList<IceServerDescriptor> IceServers,
+    int TtlSeconds,
+    bool Configured,
+    bool QuotaExceeded = false);
 
 public sealed record PeerLinkEndpoints(
     string LocalLanEndPoint,
@@ -59,7 +71,8 @@ public sealed record PeerLinkEndpoints(
     string? TurnServerUrl,
     string? TurnUsername,
     string? TurnCredential,
-    int? PortMappedUdpPort);
+    int? PortMappedUdpPort,
+    IReadOnlyList<IceServerDescriptor>? RelayServers = null);
 
 public interface IPeerConnection : IAsyncDisposable
 {

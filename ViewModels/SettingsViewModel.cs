@@ -227,6 +227,8 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public bool CreateShellShortcuts { get => General.CreateShellShortcuts; set => General.CreateShellShortcuts = value; }
     public bool IsDevelopmentDevice => General.IsDevelopmentDevice;
     public bool AutoCheckForUpdates { get => General.AutoCheckForUpdates; set => General.AutoCheckForUpdates = value; }
+    public string SelectedUpdateChannel { get => General.SelectedUpdateChannel; set => General.SelectedUpdateChannel = value; }
+    public int SelectedUpdateChannelIndex { get => General.SelectedUpdateChannelIndex; set => General.SelectedUpdateChannelIndex = value; }
     public bool ShowOpenFilesOnHome { get => General.ShowOpenFilesOnHome; set => General.ShowOpenFilesOnHome = value; }
     public OpenFileCorner SelectedOpenFilePositionCorner { get => General.SelectedOpenFilePositionCorner; set => General.SelectedOpenFilePositionCorner = value; }
     public int SelectedOpenFilePositionCornerIndex { get => General.SelectedOpenFilePositionCornerIndex; set => General.SelectedOpenFilePositionCornerIndex = value; }

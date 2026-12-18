@@ -49,8 +49,12 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private readonly SemaphoreSlim _pollLock = new(1, 1);
+    private readonly SemaphoreSlim _iceFetchLock = new(1, 1);
 
     private long _fastPollUntilUtcTicks;
+    private IReadOnlyList<IceServerDescriptor> _cachedProxyRelayServers = Array.Empty<IceServerDescriptor>();
+    private DateTimeOffset _cachedProxyIceExpiryUtc = DateTimeOffset.MinValue;
+    private bool _proxyTurnQuotaExceeded;
 
     private DeviceIdentity? _identity;
     private PeerLinkEndpoints _endpoints = new(
@@ -98,13 +102,21 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     public ViewerStreamCoordinator Viewer => _viewer;
 
     public bool HasActiveConnectionsOrStreams =>
-        _hostShare.GetActiveViewers().Count > 0 ||
-        _viewer.ActiveSessionId != Guid.Empty ||
         _peerLinks.Values.Any(p => p.IsOnline);
 
     public int ActiveOnlinePeerCount => _peerLinks.Values.Count(p => p.IsOnline);
 
-    public void UpdateNetworkEndpoints(PeerLinkEndpoints endpoints) => _endpoints = endpoints;
+    public void UpdateNetworkEndpoints(PeerLinkEndpoints endpoints)
+    {
+        _endpoints = endpoints;
+        if (!string.IsNullOrWhiteSpace(endpoints.TurnServerUrl))
+        {
+            // Explicit custom TURN overrides automatic proxy relay until cleared.
+            _cachedProxyRelayServers = Array.Empty<IceServerDescriptor>();
+            _cachedProxyIceExpiryUtc = DateTimeOffset.MinValue;
+            _proxyTurnQuotaExceeded = false;
+        }
+    }
 
     public async Task InitializeAsync(string defaultDisplayName, CancellationToken ct = default)
     {
@@ -309,7 +321,8 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             }
 
             _pendingOfferTimestamps[peerId] = DateTimeOffset.UtcNow;
-            var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, _endpoints, ct).ConfigureAwait(false);
+            PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
+            var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, effectiveEndpoints, ct).ConfigureAwait(false);
             string cipher = SealPayloadForPeer(offerPayload, entry.Trust.PublicKeyBase64, identity.PrivateKeyPkcs8Base64);
             await _signaling.PostSignalAsync(
                 new SignalingEnvelope(Guid.NewGuid().ToString("N"), identity.Id, peerId, "offer", cipher, DateTimeOffset.UtcNow),
@@ -335,23 +348,46 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         }
     }
 
-    public async Task DisconnectPeerAsync(PeerId peerId)
+    public Task DisconnectPeerAsync(PeerId peerId) =>
+        DisconnectPeerCoreAsync(peerId, notifyRemote: true);
+
+    private async Task DisconnectPeerCoreAsync(PeerId peerId, bool notifyRemote)
     {
         _pendingOfferTimestamps.TryRemove(peerId, out _);
 
+        IPeerConnection? connection = null;
         if (_peerLinks.TryGetValue(peerId, out var entry))
         {
-            var connection = entry.Connection;
+            connection = entry.Connection;
             entry.Connection = null;
             entry.Status = PeerLinkStatus.Offline;
             entry.StatusDetail = null;
-            MeshStateChanged?.Invoke(this, EventArgs.Empty);
-
-            if (connection != null)
-            {
-                try { await connection.DisposeAsync().ConfigureAwait(false); } catch { }
-            }
         }
+
+        if (notifyRemote && connection != null && connection.IsConnected)
+        {
+            try
+            {
+                using var notifyCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+                byte[] msg = WireControlEnvelope.Encode(ControlMessageTypes.PeerDisconnecting, new { PeerId = _identity?.Id.Value });
+                await connection.SendControlAsync(msg, notifyCts.Token).ConfigureAwait(false);
+            }
+            catch { }
+        }
+
+        if (_viewer.ActivePeerId == peerId)
+        {
+            try { await _viewer.StopAsync().ConfigureAwait(false); } catch { }
+        }
+
+        await _hostShare.DisconnectPeerAsync(peerId).ConfigureAwait(false);
+
+        if (connection != null)
+        {
+            try { await connection.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        MeshStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public async Task RevokeAndUnpairPeerAsync(PeerId peerId, CancellationToken ct = default)
@@ -650,6 +686,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 entry.Status = PeerLinkStatus.Offline;
                 entry.StatusDetail = string.IsNullOrWhiteSpace(reason) ? null : reason;
             }
+            _ = HandlePeerCleanupAfterDisconnectAsync(entry.Trust.Id);
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
         };
 
@@ -671,6 +708,70 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 NotifyConnectionReady();
             }
         }
+    }
+
+    private async Task<PeerLinkEndpoints> ResolveEffectiveEndpointsAsync(CancellationToken ct)
+    {
+        PeerLinkEndpoints baseEndpoints = _endpoints;
+        if (!string.IsNullOrWhiteSpace(baseEndpoints.TurnServerUrl) ||
+            baseEndpoints.RelayServers is { Count: > 0 } ||
+            !_signaling.IsConfigured)
+        {
+            return baseEndpoints;
+        }
+
+        if (_cachedProxyRelayServers.Count > 0 && DateTimeOffset.UtcNow < _cachedProxyIceExpiryUtc)
+        {
+            return baseEndpoints with { RelayServers = _cachedProxyRelayServers };
+        }
+
+        await _iceFetchLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cachedProxyRelayServers.Count > 0 && DateTimeOffset.UtcNow < _cachedProxyIceExpiryUtc)
+            {
+                return baseEndpoints with { RelayServers = _cachedProxyRelayServers };
+            }
+
+            using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            fetchCts.CancelAfter(TimeSpan.FromSeconds(4));
+            var cfg = await _signaling.FetchIceServersAsync(fetchCts.Token).ConfigureAwait(false);
+            if (cfg is { Configured: true, IceServers.Count: > 0 })
+            {
+                _proxyTurnQuotaExceeded = false;
+                _cachedProxyRelayServers = cfg.IceServers;
+                int safeTtlSec = Math.Clamp((int)(cfg.TtlSeconds * 0.75), 60, 43200);
+                _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddSeconds(safeTtlSec);
+                return baseEndpoints with { RelayServers = _cachedProxyRelayServers };
+            }
+
+            _proxyTurnQuotaExceeded = cfg?.QuotaExceeded ?? false;
+            // Avoid hammering unconfigured or quota-exhausted proxy on every poll cycle; re-check after 5 minutes.
+            _cachedProxyRelayServers = Array.Empty<IceServerDescriptor>();
+            _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+            return baseEndpoints;
+        }
+        catch
+        {
+            return baseEndpoints;
+        }
+        finally
+        {
+            _iceFetchLock.Release();
+        }
+    }
+
+    private async Task HandlePeerCleanupAfterDisconnectAsync(PeerId peerId)
+    {
+        try
+        {
+            if (_viewer.ActivePeerId == peerId)
+            {
+                await _viewer.StopAsync().ConfigureAwait(false);
+            }
+            await _hostShare.DisconnectPeerAsync(peerId).ConfigureAwait(false);
+        }
+        catch { }
     }
 
     private static async Task SafeDisposeConnectionAsync(IPeerConnection conn)
@@ -739,6 +840,12 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 return;
             }
 
+            if (envelope.Type == ControlMessageTypes.PeerDisconnecting)
+            {
+                await DisconnectPeerCoreAsync(trust.Id, notifyRemote: false).ConfigureAwait(false);
+                return;
+            }
+
             await _hostShare.HandleControlMessageAsync(trust.Id, trust, connection, envelope, _lifetimeCts.Token).ConfigureAwait(false);
         }
         catch { }
@@ -786,11 +893,13 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(18), ct).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(25), ct).ConfigureAwait(false);
             if (_peerLinks.TryGetValue(peerId, out var entry) && entry.Status == PeerLinkStatus.Connecting)
             {
                 entry.Status = PeerLinkStatus.Offline;
-                entry.StatusDetail = "Peer did not respond (ensure Lumiere is open on the other PC).";
+                entry.StatusDetail = _proxyTurnQuotaExceeded
+                    ? "Shared monthly relay quota reached. Use Tailscale/ZeroTier or personal TURN in Lumex Settings."
+                    : "Peer did not respond (ensure Lumiere is open on the other PC).";
                 MeshStateChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -852,7 +961,8 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                     return;
                 }
 
-                var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, _endpoints, ct).ConfigureAwait(false);
+                PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
+                var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, effectiveEndpoints, ct).ConfigureAwait(false);
                 _pendingOfferTimestamps.TryRemove(env.FromPeerId, out _);
                 AttachPeerConnection(entry.Trust, conn);
 
@@ -991,6 +1101,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         try { _initLock.Dispose(); } catch { }
         try { _connectLock.Dispose(); } catch { }
         try { _pollLock.Dispose(); } catch { }
+        try { _iceFetchLock.Dispose(); } catch { }
     }
 
     private async Task ShutdownCoreAsync(TimeSpan budget)
@@ -1004,6 +1115,23 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         _pendingPosters.Clear();
 
         using var cts = new CancellationTokenSource(budget);
+        try
+        {
+            var notifyTasks = _peerLinks.Values
+                .Where(l => l.IsOnline && l.Connection != null)
+                .Select(async l =>
+                {
+                    try
+                    {
+                        byte[] msg = WireControlEnvelope.Encode(ControlMessageTypes.PeerDisconnecting, new { PeerId = _identity?.Id.Value });
+                        await l.Connection!.SendControlAsync(msg, cts.Token).ConfigureAwait(false);
+                    }
+                    catch { }
+                });
+            await Task.WhenAll(notifyTasks).WaitAsync(TimeSpan.FromMilliseconds(150)).ConfigureAwait(false);
+        }
+        catch { }
+
         try
         {
             var peerCloseTasks = _peerLinks.Values

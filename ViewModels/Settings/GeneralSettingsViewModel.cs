@@ -40,6 +40,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool CreateShellShortcuts { get; set; }
 
     [ObservableProperty] public partial bool AutoCheckForUpdates { get; set; }
+    [ObservableProperty] public partial string SelectedUpdateChannel { get; set; } = UpdateService.StableChannelName;
     [ObservableProperty] public partial bool ShowOpenFilesOnHome { get; set; }
     [ObservableProperty] public partial OpenFileCorner SelectedOpenFilePositionCorner { get; set; }
 
@@ -131,6 +132,19 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         get => (int)SelectedOpenFilePositionCorner;
         set { if (value >= 0 && SelectedOpenFilePositionCorner != (OpenFileCorner)value) SelectedOpenFilePositionCorner = (OpenFileCorner)value; }
+    }
+
+    public int SelectedUpdateChannelIndex
+    {
+        get => string.Equals(SelectedUpdateChannel, UpdateService.BetaChannelName, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        set
+        {
+            string next = value == 1 ? UpdateService.BetaChannelName : UpdateService.StableChannelName;
+            if (!string.Equals(SelectedUpdateChannel, next, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedUpdateChannel = next;
+            }
+        }
     }
 
     public int SelectedColorBlindModeIndex
@@ -231,6 +245,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
         AutomaticLibraryScan = c.AutomaticLibraryScan;
         AutoCheckForUpdates = c.AutoCheckForUpdates;
+        SelectedUpdateChannel = UpdateService.NormalizeReleaseChannel(c.UpdateChannel);
 
         RememberPlaybackPositionPerTrack = c.RememberPlaybackPositionPerTrack;
         EnableAppLock = c.EnableAppLock;
@@ -255,6 +270,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SkipForwardIndex));
         OnPropertyChanged(nameof(SkipBackwardIndex));
         OnPropertyChanged(nameof(SelectedOpenFilePositionCornerIndex));
+        OnPropertyChanged(nameof(SelectedUpdateChannelIndex));
         OnPropertyChanged(nameof(SelectedColorBlindModeIndex));
         OnPropertyChanged(nameof(FocusIndicatorThicknessText));
         OnPropertyChanged(nameof(TextScaleText));
@@ -283,7 +299,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 if (info.CheckSucceeded && !string.IsNullOrWhiteSpace(info.LatestVersion))
                 {
                     IsNoUpdatesAvailable = true;
-                    UpdateStatusText = $"Authoring device build (v{info.CurrentVersion}). Latest release is v{info.LatestVersion}.";
+                    UpdateStatusText = $"Authoring device build (v{info.CurrentVersion}, {info.InstalledChannel}). Latest {info.Channel} release is v{info.LatestVersion}.";
                 }
                 else
                 {
@@ -311,15 +327,26 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             {
                 IsUpdateAvailable = true;
                 IsNoUpdatesAvailable = false;
-                InstallButtonText = "Update";
+                InstallButtonText = info.IsChannelSwitch ? $"Switch to {info.Channel}" : "Update";
                 string version = info.LatestVersion ?? string.Empty;
                 if (!string.IsNullOrEmpty(version) && !version.StartsWith('v') && !version.StartsWith('V'))
                 {
                     version = $"v{version}";
                 }
-                UpdateStatusText = !string.IsNullOrWhiteSpace(info.ReleaseTitle)
-                    ? $"{version} — {info.ReleaseTitle}"
-                    : version;
+                if (info.IsChannelSwitch)
+                {
+                    UpdateStatusText = info.IsDowngradeRequired && !string.IsNullOrWhiteSpace(info.StatusMessage)
+                        ? info.StatusMessage
+                        : (!string.IsNullOrWhiteSpace(info.ReleaseTitle)
+                            ? $"Switch to {info.Channel}: {version} — {info.ReleaseTitle}"
+                            : $"Switch to {info.Channel}: {version}");
+                }
+                else
+                {
+                    UpdateStatusText = !string.IsNullOrWhiteSpace(info.ReleaseTitle)
+                        ? $"{version} — {info.ReleaseTitle}"
+                        : version;
+                }
                 LatestVersion = info.LatestVersion ?? string.Empty;
                 _downloadUri = info.DownloadUri ?? string.Empty;
                 App.MainWindowInstance?.ShowUpdateNotification(info);
@@ -328,7 +355,9 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             {
                 IsUpdateAvailable = false;
                 IsNoUpdatesAvailable = true;
-                UpdateStatusText = $"No Updates: You're on the latest version (v{info.CurrentVersion}).";
+                UpdateStatusText = string.IsNullOrWhiteSpace(info.LatestVersion) && !string.IsNullOrWhiteSpace(info.StatusMessage)
+                    ? info.StatusMessage
+                    : $"No Updates: You're on the latest version (v{info.CurrentVersion}).";
                 App.MainWindowInstance?.ClearUpdateNotification();
             }
         }
@@ -359,6 +388,30 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 _suppressNextNoUpdateToast = true;
                 _ = CheckForUpdatesAsync();
             }
+        }
+    }
+
+    partial void OnSelectedUpdateChannelChanged(string value)
+    {
+        OnPropertyChanged(nameof(SelectedUpdateChannelIndex));
+        if (_isSyncing) return;
+
+        string normalized = UpdateService.NormalizeReleaseChannel(value);
+        if (!string.Equals(SelectedUpdateChannel, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            _isSyncing = true;
+            SelectedUpdateChannel = normalized;
+            _isSyncing = false;
+            OnPropertyChanged(nameof(SelectedUpdateChannelIndex));
+        }
+
+        _settingsService.Current.UpdateChannel = normalized;
+        _settingsService.Save();
+
+        if (!_isDisposed && !IsCheckingForUpdates && !IsInstallingUpdate && App.MainDispatcher != null)
+        {
+            _suppressNextNoUpdateToast = true;
+            _ = CheckForUpdatesAsync();
         }
     }
 
@@ -456,6 +509,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.OpenFilePositionCorner = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedOpenFilePositionCornerIndex));
+        OnPropertyChanged(nameof(SelectedUpdateChannelIndex));
     }
 
     partial void OnAutomaticLibraryScanChanged(bool value)
@@ -746,7 +800,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 
         try
         {
-            var info = await UpdateService.CheckForUpdatesAsync();
+            var info = await UpdateService.CheckForUpdatesAsync(SelectedUpdateChannel);
             if (info.CheckSucceeded && _settingsService.Current.AutoCheckForUpdates)
             {
                 UpdateService.RecordAutoCheckUtc();
@@ -814,7 +868,10 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         App.MainDispatcher?.TryEnqueue(() =>
         {
-            App.MainWindowInstance?.ShowBottomToast("Update available", $"v{info.LatestVersion} is available to install", "\uE896");
+            App.MainWindowInstance?.ShowBottomToast(
+                info.IsChannelSwitch ? $"Switch to {info.Channel}" : "Update available",
+                $"v{info.LatestVersion} is available to install",
+                "\uE896");
         });
     }
 

@@ -153,6 +153,11 @@ public sealed class AppSettings
     /// </summary>
     public bool AutoCheckForUpdates { get; set; } = false;
 
+    /// <summary>
+    /// Preferred update channel ("Stable" or "Beta"). When empty, defaults to the installed build's channel.
+    /// </summary>
+    public string UpdateChannel { get; set; } = string.Empty;
+
     // ── Sports & Live Events ────────────────────────────────────────
     public List<string> FavoriteSportsLeagues { get; set; } = [];
     public List<string> FavoriteSportsTeams { get; set; } = [];

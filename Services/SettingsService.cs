@@ -114,6 +114,7 @@ public sealed class SettingsService : ISettingsService
     private const string EnableSwipeNavigationKey = "EnableSwipeNavigation";
     private const string CreateShellShortcutsKey = "CreateShellShortcuts";
     private const string AutoCheckForUpdatesKey = "AutoCheckForUpdates";
+    private const string UpdateChannelKey = "UpdateChannel";
     private const string FavoriteSportsLeaguesKey = "FavoriteSportsLeagues";
     private const string FavoriteSportsTeamsKey = "FavoriteSportsTeams";
     private const string LumexDisplayNameKey = "LumexDisplayName";
@@ -300,6 +301,7 @@ public sealed class SettingsService : ISettingsService
             EnableSwipeNavigation = ReadBool(settingsValues, EnableSwipeNavigationKey, true),
             CreateShellShortcuts = ReadBool(settingsValues, CreateShellShortcutsKey, false),
             AutoCheckForUpdates = ReadBool(settingsValues, AutoCheckForUpdatesKey, false),
+            UpdateChannel = settingsValues.TryGetValue(UpdateChannelKey, out var uch) && uch is string sUch ? sUch : string.Empty,
             FavoriteSportsLeagues = settingsValues.TryGetValue(FavoriteSportsLeaguesKey, out var fsl) && fsl is string sFsl ? DeserializeFolders(sFsl) : [],
             FavoriteSportsTeams = settingsValues.TryGetValue(FavoriteSportsTeamsKey, out var fst) && fst is string sFst ? DeserializeFolders(sFst) : [],
             LumexDisplayName = settingsValues.TryGetValue(LumexDisplayNameKey, out var ldn) && ldn is string sLdn ? sLdn : string.Empty,
@@ -623,6 +625,7 @@ public sealed class SettingsService : ISettingsService
         values[EnableSwipeNavigationKey] = Current.EnableSwipeNavigation;
         values[CreateShellShortcutsKey] = Current.CreateShellShortcuts;
         values[AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates;
+        values[UpdateChannelKey] = Current.UpdateChannel ?? string.Empty;
         values[FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues);
         values[FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams);
         values[LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty;
@@ -746,6 +749,7 @@ public sealed class SettingsService : ISettingsService
                 [EnableSwipeNavigationKey] = Current.EnableSwipeNavigation,
                 [CreateShellShortcutsKey] = Current.CreateShellShortcuts,
                 [AutoCheckForUpdatesKey] = Current.AutoCheckForUpdates,
+                [UpdateChannelKey] = Current.UpdateChannel ?? string.Empty,
                 [FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues),
                 [FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams),
                 [LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty,
