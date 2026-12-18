@@ -1302,15 +1302,20 @@ public class LumexInfrastructureAndCoordinationTests
 
         byte[] seg0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
         uint rewrittenMoofSz = BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(0, 4));
-        Assert.AreEqual((uint)(moof.Length - 8), rewrittenMoofSz, "Rewritten moof should shrink by 8 bytes after stripping base_data_offset.");
+        Assert.AreEqual((uint)(moof.Length + 12), rewrittenMoofSz, "Rewritten moof should change by +12 bytes (-8 base_data_offset + 20 tfdt).");
 
-        // Locate tfhd + trun inside rewritten traf
+        // Locate tfhd + injected tfdt + trun inside rewritten traf
         int trafStart = 8 + mfhd.Length;
         int tfhdStart = trafStart + 8;
         uint tfhdFlags = BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(tfhdStart + 8, 4)) & 0x00FFFFFFu;
         Assert.AreEqual(0x020000u, tfhdFlags, "tfhd must use default-base-is-moof (0x020000) without base-data-offset-present.");
 
-        int trunStart = tfhdStart + 20;
+        int tfdtStart = tfhdStart + 20;
+        Assert.AreEqual("tfdt", Encoding.ASCII.GetString(seg0.AsSpan(tfdtStart + 4, 4)), "Version-1 tfdt box must be injected right after tfhd.");
+        Assert.AreEqual(0x01000000u, BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(tfdtStart + 8, 4)));
+        Assert.AreEqual(0UL, BinaryPrimitives.ReadUInt64BigEndian(seg0.AsSpan(tfdtStart + 12, 8)));
+
+        int trunStart = tfdtStart + 20;
         int trunDataOff = (int)BinaryPrimitives.ReadUInt32BigEndian(seg0.AsSpan(trunStart + 16, 4));
         Assert.AreEqual((int)rewrittenMoofSz + 8, trunDataOff, "trun.data_offset must point to mdat payload right after rewritten moof.");
     }
@@ -1593,6 +1598,308 @@ public class LumexInfrastructureAndCoordinationTests
             public Guid SessionId => req.SessionId;
             public string EncoderName => "RecordingStub";
             public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => null;
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) =>
+                Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) =>
+                Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    public async Task SegmentedFmp4BoxSinkStream_InjectsMonotonicTfdtAcrossSegments_PreservesExistingTfdt_AndResetsOnRetry()
+    {
+        static byte[] BuildTfhd(uint trackId, ulong? absBaseOffset)
+        {
+            if (absBaseOffset.HasValue)
+            {
+                byte[] box = new byte[28];
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(0, 4), 28);
+                Encoding.ASCII.GetBytes("tfhd", box.AsSpan(4, 4));
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(8, 4), 0x00000001u);
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(12, 4), trackId);
+                BinaryPrimitives.WriteUInt64BigEndian(box.AsSpan(16, 8), absBaseOffset.Value);
+                return box;
+            }
+            else
+            {
+                byte[] box = new byte[20];
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(0, 4), 20);
+                Encoding.ASCII.GetBytes("tfhd", box.AsSpan(4, 4));
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(8, 4), 0x00020000u);
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(12, 4), trackId);
+                return box;
+            }
+        }
+
+        static byte[] BuildTrunWithDurations(int relDataOffset, params uint[] durations)
+        {
+            int sz = 20 + (durations.Length * 4);
+            byte[] box = new byte[sz];
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(0, 4), (uint)sz);
+            Encoding.ASCII.GetBytes("trun", box.AsSpan(4, 4));
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(8, 4), 0x00000101u); // data-offset + sample-duration
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(12, 4), (uint)durations.Length);
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(16, 4), (uint)relDataOffset);
+            for (int i = 0; i < durations.Length; i++)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(20 + (i * 4), 4), durations[i]);
+            }
+            return box;
+        }
+
+        static (ulong Tfdt, int DataOff) ReadFirstTrafTfdtAndDataOff(byte[] segment, uint expectedTrackId)
+        {
+            uint moofSz = BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(0, 4));
+            int pos = 8;
+            while (pos + 8 <= moofSz)
+            {
+                uint cSz = BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(pos, 4));
+                string cc = Encoding.ASCII.GetString(segment.AsSpan(pos + 4, 4));
+                if (cc == "traf")
+                {
+                    int tPos = pos + 8;
+                    int tEnd = pos + (int)cSz;
+                    uint trackId = 0;
+                    ulong? tfdt = null;
+                    int dataOff = -1;
+                    int tfdtCount = 0;
+                    while (tPos + 8 <= tEnd)
+                    {
+                        uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(tPos, 4));
+                        string tcCc = Encoding.ASCII.GetString(segment.AsSpan(tPos + 4, 4));
+                        if (tcCc == "tfhd") trackId = BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(tPos + 12, 4));
+                        else if (tcCc == "tfdt")
+                        {
+                            tfdtCount++;
+                            tfdt = segment[tPos + 8] == 1
+                                ? BinaryPrimitives.ReadUInt64BigEndian(segment.AsSpan(tPos + 12, 8))
+                                : BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(tPos + 12, 4));
+                        }
+                        else if (tcCc == "trun") dataOff = (int)BinaryPrimitives.ReadUInt32BigEndian(segment.AsSpan(tPos + 16, 4));
+                        tPos += (int)tcSz;
+                    }
+                    if (trackId == expectedTrackId)
+                    {
+                        Assert.AreEqual(1, tfdtCount, $"Track {expectedTrackId} must contain exactly one tfdt box.");
+                        Assert.IsTrue(tfdt.HasValue);
+                        return (tfdt.Value, dataOff);
+                    }
+                }
+                pos += (int)cSz;
+            }
+            Assert.Fail($"Track {expectedTrackId} not found in segment.");
+            return (0, -1);
+        }
+
+        using var sink = new SegmentedFmp4BoxSinkStream();
+        byte[] ftyp = MakeBox("ftyp", new byte[12]);
+        byte[] moov = MakeBox("moov", new byte[20]);
+        sink.WriteRawBytes(ftyp);
+        sink.WriteRawBytes(moov);
+        _ = await sink.WaitForInitializationSegmentAsync(CancellationToken.None);
+
+        ulong streamPos = (ulong)(ftyp.Length + moov.Length);
+        byte[] mfhd = MakeBox("mfhd", new byte[8]);
+
+        // Segment 0: 2 tracks (video dur = 1000+1000 = 2000; audio dur = 1024*3 = 3072)
+        byte[] vTrun0 = BuildTrunWithDurations(0, 1000, 1000);
+        byte[] aTrun0 = BuildTrunWithDurations(0, 1024, 1024, 1024);
+        int rawMoofLen0 = 8 + mfhd.Length + (8 + 28 + vTrun0.Length) + (8 + 28 + aTrun0.Length);
+        vTrun0 = BuildTrunWithDurations(rawMoofLen0 + 8, 1000, 1000);
+        aTrun0 = BuildTrunWithDurations(rawMoofLen0 + 24, 1024, 1024, 1024);
+        byte[] vTraf0 = MakeBox("traf", [.. BuildTfhd(1, streamPos), .. vTrun0]);
+        byte[] aTraf0 = MakeBox("traf", [.. BuildTfhd(2, streamPos), .. aTrun0]);
+        byte[] moof0 = MakeBox("moof", [.. mfhd, .. vTraf0, .. aTraf0]);
+        byte[] mdat0 = MakeBox("mdat", new byte[32]);
+        sink.WriteRawBytes(moof0);
+        sink.WriteRawBytes(mdat0);
+        streamPos += (ulong)(moof0.Length + mdat0.Length);
+
+        // Segment 1: video dur = 1500; audio dur = 1024
+        byte[] vTrun1 = BuildTrunWithDurations(rawMoofLen0 + 8, 1500);
+        byte[] aTrun1 = BuildTrunWithDurations(rawMoofLen0 + 20, 1024);
+        int rawMoofLen1 = 8 + mfhd.Length + (8 + 28 + vTrun1.Length) + (8 + 28 + aTrun1.Length);
+        vTrun1 = BuildTrunWithDurations(rawMoofLen1 + 8, 1500);
+        aTrun1 = BuildTrunWithDurations(rawMoofLen1 + 20, 1024);
+        byte[] vTraf1 = MakeBox("traf", [.. BuildTfhd(1, streamPos), .. vTrun1]);
+        byte[] aTraf1 = MakeBox("traf", [.. BuildTfhd(2, streamPos), .. aTrun1]);
+        byte[] moof1 = MakeBox("moof", [.. mfhd, .. vTraf1, .. aTraf1]);
+        byte[] mdat1 = MakeBox("mdat", new byte[24]);
+        sink.WriteRawBytes(moof1);
+        sink.WriteRawBytes(mdat1);
+
+        byte[] out0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
+        byte[] out1 = await sink.WaitForSegmentAsync(1, CancellationToken.None);
+
+        uint rewrittenMoof0Sz = BinaryPrimitives.ReadUInt32BigEndian(out0.AsSpan(0, 4));
+        Assert.AreEqual((uint)(moof0.Length + 24), rewrittenMoof0Sz, "Two trafs add 2 * (+20 tfdt - 8 base_data_offset) = +24 bytes.");
+        var (vTfdt0, vOff0) = ReadFirstTrafTfdtAndDataOff(out0, 1);
+        var (aTfdt0, aOff0) = ReadFirstTrafTfdtAndDataOff(out0, 2);
+        Assert.AreEqual(0UL, vTfdt0);
+        Assert.AreEqual(0UL, aTfdt0);
+        Assert.AreEqual((int)rewrittenMoof0Sz + 8, vOff0);
+        Assert.AreEqual((int)rewrittenMoof0Sz + 24, aOff0);
+
+        uint rewrittenMoof1Sz = BinaryPrimitives.ReadUInt32BigEndian(out1.AsSpan(0, 4));
+        var (vTfdt1, vOff1) = ReadFirstTrafTfdtAndDataOff(out1, 1);
+        var (aTfdt1, aOff1) = ReadFirstTrafTfdtAndDataOff(out1, 2);
+        Assert.AreEqual(2000UL, vTfdt1, "Segment 1 video tfdt must equal total duration of segment 0.");
+        Assert.AreEqual(3072UL, aTfdt1, "Segment 1 audio tfdt must equal total duration of segment 0.");
+        Assert.AreEqual((int)rewrittenMoof1Sz + 8, vOff1);
+        Assert.AreEqual((int)rewrittenMoof1Sz + 20, aOff1);
+
+        // Segment 2 with an existing tfdt box must NOT receive a duplicate tfdt
+        byte[] existingTfdt = new byte[20];
+        BinaryPrimitives.WriteUInt32BigEndian(existingTfdt.AsSpan(0, 4), 20);
+        Encoding.ASCII.GetBytes("tfdt", existingTfdt.AsSpan(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(existingTfdt.AsSpan(8, 4), 0x01000000u);
+        BinaryPrimitives.WriteUInt64BigEndian(existingTfdt.AsSpan(12, 8), 9999UL);
+        byte[] vTrun2 = BuildTrunWithDurations(0, 1000);
+        byte[] vTraf2 = MakeBox("traf", [.. BuildTfhd(1, null), .. existingTfdt, .. vTrun2]);
+        byte[] moof2 = MakeBox("moof", [.. mfhd, .. vTraf2]);
+        sink.WriteRawBytes(moof2);
+        sink.WriteRawBytes(MakeBox("mdat", new byte[16]));
+        byte[] out2 = await sink.WaitForSegmentAsync(2, CancellationToken.None);
+        Assert.AreEqual((uint)moof2.Length, BinaryPrimitives.ReadUInt32BigEndian(out2.AsSpan(0, 4)));
+        Assert.AreEqual(9999UL, ReadFirstTrafTfdtAndDataOff(out2, 1).Tfdt);
+
+        // ResetBeforeRetry must clear cumulative decode time back to 0
+        sink.ResetBeforeRetry();
+        sink.WriteRawBytes(ftyp);
+        sink.WriteRawBytes(moov);
+        sink.WriteRawBytes(moof0);
+        sink.WriteRawBytes(mdat0);
+        byte[] retryOut0 = await sink.WaitForSegmentAsync(0, CancellationToken.None);
+        Assert.AreEqual(0UL, ReadFirstTrafTfdtAndDataOff(retryOut0, 1).Tfdt);
+    }
+
+    [TestMethod]
+    public async Task LoopbackRangeHttpServer_VariablePlaylist_DoesNotEmitIndependentSegmentsTag()
+    {
+        await using var bridge = new LoopbackRangeHttpServer();
+        Guid sessionId = Guid.NewGuid();
+        Uri playlistUri = bridge.RegisterVariableStream(
+            sessionId,
+            "tok123",
+            totalDurationSeconds: 12.0,
+            segmentDurationSeconds: 2.0,
+            _ => Task.FromResult(new ReadOnlyMemory<byte>([0x00, 0x00, 0x00, 0x08])),
+            (_, _) => Task.FromResult(new ReadOnlyMemory<byte>([0x00, 0x00, 0x00, 0x08])));
+
+        using var http = new HttpClient();
+        string playlistText = await http.GetStringAsync(playlistUri);
+
+        Assert.IsTrue(playlistText.Contains("#EXT-X-VERSION:7", StringComparison.Ordinal));
+        Assert.IsTrue(playlistText.Contains("#EXTINF:", StringComparison.Ordinal));
+        Assert.IsFalse(playlistText.Contains("#EXT-X-INDEPENDENT-SEGMENTS", StringComparison.Ordinal),
+            "Live MF fragments may place keyframes 1 frame past boundary; emitting EXT-X-INDEPENDENT-SEGMENTS causes decoder DPB corruption.");
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_To_ViewerCoordinator_TranscodeFallback_PropagatesTierAndClearsOutputPreservesHdr()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_fallback_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string mediaPath = Path.Combine(tempDir, "The Odyssey.mkv");
+        await File.WriteAllBytesAsync(mediaPath, new byte[4096]);
+
+        var shareGuard = new CanonicalShareGuard();
+        var hostPeerId = new PeerId("aaaa1111");
+        var viewerPeerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+
+        var hdrDtsItem = new VirtualMediaItem(
+            mediaId, shareId, "The Odyssey", null, null, null,
+            4096, TimeSpan.FromSeconds(30), ".mkv", "V_MPEGH/ISO/HEVC", "A_DTS",
+            23_770_000, 3840, 2160, 23.976, "HDR10", null,
+            [],
+            [new VirtualAudioTrack(0, "A_DTS", "eng", 6, true, "DTS")],
+            DateTimeOffset.UtcNow);
+
+        var viewerTrust = new TrustedPeerRecord
+        {
+            Id = viewerPeerId,
+            DisplayName = "Viewer",
+            PublicKeyBase64 = "AA==",
+            AllowedShareIds = [shareId]
+        };
+
+        shareGuard.UpdatePeerAcls([viewerTrust]);
+        shareGuard.RebuildIndex([
+            (new VirtualShareRoot(shareId, "TestShare", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow),
+            tempDir,
+            [(hdrDtsItem, mediaPath, Array.Empty<(Guid, string, string)>())])
+        ]);
+
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerPeerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostPeerId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(
+            new RandomAccess64FileReader(),
+            shareGuard,
+            new FallbackToSdrTranscoder(),
+            new TokenBucketRateLimiter(),
+            new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var viewerCoord = new ViewerStreamCoordinator(httpBridge);
+
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null)
+            {
+                _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerPeerId, viewerTrust, hostConn, env, CancellationToken.None));
+            }
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) viewerCoord.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                viewerCoord.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var prepared = await viewerCoord.StartStreamAsync(
+                viewerConn, "HostPC", hdrDtsItem, new PeerCapabilities(), StreamQualityPreference.Auto, ct: cts.Token);
+
+            Assert.AreEqual(ActivePlaybackTier.VariableSegmented, prepared.InitialTier,
+                "When Hybrid Video Copy falls back to 8-bit H.264 transcode, prepared tier must reflect VariableSegmented.");
+            Assert.IsFalse(prepared.OutputPreservesHdr,
+                "8-bit H.264 fallback transcode outputs SDR and must report OutputPreservesHdr=false so viewer does not engage PQ/BT.2020.");
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class FallbackToSdrTranscoder : IHardwareTranscoder
+    {
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "H264 MFT", false, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct) =>
+            Task.FromResult<ITranscodeSession>(new FallbackSession(request));
+
+        private sealed class FallbackSession(TranscodeRequest req) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => "H264 MFT @ 10000 kbps (MF Video Copy fallback)";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public bool OutputIsHdr => false;
             public string? CompatibilityWarning => null;
             public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) =>
                 Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));

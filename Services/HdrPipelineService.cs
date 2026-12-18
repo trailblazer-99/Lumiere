@@ -394,6 +394,89 @@ public sealed class HdrPipelineService : IHdrPipelineService
         return _contentFormat;
     }
 
+    private static readonly Guid MfMtMpeg2ProfileGuid = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
+
+    /// <summary>
+    /// Returns true when the demuxed encoding properties describe an 8-bit H.264/AVC stream
+    /// with no PQ/HLG transfer function or BT.2020 primaries signaled.
+    /// </summary>
+    internal static bool IsConfirmed8BitSdrAvcEncoding(
+        string? subtype,
+        uint? mpeg2Profile,
+        uint? transferFunction,
+        uint? videoPrimaries)
+    {
+        if (string.IsNullOrWhiteSpace(subtype))
+        {
+            return false;
+        }
+
+        bool isAvc = subtype.Contains("H264", StringComparison.OrdinalIgnoreCase) ||
+                     subtype.Contains("H.264", StringComparison.OrdinalIgnoreCase) ||
+                     subtype.Contains("AVC", StringComparison.OrdinalIgnoreCase) ||
+                     subtype.Contains("34363248", StringComparison.OrdinalIgnoreCase) ||
+                     subtype.Contains("31435641", StringComparison.OrdinalIgnoreCase);
+        if (!isAvc ||
+            subtype.Contains("DOLBY", StringComparison.OrdinalIgnoreCase) ||
+            subtype.Contains("HDR", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // H.264 High 10 (profile 110) can carry 10-bit PQ/HLG; 8-bit Baseline/Main/High cannot.
+        if (mpeg2Profile == 110)
+        {
+            return false;
+        }
+
+        // Explicit PQ (15), HLG (16), or BT.2020 primaries (9) always win if signaled in bitstream.
+        if (transferFunction == 15 || transferFunction == 16 || videoPrimaries == 9)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsConfirmed8BitSdrAvcTrack(MediaPlaybackItem? item)
+    {
+        if (item == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (item.VideoTracks.Count == 0)
+            {
+                return false;
+            }
+
+            bool inspectedAny = false;
+            foreach (var track in item.VideoTracks)
+            {
+                var props = track.GetEncodingProperties();
+                if (props == null) continue;
+
+                inspectedAny = true;
+                uint? profile = SafeTryGetProperty(props.Properties, MfMtMpeg2ProfileGuid, out var pVal) && pVal is uint pNum ? pNum : null;
+                uint? tf = SafeTryGetProperty(props.Properties, MfMtTransferFunctionGuid, out var tfVal) && tfVal is uint tfNum ? tfNum : null;
+                uint? prims = SafeTryGetProperty(props.Properties, MfMtVideoPrimariesGuid, out var prVal) && prVal is uint prNum ? prNum : null;
+
+                if (!IsConfirmed8BitSdrAvcEncoding(props.Subtype, profile, tf, prims))
+                {
+                    return false;
+                }
+            }
+
+            return inspectedAny;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Internal detection scan — iterates video tracks and applies a 6-layer
     /// fallback chain. Does NOT touch _lastDetectedItem or _detectionComplete;
@@ -403,9 +486,13 @@ public sealed class HdrPipelineService : IHdrPipelineService
     {
         try
         {
+            bool isConfirmedSdrAvc = IsConfirmed8BitSdrAvcTrack(item);
+
             // Layer 0 — Direct container and file metadata inspection
+            // Never allow source-file HDR labels (e.g. from an HDR MKV remuxed/transcoded to 8-bit H.264 SDR)
+            // to force PQ/BT.2020 tone-mapping onto a confirmed 8-bit SDR AVC video stream.
             var currentTrack = AppServices.Playback.CurrentTrack;
-            if (currentTrack != null)
+            if (!isConfirmedSdrAvc && currentTrack != null)
             {
                 if (!string.IsNullOrEmpty(currentTrack.HdrFormat) && !currentTrack.HdrFormat.Equals("SDR", StringComparison.OrdinalIgnoreCase))
                 {
@@ -430,7 +517,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
             string? sourcePath = currentTrack?.SourcePath;
             ContainerTrackInfo? vTrack = null;
-            bool isExplicitSdr = false;
+            bool isExplicitSdr = isConfirmedSdrAvc;
 
             if (!string.IsNullOrEmpty(sourcePath))
             {
@@ -571,7 +658,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 // Note: Main10 alone indicates 10-bit color depth, not High Dynamic Range.
                 // Standard 10-bit SDR videos (e.g. anime or SDR Blu-ray encodes) must not be flagged as HDR.
                 if (props.Properties.TryGetValue(
-                    new Guid("e2724bb8-e676-4806-b4b2-a8d6efb44ccd"),
+                    MfMtMpeg2ProfileGuid,
                     out var profileVal) && profileVal is uint profile &&
                     props.Subtype != null &&
                     (props.Subtype.Contains("HEVC", StringComparison.OrdinalIgnoreCase) ||
@@ -739,7 +826,10 @@ public sealed class HdrPipelineService : IHdrPipelineService
         //               (including laptops that support "Stream HDR video" but report an SDR desktop).
         var currentTrack = AppServices.Playback.CurrentTrack;
         string? cfgTrackHdr = currentTrack?.HdrFormat;
-        bool hasTrackHdr = !string.IsNullOrEmpty(cfgTrackHdr) && !cfgTrackHdr.Equals("SDR", StringComparison.OrdinalIgnoreCase);
+        bool isConfirmedSdrAvc = IsConfirmed8BitSdrAvcTrack(item);
+        bool hasTrackHdr = !isConfirmedSdrAvc &&
+                           !string.IsNullOrEmpty(cfgTrackHdr) &&
+                           !cfgTrackHdr.Equals("SDR", StringComparison.OrdinalIgnoreCase);
 
         if (format == HdrContentFormat.None && hasTrackHdr && cfgTrackHdr != null)
         {

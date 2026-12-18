@@ -184,7 +184,8 @@ public sealed record TranscodeOpenResponseMessage(
     bool Success,
     string EncoderName,
     double SegmentDurationSeconds,
-    string? WarningOrError);
+    string? WarningOrError,
+    bool OutputPreservesHdr = false);
 
 public sealed record SegmentRequestMessage(
     Guid SessionId,

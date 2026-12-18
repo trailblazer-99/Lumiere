@@ -128,6 +128,9 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     private readonly TranscodeRequest _request;
     private readonly SegmentedFmp4BoxSinkStream _boxSink = new();
     private readonly CancellationTokenSource _pumpCts = new();
+    private readonly string _hardwareEncoderName;
+    private volatile string _activeEncoderName;
+    private volatile bool _outputIsHdr;
     private Task? _pumpTask;
     private string? _compatibilityWarning;
     private string _diagnosticStage = "Init";
@@ -143,13 +146,15 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     public MediaFoundationTranscodeSession(TranscodeRequest request, string encoderName)
     {
         _request = request;
-        EncoderName = request.VideoCopyOnly ? "MF Video Copy + AAC MFT" : encoderName;
+        _hardwareEncoderName = encoderName;
+        _activeEncoderName = request.VideoCopyOnly ? "MF Video Copy + AAC MFT" : encoderName;
     }
 
     public Guid SessionId => _request.SessionId;
-    public string EncoderName { get; }
+    public string EncoderName => _activeEncoderName;
     public double SegmentDurationSeconds => _request.SegmentDurationSeconds;
     public string? CompatibilityWarning => _compatibilityWarning;
+    public bool OutputIsHdr => _outputIsHdr;
 
     public Task StartAsync(CancellationToken ct)
     {
@@ -192,13 +197,17 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     return;
                 }
 
-                // Hybrid compressed MKV video copy failed before producing video; reset any partial header bytes and fall back to GPU H.264 transcode.
+                // Hybrid compressed MKV video copy failed before producing video; reset any partial header bytes and fall back to GPU H.264 SDR transcode.
                 _compatibilityWarning = null;
+                _activeEncoderName = _hardwareEncoderName;
+                _outputIsHdr = false;
                 _boxSink.ResetBeforeRetry();
                 RunTranscodeLoopWindows(videoCopyOnly: false);
             }
             else
             {
+                _activeEncoderName = _hardwareEncoderName;
+                _outputIsHdr = false;
                 RunTranscodeLoopWindows(videoCopyOnly: false);
             }
         }
@@ -295,8 +304,16 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             //    (skipping TrueHD/DTS tracks when an AC3/EAC3/AAC track exists on the file).
             SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
 
-            hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType);
+            hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType, out bool sourceIsHdr);
             bool hasAudio = TryConfigureReaderAudio(sourceReader, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels);
+            if (videoCopyOnly)
+            {
+                _outputIsHdr = hasVideo && sourceIsHdr;
+            }
+            else
+            {
+                _outputIsHdr = false;
+            }
 
             _diagnosticStage = $"ReaderConfigured(v={hasVideo},a={hasAudio})";
             if (!hasVideo && !hasAudio)
@@ -338,8 +355,9 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 try
                 {
                     // Note: never set MF_MPEG4SINK_MOOV_BEFORE_MDAT on FMP4 live streaming sink; that triggers full-file
-                    // Finalize remuxing instead of streaming fragmented moov + 2s moof/mdat boxes immediately.
-                    AttrSetUINT64(mediaSinkAttrs, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)(_request.SegmentDurationSeconds * 10_000_000.0));
+                    // Finalize remuxing instead of streaming fragmented moov + ~2s moof/mdat boxes immediately.
+                    long minFrag100Ns = Math.Max(10_000_000L, (long)(_request.SegmentDurationSeconds * 10_000_000.0) - 250_000L);
+                    AttrSetUINT64(mediaSinkAttrs, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)minFrag100Ns);
                 }
                 finally
                 {
@@ -374,6 +392,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     else if (SourceReaderGetCurrentMediaType(sourceReader, videoNativeStreamIdx, out vidIn) >= 0)
                     {
                         ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, sinkVideoIdx, vidIn), "SinkWriterSetInputMediaType(video)");
+                        ConfigureVideoEncoderCodecApi(sinkWriter, sinkVideoIdx, ComputeKeyFrameInterval(frameRatePacked));
                     }
                 }
                 finally
@@ -531,7 +550,8 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         out uint height,
         out ulong frameRatePacked,
         out Guid subtype,
-        out IntPtr currentType)
+        out IntPtr currentType,
+        out bool sourceIsHdr)
     {
         selectedStreamIdx = 0;
         width = (uint)profile.MaxWidth;
@@ -539,6 +559,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         frameRatePacked = PackSizeOrRate(30000, 1001);
         subtype = MFVideoFormat_H264;
         currentType = IntPtr.Zero;
+        sourceIsHdr = false;
 
         IntPtr nativeType = IntPtr.Zero;
         for (uint s = 0; s < 16; s++)
@@ -578,6 +599,10 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             }
             AttrGetGUID(nativeType, in MF_MT_SUBTYPE, out subtype);
 
+            bool hasHdrPrim = AttrGetUINT32(nativeType, in MF_MT_VIDEO_PRIMARIES, out uint natPrim) >= 0 && natPrim == 9u;
+            bool hasHdrTf = AttrGetUINT32(nativeType, in MF_MT_TRANSFER_FUNCTION, out uint natTf) >= 0 && (natTf == 15u || natTf == 16u);
+            sourceIsHdr = hasHdrPrim || hasHdrTf;
+
             SourceReaderSetStreamSelection(reader, selectedStreamIdx, true);
 
             if (videoCopyOnly)
@@ -589,17 +614,30 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 return true;
             }
 
-            // Decode to native-size NV12 on SourceReader (hardware-safe) and scale cleanly in SinkWriter output type.
+            // Decode to native-size NV12 with explicit BT.709 colorimetry so Windows MF Video Processor
+            // tone-maps HDR10 PQ BT.2020 sources cleanly to SDR BT.709 instead of passing raw un-tone-mapped PQ.
             if (MFCreateMediaType(out IntPtr decodedType) >= 0)
             {
                 try
                 {
                     AttrSetGUID(decodedType, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
                     AttrSetGUID(decodedType, in MF_MT_SUBTYPE, in MFVideoFormat_NV12);
+                    ApplyBt709ColorAttributes(decodedType);
                     if (SourceReaderSetCurrentMediaType(reader, selectedStreamIdx, decodedType) < 0)
                     {
-                        SourceReaderSetStreamSelection(reader, selectedStreamIdx, false);
-                        return false;
+                        SafeRelease(ref decodedType);
+                        if (MFCreateMediaType(out decodedType) < 0)
+                        {
+                            SourceReaderSetStreamSelection(reader, selectedStreamIdx, false);
+                            return false;
+                        }
+                        AttrSetGUID(decodedType, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
+                        AttrSetGUID(decodedType, in MF_MT_SUBTYPE, in MFVideoFormat_NV12);
+                        if (SourceReaderSetCurrentMediaType(reader, selectedStreamIdx, decodedType) < 0)
+                        {
+                            SourceReaderSetStreamSelection(reader, selectedStreamIdx, false);
+                            return false;
+                        }
                     }
                 }
                 finally
@@ -709,8 +747,52 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         AttrSetUINT64(type, in MF_MT_FRAME_SIZE, PackSizeOrRate(width, height));
         AttrSetUINT64(type, in MF_MT_FRAME_RATE, frameRatePacked);
         AttrSetUINT64(type, in MF_MT_PIXEL_ASPECT_RATIO, PackSizeOrRate(1, 1));
-        AttrSetUINT32(type, in MF_MT_MAX_KEYFRAME_SPACING, 60);
+        AttrSetUINT32(type, in MF_MT_MAX_KEYFRAME_SPACING, ComputeKeyFrameInterval(frameRatePacked));
+        AttrSetUINT32(type, in MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+        ApplyBt709ColorAttributes(type);
         return type;
+    }
+
+    private static void ApplyBt709ColorAttributes(IntPtr mediaType)
+    {
+        AttrSetUINT32(mediaType, in MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+        AttrSetUINT32(mediaType, in MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+        AttrSetUINT32(mediaType, in MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+        AttrSetUINT32(mediaType, in MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+    }
+
+    private static uint ComputeKeyFrameInterval(ulong frameRatePacked)
+    {
+        uint num = (uint)(frameRatePacked >> 32);
+        uint den = (uint)(frameRatePacked & 0xFFFFFFFF);
+        if (num == 0 || den == 0)
+        {
+            return 24u;
+        }
+
+        double fps = (double)num / den;
+        return (uint)Math.Clamp((int)Math.Round(fps), 15, 60);
+    }
+
+    private static void ConfigureVideoEncoderCodecApi(IntPtr sinkWriter, uint videoStreamIdx, uint gopFrames)
+    {
+        Guid guidNull = Guid.Empty;
+        if (SinkWriterGetServiceForStream(sinkWriter, videoStreamIdx, in guidNull, in IID_ICodecAPI, out IntPtr codecApi) < 0 || codecApi == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncMPVGOPSize, gopFrames);
+            _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncMPVDefaultBPictureCount, 0u);
+            _ = CodecApiSetBool(codecApi, in CODECAPI_AVEncH264CABACEnable, true);
+            _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
+        }
+        finally
+        {
+            SafeRelease(ref codecApi);
+        }
     }
 
     private static IntPtr BuildTargetAudioType(Domain.Streaming.Models.AbrProfile profile, uint sampleRate, uint channels)

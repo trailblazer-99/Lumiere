@@ -252,4 +252,49 @@ public class LumexDomainTests
         Assert.IsTrue(result.CanStream);
         Assert.AreEqual(ActivePlaybackTier.DirectByteRange, result.SelectedTier);
     }
+
+    [TestMethod]
+    public void PlaybackTierSelector_SelectsDirectByteRange_WhenPrimaryDtsHasSecondarySupportedAudioTrack()
+    {
+        var odysseyLike = new VirtualMediaItem(
+            Guid.NewGuid(), Guid.NewGuid(), "The Odyssey", null, null, null,
+            30_765_780_646L, TimeSpan.FromMinutes(172), ".mkv", "V_MPEGH/ISO/HEVC", "A_DTS",
+            23_770_000, 3840, 2160, 23.976, "HDR10", null,
+            [],
+            [
+                new VirtualAudioTrack(0, "A_DTS", "eng", 6, true, "DTS Surround"),
+                new VirtualAudioTrack(1, "A_EAC3", "eng", 6, false, "Dolby Digital Plus")
+            ],
+            DateTimeOffset.UtcNow);
+
+        var caps = new PeerCapabilities();
+        var result = PlaybackTierSelector.SelectInitialTier(
+            odysseyLike, caps, StreamQualityPreference.Auto, TransportLinkType.LanDirect,
+            probedThroughputBps: 80_000_000, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+
+        Assert.IsTrue(result.CanStream);
+        Assert.AreEqual(ActivePlaybackTier.DirectByteRange, result.SelectedTier);
+    }
+
+    [TestMethod]
+    public void PlaybackTierSelector_SelectsHybrid_WhenPrimaryDtsHasNoSupportedSecondaryAudioTrack()
+    {
+        var dtsOnly = new VirtualMediaItem(
+            Guid.NewGuid(), Guid.NewGuid(), "DTS Only Movie", null, null, null,
+            30_765_780_646L, TimeSpan.FromMinutes(172), ".mkv", "V_MPEGH/ISO/HEVC", "A_DTS",
+            23_770_000, 3840, 2160, 23.976, "HDR10", null,
+            [],
+            [
+                new VirtualAudioTrack(0, "A_DTS", "eng", 6, true, "DTS Surround")
+            ],
+            DateTimeOffset.UtcNow);
+
+        var caps = new PeerCapabilities();
+        var result = PlaybackTierSelector.SelectInitialTier(
+            dtsOnly, caps, StreamQualityPreference.Auto, TransportLinkType.LanDirect,
+            probedThroughputBps: 80_000_000, hostAllowsLiveTranscode: true, viewerSupportsDirectOverRelayOverride: false);
+
+        Assert.IsTrue(result.CanStream);
+        Assert.AreEqual(ActivePlaybackTier.HybridVideoCopyAudioTranscode, result.SelectedTier);
+    }
 }

@@ -97,7 +97,8 @@ public static class PlaybackTierSelector
         // 3. Check native video decoder compatibility.
         bool videoSupported = viewerCaps.SupportsVideoCodec(media.VideoCodec) &&
                               (viewerCaps.MaxDecodeWidth <= 0 || media.Width <= viewerCaps.MaxDecodeWidth);
-        bool audioSupported = viewerCaps.SupportsAudioCodec(media.AudioCodec);
+        bool audioSupported = viewerCaps.SupportsAudioCodec(media.AudioCodec) ||
+                              HasSupportedAudioTrack(media.AudioTracks, viewerCaps);
 
         if (!videoSupported)
         {
@@ -179,5 +180,23 @@ public static class PlaybackTierSelector
         }
 
         return chosen;
+    }
+
+    private static bool HasSupportedAudioTrack(System.Collections.Generic.IReadOnlyList<VirtualAudioTrack>? tracks, PeerCapabilities viewerCaps)
+    {
+        if (tracks == null || tracks.Count == 0)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            if (viewerCaps.SupportsAudioCodec(tracks[i].Codec))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

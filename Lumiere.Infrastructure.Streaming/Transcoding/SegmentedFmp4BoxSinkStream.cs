@@ -43,6 +43,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
     private bool _hasSeenMoov;
     private bool _pendingHasMoof;
     private bool _completed;
+    private readonly Dictionary<uint, ulong> _cumulativeDecodeTimeByTrack = new();
 
     public string GetDiagnostics()
     {
@@ -123,6 +124,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
             _parsedInStaging = 0;
             _hasSeenMoov = false;
             _pendingHasMoof = false;
+            _cumulativeDecodeTimeByTrack.Clear();
         }
     }
 
@@ -177,7 +179,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
 
             if (_pendingHasMoof && _pendingFragment.Count > 0)
             {
-                byte[] segBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset);
+                byte[] segBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset, _cumulativeDecodeTimeByTrack);
                 EmitCompletedSegmentLocked(segBytes);
                 _pendingFragment.Clear();
                 _pendingHasMoof = false;
@@ -361,7 +363,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
         {
             if (_pendingHasMoof && _pendingFragment.Count > 0)
             {
-                byte[] prevBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset);
+                byte[] prevBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset, _cumulativeDecodeTimeByTrack);
                 EmitCompletedSegmentLocked(prevBytes);
                 _pendingFragment.Clear();
             }
@@ -377,7 +379,7 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
             _pendingFragment.AddRange(boxBytes);
             if (fourCc == "mdat")
             {
-                byte[] segBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset);
+                byte[] segBytes = RewriteStandaloneFragment(_pendingFragment.ToArray(), _pendingMoofStreamOffset, _cumulativeDecodeTimeByTrack);
                 EmitCompletedSegmentLocked(segBytes);
                 _pendingFragment.Clear();
                 _pendingHasMoof = false;
@@ -385,12 +387,19 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
         }
     }
 
+    private const int TfhdBaseDataOffsetBytes = 8;
+    private const int TfdtV1BoxBytes = 20;
+
     /// <summary>
     /// Converts MFCreateFMPEG4MediaSink's monolithic-offset moof headers (tfhd base-data-offset-present)
-    /// into standalone CMAF/HLS fMP4 headers using default-base-is-moof (0x020000) and moof-relative
-    /// trun data_offset values, so AdaptiveMediaSource and MSE play every .m4s segment independently.
+    /// into standalone CMAF/HLS fMP4 headers using default-base-is-moof (0x020000), moof-relative
+    /// trun data_offset values, and monotonic version-1 tfdt boxes, so AdaptiveMediaSource and MSE
+    /// decode every .m4s segment seamlessly across segment boundaries.
     /// </summary>
-    private static byte[] RewriteStandaloneFragment(byte[] segmentBytes, long moofStreamOffset)
+    private static byte[] RewriteStandaloneFragment(
+        byte[] segmentBytes,
+        long moofStreamOffset,
+        Dictionary<uint, ulong>? cumulativeDecodeTimeByTrack = null)
     {
         if (segmentBytes.Length < 16)
         {
@@ -404,46 +413,21 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
             return segmentBytes;
         }
 
-        // First pass: count how many tfhd boxes have base-data-offset-present (0x000001) so we know total shrink.
-        int trafsToStrip = 0;
-        int pos = 8;
         int moofEnd = (int)moofSize;
-        while (pos + 8 <= moofEnd)
+        MeasureMoofRewriteDelta(segmentBytes, moofEnd, out int trafsToStrip, out int trafsNeedingTfdt);
+        if (trafsToStrip == 0 && trafsNeedingTfdt == 0)
         {
-            uint childSize = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(pos, 4));
-            if (childSize < 8 || pos + childSize > moofEnd) break;
-            if (Encoding.ASCII.GetString(segmentBytes.AsSpan(pos + 4, 4)) == "traf")
+            if (cumulativeDecodeTimeByTrack != null)
             {
-                int tPos = pos + 8;
-                int tEnd = pos + (int)childSize;
-                while (tPos + 8 <= tEnd)
-                {
-                    uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos, 4));
-                    if (tcSz < 8 || tPos + tcSz > tEnd) break;
-                    if (Encoding.ASCII.GetString(segmentBytes.AsSpan(tPos + 4, 4)) == "tfhd" && tcSz >= 24)
-                    {
-                        uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos + 8, 4));
-                        if ((verFlags & 0x000001u) != 0)
-                        {
-                            trafsToStrip++;
-                            break;
-                        }
-                    }
-                    tPos += (int)tcSz;
-                }
+                TrackOriginalDecodeTimes(segmentBytes, moofEnd, cumulativeDecodeTimeByTrack);
             }
-            pos += (int)childSize;
-        }
-
-        if (trafsToStrip == 0)
-        {
             return segmentBytes;
         }
 
-        int totalShrink = trafsToStrip * 8;
-        byte[] output = new byte[segmentBytes.Length - totalShrink];
+        int totalSizeDelta = (trafsNeedingTfdt * TfdtV1BoxBytes) - (trafsToStrip * TfhdBaseDataOffsetBytes);
+        byte[] output = new byte[segmentBytes.Length + totalSizeDelta];
         int outPos = 8; // Reserve 8 bytes for updated moof header
-        pos = 8;
+        int pos = 8;
 
         while (pos + 8 <= moofEnd)
         {
@@ -459,70 +443,15 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
                 continue;
             }
 
-            int trafOutStart = outPos;
-            outPos += 8; // Reserve 8 bytes for updated traf header
-            long baseOffsetDeltaFromMoof = 0;
-
-            int tPos = pos + 8;
-            int tEnd = pos + (int)childSize;
-            while (tPos + 8 <= tEnd)
-            {
-                uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos, 4));
-                if (tcSz < 8 || tPos + tcSz > tEnd) break;
-                string tcCc = Encoding.ASCII.GetString(segmentBytes.AsSpan(tPos + 4, 4));
-
-                if (tcCc == "tfhd" && tcSz >= 24)
-                {
-                    uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos + 8, 4));
-                    if ((verFlags & 0x000001u) != 0)
-                    {
-                        ulong absBaseOffset = BinaryPrimitives.ReadUInt64BigEndian(segmentBytes.AsSpan(tPos + 16, 8));
-                        long rebasedBase = (long)absBaseOffset - moofStreamOffset;
-                        // With default-base-is-moof, base offset becomes byte 0 of the shortened moof,
-                        // and mdat has shifted earlier by totalShrink bytes.
-                        baseOffsetDeltaFromMoof = rebasedBase - totalShrink;
-
-                        uint newTfhdSz = tcSz - 8;
-                        uint newVerFlags = (verFlags & ~0x000001u) | 0x020000u; // default-base-is-moof
-                        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos, 4), newTfhdSz);
-                        Encoding.ASCII.GetBytes("tfhd", output.AsSpan(outPos + 4, 4));
-                        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos + 8, 4), newVerFlags);
-                        // track_id (4 bytes)
-                        segmentBytes.AsSpan(tPos + 12, 4).CopyTo(output.AsSpan(outPos + 12, 4));
-                        // Copy any remaining tfhd fields after the 8-byte base_data_offset
-                        int tailLen = (int)tcSz - 24;
-                        if (tailLen > 0)
-                        {
-                            segmentBytes.AsSpan(tPos + 24, tailLen).CopyTo(output.AsSpan(outPos + 16, tailLen));
-                        }
-                        outPos += (int)newTfhdSz;
-                        tPos += (int)tcSz;
-                        continue;
-                    }
-                }
-                else if (tcCc == "trun" && tcSz >= 20 && baseOffsetDeltaFromMoof != 0)
-                {
-                    segmentBytes.AsSpan(tPos, (int)tcSz).CopyTo(output.AsSpan(outPos));
-                    uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(output.AsSpan(outPos + 8, 4));
-                    if ((verFlags & 0x000001u) != 0) // data-offset-present
-                    {
-                        int oldDataOff = (int)BinaryPrimitives.ReadUInt32BigEndian(output.AsSpan(outPos + 16, 4));
-                        int newDataOff = checked((int)(baseOffsetDeltaFromMoof + oldDataOff));
-                        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos + 16, 4), (uint)newDataOff);
-                    }
-                    outPos += (int)tcSz;
-                    tPos += (int)tcSz;
-                    continue;
-                }
-
-                segmentBytes.AsSpan(tPos, (int)tcSz).CopyTo(output.AsSpan(outPos));
-                outPos += (int)tcSz;
-                tPos += (int)tcSz;
-            }
-
-            uint newTrafSize = (uint)(outPos - trafOutStart);
-            BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(trafOutStart, 4), newTrafSize);
-            Encoding.ASCII.GetBytes("traf", output.AsSpan(trafOutStart + 4, 4));
+            outPos = RewriteTrafBox(
+                segmentBytes,
+                pos,
+                pos + (int)childSize,
+                moofStreamOffset,
+                totalSizeDelta,
+                cumulativeDecodeTimeByTrack,
+                output,
+                outPos);
             pos += (int)childSize;
         }
 
@@ -533,6 +462,273 @@ public sealed class SegmentedFmp4BoxSinkStream : IStream, IDisposable
         // Copy trailing boxes (mdat etc.) cleanly right after rewritten moof
         segmentBytes.AsSpan(moofEnd).CopyTo(output.AsSpan(outPos));
         return output;
+    }
+
+    private static void MeasureMoofRewriteDelta(byte[] segmentBytes, int moofEnd, out int trafsToStrip, out int trafsNeedingTfdt)
+    {
+        trafsToStrip = 0;
+        trafsNeedingTfdt = 0;
+        int pos = 8;
+        while (pos + 8 <= moofEnd)
+        {
+            uint childSize = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(pos, 4));
+            if (childSize < 8 || pos + childSize > moofEnd) break;
+            if (Encoding.ASCII.GetString(segmentBytes.AsSpan(pos + 4, 4)) == "traf")
+            {
+                InspectTrafHeaderState(segmentBytes, pos + 8, pos + (int)childSize, out bool hasBaseOffset, out bool hasTfhd, out bool hasTfdt, out _);
+                if (hasBaseOffset) trafsToStrip++;
+                if (hasTfhd && !hasTfdt) trafsNeedingTfdt++;
+            }
+            pos += (int)childSize;
+        }
+    }
+
+    private static void InspectTrafHeaderState(
+        byte[] segmentBytes,
+        int tPos,
+        int tEnd,
+        out bool hasBaseOffset,
+        out bool hasTfhd,
+        out bool hasTfdt,
+        out ulong existingTfdtDecodeTime)
+    {
+        hasBaseOffset = false;
+        hasTfhd = false;
+        hasTfdt = false;
+        existingTfdtDecodeTime = 0;
+
+        while (tPos + 8 <= tEnd)
+        {
+            uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos, 4));
+            if (tcSz < 8 || tPos + tcSz > tEnd) break;
+            string tcCc = Encoding.ASCII.GetString(segmentBytes.AsSpan(tPos + 4, 4));
+            if (tcCc == "tfhd" && tcSz >= 16)
+            {
+                hasTfhd = true;
+                uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos + 8, 4));
+                if ((verFlags & 0x000001u) != 0 && tcSz >= 24)
+                {
+                    hasBaseOffset = true;
+                }
+            }
+            else if (tcCc == "tfdt" && tcSz >= 16)
+            {
+                hasTfdt = true;
+                byte version = segmentBytes[tPos + 8];
+                existingTfdtDecodeTime = version == 1 && tcSz >= 20
+                    ? BinaryPrimitives.ReadUInt64BigEndian(segmentBytes.AsSpan(tPos + 12, 8))
+                    : BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos + 12, 4));
+            }
+            tPos += (int)tcSz;
+        }
+    }
+
+    private static void TrackOriginalDecodeTimes(byte[] segmentBytes, int moofEnd, Dictionary<uint, ulong> cumulativeDecodeTimeByTrack)
+    {
+        int pos = 8;
+        while (pos + 8 <= moofEnd)
+        {
+            uint childSize = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(pos, 4));
+            if (childSize < 8 || pos + childSize > moofEnd) break;
+            if (Encoding.ASCII.GetString(segmentBytes.AsSpan(pos + 4, 4)) == "traf")
+            {
+                int tPos = pos + 8;
+                int tEnd = pos + (int)childSize;
+                InspectTrafHeaderState(segmentBytes, tPos, tEnd, out _, out bool hasTfhd, out bool hasTfdt, out ulong existingTfdt);
+                if (hasTfhd && hasTfdt)
+                {
+                    uint trackId = 0;
+                    uint defaultDur = 0;
+                    ulong trafDuration = 0;
+                    while (tPos + 8 <= tEnd)
+                    {
+                        uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos, 4));
+                        if (tcSz < 8 || tPos + tcSz > tEnd) break;
+                        string tcCc = Encoding.ASCII.GetString(segmentBytes.AsSpan(tPos + 4, 4));
+                        if (tcCc == "tfhd" && tcSz >= 16)
+                        {
+                            ReadTfhdMetadata(segmentBytes.AsSpan(tPos, (int)tcSz), out trackId, out defaultDur);
+                        }
+                        else if (tcCc == "trun" && tcSz >= 16)
+                        {
+                            trafDuration += SumTrunDurations(segmentBytes.AsSpan(tPos, (int)tcSz), defaultDur);
+                        }
+                        tPos += (int)tcSz;
+                    }
+                    if (trackId != 0)
+                    {
+                        cumulativeDecodeTimeByTrack[trackId] = existingTfdt + trafDuration;
+                    }
+                }
+            }
+            pos += (int)childSize;
+        }
+    }
+
+    private static int RewriteTrafBox(
+        byte[] segmentBytes,
+        int trafStart,
+        int tEnd,
+        long moofStreamOffset,
+        int totalSizeDelta,
+        Dictionary<uint, ulong>? cumulativeDecodeTimeByTrack,
+        byte[] output,
+        int outPos)
+    {
+        int trafOutStart = outPos;
+        outPos += 8; // Reserve 8 bytes for updated traf header
+
+        InspectTrafHeaderState(segmentBytes, trafStart + 8, tEnd, out bool trafHadBaseOffset, out _, out bool trafHadTfdt, out ulong existingTfdt);
+
+        // With default-base-is-moof, base offset becomes byte 0 of the rewritten moof,
+        // and mdat has shifted by totalSizeDelta bytes.
+        long baseOffsetDeltaFromMoof = totalSizeDelta;
+        uint trackId = 0;
+        uint defaultSampleDuration = 0;
+        ulong baseDecodeTime = existingTfdt;
+        ulong trafDuration = 0;
+
+        int tPos = trafStart + 8;
+        while (tPos + 8 <= tEnd)
+        {
+            uint tcSz = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos, 4));
+            if (tcSz < 8 || tPos + tcSz > tEnd) break;
+            string tcCc = Encoding.ASCII.GetString(segmentBytes.AsSpan(tPos + 4, 4));
+
+            if (tcCc == "tfhd" && tcSz >= 16)
+            {
+                ReadTfhdMetadata(segmentBytes.AsSpan(tPos, (int)tcSz), out trackId, out defaultSampleDuration);
+                if (!trafHadTfdt && cumulativeDecodeTimeByTrack != null)
+                {
+                    cumulativeDecodeTimeByTrack.TryGetValue(trackId, out baseDecodeTime);
+                }
+
+                uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(segmentBytes.AsSpan(tPos + 8, 4));
+                if ((verFlags & 0x000001u) != 0 && tcSz >= 24)
+                {
+                    ulong absBaseOffset = BinaryPrimitives.ReadUInt64BigEndian(segmentBytes.AsSpan(tPos + 16, 8));
+                    long rebasedBase = (long)absBaseOffset - moofStreamOffset;
+                    baseOffsetDeltaFromMoof = rebasedBase + totalSizeDelta;
+
+                    uint newTfhdSz = tcSz - TfhdBaseDataOffsetBytes;
+                    uint newVerFlags = (verFlags & ~0x000001u) | 0x020000u; // default-base-is-moof
+                    BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos, 4), newTfhdSz);
+                    Encoding.ASCII.GetBytes("tfhd", output.AsSpan(outPos + 4, 4));
+                    BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos + 8, 4), newVerFlags);
+                    segmentBytes.AsSpan(tPos + 12, 4).CopyTo(output.AsSpan(outPos + 12, 4));
+                    int tailLen = (int)tcSz - 24;
+                    if (tailLen > 0)
+                    {
+                        segmentBytes.AsSpan(tPos + 24, tailLen).CopyTo(output.AsSpan(outPos + 16, tailLen));
+                    }
+                    outPos += (int)newTfhdSz;
+                }
+                else
+                {
+                    segmentBytes.AsSpan(tPos, (int)tcSz).CopyTo(output.AsSpan(outPos));
+                    outPos += (int)tcSz;
+                }
+
+                if (!trafHadTfdt)
+                {
+                    WriteTfdtV1Box(output.AsSpan(outPos, TfdtV1BoxBytes), baseDecodeTime);
+                    outPos += TfdtV1BoxBytes;
+                }
+
+                tPos += (int)tcSz;
+                continue;
+            }
+
+            if (tcCc == "trun" && tcSz >= 16)
+            {
+                ReadOnlySpan<byte> srcTrun = segmentBytes.AsSpan(tPos, (int)tcSz);
+                trafDuration += SumTrunDurations(srcTrun, defaultSampleDuration);
+                srcTrun.CopyTo(output.AsSpan(outPos));
+
+                if (tcSz >= 20 && (trafHadBaseOffset || baseOffsetDeltaFromMoof != 0))
+                {
+                    uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(output.AsSpan(outPos + 8, 4));
+                    if ((verFlags & 0x000001u) != 0) // data-offset-present
+                    {
+                        int oldDataOff = (int)BinaryPrimitives.ReadUInt32BigEndian(output.AsSpan(outPos + 16, 4));
+                        int newDataOff = checked((int)(baseOffsetDeltaFromMoof + oldDataOff));
+                        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(outPos + 16, 4), (uint)newDataOff);
+                    }
+                }
+
+                outPos += (int)tcSz;
+                tPos += (int)tcSz;
+                continue;
+            }
+
+            segmentBytes.AsSpan(tPos, (int)tcSz).CopyTo(output.AsSpan(outPos));
+            outPos += (int)tcSz;
+            tPos += (int)tcSz;
+        }
+
+        if (trackId != 0 && cumulativeDecodeTimeByTrack != null)
+        {
+            cumulativeDecodeTimeByTrack[trackId] = baseDecodeTime + trafDuration;
+        }
+
+        uint newTrafSize = (uint)(outPos - trafOutStart);
+        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(trafOutStart, 4), newTrafSize);
+        Encoding.ASCII.GetBytes("traf", output.AsSpan(trafOutStart + 4, 4));
+        return outPos;
+    }
+
+    private static void ReadTfhdMetadata(ReadOnlySpan<byte> tfhdBox, out uint trackId, out uint defaultSampleDuration)
+    {
+        uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(tfhdBox.Slice(8, 4));
+        trackId = BinaryPrimitives.ReadUInt32BigEndian(tfhdBox.Slice(12, 4));
+        defaultSampleDuration = 0;
+
+        int cursor = 16;
+        if ((verFlags & 0x000001u) != 0) cursor += 8; // base_data_offset
+        if ((verFlags & 0x000002u) != 0) cursor += 4; // sample_description_index
+        if ((verFlags & 0x000008u) != 0 && cursor + 4 <= tfhdBox.Length)
+        {
+            defaultSampleDuration = BinaryPrimitives.ReadUInt32BigEndian(tfhdBox.Slice(cursor, 4));
+        }
+    }
+
+    private static ulong SumTrunDurations(ReadOnlySpan<byte> trunBox, uint defaultSampleDuration)
+    {
+        uint verFlags = BinaryPrimitives.ReadUInt32BigEndian(trunBox.Slice(8, 4));
+        uint sampleCount = BinaryPrimitives.ReadUInt32BigEndian(trunBox.Slice(12, 4));
+        if (sampleCount == 0) return 0;
+
+        if ((verFlags & 0x000100u) == 0)
+        {
+            return (ulong)sampleCount * defaultSampleDuration;
+        }
+
+        int cursor = 16;
+        if ((verFlags & 0x000001u) != 0) cursor += 4; // data_offset
+        if ((verFlags & 0x000004u) != 0) cursor += 4; // first_sample_flags
+
+        int entryStride =
+            ((verFlags & 0x000100u) != 0 ? 4 : 0) +
+            ((verFlags & 0x000200u) != 0 ? 4 : 0) +
+            ((verFlags & 0x000400u) != 0 ? 4 : 0) +
+            ((verFlags & 0x000800u) != 0 ? 4 : 0);
+        if (entryStride < 4) return 0;
+
+        ulong total = 0;
+        for (uint i = 0; i < sampleCount && cursor + 4 <= trunBox.Length; i++)
+        {
+            total += BinaryPrimitives.ReadUInt32BigEndian(trunBox.Slice(cursor, 4));
+            cursor += entryStride;
+        }
+        return total;
+    }
+
+    private static void WriteTfdtV1Box(Span<byte> dst, ulong baseMediaDecodeTime)
+    {
+        BinaryPrimitives.WriteUInt32BigEndian(dst.Slice(0, 4), (uint)TfdtV1BoxBytes);
+        Encoding.ASCII.GetBytes("tfdt", dst.Slice(4, 4));
+        BinaryPrimitives.WriteUInt32BigEndian(dst.Slice(8, 4), 0x01000000u); // version 1, flags 0
+        BinaryPrimitives.WriteUInt64BigEndian(dst.Slice(12, 8), baseMediaDecodeTime);
     }
 
     private void EmitCompletedSegmentLocked(byte[] segmentBytes)

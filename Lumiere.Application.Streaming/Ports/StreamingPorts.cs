@@ -146,6 +146,7 @@ public interface ITranscodeSession : IAsyncDisposable
     string EncoderName { get; }
     double SegmentDurationSeconds { get; }
     string? CompatibilityWarning { get; }
+    bool OutputIsHdr => false;
 
     Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct);
     Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct);

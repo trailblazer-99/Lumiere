@@ -551,4 +551,23 @@ public sealed class HdrToneMappingPipelineTests
                       hdrVmCs.Contains("DescribeActiveVideoPipeline"),
             "Settings UI must display live active video pipeline diagnostics.");
     }
+
+    [TestMethod]
+    public void HdrPipelineService_IsConfirmed8BitSdrAvcEncoding_BlocksFalseHdrTaggingOnTranscodedAvc()
+    {
+        // Standard 8-bit H.264 / AVC outputs from live fallback transcoding (BT.709 or unspecified VUI)
+        Assert.IsTrue(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 100, transferFunction: 5, videoPrimaries: 2));
+        Assert.IsTrue(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 66, transferFunction: null, videoPrimaries: null));
+        Assert.IsTrue(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("{34363248-0000-0010-8000-00AA00389B71}", mpeg2Profile: 77, transferFunction: 1, videoPrimaries: 1));
+        Assert.IsTrue(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("AVC1", mpeg2Profile: null, transferFunction: null, videoPrimaries: null));
+
+        // 10-bit AVC High 10, PQ/HLG transfer, BT.2020 primaries, or non-AVC codecs (HEVC/DV) must NOT suppress HDR detection
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 110, transferFunction: null, videoPrimaries: null));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 100, transferFunction: 15, videoPrimaries: 2));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 100, transferFunction: 16, videoPrimaries: 2));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("H264", mpeg2Profile: 100, transferFunction: 5, videoPrimaries: 9));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("HEVC", mpeg2Profile: 2, transferFunction: 15, videoPrimaries: 9));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("DOLBY_VISION", mpeg2Profile: null, transferFunction: null, videoPrimaries: null));
+        Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding(null, mpeg2Profile: null, transferFunction: null, videoPrimaries: null));
+    }
 }

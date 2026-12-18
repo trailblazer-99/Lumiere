@@ -22,7 +22,8 @@ public sealed record PreparedPeerPlayback(
     string PeerDisplayName,
     string? WarningMessage,
     double StartPositionSeconds = 0.0,
-    PeerId OwnerPeerId = default);
+    PeerId OwnerPeerId = default,
+    bool OutputPreservesHdr = true);
 
 /// <summary>
 /// Viewer-side stream orchestrator driving pre-flight negotiation, ABR telemetry ticks, and tier transitions.
@@ -52,6 +53,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private ActivePlaybackTier _activeTier = ActivePlaybackTier.DirectByteRange;
     private AbrProfile? _activeProfile;
     private string _activeEncoderName = "Untouched Direct";
+    private bool _outputPreservesHdr = true;
     private bool _hostAllowsTranscode;
     private bool _overrideDirectOverRelay;
     private bool _isRelayWarning;
@@ -160,7 +162,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 peerDisplayName,
                 _lastWarningMessage,
                 actualStartSeconds,
-                connection.RemotePeerId);
+                connection.RemotePeerId,
+                _outputPreservesHdr);
         }
         finally
         {
@@ -311,6 +314,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         {
             _stateMachine.TransitionOrThrow(StreamSessionState.ActiveDirect);
             _activeEncoderName = "Untouched Direct";
+            _outputPreservesHdr = true;
             _bufferController = new SeekAwareBufferController(_activeSessionId, media.VirtualMediaId, media.FileSizeBytes, connection);
             string mime = GetMimeType(media.ContainerExtension);
             return _httpBridge.RegisterDirectStream(
@@ -352,6 +356,14 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         byte[] initBytes = await _initSegmentTcs.Task.ConfigureAwait(false);
 
         _activeEncoderName = openRes.EncoderName;
+        _outputPreservesHdr = openRes.OutputPreservesHdr;
+        if (_activeTier == ActivePlaybackTier.HybridVideoCopyAudioTranscode &&
+            !string.Equals(openRes.EncoderName, "MF Video Copy + AAC MFT", StringComparison.OrdinalIgnoreCase))
+        {
+            _activeTier = ActivePlaybackTier.VariableSegmented;
+            _activeProfile ??= AbrProfile.StandardLadder[^1];
+            _outputPreservesHdr = false;
+        }
         _segmentDurationSeconds = openRes.SegmentDurationSeconds > 0 ? openRes.SegmentDurationSeconds : 2.0;
         if (!string.IsNullOrWhiteSpace(openRes.WarningOrError))
         {

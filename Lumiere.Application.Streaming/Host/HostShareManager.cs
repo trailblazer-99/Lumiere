@@ -601,13 +601,22 @@ public sealed class HostShareManager : IAsyncDisposable
                 Success: false,
                 EncoderName: session.EncoderName,
                 SegmentDurationSeconds: session.SegmentDurationSeconds,
-                WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.");
+                WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.",
+                OutputPreservesHdr: false);
 
             await connection.SendControlAsync(
                 WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, failedInit),
                 ct).ConfigureAwait(false);
             await CloseStreamSessionAsync(req.SessionId).ConfigureAwait(false);
             return;
+        }
+
+        if (stream.Tier == ActivePlaybackTier.HybridVideoCopyAudioTranscode &&
+            !string.Equals(session.EncoderName, "MF Video Copy + AAC MFT", StringComparison.OrdinalIgnoreCase))
+        {
+            stream.Tier = ActivePlaybackTier.VariableSegmented;
+            stream.ProfileLabel = profile.Label;
+            ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
         }
 
         await SendBinaryFrameAsync(
@@ -626,7 +635,8 @@ public sealed class HostShareManager : IAsyncDisposable
             Success: true,
             EncoderName: session.EncoderName,
             SegmentDurationSeconds: session.SegmentDurationSeconds,
-            WarningOrError: session.CompatibilityWarning);
+            WarningOrError: session.CompatibilityWarning,
+            OutputPreservesHdr: session.OutputIsHdr);
 
         await connection.SendControlAsync(
             WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, openRes),

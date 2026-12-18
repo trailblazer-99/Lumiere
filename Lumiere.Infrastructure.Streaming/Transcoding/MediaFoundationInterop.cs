@@ -23,8 +23,14 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid IID_IStream = new("0000000c-0000-0000-C000-000000000046");
     internal static readonly Guid IID_IMFAttributes = new("2cd2d921-c447-44a7-a13c-4adabfc247e3");
     internal static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
+    internal static readonly Guid IID_ICodecAPI = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
     internal static readonly Guid MFT_CATEGORY_VIDEO_ENCODER = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
     internal static readonly Guid MFT_FRIENDLY_NAME_Attribute = new("314ffbae-5b41-4c95-9c19-4e7d586face3");
+
+    internal static readonly Guid CODECAPI_AVEncCommonRateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    internal static readonly Guid CODECAPI_AVEncH264CABACEnable = new("ee6cad62-d305-4248-a50e-e1b255f7caf8");
+    internal static readonly Guid CODECAPI_AVEncMPVGOPSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    internal static readonly Guid CODECAPI_AVEncMPVDefaultBPictureCount = new("8d390aac-dc5c-4200-b57f-814d04babab2");
 
     internal static readonly Guid MFMediaType_Video = new("73646976-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFMediaType_Audio = new("73647561-0000-0010-8000-00AA00389B71");
@@ -48,6 +54,18 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid MF_MT_AAC_PAYLOAD_TYPE = new("bfbabe79-7434-4d1c-94f0-72a3b9e17188");
     internal static readonly Guid MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION = new("7632f0e6-9538-4d61-acda-ea29c8c14456");
     internal static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
+    internal static readonly Guid MF_MT_MPEG2_PROFILE = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
+    internal static readonly Guid MF_MT_VIDEO_PRIMARIES = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
+    internal static readonly Guid MF_MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
+    internal static readonly Guid MF_MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    internal static readonly Guid MF_MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
+
+    internal const uint MFVideoPrimaries_BT709 = 2;
+    internal const uint MFVideoTransFunc_709 = 5;
+    internal const uint MFVideoTransferMatrix_BT709 = 1;
+    internal const uint MFNominalRange_16_235 = 2;
+    internal const uint eAVEncH264VProfile_High = 100;
+    internal const uint eAVEncCommonRateControlMode_PeakConstrainedVBR = 1;
 
     internal static readonly Guid MF_SOURCE_READER_D3D_MANAGER = new("ec822da2-e1e9-4b29-a0d8-563c719f5269");
     internal static readonly Guid MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING = new("fb394f3d-ccf1-42ee-bbb3-f9b845d5681d");
@@ -70,6 +88,8 @@ internal static unsafe class MediaFoundationInterop
     internal struct PROPVARIANT_I8
     {
         [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public short boolVal;
+        [FieldOffset(8)] public uint uintVal;
         [FieldOffset(8)] public long hVal;
     }
 
@@ -329,5 +349,34 @@ internal static unsafe class MediaFoundationInterop
         IntPtr* vtbl = *(IntPtr**)writer;
         var fn = (delegate* unmanaged[Stdcall]<IntPtr, int>)vtbl[11];
         return fn(writer);
+    }
+
+    internal static int SinkWriterGetServiceForStream(IntPtr writer, uint streamIndex, in Guid serviceGuid, in Guid riid, out IntPtr serviceObj)
+    {
+        IntPtr* vtbl = *(IntPtr**)writer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, Guid*, Guid*, IntPtr*, int>)vtbl[12];
+        fixed (Guid* pService = &serviceGuid)
+        fixed (Guid* pRiid = &riid)
+        fixed (IntPtr* pOut = &serviceObj)
+            return fn(writer, streamIndex, pService, pRiid, pOut);
+    }
+
+    // ICodecAPI slot 9 = SetValue (strmif.h line 4696)
+    internal static int CodecApiSetUInt32(IntPtr codecApi, in Guid api, uint value)
+    {
+        IntPtr* vtbl = *(IntPtr**)codecApi;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, PROPVARIANT_I8*, int>)vtbl[9];
+        var vnt = new PROPVARIANT_I8 { vt = 19 /* VT_UI4 */, uintVal = value };
+        fixed (Guid* pApi = &api)
+            return fn(codecApi, pApi, &vnt);
+    }
+
+    internal static int CodecApiSetBool(IntPtr codecApi, in Guid api, bool value)
+    {
+        IntPtr* vtbl = *(IntPtr**)codecApi;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, PROPVARIANT_I8*, int>)vtbl[9];
+        var vnt = new PROPVARIANT_I8 { vt = 11 /* VT_BOOL */, boolVal = (short)(value ? -1 : 0) };
+        fixed (Guid* pApi = &api)
+            return fn(codecApi, pApi, &vnt);
     }
 }

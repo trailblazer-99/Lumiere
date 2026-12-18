@@ -303,7 +303,6 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
             sb.AppendLine($"#EXT-X-TARGETDURATION:{(int)Math.Ceiling(variable.SegmentDurationSeconds)}");
             sb.AppendLine("#EXT-X-MEDIA-SEQUENCE:0");
             sb.AppendLine("#EXT-X-PLAYLIST-TYPE:VOD");
-            sb.AppendLine("#EXT-X-INDEPENDENT-SEGMENTS");
             sb.AppendLine($"#EXT-X-MAP:URI=\"init.mp4?token={tokenParam}\"");
 
             for (int i = 0; i < segCount; i++)

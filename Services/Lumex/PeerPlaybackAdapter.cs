@@ -435,13 +435,20 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 ? LumexLibraryConsolidator.FormatEpisodeDisplayTitle(epInfo)
                 : prepared.Media.Title;
 
+            string effectiveHdrFormat = prepared.InitialTier == ActivePlaybackTier.DirectByteRange || prepared.OutputPreservesHdr
+                ? prepared.Media.HdrFormat
+                : "SDR";
+            string effectiveCodec = prepared.InitialTier == ActivePlaybackTier.VariableSegmented
+                ? "H.264"
+                : prepared.Media.VideoCodec;
+
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
                 displayTitle,
                 peerSubtitle: $"Lumex • {prepared.PeerDisplayName}",
-                codec: prepared.Media.VideoCodec,
+                codec: effectiveCodec,
                 resolution: prepared.Media.ResolutionLabel,
-                hdrFormat: prepared.Media.HdrFormat,
+                hdrFormat: effectiveHdrFormat,
                 fileSizeBytes: prepared.Media.FileSizeBytes,
                 bitrate: (uint)Math.Clamp(prepared.Media.AverageBitrateBps, 0, uint.MaxValue),
                 duration: prepared.Media.Duration,
