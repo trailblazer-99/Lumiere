@@ -158,6 +158,10 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private double _pendingResumePositionSeconds;
 
+    private string? _pendingPeerResumeOverrideTrackId;
+
+    private double? _pendingPeerResumeOverrideSeconds;
+
     private bool _hasExplicitPlaybackStarted;
 
     private bool _startupRestoreAttempted;
@@ -2491,9 +2495,15 @@ public sealed class PlaybackSession : IPlaybackSession
 
             CurrentTrack = track;
 
+            double? peerResumeOverride = null;
+            if (string.Equals(_pendingPeerResumeOverrideTrackId, track.Id, StringComparison.Ordinal))
+            {
+                peerResumeOverride = _pendingPeerResumeOverrideSeconds;
+                _pendingPeerResumeOverrideTrackId = null;
+                _pendingPeerResumeOverrideSeconds = null;
+            }
 
-
-            await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: true, saveLastPlayed: true);
+            await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: true, saveLastPlayed: true, resumePositionOverrideSeconds: peerResumeOverride);
 
         }
 
@@ -2535,7 +2545,8 @@ public sealed class PlaybackSession : IPlaybackSession
         string? seriesTitle = null,
         int seasonNumber = 0,
         int episodeNumber = 0,
-        string? episodeTitle = null)
+        string? episodeTitle = null,
+        double? resumePositionOverrideSeconds = null)
     {
         if (streamUri == null) return;
 
@@ -2579,6 +2590,15 @@ public sealed class PlaybackSession : IPlaybackSession
             LumexPeerId = lumexPeerId,
             LumexVirtualMediaId = lumexVirtualMediaId
         };
+
+        double? effectiveOverride = resumePositionOverrideSeconds;
+        if (!effectiveOverride.HasValue && streamUri.AbsolutePath.Contains("/variable/", StringComparison.OrdinalIgnoreCase))
+        {
+            // Relative seeked HLS playlists start at segment 0 on the host transcoder; never apply saved TrackPos_.
+            effectiveOverride = 0.0;
+        }
+        _pendingPeerResumeOverrideTrackId = mediaItem.Id;
+        _pendingPeerResumeOverrideSeconds = effectiveOverride;
 
         AppServices.PlaybackViewModel.PlayTrack(mediaItem);
     }
@@ -2962,7 +2982,13 @@ public sealed class PlaybackSession : IPlaybackSession
         try
         {
             var session = _mediaPlayer?.PlaybackSession;
-            if (session == null || !session.CanSeek) return;
+            if (session == null) return;
+
+            bool isVariableLumex = CurrentTrack is { } activeTrack &&
+                                   string.Equals(activeTrack.Album, "Lumex P2P", StringComparison.Ordinal) &&
+                                   activeTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true;
+
+            if (!session.CanSeek && !(isVariableLumex && VariableSeekRequested != null)) return;
 
             double maxDuration = 0;
             try { maxDuration = session.NaturalDuration.TotalSeconds; } catch (Exception ex) { Log($"Getting NaturalDuration in Seek failed: {ex.Message}"); }
@@ -2972,11 +2998,9 @@ public sealed class PlaybackSession : IPlaybackSession
             double clampedSeconds = Math.Clamp(seconds, 0, maxDuration);
 
             // Variable/Hybrid P2P HLS sessions produce 2s fMP4 segments sequentially on the Host;
-            // large jumps past the active 20s lookahead window reload the Host transcoder at the target position.
-            if (CurrentTrack is { } activeTrack &&
-                string.Equals(activeTrack.Album, "Lumex P2P", StringComparison.Ordinal) &&
-                activeTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true &&
-                Math.Abs(clampedSeconds - PositionSeconds) > 20.0 &&
+            // large jumps past the active 20s lookahead window (or seeks while stalled/unseekable) reload the Host transcoder at the target position.
+            if (isVariableLumex &&
+                (!session.CanSeek || Math.Abs(clampedSeconds - PositionSeconds) > 20.0) &&
                 VariableSeekRequested != null)
             {
                 VariableSeekRequested.Invoke(this, clampedSeconds);
@@ -3023,7 +3047,8 @@ public sealed class PlaybackSession : IPlaybackSession
             if (AppServices.Settings.Current.ResumePlaybackPosition &&
                 AppServices.Settings.Current.RememberPlaybackPositionPerTrack &&
                 CurrentTrack != null &&
-                !string.IsNullOrEmpty(CurrentTrack.Id))
+                !string.IsNullOrEmpty(CurrentTrack.Id) &&
+                !(CurrentTrack.IsLumexStream && CurrentTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true))
             {
                 var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
                 double dur = CurrentTrack.Duration.TotalSeconds;
@@ -4439,7 +4464,12 @@ public sealed class PlaybackSession : IPlaybackSession
             _videoThumbnailCache.Clear();
         }
 
-        if (track == null || !track.IsVideo || string.IsNullOrEmpty(track.SourcePath))
+        if (track == null ||
+            !track.IsVideo ||
+            string.IsNullOrEmpty(track.SourcePath) ||
+            track.IsLumexStream ||
+            (Uri.TryCreate(track.SourcePath, UriKind.Absolute, out var sourceUri) &&
+             (sourceUri.Scheme == Uri.UriSchemeHttp || sourceUri.Scheme == Uri.UriSchemeHttps)))
         {
             return;
         }

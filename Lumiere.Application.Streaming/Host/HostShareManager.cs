@@ -403,7 +403,7 @@ public sealed class HostShareManager : IAsyncDisposable
             req.ViewerCapabilities,
             req.Preference,
             connection.LinkType,
-            probedThroughputBps: null,
+            probedThroughputBps: req.ProbedThroughputBps,
             hostAllowsLiveTranscode: allowTranscode,
             viewerSupportsDirectOverRelayOverride: req.OverrideDirectOverRelay);
 

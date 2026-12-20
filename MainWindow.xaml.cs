@@ -2088,11 +2088,18 @@ public sealed partial class MainWindow : Window
     private void OnLumexTelemetryBannerChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (LumexWarningInfoBar == null) return;
-        if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsWarningBannerVisible) or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.WarningBannerText))
+        if (e.PropertyName is
+            nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsWarningBannerVisible) or
+            nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.WarningBannerText) or
+            nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CanSwitchToVariableQuality))
         {
             var vm = AppServices.LumexTelemetryViewModel;
             LumexWarningInfoBar.Message = vm.WarningBannerText;
             LumexWarningInfoBar.IsOpen = vm.IsWarningBannerVisible && vm.IsStreamingRemote;
+            if (LumexSwitchVariableButton != null)
+            {
+                LumexSwitchVariableButton.Visibility = vm.CanSwitchToVariableQuality ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
     }
 

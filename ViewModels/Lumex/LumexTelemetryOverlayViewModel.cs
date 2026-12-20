@@ -59,6 +59,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial bool IsHdrBadgeVisible { get; set; }
     [ObservableProperty] public partial bool IsWarningBannerVisible { get; set; }
     [ObservableProperty] public partial string WarningBannerText { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool CanSwitchToVariableQuality { get; set; } = true;
     [ObservableProperty] public partial bool IsDirectOverrideHintVisible { get; set; }
     [ObservableProperty] public partial bool HasStatusNotice { get; set; }
     [ObservableProperty] public partial string StatusNotice { get; set; } = string.Empty;
@@ -154,10 +155,33 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                             !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
         HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;
         BufferAndSpeedText = $"{SourceBitrateText} source";
-        StatusNotice = string.Empty;
-        HasStatusNotice = false;
-        IsWarningBannerVisible = !string.IsNullOrWhiteSpace(prep.WarningMessage);
-        WarningBannerText = prep.WarningMessage ?? string.Empty;
+        bool isVariable = prep.InitialTier == ActivePlaybackTier.VariableSegmented;
+        CanSwitchToVariableQuality = !isVariable;
+        bool isActionableRelayWarning = prep.InitialTier == ActivePlaybackTier.DirectByteRange &&
+                                        prep.LinkType == TransportLinkType.TurnRelayed &&
+                                        !string.IsNullOrWhiteSpace(prep.WarningMessage);
+        if (isActionableRelayWarning)
+        {
+            StatusNotice = string.Empty;
+            HasStatusNotice = false;
+            IsWarningBannerVisible = true;
+            WarningBannerText = prep.WarningMessage!;
+        }
+        else
+        {
+            IsWarningBannerVisible = false;
+            WarningBannerText = string.Empty;
+            if (!string.IsNullOrWhiteSpace(prep.WarningMessage))
+            {
+                StatusNotice = prep.WarningMessage;
+                HasStatusNotice = true;
+            }
+            else
+            {
+                StatusNotice = string.Empty;
+                HasStatusNotice = false;
+            }
+        }
     }
 
     private void RefreshPooledQueueOnUiThread()
@@ -267,6 +291,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             HasStatusNotice = false;
             IsWarningBannerVisible = false;
             WarningBannerText = string.Empty;
+            CanSwitchToVariableQuality = true;
             IsDirectOverrideHintVisible = false;
             PooledQueueItems.Clear();
         });
@@ -301,7 +326,10 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     [RelayCommand]
     public async Task SwitchToVariableFallbackAsync()
     {
-        await SetQualityPreferenceAsync(StreamQualityPreference.Auto).ConfigureAwait(false);
+        var targetPref = _viewer.CurrentPreference == StreamQualityPreference.FullQualityDirect
+            ? StreamQualityPreference.Auto
+            : StreamQualityPreference.Locked1080pBalanced;
+        await SetQualityPreferenceAsync(targetPref).ConfigureAwait(false);
     }
 
     private void OnTelemetryUpdated(object? sender, StreamTelemetrySnapshot snapshot)
@@ -333,8 +361,10 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             RttText = $"{snapshot.RoundTripTimeMs} ms";
             EncoderText = snapshot.EncoderName;
             IsDirectOverrideHintVisible = snapshot.DirectQualityAvailableHint;
-            IsWarningBannerVisible = snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive;
-            WarningBannerText = snapshot.WarningMessage ?? string.Empty;
+            bool showWarning = snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive;
+            CanSwitchToVariableQuality = snapshot.ActiveTier != ActivePlaybackTier.VariableSegmented;
+            IsWarningBannerVisible = showWarning;
+            WarningBannerText = showWarning ? (snapshot.WarningMessage ?? string.Empty) : string.Empty;
             if (HasStatusNotice)
             {
                 StatusNotice = string.Empty;

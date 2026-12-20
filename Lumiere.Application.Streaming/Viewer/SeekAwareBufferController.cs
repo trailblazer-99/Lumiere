@@ -314,7 +314,10 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                 {
                     ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
                     int batchCount = IsTailProbeRegion(chunkIndex) ? 1 : 4;
-                    int actualBatchCount = 1;
+                    var batchEntries = new System.Collections.Generic.List<(long Index, TaskCompletionSource<byte[]> Tcs)>(batchCount)
+                    {
+                        (chunkIndex, tcs)
+                    };
                     for (int b = 1; b < batchCount; b++)
                     {
                         long batchIdx = chunkIndex + b;
@@ -324,16 +327,17 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                         {
                             break;
                         }
-                        if (!_inFlightChunks.TryAdd(batchIdx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                        var batchTcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        if (!_inFlightChunks.TryAdd(batchIdx, batchTcs))
                         {
                             break;
                         }
-                        actualBatchCount++;
+                        batchEntries.Add((batchIdx, batchTcs));
                     }
 
                     var msg = WireControlEnvelope.Encode(
                         ControlMessageTypes.RangeBatchRequest,
-                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, actualBatchCount, ChunkSizeBytes));
+                        new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, byteOffset, batchEntries.Count, ChunkSizeBytes));
 
                     try
                     {
@@ -341,7 +345,11 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                     }
                     catch
                     {
-                        _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                        foreach (var (idx, entryTcs) in batchEntries)
+                        {
+                            _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(idx, entryTcs));
+                            entryTcs.TrySetCanceled();
+                        }
                         throw;
                     }
                 }
@@ -358,6 +366,7 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && !epochToken.IsCancellationRequested)
             {
                 _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(chunkIndex, tcs));
+                tcs.TrySetCanceled();
                 throw new TimeoutException($"Timed out waiting for chunk {chunkIndex} from peer.");
             }
             finally
@@ -369,6 +378,7 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
     private async Task PrefetchAheadAsync(long startChunkIndex, int count)
     {
+        var addedEntries = new System.Collections.Generic.List<(long Index, TaskCompletionSource<byte[]> Tcs)>(Math.Max(1, count));
         try
         {
             CancellationToken epochToken;
@@ -381,7 +391,6 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
             }
 
             long firstMissing = -1;
-            int missingRun = 0;
 
             for (int i = 0; i < count; i++)
             {
@@ -398,7 +407,8 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
                 if (!alreadyHave)
                 {
-                    if (!_inFlightChunks.TryAdd(idx, new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)))
+                    var prefetchTcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (!_inFlightChunks.TryAdd(idx, prefetchTcs))
                     {
                         if (firstMissing >= 0) break;
                         continue;
@@ -407,7 +417,7 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                     {
                         firstMissing = idx;
                     }
-                    missingRun++;
+                    addedEntries.Add((idx, prefetchTcs));
                 }
                 else if (firstMissing >= 0)
                 {
@@ -416,19 +426,35 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
                 }
             }
 
-            if (firstMissing >= 0 && missingRun > 0 && !epochToken.IsCancellationRequested)
+            if (firstMissing >= 0 && addedEntries.Count > 0)
             {
+                if (epochToken.IsCancellationRequested)
+                {
+                    CleanupInFlightEntries(addedEntries);
+                    return;
+                }
+
                 ulong reqId = (ulong)Interlocked.Increment(ref _nextRequestId);
                 var msg = WireControlEnvelope.Encode(
                     ControlMessageTypes.RangeBatchRequest,
-                    new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, checked(firstMissing * ChunkSizeBytes), missingRun, ChunkSizeBytes));
+                    new RangeBatchRequestMessage(_sessionId, _virtualMediaId, reqId, epoch, checked(firstMissing * ChunkSizeBytes), addedEntries.Count, ChunkSizeBytes));
 
                 await _connection.SendControlAsync(msg, epochToken).ConfigureAwait(false);
             }
         }
         catch
         {
+            CleanupInFlightEntries(addedEntries);
             // Best-effort prefetch; direct reads retry synchronously on demand.
+        }
+    }
+
+    private void CleanupInFlightEntries(System.Collections.Generic.List<(long Index, TaskCompletionSource<byte[]> Tcs)> entries)
+    {
+        foreach (var (idx, entryTcs) in entries)
+        {
+            _inFlightChunks.TryRemove(new System.Collections.Generic.KeyValuePair<long, TaskCompletionSource<byte[]>>(idx, entryTcs));
+            entryTcs.TrySetCanceled();
         }
     }
 

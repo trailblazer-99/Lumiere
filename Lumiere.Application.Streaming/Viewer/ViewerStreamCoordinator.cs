@@ -59,6 +59,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private bool _isRelayWarning;
     private bool _isLowBwWarning;
     private string? _lastWarningMessage;
+    private long? _activeAutoDowngradeProbeBps;
 
     private SeekAwareBufferController? _bufferController;
     private CancellationTokenSource? _telemetryLoopCts;
@@ -94,9 +95,49 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         double startPositionSeconds = 0.0,
         CancellationToken ct = default)
     {
+        _activeAutoDowngradeProbeBps = null;
+        return (await StartStreamInternalAsync(
+            connection,
+            peerDisplayName,
+            item,
+            viewerCaps,
+            preference,
+            overrideDirectOverRelay,
+            startPositionSeconds,
+            probedThroughputBps: null,
+            forcedFallbackTier: null,
+            forcedFallbackProfile: null,
+            preserveStepDownCooldown: false,
+            seedEwmaBps: 0,
+            expectedCurrentSessionId: null,
+            ct: ct).ConfigureAwait(false))!;
+    }
+
+    private async Task<PreparedPeerPlayback?> StartStreamInternalAsync(
+        IPeerConnection connection,
+        string peerDisplayName,
+        VirtualMediaItem item,
+        PeerCapabilities viewerCaps,
+        StreamQualityPreference preference,
+        bool overrideDirectOverRelay,
+        double startPositionSeconds,
+        long? probedThroughputBps,
+        ActivePlaybackTier? forcedFallbackTier,
+        AbrProfile? forcedFallbackProfile,
+        bool preserveStepDownCooldown,
+        long seedEwmaBps,
+        Guid? expectedCurrentSessionId,
+        CancellationToken ct)
+    {
         await _lifecycleLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (expectedCurrentSessionId.HasValue &&
+                (_activeSessionId != expectedCurrentSessionId.Value || _userPreference != preference))
+            {
+                return null;
+            }
+
             await StopInternalAsync().ConfigureAwait(false);
 
             _stateMachine.TransitionOrThrow(StreamSessionState.Handshaking);
@@ -110,12 +151,12 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _overrideDirectOverRelay = overrideDirectOverRelay;
             _activeSessionId = Guid.NewGuid();
             _sessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-            _abrEngine.Reset();
+            _abrEngine.Reset(seedEwmaBps, preserveStepDownCooldown ? DateTimeOffset.UtcNow : null);
 
             _pendingPreflight = new TaskCompletionSource<PreflightResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
             var preReq = WireControlEnvelope.Encode(
                 ControlMessageTypes.PreflightRequest,
-                new PreflightRequestMessage(item.VirtualMediaId, viewerCaps, preference, overrideDirectOverRelay));
+                new PreflightRequestMessage(item.VirtualMediaId, viewerCaps, preference, overrideDirectOverRelay, probedThroughputBps));
 
             await connection.SendControlAsync(preReq, ct).ConfigureAwait(false);
 
@@ -135,7 +176,19 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _activeTier = preRes.RecommendedTier;
             _activeProfile = preRes.InitialProfile;
             _lastWarningMessage = preRes.WarningMessage;
-            _isRelayWarning = connection.LinkType == TransportLinkType.TurnRelayed && !overrideDirectOverRelay;
+
+            // Guarantee automatic Direct -> Variable step-down even when talking to an older host peer that ignores ProbedThroughputBps.
+            if (forcedFallbackTier == ActivePlaybackTier.VariableSegmented &&
+                _hostAllowsTranscode &&
+                _activeTier != ActivePlaybackTier.VariableSegmented)
+            {
+                _activeTier = ActivePlaybackTier.VariableSegmented;
+                _activeProfile = forcedFallbackProfile ?? PlaybackTierSelector.PickBestVariableProfile(probedThroughputBps ?? 6_000_000L);
+            }
+
+            _isRelayWarning = _activeTier != ActivePlaybackTier.VariableSegmented &&
+                              connection.LinkType == TransportLinkType.TurnRelayed &&
+                              !overrideDirectOverRelay;
 
             var subtitleUris = await RegisterSidecarSubtitlesAsync(connection, preRes.Manifest, ct).ConfigureAwait(false);
             double normalizedStartSeconds = Math.Max(0.0, startPositionSeconds);
@@ -203,7 +256,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
         double maxSeek = Math.Max(0.0, _activeMedia.Duration.TotalSeconds - 1.0);
         double clampedSeconds = Math.Clamp(targetMovieSeconds, 0.0, maxSeek);
-        var prepared = await StartStreamAsync(
+        bool keepVariableDowngrade = _userPreference == StreamQualityPreference.Auto &&
+                                     _activeTier == ActivePlaybackTier.VariableSegmented &&
+                                     _activeAutoDowngradeProbeBps.HasValue;
+
+        var prepared = await StartStreamInternalAsync(
             _activeConnection,
             _activePeerName,
             _activeMedia,
@@ -211,9 +268,58 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _userPreference,
             _overrideDirectOverRelay,
             clampedSeconds,
-            ct).ConfigureAwait(false);
+            probedThroughputBps: keepVariableDowngrade ? _activeAutoDowngradeProbeBps : null,
+            forcedFallbackTier: keepVariableDowngrade ? ActivePlaybackTier.VariableSegmented : null,
+            forcedFallbackProfile: keepVariableDowngrade ? _activeProfile : null,
+            preserveStepDownCooldown: keepVariableDowngrade,
+            seedEwmaBps: keepVariableDowngrade ? _abrEngine.SmoothedEwmaThroughputBps : 0,
+            expectedCurrentSessionId: null,
+            ct: ct).ConfigureAwait(false);
 
-        StreamReloadRequested?.Invoke(this, prepared);
+        if (prepared != null)
+        {
+            StreamReloadRequested?.Invoke(this, prepared);
+        }
+    }
+
+    internal async Task AutoDowngradeToVariableAsync(AbrProfile? targetProfile, long ewmaBps, CancellationToken ct = default)
+    {
+        var conn = _activeConnection;
+        var media = _activeMedia;
+        Guid sourceSessionId = _activeSessionId;
+        if (conn == null || media == null || sourceSessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        double currentSeconds = _streamStartOffsetSeconds + (_positionProvider?.Invoke() ?? 0.0);
+        long fallbackProfileBps = targetProfile?.TotalBps ?? 6_000_000L;
+        long bitrateCap = media.AverageBitrateBps > 0
+            ? Math.Max(1L, (long)(media.AverageBitrateBps * 0.90))
+            : fallbackProfileBps;
+        long probeBps = Math.Max(1L, Math.Min(ewmaBps > 0 ? ewmaBps : fallbackProfileBps, bitrateCap));
+        _activeAutoDowngradeProbeBps = probeBps;
+
+        var prepared = await StartStreamInternalAsync(
+            conn,
+            _activePeerName,
+            media,
+            _viewerCaps,
+            StreamQualityPreference.Auto,
+            _overrideDirectOverRelay,
+            currentSeconds,
+            probedThroughputBps: probeBps,
+            forcedFallbackTier: ActivePlaybackTier.VariableSegmented,
+            forcedFallbackProfile: targetProfile,
+            preserveStepDownCooldown: true,
+            seedEwmaBps: ewmaBps,
+            expectedCurrentSessionId: sourceSessionId,
+            ct: ct).ConfigureAwait(false);
+
+        if (prepared != null)
+        {
+            StreamReloadRequested?.Invoke(this, prepared);
+        }
     }
 
     public async Task SwitchToVariableQualityFallbackAsync(CancellationToken ct = default)
@@ -296,6 +402,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            _activeAutoDowngradeProbeBps = null;
             await StopInternalAsync().ConfigureAwait(false);
         }
         finally
@@ -471,7 +578,9 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 _isLowBwWarning = decision.ShowLowThroughputWarning;
                 _isRelayWarning = decision.ShowRelayWarning;
-                string? warn = decision.StatusReason ?? _lastWarningMessage;
+                string? warn = (_isLowBwWarning || _isRelayWarning)
+                    ? (decision.StatusReason ?? _lastWarningMessage)
+                    : decision.StatusReason;
 
                 string resLabel = _activeTier == ActivePlaybackTier.DirectByteRange || _activeTier == ActivePlaybackTier.HybridVideoCopyAudioTranscode
                     ? _activeMedia.ResolutionLabel
@@ -502,10 +611,12 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 if (decision.ShouldSwitch && _userPreference == StreamQualityPreference.Auto)
                 {
-                    // On automatic Direct -> Variable downgrade, trigger clean reload at current timestamp.
+                    // On automatic Direct/Hybrid -> Variable downgrade, step down cleanly with probed throughput so the host does not re-select Direct.
                     if (_activeTier != ActivePlaybackTier.VariableSegmented && decision.TargetTier == ActivePlaybackTier.VariableSegmented)
                     {
-                        _ = Task.Run(() => SwitchQualityPreferenceAsync(StreamQualityPreference.Auto, false, CancellationToken.None));
+                        var targetProfile = decision.TargetVariableProfile;
+                        long ewma = decision.SmoothedEwmaThroughputBps;
+                        _ = Task.Run(() => AutoDowngradeToVariableAsync(targetProfile, ewma, CancellationToken.None));
                         break;
                     }
                 }

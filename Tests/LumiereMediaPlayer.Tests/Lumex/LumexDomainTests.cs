@@ -297,4 +297,37 @@ public class LumexDomainTests
         Assert.IsTrue(result.CanStream);
         Assert.AreEqual(ActivePlaybackTier.HybridVideoCopyAudioTranscode, result.SelectedTier);
     }
+
+    [TestMethod]
+    public void AbrDecisionEngine_SuppressesRelayAndSwitchWarnings_WhenAutoSteppingDownOrAlreadyVariable()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // 1. Sustained congestion on Direct in Auto steps down silently without popping a "switch to variable" warning.
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 24_000_000, 6_000_000, 2.0, true, false, t0));
+        var autoStepDown = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 24_000_000, 6_000_000, 2.0, true, false, t0.AddSeconds(7)));
+
+        Assert.IsTrue(autoStepDown.ShouldSwitch);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, autoStepDown.TargetTier);
+        Assert.IsFalse(autoStepDown.ShowLowThroughputWarning);
+        Assert.IsFalse(autoStepDown.ShowRelayWarning);
+
+        // 2. Once on VariableSegmented over a TURN relay for a high-bitrate movie, ShowRelayWarning must stay false.
+        var onRelayVariable = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[2], StreamQualityPreference.Auto,
+            TransportLinkType.TurnRelayed, 24_000_000, 8_000_000, 12.0, true, false, t0.AddSeconds(10)));
+        Assert.IsFalse(onRelayVariable.ShowRelayWarning);
+        Assert.IsFalse(onRelayVariable.ShowLowThroughputWarning);
+
+        // 3. Direct over TURN without override still surfaces the relay warning when transcoding is unavailable.
+        var onRelayDirectNoTranscode = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.TurnRelayed, 24_000_000, 8_000_000, 12.0, false, false, t0.AddSeconds(12)));
+        Assert.IsTrue(onRelayDirectNoTranscode.ShowRelayWarning);
+    }
 }

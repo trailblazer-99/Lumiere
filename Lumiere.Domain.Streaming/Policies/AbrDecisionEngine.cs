@@ -63,12 +63,12 @@ public sealed class AbrDecisionEngine
 
     public long SmoothedEwmaThroughputBps => _ewmaBps;
 
-    public void Reset(long initialThroughputBps = 0)
+    public void Reset(long initialThroughputBps = 0, DateTimeOffset? lastStepDownUtc = null)
     {
         _ewmaBps = Math.Max(0, initialThroughputBps);
         _lowConditionStartedUtc = null;
         _highConditionStartedUtc = null;
-        _lastStepDownUtc = DateTimeOffset.MinValue;
+        _lastStepDownUtc = lastStepDownUtc ?? DateTimeOffset.MinValue;
     }
 
     public AbrDecision Evaluate(AbrEvaluationInput input)
@@ -150,10 +150,10 @@ public sealed class AbrDecisionEngine
                             fallbackProfile,
                             _ewmaBps,
                             ShouldSwitch: true,
-                            ShowLowThroughputWarning: true,
-                            ShowRelayWarning: isRelayGuarded,
+                            ShowLowThroughputWarning: false,
+                            ShowRelayWarning: false,
                             DirectQualityAvailableHint: false,
-                            StatusReason: $"Low Wi-Fi throughput ({_ewmaBps / 1_000_000.0:F1} Mbps); stepping down to {fallbackProfile.Label}.");
+                            StatusReason: $"Low throughput ({_ewmaBps / 1_000_000.0:F1} Mbps); stepping down to {fallbackProfile.Label}.");
                     }
 
                     return new AbrDecision(
@@ -208,7 +208,7 @@ public sealed class AbrDecisionEngine
                     _ewmaBps,
                     ShouldSwitch: true,
                     ShowLowThroughputWarning: nextIndex == 0,
-                    ShowRelayWarning: isRelayGuarded,
+                    ShowRelayWarning: false,
                     DirectQualityAvailableHint: false,
                     StatusReason: $"Stepped down to {target.Label} to protect playback buffer.");
             }
@@ -219,7 +219,7 @@ public sealed class AbrDecisionEngine
                 _ewmaBps,
                 ShouldSwitch: false,
                 ShowLowThroughputWarning: currentIndex == 0 && input.BufferHealthSeconds < 3.0,
-                ShowRelayWarning: isRelayGuarded,
+                ShowRelayWarning: false,
                 DirectQualityAvailableHint: false,
                 StatusReason: null);
         }
@@ -246,7 +246,7 @@ public sealed class AbrDecisionEngine
                         _ewmaBps,
                         ShouldSwitch: true,
                         ShowLowThroughputWarning: false,
-                        ShowRelayWarning: isRelayGuarded,
+                        ShowRelayWarning: false,
                         DirectQualityAvailableHint: false,
                         StatusReason: $"Stepped up to {nextProfile.Label} after sustained headroom.");
                 }
@@ -274,7 +274,7 @@ public sealed class AbrDecisionEngine
             _ewmaBps,
             ShouldSwitch: false,
             ShowLowThroughputWarning: false,
-            ShowRelayWarning: isRelayGuarded,
+            ShowRelayWarning: false,
             DirectQualityAvailableHint: directHint,
             StatusReason: null);
     }

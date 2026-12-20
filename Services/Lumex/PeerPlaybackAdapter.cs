@@ -442,6 +442,10 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 ? "H.264"
                 : prepared.Media.VideoCodec;
 
+            double? resumeOverride = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
+                ? (seekSeconds > 0 ? seekSeconds : (double?)null)
+                : 0.0;
+
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
                 displayTitle,
@@ -462,18 +466,14 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 seriesTitle: epInfo?.SeriesTitle,
                 seasonNumber: epInfo?.SeasonNumber ?? 0,
                 episodeNumber: epInfo?.EpisodeNumber ?? 0,
-                episodeTitle: epInfo?.EpisodeTitle);
+                episodeTitle: epInfo?.EpisodeTitle,
+                resumePositionOverrideSeconds: resumeOverride);
 
             if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)
             {
                 var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, _playbackSession.CurrentTrack, prepared.Media.VirtualMediaId);
                 _activeSeriesQueue = updatedQueue;
                 _playbackSession.ReorderQueue(updatedQueue);
-            }
-
-            if (seekSeconds > 1.0)
-            {
-                _playbackSession.Seek(seekSeconds);
             }
 
             if (prepared.Media.IsVideo && App.MainWindowInstance != null)

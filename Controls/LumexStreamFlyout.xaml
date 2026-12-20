@@ -109,6 +109,7 @@
                 <Button
                     Style="{StaticResource AccentButtonStyle}"
                     Content="Switch to Variable Quality"
+                    Visibility="{x:Bind ViewModel.CanSwitchToVariableQuality, Mode=OneWay}"
                     Height="32"
                     CornerRadius="{ThemeResource ControlCornerRadius}"
                     HorizontalAlignment="Stretch"

@@ -2046,7 +2046,7 @@
             IsClosable="True"
             Title="Lumex Stream Notice">
             <InfoBar.ActionButton>
-                <Button Content="Switch to Variable Quality" Click="OnLumexSwitchVariableClick" />
+                <Button x:Name="LumexSwitchVariableButton" Content="Switch to Variable Quality" Click="OnLumexSwitchVariableClick" />
             </InfoBar.ActionButton>
         </InfoBar>
 

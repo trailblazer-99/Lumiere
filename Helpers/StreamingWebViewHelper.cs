@@ -264,6 +264,11 @@ namespace LumiereMediaPlayer.Helpers
 
             if (args.IsSuccess)
             {
+                if (_logTag == "NetflixPage")
+                {
+                    _ = NetflixHdrDiagnostics.RecordAsync(sender);
+                }
+
                 _loadingOverlay.Visibility = Visibility.Collapsed;
                 _errorOverlay.Visibility = Visibility.Collapsed;
                 _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>

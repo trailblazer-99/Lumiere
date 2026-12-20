@@ -149,7 +149,8 @@ public sealed record PreflightRequestMessage(
     Guid VirtualMediaId,
     PeerCapabilities ViewerCapabilities,
     StreamQualityPreference Preference,
-    bool OverrideDirectOverRelay);
+    bool OverrideDirectOverRelay,
+    long? ProbedThroughputBps = null);
 
 public sealed record PreflightResponseMessage(
     bool Allowed,

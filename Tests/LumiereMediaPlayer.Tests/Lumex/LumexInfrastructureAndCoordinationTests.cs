@@ -2159,6 +2159,237 @@ public class LumexInfrastructureAndCoordinationTests
     }
 
     [TestMethod]
+    public async Task ViewerStreamCoordinator_AutoDowngradeToVariable_SendsProbedThroughput_AndSeekStaysVariable()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_autodowngrade_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[8192]);
+
+        var shareGuard = new CanonicalShareGuard();
+        var hostId = new PeerId("aaaa1111");
+        var viewerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "The Odyssey", null, null, null,
+            30_765_780_646L, TimeSpan.FromMinutes(172), ".mkv", "V_MPEGH/ISO/HEVC", "A_EAC3",
+            23_770_000, 3840, 2160, 23.976, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new RecordingTranscoder([]), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        var observedProbes = new List<long?>();
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env == null) return;
+            if (env.Type == ControlMessageTypes.PreflightRequest)
+            {
+                var pre = env.DeserializePayload<PreflightRequestMessage>();
+                if (pre != null) observedProbes.Add(pre.ProbedThroughputBps);
+            }
+            _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerId, trust, hostConn, env, CancellationToken.None));
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        PreparedPeerPlayback? reloaded = null;
+        coordinator.StreamReloadRequested += (_, p) => reloaded = p;
+        coordinator.AttachPositionProvider(() => 120.0);
+
+        try
+        {
+            // Initial Auto over LAN starts DirectByteRange (probedThroughputBps=null).
+            var initial = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Auto);
+            Assert.AreEqual(ActivePlaybackTier.DirectByteRange, initial.InitialTier);
+            Assert.IsNull(observedProbes[0]);
+
+            // Auto downgrade sends capped ProbedThroughputBps and lands in VariableSegmented (never loops back to Direct).
+            await coordinator.AutoDowngradeToVariableAsync(AbrProfile.StandardLadder[2], ewmaBps: 5_000_000L);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(ActivePlaybackTier.VariableSegmented, reloaded.InitialTier);
+            Assert.AreEqual(120.0, reloaded.StartPositionSeconds, 0.1);
+            Assert.AreEqual(120.0, coordinator.StreamStartOffsetSeconds, 0.1);
+            Assert.IsNotNull(observedProbes[1]);
+            Assert.IsLessThan((long)(vItem.AverageBitrateBps * 1.15), observedProbes[1]!.Value);
+
+            // Seeking while in Auto-downgraded Variable mode stays VariableSegmented at the new offset.
+            reloaded = null;
+            await coordinator.SeekVariableStreamAsync(1800.0);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(ActivePlaybackTier.VariableSegmented, reloaded.InitialTier);
+            Assert.AreEqual(1800.0, coordinator.StreamStartOffsetSeconds, 0.1);
+            Assert.IsNotNull(observedProbes[2]);
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
+    public async Task ViewerStreamCoordinator_AutoDowngrade_AgainstLegacyHostReturningDirect_StillSwitchesToVariable()
+    {
+        var hostId = new PeerId("aaaa1111");
+        var mediaId = Guid.NewGuid();
+        var vItem = new VirtualMediaItem(
+            mediaId, Guid.NewGuid(), "Legacy Peer Movie", null, null, null,
+            10_000_000_000L, TimeSpan.FromMinutes(120), ".mkv", "hevc", "eac3",
+            22_000_000, 3840, 2160, 24.0, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        var hostMock = new LoopbackPairConnection { RemotePeerId = new PeerId("bbbb2222") };
+        viewerConn.Partner = hostMock;
+        hostMock.Partner = viewerConn;
+
+        hostMock.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env == null) return;
+            if (env.Type == ControlMessageTypes.PreflightRequest)
+            {
+                // Simulate an older host peer ignoring ProbedThroughputBps and always recommending DirectByteRange.
+                var res = new PreflightResponseMessage(true, vItem, ActivePlaybackTier.DirectByteRange, null, AbrProfile.StandardLadder, TransportLinkType.LanDirect, true, null, null);
+                _ = hostMock.SendControlAsync(WireControlEnvelope.Encode(ControlMessageTypes.PreflightResponse, res), CancellationToken.None);
+            }
+            else if (env.Type == ControlMessageTypes.TranscodeOpenRequest)
+            {
+                var openReq = env.DeserializePayload<TranscodeOpenRequestMessage>()!;
+                byte[] fakeInit = [0, 0, 0, 12, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m'];
+                byte[] frame = new byte[BulkFrameHeader.EncodedSize + fakeInit.Length];
+                var hdr = new BulkFrameHeader(BulkFrameKind.VariableInitSegment, openReq.SessionId, 0, 0, -1, fakeInit.Length, fakeInit.Length, false);
+                BulkFrameHeader.Write(frame, in hdr);
+                fakeInit.CopyTo(frame, BulkFrameHeader.EncodedSize);
+                _ = hostMock.SendBulkFrameAsync(frame, CancellationToken.None);
+
+                var openRes = new TranscodeOpenResponseMessage(openReq.SessionId, true, "MockEnc", 2.0, null, false);
+                _ = hostMock.SendControlAsync(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, openRes), CancellationToken.None);
+            }
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        PreparedPeerPlayback? reloaded = null;
+        coordinator.StreamReloadRequested += (_, p) => reloaded = p;
+
+        var initial = await coordinator.StartStreamAsync(viewerConn, "OldHost", vItem, new PeerCapabilities(), StreamQualityPreference.Auto);
+        Assert.AreEqual(ActivePlaybackTier.DirectByteRange, initial.InitialTier);
+
+        await coordinator.AutoDowngradeToVariableAsync(AbrProfile.StandardLadder[2], ewmaBps: 5_000_000L);
+        Assert.IsNotNull(reloaded);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, reloaded.InitialTier);
+    }
+
+    [TestMethod]
+    public async Task SeekAwareBufferController_RemovesAllBatchEntries_WhenSendControlFails()
+    {
+        var conn = new FlakyRangeConnection();
+        var sessionId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        long totalSize = SeekAwareBufferController.ChunkSizeBytes * 30L;
+
+        await using var buffer = new SeekAwareBufferController(sessionId, mediaId, totalSize, conn);
+
+        // First call fails on SendControlAsync for chunk 0 (batch of 4 chunks: 0..3).
+        conn.FailNextSends = 2; // fail demand batch + immediate prefetch batch
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await buffer.ReadRangeAsync(0, 1024, CancellationToken.None));
+
+        // Now transport recovers: requesting chunk 1 (previously inside the failed batch) must succeed immediately without hanging 25s.
+        conn.FailNextSends = 0;
+        conn.AutoFulfillChunks = true;
+        conn.AttachBuffer(buffer, sessionId);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var data = await buffer.ReadRangeAsync(SeekAwareBufferController.ChunkSizeBytes, 1024, cts.Token);
+        Assert.AreEqual(1024, data.Length);
+    }
+
+    private sealed class FlakyRangeConnection : IPeerConnection
+    {
+        private SeekAwareBufferController? _buffer;
+        private Guid _sessionId;
+        public int FailNextSends { get; set; }
+        public bool AutoFulfillChunks { get; set; }
+        public PeerId RemotePeerId => new("deadbeef");
+        public TransportLinkType LinkType => TransportLinkType.LanDirect;
+        public int CurrentRttMs => 5;
+        public bool IsConnected => true;
+        public event EventHandler? Connected { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived { add { } remove { } }
+        public event EventHandler<string>? Disconnected { add { } remove { } }
+
+        public void AttachBuffer(SeekAwareBufferController buffer, Guid sessionId)
+        {
+            _buffer = buffer;
+            _sessionId = sessionId;
+        }
+
+        public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
+        {
+            if (FailNextSends > 0)
+            {
+                FailNextSends--;
+                return Task.FromException(new IOException("Simulated transient transport failure"));
+            }
+
+            if (AutoFulfillChunks && _buffer != null)
+            {
+                var env = WireControlEnvelope.Decode(utf8Payload.Span);
+                if (env?.Type == ControlMessageTypes.RangeBatchRequest)
+                {
+                    var req = env.DeserializePayload<RangeBatchRequestMessage>()!;
+                    byte[] payload = new byte[req.ChunkSizeBytes];
+                    for (int i = 0; i < req.ChunkCount; i++)
+                    {
+                        long off = req.StartOffset + ((long)i * req.ChunkSizeBytes);
+                        var hdr = new BulkFrameHeader(BulkFrameKind.DirectRangeChunk, _sessionId, req.FirstRequestId + (ulong)i, req.SeekEpoch, off, long.MaxValue, payload.Length, false);
+                        _buffer.OnBulkFrameArrived(in hdr, payload);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [TestMethod]
     public void LibDataChannelPeerTransport_BuildIceServerUrls_FormatsMultiUrlTurnAndRelayServers()
     {
         // 1. Comma-separated custom TURN URLs with special characters in credentials
