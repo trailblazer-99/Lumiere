@@ -173,7 +173,7 @@ public static class PlaybackTierSelector
                 break;
             }
 
-            if (availableBps >= (long)(candidate.TotalBps * 1.25))
+            if (availableBps >= (long)(candidate.TotalBps * 1.45))
             {
                 chosen = candidate;
             }

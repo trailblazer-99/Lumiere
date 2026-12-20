@@ -143,32 +143,16 @@ public sealed class CompositePeerTransport : IPeerTransport
 
         public async Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
         {
+            // Keep the full frame wrapped as a single envelope so LibDataChannelPeerTransport fragments
+            // payloads > 256 KB on one pinned DataChannel (no double-slicing or cross-channel stall on packet loss).
+            // Preserves 100% wire compatibility with receivers handling FlagSingle.
             ulong msgId = (ulong)Interlocked.Increment(ref _nextMsgId);
             int total = frameBytes.Length;
 
-            if (total + EnvelopeHeaderSize <= ChunkWireSliceBytes)
-            {
-                byte[] single = new byte[EnvelopeHeaderSize + total];
-                WriteSliceHeader(single, msgId, total, FlagSingle, 0);
-                frameBytes.Span.CopyTo(single.AsSpan(EnvelopeHeaderSize));
-                await _inner.SendBulkFrameAsync(single, ct).ConfigureAwait(false);
-                return;
-            }
-
-            int offset = 0;
-            while (offset < total)
-            {
-                int slicePayloadLen = Math.Min(ChunkWireSliceBytes - EnvelopeHeaderSize - 4, total - offset);
-                byte flag = offset == 0
-                    ? FlagFirst
-                    : (offset + slicePayloadLen >= total ? FlagLast : FlagMiddle);
-
-                byte[] packet = new byte[EnvelopeHeaderSize + 4 + slicePayloadLen];
-                WriteSliceHeader(packet, msgId, total, flag, offset);
-                frameBytes.Span.Slice(offset, slicePayloadLen).CopyTo(packet.AsSpan(EnvelopeHeaderSize + 4));
-                await _inner.SendBulkFrameAsync(packet, ct).ConfigureAwait(false);
-                offset += slicePayloadLen;
-            }
+            byte[] packet = new byte[EnvelopeHeaderSize + total];
+            WriteSliceHeader(packet, msgId, total, FlagSingle, 0);
+            frameBytes.Span.CopyTo(packet.AsSpan(EnvelopeHeaderSize));
+            await _inner.SendBulkFrameAsync(packet, ct).ConfigureAwait(false);
         }
 
         private void OnInnerBulkFrame(object? sender, ReadOnlyMemory<byte> raw)

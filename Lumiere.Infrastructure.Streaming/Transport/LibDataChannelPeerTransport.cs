@@ -311,7 +311,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 IceTransportPolicy = RtcTransportPolicy.All,
                 EnableIceTcp = 1,
                 EnableIceUdpMux = 0,
-                Mtu = 1400,
+                Mtu = 1200,
                 MaxMessageSize = MaxMessageSizeBytes,
                 PortRangeBegin = 0,
                 PortRangeEnd = 0
@@ -514,6 +514,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
     {
         private readonly TaskCompletionSource<string> _gatheringTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _connectedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _bulkReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ConcurrentDictionary<int, RtcChannelBinding> _channels = new();
         private readonly List<RtcChannelBinding> _bulkChannels = new();
         private readonly object _bulkLock = new();
@@ -660,26 +661,21 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
         public async Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
         {
-            RtcChannelBinding? target = null;
-            lock (_bulkLock)
+            RtcChannelBinding? target = TryPickOpenBulkChannel();
+            if (target == null && !_disposed)
             {
-                int count = _bulkChannels.Count;
-                if (count > 0)
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                waitCts.CancelAfter(TimeSpan.FromSeconds(5));
+                try
                 {
-                    int start = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % count;
-                    for (int i = 0; i < count; i++)
-                    {
-                        var candidate = _bulkChannels[(start + i) % count];
-                        if (candidate.IsOpen)
-                        {
-                            target = candidate;
-                            break;
-                        }
-                    }
+                    await _bulkReadyTcs.Task.WaitAsync(waitCts.Token).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+                target = TryPickOpenBulkChannel();
             }
 
-            target ??= _controlChannel;
             if (target == null || !target.IsOpen)
             {
                 throw new InvalidOperationException("No open Bulk DataChannel available.");
@@ -814,11 +810,37 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             }
         }
 
+        private RtcChannelBinding? TryPickOpenBulkChannel()
+        {
+            lock (_bulkLock)
+            {
+                int count = _bulkChannels.Count;
+                if (count > 0)
+                {
+                    int start = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var candidate = _bulkChannels[(start + i) % count];
+                        if (candidate.IsOpen)
+                        {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
         public void NotifyChannelOpened(RtcChannelBinding binding)
         {
             if (_disposed) return;
             binding.IsOpen = true;
-            if (binding.IsControlChannel)
+            if (!binding.IsControlChannel)
+            {
+                _bulkReadyTcs.TrySetResult();
+            }
+            else
             {
                 _controlChannel = binding;
                 RefreshLinkClassification(HasPortMap);
@@ -989,6 +1011,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
             _gatheringTcs.TrySetCanceled();
             _connectedTcs.TrySetCanceled();
+            _bulkReadyTcs.TrySetCanceled();
 
             _sessionsByToken.TryRemove(CallbackToken, out _);
             try { rtcSetUserPointer(PeerConnectionId, null); } catch { }

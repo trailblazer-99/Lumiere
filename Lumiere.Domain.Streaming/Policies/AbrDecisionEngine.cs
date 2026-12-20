@@ -15,7 +15,8 @@ public sealed record AbrEvaluationInput(
     bool HostAllowsLiveTranscoding,
     bool UserOverrideDirectOverRelay,
     DateTimeOffset NowUtc,
-    bool IsTransferIdle = false);
+    bool IsTransferIdle = false,
+    bool IsVariablePacingHealthy = false);
 
 public sealed record AbrDecision(
     ActivePlaybackTier TargetTier,
@@ -228,10 +229,11 @@ public sealed class AbrDecisionEngine
 
         // Conservative step-up with cooldown hysteresis to prevent Wi-Fi oscillation.
         if (currentIndex < _ladder.Count - 1 &&
+            !input.IsTransferIdle &&
             input.NowUtc - _lastStepDownUtc >= StepUpCooldownAfterDrop)
         {
             var nextProfile = _ladder[currentIndex + 1];
-            bool canStepUp = input.BufferHealthSeconds > VariableStepUpBufferSeconds &&
+            bool canStepUp = (input.BufferHealthSeconds > VariableStepUpBufferSeconds || input.IsVariablePacingHealthy) &&
                              _ewmaBps > (long)(nextProfile.TotalBps * VariableStepUpMargin);
 
             if (canStepUp)
@@ -265,7 +267,7 @@ public sealed class AbrDecisionEngine
         // Expose a passive hint instead so the user can manually opt back into Full Quality.
         bool directHint = !isRelayGuarded &&
                           input.SourceBitrateBps > 0 &&
-                          input.BufferHealthSeconds > VariableStepUpBufferSeconds &&
+                          (input.BufferHealthSeconds > VariableStepUpBufferSeconds || input.IsVariablePacingHealthy) &&
                           _ewmaBps > (long)(input.SourceBitrateBps * 1.45);
 
         return new AbrDecision(

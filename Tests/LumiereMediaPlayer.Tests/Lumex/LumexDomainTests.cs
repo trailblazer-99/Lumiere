@@ -330,4 +330,51 @@ public class LumexDomainTests
             TransportLinkType.TurnRelayed, 24_000_000, 8_000_000, 12.0, false, false, t0.AddSeconds(12)));
         Assert.IsTrue(onRelayDirectNoTranscode.ShowRelayWarning);
     }
+
+    [TestMethod]
+    public void PlaybackTierSelector_PickBestVariableProfile_LeavesHeadroomForVbrSpikes()
+    {
+        // On ~8.5 Mbps WAN/hotspot, pick 720p (3.5 Mbps) with real headroom instead of tight 1080p Balanced (6.0 Mbps).
+        var profileAt85 = PlaybackTierSelector.PickBestVariableProfile(8_500_000L);
+        Assert.AreEqual("720p", profileAt85.Id);
+
+        // Once sustained >= 9.0 Mbps (~1.45x 6.0 Mbps), pick 1080p Balanced cleanly.
+        var profileAt95 = PlaybackTierSelector.PickBestVariableProfile(9_500_000L);
+        Assert.AreEqual("1080p_bal", profileAt95.Id);
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_StepsUpAfterInitialLoad_WhenVariablePacingIsHealthy()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Initial load in 720p with ~8.5 s estimated buffer (below 18 s legacy threshold),
+        // healthy look-ahead pacing, and sustained 14 Mbps (> 1.45x 6.0 Mbps = 8.7 Mbps).
+        var start = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 14_000_000, 8.5, true, false, t0,
+            IsVariablePacingHealthy: true));
+        Assert.IsFalse(start.ShouldSwitch);
+
+        // Pausing mid-playback must not trigger a step-up reload.
+        var paused = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 0, 8.5, true, false, t0.AddSeconds(20),
+            IsTransferIdle: true, IsVariablePacingHealthy: false));
+        Assert.IsFalse(paused.ShouldSwitch);
+
+        // Resume active healthy pacing: requires full 15s sustained window, then climbs 720p -> 1080p Balanced.
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 14_000_000, 8.5, true, false, t0.AddSeconds(25),
+            IsVariablePacingHealthy: true));
+        var climbed = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 14_000_000, 8.5, true, false, t0.AddSeconds(41),
+            IsVariablePacingHealthy: true));
+
+        Assert.IsTrue(climbed.ShouldSwitch);
+        Assert.AreEqual(AbrProfile.StandardLadder[2].Id, climbed.TargetVariableProfile?.Id);
+    }
 }

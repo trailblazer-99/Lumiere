@@ -146,7 +146,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             _ => prep.InitialProfile?.Label ?? "Variable Quality"
         };
         SourceBitrateText = $"{prep.Media.AverageBitrateBps / 1_000_000.0:F1} Mbps";
-        CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, prep.InitialTier);
+        CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, prep.InitialTier, prep.InitialProfile?.Label);
 
         string hdr = prep.Media.HdrFormat?.Trim() ?? string.Empty;
         bool showBadgeSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
@@ -156,11 +156,12 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;
         BufferAndSpeedText = $"{SourceBitrateText} source";
         bool isVariable = prep.InitialTier == ActivePlaybackTier.VariableSegmented;
-        CanSwitchToVariableQuality = !isVariable;
-        bool isActionableRelayWarning = prep.InitialTier == ActivePlaybackTier.DirectByteRange &&
-                                        prep.LinkType == TransportLinkType.TurnRelayed &&
-                                        !string.IsNullOrWhiteSpace(prep.WarningMessage);
-        if (isActionableRelayWarning)
+        CanSwitchToVariableQuality = !isVariable && SelectedPreference != StreamQualityPreference.Auto;
+        bool isActionableWarning = SelectedPreference == StreamQualityPreference.FullQualityDirect &&
+                                   prep.InitialTier == ActivePlaybackTier.DirectByteRange &&
+                                   prep.LinkType == TransportLinkType.TurnRelayed &&
+                                   !string.IsNullOrWhiteSpace(prep.WarningMessage);
+        if (isActionableWarning)
         {
             StatusNotice = string.Empty;
             HasStatusNotice = false;
@@ -174,6 +175,11 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             if (!string.IsNullOrWhiteSpace(prep.WarningMessage))
             {
                 StatusNotice = prep.WarningMessage;
+                HasStatusNotice = true;
+            }
+            else if (SelectedPreference == StreamQualityPreference.Auto && isVariable && prep.InitialProfile != null)
+            {
+                StatusNotice = $"Auto selected {prep.InitialProfile.Label} for smooth playback.";
                 HasStatusNotice = true;
             }
             else
@@ -326,10 +332,26 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     [RelayCommand]
     public async Task SwitchToVariableFallbackAsync()
     {
-        var targetPref = _viewer.CurrentPreference == StreamQualityPreference.FullQualityDirect
-            ? StreamQualityPreference.Auto
-            : StreamQualityPreference.Locked1080pBalanced;
-        await SetQualityPreferenceAsync(targetPref).ConfigureAwait(false);
+        _dispatcher.TryEnqueue(() =>
+        {
+            SelectedPreference = StreamQualityPreference.Auto;
+            CompactQualityPillText = FormatCompactQualityPill(StreamQualityPreference.Auto);
+            StatusNotice = "Adapting automatically for smooth playback…";
+            HasStatusNotice = true;
+        });
+
+        try
+        {
+            await _viewer.SwitchToVariableQualityFallbackAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                StatusNotice = $"Quality switch issue: {ex.Message}";
+                HasStatusNotice = true;
+            });
+        }
     }
 
     private void OnTelemetryUpdated(object? sender, StreamTelemetrySnapshot snapshot)
@@ -352,7 +374,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             LinkBadgeText = LumexViewModel.FormatLinkBadge(snapshot.LinkType);
             SourceLinkSummary = $"Streaming from {snapshot.PeerDisplayName} · {LinkBadgeText}";
             ActiveTierText = snapshot.ActiveProfileLabel;
-            CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, snapshot.ActiveTier);
+            CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, snapshot.ActiveTier, snapshot.ActiveProfileLabel);
             TransferRateText = $"{snapshot.EwmaThroughputBps / 1_000_000.0:F1} Mbps";
             SourceBitrateText = $"{snapshot.SourceBitrateBps / 1_000_000.0:F1} Mbps";
             BufferHealthText = $"{snapshot.BufferHealthSeconds:F1} s";
@@ -361,8 +383,10 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             RttText = $"{snapshot.RoundTripTimeMs} ms";
             EncoderText = snapshot.EncoderName;
             IsDirectOverrideHintVisible = snapshot.DirectQualityAvailableHint;
-            bool showWarning = snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive;
-            CanSwitchToVariableQuality = snapshot.ActiveTier != ActivePlaybackTier.VariableSegmented;
+            bool showWarning = SelectedPreference != StreamQualityPreference.Auto &&
+                               (snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive);
+            CanSwitchToVariableQuality = snapshot.ActiveTier != ActivePlaybackTier.VariableSegmented &&
+                                         SelectedPreference != StreamQualityPreference.Auto;
             IsWarningBannerVisible = showWarning;
             WarningBannerText = showWarning ? (snapshot.WarningMessage ?? string.Empty) : string.Empty;
             if (HasStatusNotice)
@@ -373,9 +397,20 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         });
     }
 
-    public static string FormatCompactQualityPill(StreamQualityPreference pref, ActivePlaybackTier? activeTier = null) => pref switch
+    public static string FormatCompactQualityPill(StreamQualityPreference pref, ActivePlaybackTier? activeTier = null, string? activeProfileLabel = null) => pref switch
     {
-        StreamQualityPreference.Auto => activeTier == ActivePlaybackTier.DirectByteRange ? "Auto • Direct" : "Auto",
+        StreamQualityPreference.Auto => activeTier switch
+        {
+            ActivePlaybackTier.DirectByteRange => "Auto • Direct",
+            ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Auto • Hybrid",
+            ActivePlaybackTier.VariableSegmented when !string.IsNullOrWhiteSpace(activeProfileLabel) =>
+                activeProfileLabel.StartsWith("1080p High", StringComparison.OrdinalIgnoreCase) ? "Auto • 1080p+"
+                : activeProfileLabel.StartsWith("1080p", StringComparison.OrdinalIgnoreCase) ? "Auto • 1080p"
+                : activeProfileLabel.StartsWith("720p", StringComparison.OrdinalIgnoreCase) ? "Auto • 720p"
+                : activeProfileLabel.StartsWith("480p", StringComparison.OrdinalIgnoreCase) ? "Auto • 480p"
+                : "Auto",
+            _ => "Auto"
+        },
         StreamQualityPreference.FullQualityDirect => "Direct",
         StreamQualityPreference.Locked1080pHigh => "1080p High",
         StreamQualityPreference.Locked1080pBalanced => "1080p",

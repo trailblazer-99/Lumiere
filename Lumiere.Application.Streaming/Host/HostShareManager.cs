@@ -172,6 +172,9 @@ public sealed class HostShareManager : IAsyncDisposable
     }
 
     public event EventHandler? ActiveViewersChanged;
+    public event EventHandler<string>? DiagnosticLogged;
+
+    private void LogDiagnostic(string message) => DiagnosticLogged?.Invoke(this, message);
 
     public ShareSessionPolicy Policy
     {
@@ -407,6 +410,8 @@ public sealed class HostShareManager : IAsyncDisposable
             hostAllowsLiveTranscode: allowTranscode,
             viewerSupportsDirectOverRelayOverride: req.OverrideDirectOverRelay);
 
+        LogDiagnostic($"Host Preflight: peer={(fromPeerId.Value.Length > 8 ? fromPeerId.Value[..8] : fromPeerId.Value)}, link={connection.LinkType}, pref={req.Preference}, probedBps={req.ProbedThroughputBps?.ToString() ?? "null"}, tier={decision.SelectedTier}, profile={decision.InitialVariableProfile?.Id ?? "none"}, allowTranscode={allowTranscode}");
+
         var response = new PreflightResponseMessage(
             Allowed: decision.CanStream,
             Manifest: resolved.Metadata,
@@ -602,6 +607,7 @@ public sealed class HostShareManager : IAsyncDisposable
         var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
         if (initBytes.IsEmpty)
         {
+            LogDiagnostic($"Host TranscodeOpen FAILED: start={req.StartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', warn='{session.CompatibilityWarning}'");
             var failedInit = new TranscodeOpenResponseMessage(
                 req.SessionId,
                 Success: false,
@@ -624,6 +630,8 @@ public sealed class HostShareManager : IAsyncDisposable
             stream.ProfileLabel = profile.Label;
             ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        LogDiagnostic($"Host TranscodeOpen OK: start={req.StartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', isHdr={session.OutputIsHdr}, initBytes={initBytes.Length}, warn='{session.CompatibilityWarning}'");
 
         await SendBinaryFrameAsync(
             connection,
@@ -668,6 +676,7 @@ public sealed class HostShareManager : IAsyncDisposable
         var segBytes = await stream.TranscodeSession.GetMediaSegmentAsync(req.SequenceNumber, linked.Token).ConfigureAwait(false);
         if (segBytes.Length == 0)
         {
+            LogDiagnostic($"Host SegmentEOS/Missing: seq={req.SequenceNumber}, profile={stream.ProfileLabel}");
             // Explicitly signal EOS/missing segment immediately so the viewer serves HTTP 404 instead of timing out for 25s.
             await SendBinaryFrameAsync(
                 connection,

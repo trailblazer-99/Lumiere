@@ -45,6 +45,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     private readonly ConcurrentDictionary<PeerId, VirtualCatalogSnapshot> _peerCatalogs = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]>> _pendingPosters = new();
     private readonly ConcurrentDictionary<PeerId, DateTimeOffset> _pendingOfferTimestamps = new();
+    private readonly ConcurrentDictionary<PeerId, DateTimeOffset> _lastAcceptedOfferTimestamps = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
@@ -94,6 +95,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         _hostShare = hostShare;
         _viewer = viewer;
         _localCatalog = localCatalog;
+        _hostShare.DiagnosticLogged += (_, msg) => LogDiagnostic(msg);
     }
 
     public event EventHandler? MeshStateChanged;
@@ -360,6 +362,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     private async Task DisconnectPeerCoreAsync(PeerId peerId, bool notifyRemote)
     {
         _pendingOfferTimestamps.TryRemove(peerId, out _);
+        _lastAcceptedOfferTimestamps.TryRemove(peerId, out _);
 
         IPeerConnection? connection = null;
         if (_peerLinks.TryGetValue(peerId, out var entry))
@@ -598,7 +601,11 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
         foreach (var entry in _peerLinks.Values)
         {
-            if (ct.IsCancellationRequested || entry.Trust.IsRevoked || entry.IsOnline)
+            if (ct.IsCancellationRequested ||
+                entry.Trust.IsRevoked ||
+                entry.IsOnline ||
+                entry.Connection != null ||
+                entry.Status == PeerLinkStatus.Connecting)
             {
                 continue;
             }
@@ -639,6 +646,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
             LogDiagnostic($"Connected to peer {ShortId(entry.Trust.Id)} via {connection.LinkType}");
             _pendingOfferTimestamps.TryRemove(entry.Trust.Id, out _);
+            _lastAcceptedOfferTimestamps.TryRemove(entry.Trust.Id, out _);
             _ = SyncCatalogWithPeerAsync(entry.Trust, connection, _lifetimeCts.Token);
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -1040,6 +1048,21 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                     return;
                 }
 
+                if (entry.IsOnline)
+                {
+                    return;
+                }
+
+                // Ignore duplicate inbound offers arriving while our fresh Answer is still handshaking.
+                if (entry.Connection != null &&
+                    entry.Status == PeerLinkStatus.Connecting &&
+                    _lastAcceptedOfferTimestamps.TryGetValue(env.FromPeerId, out var acceptedAt) &&
+                    (DateTimeOffset.UtcNow - acceptedAt) < TimeSpan.FromSeconds(10))
+                {
+                    LogDiagnostic($"Ignoring duplicate offer from {ShortId(env.FromPeerId)} while active answer is handshaking.");
+                    return;
+                }
+
                 // Deterministic WebRTC glare tie-breaker: impolite peer keeps its fresh outbound offer; polite peer yields.
                 if (!entry.IsOnline &&
                     _pendingOfferTimestamps.TryGetValue(env.FromPeerId, out var offerSentAt) &&
@@ -1050,6 +1073,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 }
 
                 PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
+                _lastAcceptedOfferTimestamps[env.FromPeerId] = DateTimeOffset.UtcNow;
                 var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, effectiveEndpoints, ct).ConfigureAwait(false);
                 LogDiagnostic($"Answer created for peer {ShortId(env.FromPeerId)} (offer:{SummarizeSdpCandidates(payload)} -> answer:{SummarizeSdpCandidates(answer)})");
                 _pendingOfferTimestamps.TryRemove(env.FromPeerId, out _);

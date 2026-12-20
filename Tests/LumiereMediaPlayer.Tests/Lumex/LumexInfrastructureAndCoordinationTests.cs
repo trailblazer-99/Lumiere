@@ -2509,6 +2509,97 @@ public class LumexInfrastructureAndCoordinationTests
     }
 
     [TestMethod]
+    public async Task ViewerStreamCoordinator_Auto_RemembersPeerThroughput_AndPrefetchesVariableSegments()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_smartauto_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+
+        var shareGuard = new CanonicalShareGuard();
+        var hostId = new PeerId("aaaa1111");
+        var viewerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "Smart Auto Movie", null, null, null,
+            30_000_000_000L, TimeSpan.FromMinutes(120), ".mkv", "hevc", "eac3",
+            24_000_000, 3840, 2160, 24.0, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new RecordingTranscoder([]), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        var requestedSeqs = new List<int>();
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env == null) return;
+            if (env.Type == ControlMessageTypes.SegmentRequest)
+            {
+                var sr = env.DeserializePayload<SegmentRequestMessage>()!;
+                lock (requestedSeqs) requestedSeqs.Add(sr.SequenceNumber);
+            }
+            _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerId, trust, hostConn, env, CancellationToken.None));
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        try
+        {
+            // First Auto stream starts Direct -> downgrade remembers ~8.0 Mbps for this peer.
+            var first = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Auto);
+            Assert.AreEqual(ActivePlaybackTier.DirectByteRange, first.InitialTier);
+
+            await coordinator.AutoDowngradeToVariableAsync(AbrProfile.StandardLadder[1], ewmaBps: 8_000_000L);
+            // Trigger telemetry loop tick to persist EWMA into _lastMeasuredBpsByPeer.
+            await Task.Delay(600);
+
+            // Second movie start in Auto over the same peer/link must immediately open VariableSegmented (no Direct stall).
+            var second = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Auto);
+            Assert.AreEqual(ActivePlaybackTier.VariableSegmented, second.InitialTier);
+            Assert.AreEqual("720p", second.InitialProfile?.Id);
+
+            // Requesting seg_0 via loopback HTTP must trigger prefetch of seg_1 and seg_2 automatically.
+            using var http = new HttpClient();
+            string segBase = second.PlaybackUri.ToString().Replace("playlist.m3u8", "seg_0.m4s");
+            var seg0Resp = await http.GetAsync(segBase);
+            Assert.IsTrue(seg0Resp.IsSuccessStatusCode);
+            await Task.Delay(300);
+            lock (requestedSeqs)
+            {
+                Assert.IsTrue(requestedSeqs.Contains(0));
+                Assert.IsTrue(requestedSeqs.Contains(1) || requestedSeqs.Contains(2));
+            }
+
+            // SwitchToVariableQualityFallbackAsync must keep preference == Auto (never lock 1080p Balanced).
+            await coordinator.SwitchToVariableQualityFallbackAsync();
+            Assert.AreEqual(StreamQualityPreference.Auto, coordinator.CurrentPreference);
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
     public void LibDataChannelPeerTransport_BuildIceServerUrls_FormatsMultiUrlTurnAndRelayServers()
     {
         // 1. Comma-separated custom TURN URLs with special characters in credentials

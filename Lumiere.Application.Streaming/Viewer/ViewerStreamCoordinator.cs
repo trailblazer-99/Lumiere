@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,7 +37,14 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<byte[]>> _pendingSegments = new();
+    private readonly ConcurrentDictionary<int, Task<byte[]>> _inFlightSegmentDownloads = new();
+    private readonly ConcurrentDictionary<int, byte[]> _prefetchedSegments = new();
+    private readonly ConcurrentQueue<int> _prefetchedOrder = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]>> _pendingSubtitles = new();
+    private readonly ConcurrentDictionary<PeerId, (long EwmaBps, TransportLinkType LinkType, DateTimeOffset MeasuredAtUtc)> _lastMeasuredBpsByPeer = new();
+    private const int VariablePrefetchAheadSegments = 2;
+    private const int MaxPrefetchedSegmentCacheCount = 8;
+    private static readonly TimeSpan PeerThroughputMemoryTtl = TimeSpan.FromMinutes(20);
 
     private TaskCompletionSource<PreflightResponseMessage>? _pendingPreflight;
     private TaskCompletionSource<TranscodeOpenResponseMessage>? _pendingTranscodeOpen;
@@ -67,6 +75,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private double _streamStartOffsetSeconds;
     private double _segmentDurationSeconds = 2.0;
     private int _highestSegmentRequested = -1;
+    private int _totalVariableSegments = int.MaxValue;
+    private long _variableInstantBps;
+    private long _variableTotalBytesReceived;
+    private long _variableLastDownloadTicks;
+    private double _variableLastDownloadSec;
     private int _disposed;
 
     public ViewerStreamCoordinator(ILocalHttpStreamBridge httpBridge)
@@ -95,7 +108,19 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         double startPositionSeconds = 0.0,
         CancellationToken ct = default)
     {
-        _activeAutoDowngradeProbeBps = null;
+        long? rememberedBps = null;
+        if (preference == StreamQualityPreference.Auto &&
+            _lastMeasuredBpsByPeer.TryGetValue(connection.RemotePeerId, out var mem) &&
+            mem.LinkType == connection.LinkType &&
+            (DateTimeOffset.UtcNow - mem.MeasuredAtUtc) < PeerThroughputMemoryTtl &&
+            mem.EwmaBps > 100_000L &&
+            item.AverageBitrateBps > 0 &&
+            mem.EwmaBps < (long)(item.AverageBitrateBps * 1.15))
+        {
+            rememberedBps = mem.EwmaBps;
+        }
+
+        _activeAutoDowngradeProbeBps = rememberedBps;
         return (await StartStreamInternalAsync(
             connection,
             peerDisplayName,
@@ -104,11 +129,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             preference,
             overrideDirectOverRelay,
             startPositionSeconds,
-            probedThroughputBps: null,
+            probedThroughputBps: rememberedBps,
             forcedFallbackTier: null,
             forcedFallbackProfile: null,
             preserveStepDownCooldown: false,
-            seedEwmaBps: 0,
+            seedEwmaBps: rememberedBps ?? 0,
             expectedCurrentSessionId: null,
             ct: ct).ConfigureAwait(false))!;
     }
@@ -324,11 +349,18 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     public async Task SwitchToVariableQualityFallbackAsync(CancellationToken ct = default)
     {
-        var targetPref = _userPreference == StreamQualityPreference.FullQualityDirect
-            ? StreamQualityPreference.Auto
-            : StreamQualityPreference.Locked1080pBalanced;
+        if (_userPreference == StreamQualityPreference.FullQualityDirect)
+        {
+            await SwitchQualityPreferenceAsync(StreamQualityPreference.Auto, overrideDirectOverRelay: false, ct).ConfigureAwait(false);
+            return;
+        }
 
-        await SwitchQualityPreferenceAsync(targetPref, overrideDirectOverRelay: false, ct).ConfigureAwait(false);
+        // Stay in Auto (never lock 1080p) and step down cleanly to the best rung for the measured throughput.
+        long ewma = _abrEngine.SmoothedEwmaThroughputBps;
+        var targetProfile = ewma > 0
+            ? PlaybackTierSelector.PickBestVariableProfile(ewma, AbrProfile.StandardLadder[Math.Min(2, AbrProfile.StandardLadder.Count - 1)])
+            : AbrProfile.StandardLadder[Math.Min(1, AbrProfile.StandardLadder.Count - 1)]; // 720p safe fallback if unknown
+        await AutoDowngradeToVariableAsync(targetProfile, ewma, ct).ConfigureAwait(false);
     }
 
     public void HandleControlMessage(WireControlEnvelope envelope)
@@ -479,10 +511,17 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _lastWarningMessage = openRes.WarningOrError;
         }
 
+        double remainingSeconds = Math.Max(1.0, media.Duration.TotalSeconds - startSeconds);
+        _totalVariableSegments = Math.Max(1, (int)Math.Ceiling(remainingSeconds / _segmentDurationSeconds));
+        Interlocked.Exchange(ref _variableInstantBps, 0);
+        Interlocked.Exchange(ref _variableTotalBytesReceived, 0);
+        Interlocked.Exchange(ref _variableLastDownloadTicks, 0);
+        Volatile.Write(ref _variableLastDownloadSec, 0.0);
+
         return _httpBridge.RegisterVariableStream(
             _activeSessionId,
             _sessionToken,
-            Math.Max(1.0, media.Duration.TotalSeconds - startSeconds),
+            remainingSeconds,
             _segmentDurationSeconds,
             _ => Task.FromResult<ReadOnlyMemory<byte>>(initBytes),
             (seq, segCt) => FetchRemoteSegmentAsync(connection, seq, segCt));
@@ -496,18 +535,148 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             Volatile.Write(ref _highestSegmentRequested, sequenceNumber);
         }
 
+        byte[] data;
+        if (_prefetchedSegments.TryRemove(sequenceNumber, out var cached))
+        {
+            data = cached;
+        }
+        else
+        {
+            data = await GetOrDownloadSegmentAsync(connection, sequenceNumber, ct).ConfigureAwait(false);
+        }
+
+        // Keep 2 upcoming segments pipelined ahead in RAM so AdaptiveMediaSource avoids waiting a full WAN RTT + encode time per segment.
+        if (data.Length > 0)
+        {
+            Guid sid = _activeSessionId;
+            int totalSegs = Volatile.Read(ref _totalVariableSegments);
+            for (int ahead = 1; ahead <= VariablePrefetchAheadSegments; ahead++)
+            {
+                int nextSeq = sequenceNumber + ahead;
+                if (nextSeq >= totalSegs) break;
+                if (_prefetchedSegments.ContainsKey(nextSeq) || _inFlightSegmentDownloads.ContainsKey(nextSeq)) continue;
+                _ = PrefetchSegmentInBackgroundAsync(connection, sid, nextSeq);
+            }
+        }
+
+        return data;
+    }
+
+    private Task<byte[]> GetOrDownloadSegmentAsync(IPeerConnection connection, int sequenceNumber, CancellationToken ct)
+    {
+        Guid sid = _activeSessionId;
+        var dlTask = _inFlightSegmentDownloads.GetOrAdd(
+            sequenceNumber,
+            seq => DownloadSegmentCoreAsync(connection, sid, seq));
+        return dlTask.WaitAsync(ct);
+    }
+
+    private async Task<byte[]> DownloadSegmentCoreAsync(IPeerConnection connection, Guid sessionId, int sequenceNumber)
+    {
         var tcs = _pendingSegments.GetOrAdd(sequenceNumber, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
         ulong reqId = (ulong)Interlocked.Increment(ref _nextReqId);
-        var msg = WireControlEnvelope.Encode(
-            ControlMessageTypes.SegmentRequest,
-            new SegmentRequestMessage(_activeSessionId, reqId, 0, sequenceNumber));
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var msg = WireControlEnvelope.Encode(
+                ControlMessageTypes.SegmentRequest,
+                new SegmentRequestMessage(sessionId, reqId, 0, sequenceNumber));
 
-        await connection.SendControlAsync(msg, ct).ConfigureAwait(false);
+            await connection.SendControlAsync(msg, CancellationToken.None).ConfigureAwait(false);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
-        using var reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
-        return await tcs.Task.ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
+            byte[] bytes = await tcs.Task.ConfigureAwait(false);
+            sw.Stop();
+
+            if (sessionId == _activeSessionId && bytes.Length > 0)
+            {
+                double elapsedSec = Math.Max(0.02, sw.Elapsed.TotalSeconds);
+                Interlocked.Add(ref _variableTotalBytesReceived, bytes.Length);
+                Interlocked.Exchange(ref _variableLastDownloadTicks, Stopwatch.GetTimestamp());
+                Volatile.Write(ref _variableLastDownloadSec, elapsedSec);
+                if (bytes.Length >= 16 * 1024)
+                {
+                    long instantBps = (long)((bytes.Length * 8.0) / elapsedSec);
+                    Interlocked.Exchange(ref _variableInstantBps, instantBps);
+                }
+            }
+
+            return bytes;
+        }
+        finally
+        {
+            _pendingSegments.TryRemove(new KeyValuePair<int, TaskCompletionSource<byte[]>>(sequenceNumber, tcs));
+            _inFlightSegmentDownloads.TryRemove(sequenceNumber, out _);
+        }
+    }
+
+    private async Task PrefetchSegmentInBackgroundAsync(IPeerConnection connection, Guid sessionId, int sequenceNumber)
+    {
+        try
+        {
+            if (sessionId != _activeSessionId || _prefetchedSegments.ContainsKey(sequenceNumber))
+            {
+                return;
+            }
+
+            byte[] bytes = await GetOrDownloadSegmentAsync(connection, sequenceNumber, CancellationToken.None).ConfigureAwait(false);
+            if (sessionId != _activeSessionId || bytes.Length == 0)
+            {
+                return;
+            }
+
+            if (_prefetchedSegments.TryAdd(sequenceNumber, bytes))
+            {
+                _prefetchedOrder.Enqueue(sequenceNumber);
+                while (_prefetchedSegments.Count > MaxPrefetchedSegmentCacheCount && _prefetchedOrder.TryDequeue(out int evict))
+                {
+                    _prefetchedSegments.TryRemove(evict, out _);
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort prefetch; on-demand fetch retries cleanly.
+        }
+    }
+
+    private (double BufferSeconds, bool IsPacingHealthy) EstimateVariableBufferHealth()
+    {
+        int current = Volatile.Read(ref _highestSegmentRequested);
+        if (current < 0)
+        {
+            return (8.0, false);
+        }
+
+        int contiguousAhead = 0;
+        for (int i = 1; i <= VariablePrefetchAheadSegments + 2; i++)
+        {
+            if (_prefetchedSegments.ContainsKey(current + i))
+            {
+                contiguousAhead++;
+            }
+            else if (_inFlightSegmentDownloads.ContainsKey(current + i))
+            {
+                contiguousAhead += 0;
+                break;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        double prefetchedSec = contiguousAhead * _segmentDurationSeconds;
+        double lastDlSec = Volatile.Read(ref _variableLastDownloadSec);
+        double pacingHeadroom = lastDlSec > 0
+            ? Math.Clamp((_segmentDurationSeconds - lastDlSec) * 3.0, 0.5, 16.0)
+            : 8.0;
+        // Healthy pacing means look-ahead prefetch is full and segments arrive >= ~1.5x faster than real time.
+        bool isPacingHealthy = contiguousAhead >= VariablePrefetchAheadSegments &&
+                               lastDlSec > 0 &&
+                               lastDlSec <= _segmentDurationSeconds * 0.65;
+        return (prefetchedSec + pacingHeadroom, isPacingHealthy);
     }
 
     private async Task<IReadOnlyList<(Uri SubtitleUri, string Language, string Title)>> RegisterSidecarSubtitlesAsync(
@@ -559,9 +728,32 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     continue;
                 }
 
-                long instantBps = _bufferController?.SampleIntervalThroughputBps() ?? 0;
-                double bufferSec = _bufferController?.EstimateBufferHealthSeconds(_activeMedia.AverageBitrateBps) ?? 8.0;
-                bool isTransferIdle = _bufferController?.IsTransferIdle ?? false;
+                bool isVariable = _activeTier == ActivePlaybackTier.VariableSegmented;
+                long instantBps;
+                double bufferSec;
+                bool isTransferIdle;
+                bool isVariablePacingHealthy = false;
+                long totalBytesReceived;
+                if (isVariable)
+                {
+                    long lastTicks = Interlocked.Read(ref _variableLastDownloadTicks);
+                    bool recentlyActive = lastTicks > 0 && ((Stopwatch.GetTimestamp() - lastTicks) / (double)Stopwatch.Frequency) < 6.0;
+                    instantBps = recentlyActive ? Interlocked.Read(ref _variableInstantBps) : 0;
+                    (bufferSec, isVariablePacingHealthy) = EstimateVariableBufferHealth();
+                    isTransferIdle = _inFlightSegmentDownloads.IsEmpty && !recentlyActive && Interlocked.Read(ref _variableTotalBytesReceived) > 0;
+                    if (isTransferIdle)
+                    {
+                        isVariablePacingHealthy = false;
+                    }
+                    totalBytesReceived = Interlocked.Read(ref _variableTotalBytesReceived);
+                }
+                else
+                {
+                    instantBps = _bufferController?.SampleIntervalThroughputBps() ?? 0;
+                    bufferSec = _bufferController?.EstimateBufferHealthSeconds(_activeMedia.AverageBitrateBps) ?? 8.0;
+                    isTransferIdle = _bufferController?.IsTransferIdle ?? false;
+                    totalBytesReceived = _bufferController?.TotalBytesReceived ?? 0;
+                }
 
                 var decision = _abrEngine.Evaluate(new AbrEvaluationInput(
                     _activeTier,
@@ -574,7 +766,13 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     _hostAllowsTranscode,
                     _overrideDirectOverRelay,
                     DateTimeOffset.UtcNow,
-                    IsTransferIdle: isTransferIdle));
+                    IsTransferIdle: isTransferIdle,
+                    IsVariablePacingHealthy: isVariablePacingHealthy));
+
+                if (decision.SmoothedEwmaThroughputBps > 100_000L)
+                {
+                    _lastMeasuredBpsByPeer[_activeConnection.RemotePeerId] = (decision.SmoothedEwmaThroughputBps, _activeConnection.LinkType, DateTimeOffset.UtcNow);
+                }
 
                 _isLowBwWarning = decision.ShowLowThroughputWarning;
                 _isRelayWarning = decision.ShowRelayWarning;
@@ -598,7 +796,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     decision.SmoothedEwmaThroughputBps,
                     bufferSec,
                     _activeConnection.CurrentRttMs,
-                    _bufferController?.TotalBytesReceived ?? 0,
+                    totalBytesReceived,
                     _activeMedia.FileSizeBytes,
                     _isRelayWarning,
                     _isLowBwWarning,
@@ -611,8 +809,13 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 if (decision.ShouldSwitch && _userPreference == StreamQualityPreference.Auto)
                 {
-                    // On automatic Direct/Hybrid -> Variable downgrade, step down cleanly with probed throughput so the host does not re-select Direct.
-                    if (_activeTier != ActivePlaybackTier.VariableSegmented && decision.TargetTier == ActivePlaybackTier.VariableSegmented)
+                    // Auto switches seamlessly both Direct/Hybrid -> Variable and between Variable rungs (480p <-> 720p <-> 1080p).
+                    bool enteringVariable = _activeTier != ActivePlaybackTier.VariableSegmented && decision.TargetTier == ActivePlaybackTier.VariableSegmented;
+                    bool changingRung = _activeTier == ActivePlaybackTier.VariableSegmented &&
+                                        decision.TargetTier == ActivePlaybackTier.VariableSegmented &&
+                                        decision.TargetVariableProfile != null &&
+                                        !string.Equals(decision.TargetVariableProfile.Id, _activeProfile?.Id, StringComparison.OrdinalIgnoreCase);
+                    if (enteringVariable || changingRung)
                     {
                         var targetProfile = decision.TargetVariableProfile;
                         long ewma = decision.SmoothedEwmaThroughputBps;
@@ -661,6 +864,14 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             kvp.Value.TrySetCanceled();
         }
         _pendingSegments.Clear();
+        _inFlightSegmentDownloads.Clear();
+        _prefetchedSegments.Clear();
+        while (_prefetchedOrder.TryDequeue(out _)) { }
+        _totalVariableSegments = int.MaxValue;
+        Interlocked.Exchange(ref _variableInstantBps, 0);
+        Interlocked.Exchange(ref _variableTotalBytesReceived, 0);
+        Interlocked.Exchange(ref _variableLastDownloadTicks, 0);
+        Volatile.Write(ref _variableLastDownloadSec, 0);
 
         foreach (var kvp in _pendingSubtitles)
         {
