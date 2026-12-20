@@ -55,6 +55,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     private IReadOnlyList<IceServerDescriptor> _cachedProxyRelayServers = Array.Empty<IceServerDescriptor>();
     private DateTimeOffset _cachedProxyIceExpiryUtc = DateTimeOffset.MinValue;
     private bool _proxyTurnQuotaExceeded;
+    private bool _lastIceFetchFailed;
 
     private DeviceIdentity? _identity;
     private PeerLinkEndpoints _endpoints = new(
@@ -96,6 +97,9 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     }
 
     public event EventHandler? MeshStateChanged;
+    public event EventHandler<string>? DiagnosticLogged;
+
+    private void LogDiagnostic(string message) => DiagnosticLogged?.Invoke(this, message);
 
     public DeviceIdentity? LocalIdentity => _identity;
     public HostShareManager Host => _hostShare;
@@ -323,6 +327,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             _pendingOfferTimestamps[peerId] = DateTimeOffset.UtcNow;
             PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
             var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, effectiveEndpoints, ct).ConfigureAwait(false);
+            LogDiagnostic($"Offer created for peer {ShortId(peerId)} ({SummarizeSdpCandidates(offerPayload)}, relayUrls={CountRelayUrls(effectiveEndpoints)})");
             string cipher = SealPayloadForPeer(offerPayload, entry.Trust.PublicKeyBase64, identity.PrivateKeyPkcs8Base64);
             await _signaling.PostSignalAsync(
                 new SignalingEnvelope(Guid.NewGuid().ToString("N"), identity.Id, peerId, "offer", cipher, DateTimeOffset.UtcNow),
@@ -339,6 +344,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             _pendingOfferTimestamps.TryRemove(peerId, out _);
             entry.Status = PeerLinkStatus.Failed;
             entry.StatusDetail = ex.Message;
+            LogDiagnostic($"ConnectToPeerAsync failed for {ShortId(peerId)}: {ex.Message}");
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
             return false;
         }
@@ -631,6 +637,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 entry.StatusDetail = null;
             }
 
+            LogDiagnostic($"Connected to peer {ShortId(entry.Trust.Id)} via {connection.LinkType}");
             _pendingOfferTimestamps.TryRemove(entry.Trust.Id, out _);
             _ = SyncCatalogWithPeerAsync(entry.Trust, connection, _lifetimeCts.Token);
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
@@ -733,32 +740,110 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 return baseEndpoints with { RelayServers = _cachedProxyRelayServers };
             }
 
-            using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            fetchCts.CancelAfter(TimeSpan.FromSeconds(4));
-            var cfg = await _signaling.FetchIceServersAsync(fetchCts.Token).ConfigureAwait(false);
+            if (_cachedProxyRelayServers.Count == 0 && DateTimeOffset.UtcNow < _cachedProxyIceExpiryUtc)
+            {
+                return baseEndpoints;
+            }
+
+            IceServerConfigResponse? cfg = null;
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                try
+                {
+                    using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    fetchCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    cfg = await _signaling.FetchIceServersAsync(fetchCts.Token).ConfigureAwait(false);
+                    if (cfg != null)
+                    {
+                        break;
+                    }
+                    LogDiagnostic($"ICE relay fetch attempt {attempt} returned null.");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LogDiagnostic($"ICE relay fetch attempt {attempt} failed: {ex.Message}");
+                }
+
+                if (attempt == 1 && !ct.IsCancellationRequested)
+                {
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                }
+            }
+
             if (cfg is { Configured: true, IceServers.Count: > 0 })
             {
                 _proxyTurnQuotaExceeded = false;
+                _lastIceFetchFailed = false;
                 _cachedProxyRelayServers = cfg.IceServers;
                 int safeTtlSec = Math.Clamp((int)(cfg.TtlSeconds * 0.75), 60, 43200);
                 _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddSeconds(safeTtlSec);
+                LogDiagnostic($"ICE relay fetched: {CountRelayUrls(baseEndpoints with { RelayServers = cfg.IceServers })} URL(s), ttl={cfg.TtlSeconds}s");
                 return baseEndpoints with { RelayServers = _cachedProxyRelayServers };
             }
 
-            _proxyTurnQuotaExceeded = cfg?.QuotaExceeded ?? false;
-            // Avoid hammering unconfigured or quota-exhausted proxy on every poll cycle; re-check after 5 minutes.
             _cachedProxyRelayServers = Array.Empty<IceServerDescriptor>();
-            _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+            if (cfg == null)
+            {
+                _lastIceFetchFailed = true;
+                _proxyTurnQuotaExceeded = false;
+                _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddSeconds(30);
+                LogDiagnostic("ICE relay unavailable (transient fetch failure/timeout); proceeding with STUN only for 30s.");
+            }
+            else
+            {
+                _lastIceFetchFailed = false;
+                _proxyTurnQuotaExceeded = cfg.QuotaExceeded;
+                _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+                LogDiagnostic($"ICE relay disabled by proxy (configured={cfg.Configured}, quotaExceeded={cfg.QuotaExceeded}).");
+            }
             return baseEndpoints;
         }
-        catch
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _lastIceFetchFailed = true;
+            _cachedProxyIceExpiryUtc = DateTimeOffset.UtcNow.AddSeconds(30);
+            LogDiagnostic($"ICE relay resolution error: {ex.Message}");
             return baseEndpoints;
         }
         finally
         {
             _iceFetchLock.Release();
         }
+    }
+
+    private static string ShortId(PeerId id) =>
+        id.Value.Length > 8 ? id.Value[..8] : id.Value;
+
+    private static int CountRelayUrls(PeerLinkEndpoints endpoints)
+    {
+        if (endpoints.RelayServers == null) return 0;
+        int total = 0;
+        foreach (var r in endpoints.RelayServers)
+        {
+            total += r.Urls?.Count ?? 0;
+        }
+        return total;
+    }
+
+    private static string SummarizeSdpCandidates(string sdp)
+    {
+        int host = 0, srflx = 0, relay = 0;
+        foreach (string line in sdp.Split('\n'))
+        {
+            if (!line.Contains("candidate:", StringComparison.OrdinalIgnoreCase)) continue;
+            if (line.Contains("typ relay", StringComparison.OrdinalIgnoreCase)) relay++;
+            else if (line.Contains("typ srflx", StringComparison.OrdinalIgnoreCase)) srflx++;
+            else if (line.Contains("typ host", StringComparison.OrdinalIgnoreCase)) host++;
+        }
+        return $"host={host},srflx={srflx},relay={relay}";
     }
 
     private async Task HandlePeerCleanupAfterDisconnectAsync(PeerId peerId)
@@ -899,7 +984,10 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 entry.Status = PeerLinkStatus.Offline;
                 entry.StatusDetail = _proxyTurnQuotaExceeded
                     ? "Shared monthly relay quota reached. Use Tailscale/ZeroTier or personal TURN in Lumex Settings."
-                    : "Peer did not respond (ensure Lumiere is open on the other PC).";
+                    : _lastIceFetchFailed
+                        ? "Could not reach relay service (retry in a moment or use Tailscale/ZeroTier in Lumex Settings)."
+                        : "Peer did not respond (if mobile hotspot blocks UDP, try Tailscale/ZeroTier in Lumex Settings).";
+                LogDiagnostic($"Connect timed out for peer {ShortId(peerId)} (quotaExceeded={_proxyTurnQuotaExceeded}, iceFetchFailed={_lastIceFetchFailed}).");
                 MeshStateChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -963,6 +1051,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
                 PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
                 var (conn, answer) = await _transport.AcceptOfferAsync(_identity.Id, env.FromPeerId, payload, effectiveEndpoints, ct).ConfigureAwait(false);
+                LogDiagnostic($"Answer created for peer {ShortId(env.FromPeerId)} (offer:{SummarizeSdpCandidates(payload)} -> answer:{SummarizeSdpCandidates(answer)})");
                 _pendingOfferTimestamps.TryRemove(env.FromPeerId, out _);
                 AttachPeerConnection(entry.Trust, conn);
 
@@ -998,6 +1087,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         {
             entry.Status = PeerLinkStatus.Failed;
             entry.StatusDetail = ex.Message;
+            LogDiagnostic($"ProcessSignalingEnvelopeAsync({env.Kind}) failed for {ShortId(env.FromPeerId)}: {ex.Message}");
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }

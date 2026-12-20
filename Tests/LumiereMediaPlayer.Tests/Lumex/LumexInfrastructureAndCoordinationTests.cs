@@ -2390,6 +2390,125 @@ public class LumexInfrastructureAndCoordinationTests
     }
 
     [TestMethod]
+    public async Task LumexMeshCoordinator_RetriesIceFetchAfterTransientNull_AndLogsDiagnostics()
+    {
+        var remotePeer = new PeerId("eeff3344");
+        var peerStore = new InMemoryPeerStore("LocalHost");
+        using var remoteEcdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        await peerStore.SaveTrustedPeerAsync(
+            new TrustedPeerRecord { Id = remotePeer, DisplayName = "RemotePC", PublicKeyBase64 = Convert.ToBase64String(remoteEcdh.ExportSubjectPublicKeyInfo()) },
+            CancellationToken.None);
+
+        int fetchCount = 0;
+        var signaling = new FakeIceSignalingChannel(() =>
+        {
+            int n = Interlocked.Increment(ref fetchCount);
+            return n == 1
+                ? null
+                : new IceServerConfigResponse(
+                    [new IceServerDescriptor(["turn:turn.cloudflare.com:3478?transport=udp"], "u2", "p2")],
+                    14400,
+                    true);
+        });
+
+        var transport = new CapturingEndpointsTransport();
+        var guard = new CanonicalShareGuard();
+        await using var host = new HostShareManager(new RandomAccess64FileReader(), guard, new StubTranscoder(), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var bridge = new LoopbackRangeHttpServer();
+        await using var viewer = new ViewerStreamCoordinator(bridge);
+        await using var mesh = new LumexMeshCoordinator(peerStore, signaling, transport, host, viewer, new StaticCatalogProvider([]));
+
+        var diagLogs = new List<string>();
+        mesh.DiagnosticLogged += (_, msg) => diagLogs.Add(msg);
+
+        await mesh.InitializeAsync("LocalHost");
+        Assert.IsTrue(await mesh.ConnectToPeerAsync(remotePeer));
+        Assert.AreEqual(2, fetchCount);
+        Assert.IsNotNull(transport.LastEndpoints?.RelayServers);
+        Assert.AreEqual(1, transport.LastEndpoints!.RelayServers!.Count);
+        Assert.IsTrue(diagLogs.Any(m => m.Contains("attempt 1 returned null", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsTrue(diagLogs.Any(m => m.Contains("Offer created", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [TestMethod]
+    public async Task ViewerStreamCoordinator_AdapterStyleAbsolutePosition_HandlesBackwardAndForwardSeeks()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_absseek_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+
+        var shareGuard = new CanonicalShareGuard();
+        var hostId = new PeerId("aaaa1111");
+        var viewerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "Seek Movie", null, null, null,
+            4096, TimeSpan.FromMinutes(120), ".mkv", "h264", "aac",
+            2_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new RecordingTranscoder([]), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerId, trust, hostConn, env, CancellationToken.None));
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        PreparedPeerPlayback? reloaded = null;
+        coordinator.StreamReloadRequested += (_, p) => reloaded = p;
+        double absoluteMoviePos = 0.0;
+        coordinator.AttachPositionProvider(() => Math.Max(0.0, absoluteMoviePos - coordinator.StreamStartOffsetSeconds));
+
+        try
+        {
+            _ = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Locked720p);
+
+            // Forward seek to 30:00 (1800s) -> offset 1800s.
+            await coordinator.SeekVariableStreamAsync(1800.0);
+            Assert.AreEqual(1800.0, coordinator.StreamStartOffsetSeconds, 0.1);
+
+            // Backward seek to 10:00 (600s) -> must land at 600s, never 1800 + 600!
+            await coordinator.SeekVariableStreamAsync(600.0);
+            Assert.AreEqual(600.0, coordinator.StreamStartOffsetSeconds, 0.1);
+
+            // Advance 45s in movie time (645s) and switch back to FullQualityDirect -> StartPositionSeconds must be 645s.
+            absoluteMoviePos = 645.0;
+            reloaded = null;
+            await coordinator.SwitchQualityPreferenceAsync(StreamQualityPreference.FullQualityDirect, overrideDirectOverRelay: true);
+            Assert.IsNotNull(reloaded);
+            Assert.AreEqual(ActivePlaybackTier.DirectByteRange, reloaded.InitialTier);
+            Assert.AreEqual(645.0, reloaded.StartPositionSeconds, 0.1);
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
     public void LibDataChannelPeerTransport_BuildIceServerUrls_FormatsMultiUrlTurnAndRelayServers()
     {
         // 1. Comma-separated custom TURN URLs with special characters in credentials
@@ -2449,7 +2568,7 @@ public class LumexInfrastructureAndCoordinationTests
             });
     }
 
-    private sealed class FakeIceSignalingChannel(Func<IceServerConfigResponse> factory) : ISignalingChannel
+    private sealed class FakeIceSignalingChannel(Func<IceServerConfigResponse?> factory) : ISignalingChannel
     {
         public bool IsConfigured => true;
         public Task PublishPairingAsync(PairingMailboxRecord record, CancellationToken ct) => Task.CompletedTask;

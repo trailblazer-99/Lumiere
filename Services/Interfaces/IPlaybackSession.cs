@@ -60,7 +60,8 @@ public interface IPlaybackSession : IDisposable
         int seasonNumber = 0,
         int episodeNumber = 0,
         string? episodeTitle = null,
-        double? resumePositionOverrideSeconds = null);
+        double? resumePositionOverrideSeconds = null,
+        double streamStartOffsetSeconds = 0.0);
     void SetQueue(IEnumerable<MediaItem> items, int startIndex = 0);
     void AddToQueue(MediaItem track);
     void RemoveFromQueueAt(int index);

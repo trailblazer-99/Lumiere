@@ -276,7 +276,19 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
 
     private static unsafe RtcPeerSession CreateNativePeerSession(PeerId remotePeerId, PeerLinkEndpoints endpoints, bool preferMappedPort)
     {
-        IReadOnlyList<string> iceUrls = BuildIceServerUrls(endpoints);
+        // libjuice supports UDP STUN/TURN only and emits warnings when ignoring turns:/transport=tcp entries.
+        IReadOnlyList<string> rawIceUrls = BuildIceServerUrls(endpoints);
+        var iceUrls = new List<string>(rawIceUrls.Count);
+        for (int i = 0; i < rawIceUrls.Count; i++)
+        {
+            string url = rawIceUrls[i];
+            if (url.StartsWith("turns:", StringComparison.OrdinalIgnoreCase) ||
+                url.Contains("transport=tcp", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            iceUrls.Add(url);
+        }
 
         var pinnedUrls = new Utf8Z[iceUrls.Count];
         byte** serverPtrs = iceUrls.Count > 0 ? (byte**)Marshal.AllocHGlobal(IntPtr.Size * iceUrls.Count) : null;

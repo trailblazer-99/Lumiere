@@ -9,6 +9,7 @@ using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services.Streaming;
 
 namespace LumiereMediaPlayer.Services.Lumex;
 
@@ -72,11 +73,15 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         _displayManager = displayManager;
         _dispatcher = dispatcher;
 
-        _mesh.Viewer.AttachPositionProvider(() => _playbackSession.PositionSeconds);
+        _mesh.Viewer.AttachPositionProvider(() => Math.Max(0.0, _playbackSession.PositionSeconds - _mesh.Viewer.StreamStartOffsetSeconds));
+        _mesh.DiagnosticLogged += OnMeshDiagnosticLogged;
         _mesh.Viewer.StreamReloadRequested += OnStreamReloadRequested;
         _playbackSession.StateChanged += OnPlaybackSessionStateChanged;
         _playbackSession.VariableSeekRequested += OnVariableSeekRequested;
     }
+
+    private static void OnMeshDiagnosticLogged(object? sender, string message) =>
+        AntiGravityLogger.Log($"[Lumex] {message}");
 
     private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
     {
@@ -385,7 +390,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         _ = DispatchPlayPreparedAsync(prepared, targetSeconds, _activeSeriesQueue, null);
     }
 
-    private void OnVariableSeekRequested(object? sender, double targetStreamSeconds)
+    private void OnVariableSeekRequested(object? sender, double targetMovieSeconds)
     {
         if (_disposed) return;
 
@@ -394,17 +399,17 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         try { prevCts?.Cancel(); } catch { }
         try { prevCts?.Dispose(); } catch { }
 
-        double movieTargetSeconds = _mesh.Viewer.StreamStartOffsetSeconds + targetStreamSeconds;
         _ = Task.Run(async () =>
         {
             try
             {
-                await _mesh.Viewer.SeekVariableStreamAsync(movieTargetSeconds, nextCts.Token).ConfigureAwait(false);
+                await Task.Delay(180, nextCts.Token).ConfigureAwait(false);
+                await _mesh.Viewer.SeekVariableStreamAsync(targetMovieSeconds, nextCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[Lumex] Variable stream seek failed: {ex.Message}");
+                AntiGravityLogger.Log($"[Lumex] Variable stream seek failed (target={targetMovieSeconds:F1}s): {ex.Message}");
             }
         });
     }
@@ -445,6 +450,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             double? resumeOverride = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
                 ? (seekSeconds > 0 ? seekSeconds : (double?)null)
                 : 0.0;
+            double streamStartOffset = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
+                ? 0.0
+                : Math.Max(0.0, prepared.StartPositionSeconds);
 
             _playbackSession.PlayPeerStream(
                 prepared.PlaybackUri,
@@ -467,7 +475,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 seasonNumber: epInfo?.SeasonNumber ?? 0,
                 episodeNumber: epInfo?.EpisodeNumber ?? 0,
                 episodeTitle: epInfo?.EpisodeTitle,
-                resumePositionOverrideSeconds: resumeOverride);
+                resumePositionOverrideSeconds: resumeOverride,
+                streamStartOffsetSeconds: streamStartOffset);
 
             if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)
             {
@@ -587,6 +596,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
         _disposed = true;
         try { _variableSeekCts?.Cancel(); } catch { }
         try { _variableSeekCts?.Dispose(); } catch { }
+        _mesh.DiagnosticLogged -= OnMeshDiagnosticLogged;
         _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
         _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;
         _playbackSession.VariableSeekRequested -= OnVariableSeekRequested;

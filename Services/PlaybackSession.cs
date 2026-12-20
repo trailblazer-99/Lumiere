@@ -162,6 +162,12 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private double? _pendingPeerResumeOverrideSeconds;
 
+    private string? _pendingPeerStreamOffsetTrackId;
+
+    private double _pendingPeerStreamOffsetSeconds;
+
+    private double _streamStartOffsetSeconds;
+
     private bool _hasExplicitPlaybackStarted;
 
     private bool _startupRestoreAttempted;
@@ -348,6 +354,11 @@ public sealed class PlaybackSession : IPlaybackSession
         }
     }
 
+    private bool IsActiveVariableLumexTrack =>
+        CurrentTrack is { } t &&
+        string.Equals(t.Album, "Lumex P2P", StringComparison.Ordinal) &&
+        t.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true;
+
     public double PositionSeconds
     {
         get
@@ -355,7 +366,8 @@ public sealed class PlaybackSession : IPlaybackSession
             if (CurrentTrack == null) return 0.0;
             try
             {
-                return _mediaPlayer?.PlaybackSession?.Position.TotalSeconds ?? 0.0;
+                double raw = _mediaPlayer?.PlaybackSession?.Position.TotalSeconds ?? 0.0;
+                return IsActiveVariableLumexTrack ? _streamStartOffsetSeconds + raw : raw;
             }
             catch
             {
@@ -1428,11 +1440,21 @@ public sealed class PlaybackSession : IPlaybackSession
 
                         Log($"OnMediaPlayerMediaOpened: CurrentTrack={CurrentTrack.Title}, naturalDuration={naturalDuration}");
 
-                        if (naturalDuration.TotalSeconds > 0 && CurrentTrack.Duration != naturalDuration)
+                        bool isVariableLumex = IsActiveVariableLumexTrack;
+                        if (!isVariableLumex && naturalDuration.TotalSeconds > 0 && CurrentTrack.Duration != naturalDuration)
 
                         {
 
                             CurrentTrack.Duration = naturalDuration;
+
+                            trackChanged = true;
+
+                        }
+                        else if (isVariableLumex && CurrentTrack.Duration <= TimeSpan.Zero && naturalDuration.TotalSeconds > 0)
+
+                        {
+
+                            CurrentTrack.Duration = TimeSpan.FromSeconds(_streamStartOffsetSeconds + naturalDuration.TotalSeconds);
 
                             trackChanged = true;
 
@@ -2503,6 +2525,17 @@ public sealed class PlaybackSession : IPlaybackSession
                 _pendingPeerResumeOverrideSeconds = null;
             }
 
+            if (string.Equals(_pendingPeerStreamOffsetTrackId, track.Id, StringComparison.Ordinal))
+            {
+                _streamStartOffsetSeconds = Math.Max(0.0, _pendingPeerStreamOffsetSeconds);
+                _pendingPeerStreamOffsetTrackId = null;
+                _pendingPeerStreamOffsetSeconds = 0.0;
+            }
+            else
+            {
+                _streamStartOffsetSeconds = 0.0;
+            }
+
             await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: true, saveLastPlayed: true, resumePositionOverrideSeconds: peerResumeOverride);
 
         }
@@ -2546,7 +2579,8 @@ public sealed class PlaybackSession : IPlaybackSession
         int seasonNumber = 0,
         int episodeNumber = 0,
         string? episodeTitle = null,
-        double? resumePositionOverrideSeconds = null)
+        double? resumePositionOverrideSeconds = null,
+        double streamStartOffsetSeconds = 0.0)
     {
         if (streamUri == null) return;
 
@@ -2599,6 +2633,10 @@ public sealed class PlaybackSession : IPlaybackSession
         }
         _pendingPeerResumeOverrideTrackId = mediaItem.Id;
         _pendingPeerResumeOverrideSeconds = effectiveOverride;
+        _pendingPeerStreamOffsetTrackId = mediaItem.Id;
+        _pendingPeerStreamOffsetSeconds = streamUri.AbsolutePath.Contains("/variable/", StringComparison.OrdinalIgnoreCase)
+            ? Math.Max(0.0, streamStartOffsetSeconds)
+            : 0.0;
 
         AppServices.PlaybackViewModel.PlayTrack(mediaItem);
     }
@@ -2984,27 +3022,52 @@ public sealed class PlaybackSession : IPlaybackSession
             var session = _mediaPlayer?.PlaybackSession;
             if (session == null) return;
 
-            bool isVariableLumex = CurrentTrack is { } activeTrack &&
-                                   string.Equals(activeTrack.Album, "Lumex P2P", StringComparison.Ordinal) &&
-                                   activeTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true;
+            bool isVariableLumex = IsActiveVariableLumexTrack;
 
             if (!session.CanSeek && !(isVariableLumex && VariableSeekRequested != null)) return;
 
             double maxDuration = 0;
-            try { maxDuration = session.NaturalDuration.TotalSeconds; } catch (Exception ex) { Log($"Getting NaturalDuration in Seek failed: {ex.Message}"); }
-            if ((!double.IsFinite(maxDuration) || maxDuration <= 0) && CurrentTrack != null) maxDuration = CurrentTrack.Duration.TotalSeconds;
+            if (isVariableLumex)
+            {
+                if (CurrentTrack != null && CurrentTrack.Duration.TotalSeconds > 0)
+                {
+                    maxDuration = CurrentTrack.Duration.TotalSeconds;
+                }
+                else
+                {
+                    try { maxDuration = _streamStartOffsetSeconds + session.NaturalDuration.TotalSeconds; } catch (Exception ex) { Log($"Getting NaturalDuration in Seek failed: {ex.Message}"); }
+                }
+            }
+            else
+            {
+                try { maxDuration = session.NaturalDuration.TotalSeconds; } catch (Exception ex) { Log($"Getting NaturalDuration in Seek failed: {ex.Message}"); }
+                if ((!double.IsFinite(maxDuration) || maxDuration <= 0) && CurrentTrack != null) maxDuration = CurrentTrack.Duration.TotalSeconds;
+            }
             if (!double.IsFinite(maxDuration) || maxDuration <= 0) maxDuration = 100; // fallback
 
             double clampedSeconds = Math.Clamp(seconds, 0, maxDuration);
 
-            // Variable/Hybrid P2P HLS sessions produce 2s fMP4 segments sequentially on the Host;
-            // large jumps past the active 20s lookahead window (or seeks while stalled/unseekable) reload the Host transcoder at the target position.
-            if (isVariableLumex &&
-                (!session.CanSeek || Math.Abs(clampedSeconds - PositionSeconds) > 20.0) &&
-                VariableSeekRequested != null)
+            // Variable/Hybrid P2P HLS sessions produce 2s fMP4 segments sequentially on the Host starting at _streamStartOffsetSeconds.
+            // Seeking backwards before the active segment window, jumping > 20s ahead, or seeking while unseekable reloads the Host transcoder at the exact movie timestamp.
+            if (isVariableLumex)
             {
-                VariableSeekRequested.Invoke(this, clampedSeconds);
-                return;
+                double relativeTarget = clampedSeconds - _streamStartOffsetSeconds;
+                double relativeNow = 0.0;
+                try { relativeNow = session.Position.TotalSeconds; } catch { }
+
+                if (VariableSeekRequested != null &&
+                    (!session.CanSeek || relativeTarget < 0.0 || Math.Abs(relativeTarget - relativeNow) > 20.0))
+                {
+                    VariableSeekRequested.Invoke(this, clampedSeconds);
+                    return;
+                }
+
+                if (!session.CanSeek || relativeTarget < 0.0)
+                {
+                    return;
+                }
+
+                clampedSeconds = relativeTarget;
             }
 
             var targetTime = TimeSpan.FromSeconds(clampedSeconds);
@@ -3047,17 +3110,19 @@ public sealed class PlaybackSession : IPlaybackSession
             if (AppServices.Settings.Current.ResumePlaybackPosition &&
                 AppServices.Settings.Current.RememberPlaybackPositionPerTrack &&
                 CurrentTrack != null &&
-                !string.IsNullOrEmpty(CurrentTrack.Id) &&
-                !(CurrentTrack.IsLumexStream && CurrentTrack.SourcePath?.Contains("/variable/", StringComparison.OrdinalIgnoreCase) == true))
+                !string.IsNullOrEmpty(CurrentTrack.Id))
             {
                 var localSettings = Windows.Storage.ApplicationData.Current.LocalSettings;
                 double dur = CurrentTrack.Duration.TotalSeconds;
-                try
+                if (!IsActiveVariableLumexTrack)
                 {
-                    double nat = _mediaPlayer?.PlaybackSession?.NaturalDuration.TotalSeconds ?? 0;
-                    if (nat > 0) dur = nat;
+                    try
+                    {
+                        double nat = _mediaPlayer?.PlaybackSession?.NaturalDuration.TotalSeconds ?? 0;
+                        if (nat > 0) dur = nat;
+                    }
+                    catch { }
                 }
-                catch { }
 
                 if (dur > 1.0 && PositionSeconds >= Math.Max(0.5, dur - 5.0))
                 {
@@ -3325,6 +3390,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         // Save resume position immediately while CurrentTrack and PositionSeconds are still intact
         SaveCurrentResumePosition();
+        _streamStartOffsetSeconds = 0.0;
 
         try
         {
