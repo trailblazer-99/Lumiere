@@ -52,6 +52,7 @@ public interface ISignalingChannel
     Task PostSignalAsync(SignalingEnvelope envelope, CancellationToken ct);
     Task<IReadOnlyList<SignalingEnvelope>> PollSignalsAsync(PeerId recipientId, CancellationToken ct);
     Task<IceServerConfigResponse?> FetchIceServersAsync(CancellationToken ct) => Task.FromResult<IceServerConfigResponse?>(null);
+    void BindIdentity(DeviceIdentity identity) { }
 }
 
 public sealed record IceServerDescriptor(

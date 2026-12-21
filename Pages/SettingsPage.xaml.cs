@@ -915,7 +915,8 @@ public sealed partial class SettingsPage : Page
         var appResources = Microsoft.UI.Xaml.Application.Current?.Resources;
         if (appResources != null)
         {
-            var themeKey = isDark ? "Dark" : "Light";
+            bool isHighContrast = Services.Theme.SystemAccentProvider.IsHighContrastEnabled || AppServices.Settings?.Current?.HighContrastMode == true;
+            var themeKey = isHighContrast ? "HighContrast" : (isDark ? "Dark" : "Light");
             if (appResources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) &&
                 dictObj is Microsoft.UI.Xaml.ResourceDictionary themeDict &&
                 themeDict.TryGetValue(key, out var themedVal) &&

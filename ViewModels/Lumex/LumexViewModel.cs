@@ -290,10 +290,42 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     partial void OnIsSharingEnabledChanged(bool value) => PersistAndApplyHostPolicy();
 
     [ObservableProperty] public partial int MaxConcurrentPeers { get; set; } = 3;
-    partial void OnMaxConcurrentPeersChanged(int value) => PersistAndApplyHostPolicy();
+    partial void OnMaxConcurrentPeersChanged(int value)
+    {
+        OnPropertyChanged(nameof(MaxConcurrentPeersValue));
+        PersistAndApplyHostPolicy();
+    }
+
+    public double MaxConcurrentPeersValue
+    {
+        get => MaxConcurrentPeers;
+        set
+        {
+            if (double.IsFinite(value))
+            {
+                MaxConcurrentPeers = Math.Clamp((int)Math.Round(value), 1, 8);
+            }
+        }
+    }
 
     [ObservableProperty] public partial int MaxUploadMbps { get; set; }
-    partial void OnMaxUploadMbpsChanged(int value) => PersistAndApplyHostPolicy();
+    partial void OnMaxUploadMbpsChanged(int value)
+    {
+        OnPropertyChanged(nameof(MaxUploadMbpsValue));
+        PersistAndApplyHostPolicy();
+    }
+
+    public double MaxUploadMbpsValue
+    {
+        get => MaxUploadMbps;
+        set
+        {
+            if (double.IsFinite(value))
+            {
+                MaxUploadMbps = Math.Clamp((int)Math.Round(value), 0, 1000);
+            }
+        }
+    }
 
     [ObservableProperty] public partial bool AllowLiveTranscoding { get; set; } = true;
     partial void OnAllowLiveTranscodingChanged(bool value) => PersistAndApplyHostPolicy();
@@ -793,12 +825,12 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             try
             {
                 if (!await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) break;
-                var paired = await _mesh.PollPairingCompletionAsync(inviteCode, ct).ConfigureAwait(false);
+                var paired = await _mesh.PollPairingCompletionWithSasAsync(inviteCode, ct).ConfigureAwait(false);
                 if (paired != null)
                 {
                     await _dispatcher.EnqueueAsync(() =>
                     {
-                        PairingStatusText = $"Paired permanently with {paired.DisplayName}! Connecting peer link...";
+                        PairingStatusText = $"Paired with {paired.Value.Peer.DisplayName} (Verify: {paired.Value.ShortAuthString}). Connecting...";
                         ActiveInviteCode = string.Empty;
                     }).ConfigureAwait(false);
                     break;
@@ -1352,8 +1384,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
         foreach (var src in entry.Sources)
         {
-            if (!string.IsNullOrWhiteSpace(src.Item.BackdropUrl) &&
-                src.Item.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            if (IsSafeRemoteArtworkUrl(src.Item.BackdropUrl))
             {
                 return src.Item.BackdropUrl;
             }
@@ -1375,14 +1406,103 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
         foreach (var src in entry.Sources)
         {
-            if (!string.IsNullOrWhiteSpace(src.Item.LogoUrl) &&
-                src.Item.LogoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            if (IsSafeRemoteArtworkUrl(src.Item.LogoUrl))
             {
                 return src.Item.LogoUrl;
             }
         }
 
         return null;
+    }
+
+    internal static bool IsSafeRemoteArtworkUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string host = uri.Host;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (System.Net.IPAddress.TryParse(host, out var ip))
+        {
+            if (System.Net.IPAddress.IsLoopback(ip))
+            {
+                return false;
+            }
+
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            {
+                byte[] b = ip.GetAddressBytes();
+                if (b[0] == 10 || b[0] == 127 || b[0] == 0 ||
+                    (b[0] == 169 && b[1] == 254) ||
+                    (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                    (b[0] == 192 && b[1] == 168) ||
+                    (b[0] == 100 && b[1] >= 64 && b[1] <= 127))
+                {
+                    return false;
+                }
+            }
+            else if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast ||
+                     (ip.GetAddressBytes()[0] & 0xFE) == 0xFC)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsValidRasterImageBytes(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        {
+            return true; // JPEG
+        }
+
+        if (bytes.Length >= 8 &&
+            bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+            bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+        {
+            return true; // PNG
+        }
+
+        if (bytes.Length >= 12 &&
+            bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
+            bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+        {
+            return true; // WebP
+        }
+
+        return false;
+    }
+
+    private static void EnforcePosterCacheQuota(string dir, int maxFiles)
+    {
+        try
+        {
+            var files = new DirectoryInfo(dir).GetFiles("*.jpg");
+            if (files.Length < maxFiles)
+            {
+                return;
+            }
+
+            foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - maxFiles + 1))
+            {
+                try { old.Delete(); } catch { }
+            }
+        }
+        catch { }
     }
 
     private string? ResolveReleaseYear(PooledMediaEntry entry, PooledMediaSource? localSource)
@@ -1421,8 +1541,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
         foreach (var src in entry.Sources)
         {
-            if (!string.IsNullOrWhiteSpace(src.Item.PosterUrl) &&
-                src.Item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            if (IsSafeRemoteArtworkUrl(src.Item.PosterUrl))
             {
                 return src.Item.PosterUrl;
             }
@@ -1460,7 +1579,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             if (_disposed) return;
 
             byte[]? bytes = await _mesh.FetchPeerPosterAsync(peerId, virtualMediaId).ConfigureAwait(false);
-            if (bytes == null || bytes.Length == 0 || _disposed)
+            if (bytes == null || bytes.Length == 0 || bytes.Length > 512 * 1024 || !IsValidRasterImageBytes(bytes) || _disposed)
             {
                 _inFlightPosterFetches.TryRemove(virtualMediaId, out _);
                 return;
@@ -1468,6 +1587,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
             string dir = _localShares.PeerPostersCacheDirectory;
             Directory.CreateDirectory(dir);
+            EnforcePosterCacheQuota(dir, maxFiles: 200);
             string filePath = Path.Combine(dir, $"{virtualMediaId:N}.jpg");
             await File.WriteAllBytesAsync(filePath, bytes).ConfigureAwait(false);
 

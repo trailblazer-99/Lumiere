@@ -486,16 +486,21 @@ public static class ComboBoxHelper
                 var openPopups = FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xamlRoot);
                 foreach (var p in openPopups)
                 {
-                    ThemeHelper.ApplySystemBackdropToPopup(p);
                     if (p.Child != null)
                     {
                         var borders = FindAllBordersRecursively(p.Child);
+                        bool matchedAny = false;
                         foreach (var b in borders)
                         {
                             if (IsComboBoxPopupBorder(b))
                             {
+                                matchedAny = true;
                                 ApplyThemeToBorder(b, bgBrush, borderBrush, theme, anchor);
                             }
+                        }
+                        if (matchedAny)
+                        {
+                            ThemeHelper.ApplySystemBackdropToPopup(p);
                         }
                     }
                 }
@@ -601,8 +606,6 @@ public static class ComboBoxHelper
         }
 
         if (border.Name == "PopupBorder" || border.Name == "SuggestionsContainer") return true;
-        if (border.Parent is Popup) return true;
-        if (FindVisualChild<ItemsPresenter>(border) != null && FindVisualChild<ScrollViewer>(border) != null) return true;
         return false;
     }
 

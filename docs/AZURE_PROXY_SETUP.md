@@ -162,7 +162,7 @@ namespace Lumiere.Proxy
 Open the [Azure Portal](https://portal.azure.com/), find your Function App, and go to **Settings** $\rightarrow$ **Configuration** $\rightarrow$ **Application Settings**. Add the following key-value pairs:
 
 * `FUNCTIONS_WORKER_RUNTIME`: `dotnet-isolated`
-* `APP_TOKEN`: `Lumiere-Desktop-App-Token-2026`
+* `APP_TOKEN`: `<YOUR_RANDOM_APP_TOKEN>` *(generate a fresh random token and store it only in Azure App Settings and local/CI secrets — never commit it to Git)*
 * `TMDB_API_KEY`: *Your Key*
 * `WATCHMODE_API_KEY`: *Your Key*
 * `GEMINI_API_KEY`: *Your Key*

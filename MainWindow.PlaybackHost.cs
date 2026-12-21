@@ -813,6 +813,7 @@ public sealed partial class MainWindow
                         FloatingVideoContainer.Visibility = ((ActiveVideoStagePage != null) ? Visibility.Collapsed : Visibility.Visible);
                     }
                     SystemBackdrop = null;
+                    ApplyFullscreenWindowChromeState(isFullscreen: true);
                     if (RootGrid != null)
                     {
                         RootGrid.Background = _cachedBlackBrush ?? (_cachedBlackBrush = new SolidColorBrush(Color.FromArgb(byte.MaxValue, 0, 0, 0)));
@@ -878,6 +879,7 @@ public sealed partial class MainWindow
                 }
                 if (flag3)
                 {
+                    ApplyFullscreenWindowChromeState(isFullscreen: false);
                     RestoreRowDefinitions();
                     MoveTransportControlsToNormalLayout();
                     if (FloatingVideoContainer != null)

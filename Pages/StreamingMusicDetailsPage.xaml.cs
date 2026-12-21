@@ -568,8 +568,13 @@ namespace LumiereMediaPlayer.Pages
             string q = string.IsNullOrWhiteSpace(ViewModel.Details.DisplayArtist)
                 ? $"{ViewModel.Details.Name} official music video"
                 : $"{ViewModel.Details.Name} {ViewModel.Details.DisplayArtist} official music video";
-            string url = !string.IsNullOrWhiteSpace(ViewModel.Details.ExternalUrls?.YouTube)
-                ? ViewModel.Details.ExternalUrls!.YouTube!
+            string? ytRaw = ViewModel.Details.ExternalUrls?.YouTube;
+            bool isSafeYt = !string.IsNullOrWhiteSpace(ytRaw) &&
+                Uri.TryCreate(ytRaw.Trim(), UriKind.Absolute, out var ytUri) &&
+                (string.Equals(ytUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(ytUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase));
+            string url = isSafeYt
+                ? ytRaw!.Trim()
                 : $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(q)}";
             Frame?.Navigate(typeof(StreamingYouTubePage), url);
         }

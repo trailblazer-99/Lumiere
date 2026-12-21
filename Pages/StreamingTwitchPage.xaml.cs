@@ -14,6 +14,8 @@ namespace LumiereMediaPlayer.Pages
         private bool _isInitialized = false;
         private bool _isInitializing = false;
         private bool _isDisposed = false;
+        private int _navigationGeneration;
+        private bool _hasSucceededNavigation;
         private const string TwitchHomeUrl = "https://www.twitch.tv";
 
         public bool CanGoBack => _webView?.CanGoBack ?? false;
@@ -131,6 +133,13 @@ namespace LumiereMediaPlayer.Pages
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[TwitchPage] WebView2 initialization error: {ex.Message}");
+                if (!_isInitialized && _webView != null)
+                {
+                    var partial = _webView;
+                    _webView = null;
+                    try { WebViewContainer.Children.Remove(partial); } catch { }
+                    try { partial.Close(); } catch { }
+                }
                 if (!_isDisposed)
                 {
                     LoadingOverlay.Visibility = Visibility.Collapsed;
@@ -165,6 +174,7 @@ namespace LumiereMediaPlayer.Pages
 
         private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
         {
+            System.Threading.Interlocked.Increment(ref _navigationGeneration);
             ErrorOverlay.Visibility = Visibility.Collapsed;
         }
 
@@ -174,6 +184,7 @@ namespace LumiereMediaPlayer.Pages
 
             if (args.IsSuccess)
             {
+                _hasSucceededNavigation = true;
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 ErrorOverlay.Visibility = Visibility.Collapsed;
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -189,6 +200,22 @@ namespace LumiereMediaPlayer.Pages
             {
                 LoadingOverlay.Visibility = Visibility.Collapsed;
                 ErrorOverlay.Visibility = Visibility.Visible;
+            }
+            else if (LoadingOverlay.Visibility == Visibility.Visible)
+            {
+                int navGen = _navigationGeneration;
+                _ = System.Threading.Tasks.Task.Delay(750).ContinueWith(_ =>
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_isDisposed && !_hasSucceededNavigation && navGen == _navigationGeneration &&
+                            LoadingOverlay.Visibility == Visibility.Visible)
+                        {
+                            LoadingOverlay.Visibility = Visibility.Collapsed;
+                            ErrorOverlay.Visibility = Visibility.Visible;
+                        }
+                    });
+                }, System.Threading.Tasks.TaskScheduler.Default);
             }
         }
 
@@ -251,15 +278,18 @@ namespace LumiereMediaPlayer.Pages
         {
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (_isDisposed) return;
                 App.MainWindowInstance?.UpdateBackButtonState();
             });
         }
 
         private void OnWebViewContainsFullScreenElementChanged(CoreWebView2 sender, object args)
         {
+            if (_isDisposed) return;
             var isFullScreen = sender.ContainsFullScreenElement;
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (_isDisposed) return;
                 SetFullscreenPresentation(isFullScreen);
                 App.MainWindowInstance?.SetFullScreenMode(isFullScreen);
             });

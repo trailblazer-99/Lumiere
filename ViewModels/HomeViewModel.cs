@@ -129,8 +129,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                 // 1. Sync from MediaLibraryService if the library item already has a poster or metadata
                 var match = MediaLibraryService.AllTracks.FirstOrDefault(t =>
                     (!string.IsNullOrEmpty(t.SourcePath) && string.Equals(t.SourcePath, item.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(t.Title) && string.Equals(t.Title, item.Title, StringComparison.OrdinalIgnoreCase)));
+                    (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)));
 
                 if (match != null && !string.IsNullOrEmpty(match.PosterUrl))
                 {

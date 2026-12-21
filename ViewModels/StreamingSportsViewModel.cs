@@ -403,7 +403,9 @@ namespace LumiereMediaPlayer.ViewModels
 
             try
             {
-                if (Uri.TryCreate(targetUrl.Trim(), UriKind.Absolute, out var uri))
+                if (Uri.TryCreate(targetUrl.Trim(), UriKind.Absolute, out var uri) &&
+                    (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
                 {
                     await Launcher.LaunchUriAsync(uri);
                 }

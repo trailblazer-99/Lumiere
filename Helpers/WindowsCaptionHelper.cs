@@ -116,10 +116,8 @@ namespace LumiereMediaPlayer.Helpers
                 using var ccKey = Registry.CurrentUser.OpenSubKey(HKCU_CC_PATH, true);
                 if (ccKey == null) return false;
 
-                // Set CurrentSelectedTheme
-                ccKey.SetValue("CurrentSelectedTheme", themeId, RegistryValueKind.String);
-
-                // Find the source theme properties (either in HKCU or HKLM)
+                // Look up the source theme BEFORE mutating CurrentSelectedTheme so an invalid ID
+                // never clears all 9 OS caption keys.
                 RegistryKey? sourceKey = null;
                 try
                 {
@@ -128,6 +126,13 @@ namespace LumiereMediaPlayer.Helpers
                     {
                         sourceKey = Registry.LocalMachine.OpenSubKey($@"{HKLM_THEMES_PATH}\{themeId}");
                     }
+                    if (sourceKey == null)
+                    {
+                        return false;
+                    }
+
+                    // Set CurrentSelectedTheme
+                    ccKey.SetValue("CurrentSelectedTheme", themeId, RegistryValueKind.String);
 
                     ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionColor", "CaptionColor");
                     ApplyOrClearCaptionProperty(sourceKey, ccKey, "CaptionTransparency", "CaptionOpacity");

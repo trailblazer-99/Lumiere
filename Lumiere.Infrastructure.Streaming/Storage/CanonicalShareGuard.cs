@@ -1,15 +1,17 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
+using Microsoft.Win32.SafeHandles;
 
 namespace Lumiere.Infrastructure.Streaming.Storage;
 
 /// <summary>
 /// Maps opaque VirtualMediaIds to canonical local file paths while enforcing strict share-root containment
-/// and symlink/reparse-point traversal guards.
+/// and symlink/reparse-point traversal guards (including intermediate directory junctions via kernel handle resolution).
 /// </summary>
 public sealed class CanonicalShareGuard : ICanonicalShareResolver
 {
@@ -25,17 +27,19 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
         string CanonicalFilePath,
         string Format);
 
-    private readonly ConcurrentDictionary<Guid, MediaEntry> _mediaMap = new();
-    private readonly ConcurrentDictionary<Guid, SubtitleEntry> _subtitleMap = new();
-    private readonly ConcurrentDictionary<PeerId, TrustedPeerRecord> _peerAcls = new();
+    private volatile Dictionary<Guid, MediaEntry> _mediaMap = new();
+    private volatile Dictionary<Guid, SubtitleEntry> _subtitleMap = new();
+    private volatile Dictionary<PeerId, TrustedPeerRecord> _peerAcls = new();
 
     public void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers)
     {
-        _peerAcls.Clear();
+        var next = new Dictionary<PeerId, TrustedPeerRecord>();
         foreach (var peer in trustedPeers)
         {
-            _peerAcls[peer.Id] = peer;
+            next[peer.Id] = peer;
         }
+
+        _peerAcls = next;
     }
 
     public void RebuildIndex(IEnumerable<(VirtualShareRoot Root, string? FolderRootPath, IReadOnlyList<(VirtualMediaItem Item, string FilePath, IReadOnlyList<(Guid SubId, string SubPath, string Format)> Subs)> Entries)> shares)
@@ -68,17 +72,8 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
             }
         }
 
-        _mediaMap.Clear();
-        foreach (var kvp in nextMedia)
-        {
-            _mediaMap[kvp.Key] = kvp.Value;
-        }
-
-        _subtitleMap.Clear();
-        foreach (var kvp in nextSubs)
-        {
-            _subtitleMap[kvp.Key] = kvp.Value;
-        }
+        _mediaMap = nextMedia;
+        _subtitleMap = nextSubs;
     }
 
     public bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved)
@@ -127,9 +122,25 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
                 return false;
             }
 
-            var info = new FileInfo(fullPath);
-            var linkTarget = info.ResolveLinkTarget(returnFinalTarget: true);
-            string finalPath = linkTarget != null ? Path.GetFullPath(linkTarget.FullName) : fullPath;
+            string finalPath;
+            if (OperatingSystem.IsWindows())
+            {
+                using SafeFileHandle handle = File.OpenHandle(
+                    fullPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                if (!TryGetFinalPathFromHandle(handle, out finalPath))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                var info = new FileInfo(fullPath);
+                var linkTarget = info.ResolveLinkTarget(returnFinalTarget: true);
+                finalPath = linkTarget != null ? Path.GetFullPath(linkTarget.FullName) : fullPath;
+            }
 
             if (!string.IsNullOrWhiteSpace(canonicalRootDirectory))
             {
@@ -149,14 +160,75 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
         }
     }
 
+    internal static bool TryGetFinalPathFromHandle(SafeFileHandle handle, out string normalizedPath)
+    {
+        normalizedPath = string.Empty;
+        if (!OperatingSystem.IsWindows() || handle.IsInvalid || handle.IsClosed)
+        {
+            return false;
+        }
+
+        char[] buffer = new char[512];
+        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+        if (length == 0)
+        {
+            return false;
+        }
+
+        if (length >= buffer.Length)
+        {
+            buffer = new char[length + 1];
+            length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Length, 0);
+            if (length == 0 || length >= buffer.Length)
+            {
+                return false;
+            }
+        }
+
+        normalizedPath = NormalizeExtendedPath(new string(buffer, 0, (int)length));
+        return true;
+    }
+
+    internal static string NormalizeExtendedPath(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.GetFullPath(@"\\" + path[8..]);
+        }
+
+        if (path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.GetFullPath(path[4..]);
+        }
+
+        return Path.GetFullPath(path);
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, char[] lpszFilePath, uint cchFilePath, uint dwFlags);
+
     private bool IsPeerAuthorized(PeerId peerId, Guid shareId)
     {
-        return _peerAcls.TryGetValue(peerId, out var peer) && peer.CanAccessShare(shareId);
+        var acls = _peerAcls;
+        return acls.TryGetValue(peerId, out var peer) && peer.CanAccessShare(shareId);
     }
 
     private static string NormalizeDirectoryRoot(string rootPath)
     {
-        string full = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string full = NormalizeExtendedPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (OperatingSystem.IsWindows() && Directory.Exists(full))
+        {
+            try
+            {
+                var info = new DirectoryInfo(full);
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target != null)
+                {
+                    full = NormalizeExtendedPath(target.FullName).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                }
+            }
+            catch { }
+        }
         return full + Path.DirectorySeparatorChar;
     }
 }

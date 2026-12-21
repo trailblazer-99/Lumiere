@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -16,7 +18,10 @@ namespace Lumiere.Infrastructure.Streaming.Transport;
 /// </summary>
 public sealed class UpnpPortMapper : IAsyncDisposable
 {
-    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private static readonly HttpClient SharedHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
+    private static readonly Regex SafeServiceTypeRegex = new(
+        @"^urn:schemas-upnp-org:service:WAN(?:IP|PPP)Connection:\d+$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private string? _controlUrl;
     private string? _serviceType;
     private int _mappedExternalPort;
@@ -46,12 +51,13 @@ public sealed class UpnpPortMapper : IAsyncDisposable
                 return null;
             }
 
+            string safeServiceType = SecurityElement.Escape(serviceType) ?? string.Empty;
             string soap =
                 $"""
                 <?xml version="1.0"?>
                 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
                   <s:Body>
-                    <u:AddPortMapping xmlns:u="{serviceType}">
+                    <u:AddPortMapping xmlns:u="{safeServiceType}">
                       <NewRemoteHost></NewRemoteHost>
                       <NewExternalPort>{internalPort}</NewExternalPort>
                       <NewProtocol>UDP</NewProtocol>
@@ -126,9 +132,13 @@ public sealed class UpnpPortMapper : IAsyncDisposable
 
     private static async Task<(string? ControlUrl, string? ServiceType)> FetchControlEndpointAsync(string locationUrl, CancellationToken ct)
     {
-        string xml = await SharedHttp.GetStringAsync(locationUrl, ct).ConfigureAwait(false);
+        if (!Uri.TryCreate(locationUrl, UriKind.Absolute, out var baseUri) || !IsPrivateHttpEndpoint(baseUri))
+        {
+            return (null, null);
+        }
+
+        string xml = await SharedHttp.GetStringAsync(baseUri, ct).ConfigureAwait(false);
         var doc = XDocument.Parse(xml);
-        var baseUri = new Uri(locationUrl);
 
         foreach (var service in doc.Descendants())
         {
@@ -147,16 +157,36 @@ public sealed class UpnpPortMapper : IAsyncDisposable
                     ctrl = child.Value.Trim();
             }
 
-            if (type != null && ctrl != null &&
-                (type.Contains("WANIPConnection", StringComparison.OrdinalIgnoreCase) ||
-                 type.Contains("WANPPPConnection", StringComparison.OrdinalIgnoreCase)))
+            if (type != null && ctrl != null && SafeServiceTypeRegex.IsMatch(type))
             {
-                var absoluteCtrl = new Uri(baseUri, ctrl).ToString();
-                return (absoluteCtrl, type);
+                if (Uri.TryCreate(baseUri, ctrl, out var ctrlUri) &&
+                    IsPrivateHttpEndpoint(ctrlUri) &&
+                    string.Equals(ctrlUri.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (ctrlUri.ToString(), type);
+                }
             }
         }
 
         return (null, null);
+    }
+
+    private static bool IsPrivateHttpEndpoint(Uri uri)
+    {
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!IPAddress.TryParse(uri.Host, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        byte[] b = ip.GetAddressBytes();
+        return b[0] == 10 ||
+               (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+               (b[0] == 192 && b[1] == 168);
     }
 
     private static string? GetPrimaryLocalIpv4()
@@ -183,12 +213,13 @@ public sealed class UpnpPortMapper : IAsyncDisposable
         _hasMapping = false;
         try
         {
+            string safeServiceType = SecurityElement.Escape(_serviceType) ?? string.Empty;
             string soap =
                 $"""
                 <?xml version="1.0"?>
                 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
                   <s:Body>
-                    <u:DeletePortMapping xmlns:u="{_serviceType}">
+                    <u:DeletePortMapping xmlns:u="{safeServiceType}">
                       <NewRemoteHost></NewRemoteHost>
                       <NewExternalPort>{_mappedExternalPort}</NewExternalPort>
                       <NewProtocol>UDP</NewProtocol>

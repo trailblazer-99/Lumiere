@@ -369,6 +369,120 @@ public static class MediaLibraryService
         await Task.CompletedTask;
     }
 
+    public static async Task<bool> RenamePlaylistAsync(string playlistId, string name, string description)
+    {
+        if (string.IsNullOrEmpty(playlistId) || string.Equals(playlistId, "smart-favorites", StringComparison.Ordinal))
+            return false;
+
+        string trimmedName = name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
+            return false;
+
+        bool updated = false;
+        lock (_lock)
+        {
+            var playlist = _playlists.FirstOrDefault(p => p.Id == playlistId);
+            if (playlist != null)
+            {
+                playlist.Name = trimmedName;
+                playlist.Description = description?.Trim() ?? string.Empty;
+                updated = true;
+            }
+        }
+        if (updated)
+        {
+            NotifyLibraryChanged();
+            RequestDebouncedSave();
+        }
+        return await Task.FromResult(updated);
+    }
+
+    public static async Task<bool> DeletePlaylistAsync(string playlistId)
+    {
+        if (string.IsNullOrEmpty(playlistId) || string.Equals(playlistId, "smart-favorites", StringComparison.Ordinal))
+            return false;
+
+        bool removed;
+        lock (_lock)
+        {
+            removed = _playlists.RemoveAll(p => p.Id == playlistId) > 0;
+        }
+        if (removed)
+        {
+            NotifyLibraryChanged();
+            RequestDebouncedSave();
+        }
+        return await Task.FromResult(removed);
+    }
+
+    public static async Task<bool> RemoveTrackFromPlaylistAsync(string playlistId, MediaItem track)
+    {
+        if (string.IsNullOrEmpty(playlistId) || track == null)
+            return false;
+
+        if (string.Equals(playlistId, "smart-favorites", StringComparison.Ordinal))
+        {
+            SetFavorite(track, false);
+            return true;
+        }
+
+        bool removed = false;
+        lock (_lock)
+        {
+            var playlist = _playlists.FirstOrDefault(p => p.Id == playlistId);
+            if (playlist != null)
+            {
+                var current = playlist.Tracks.ToList();
+                int idx = current.FindIndex(x =>
+                    ReferenceEquals(x, track) ||
+                    (!string.IsNullOrEmpty(track.Id) && string.Equals(x.Id, track.Id, StringComparison.Ordinal)) ||
+                    (!string.IsNullOrEmpty(track.SourcePath) && !string.IsNullOrEmpty(x.SourcePath) && string.Equals(x.SourcePath, track.SourcePath, StringComparison.OrdinalIgnoreCase)));
+                if (idx >= 0)
+                {
+                    current.RemoveAt(idx);
+                    playlist.Tracks = current;
+                    removed = true;
+                }
+            }
+        }
+        if (removed)
+        {
+            NotifyLibraryChanged();
+            RequestDebouncedSave();
+        }
+        return await Task.FromResult(removed);
+    }
+
+    public static async Task<bool> MoveTrackInPlaylistAsync(string playlistId, int oldIndex, int newIndex)
+    {
+        if (string.IsNullOrEmpty(playlistId) || string.Equals(playlistId, "smart-favorites", StringComparison.Ordinal))
+            return false;
+
+        bool moved = false;
+        lock (_lock)
+        {
+            var playlist = _playlists.FirstOrDefault(p => p.Id == playlistId);
+            if (playlist != null)
+            {
+                var current = playlist.Tracks.ToList();
+                if (oldIndex >= 0 && oldIndex < current.Count && newIndex >= 0 && newIndex < current.Count && oldIndex != newIndex)
+                {
+                    var item = current[oldIndex];
+                    current.RemoveAt(oldIndex);
+                    current.Insert(newIndex, item);
+                    playlist.Tracks = current;
+                    moved = true;
+                }
+            }
+        }
+        if (moved)
+        {
+            NotifyLibraryChanged();
+            RequestDebouncedSave();
+        }
+        return await Task.FromResult(moved);
+    }
+
     public static async Task RemoveTracksAsync(IEnumerable<MediaItem> tracks)
     {
         if (tracks == null) return;

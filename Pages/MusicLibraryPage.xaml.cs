@@ -109,14 +109,6 @@ public sealed partial class MusicLibraryPage : Page
         this.KeyDown -= OnPageKeyDown;
     }
 
-    private void OnTrackDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        if (TrackListView.SelectedItem is MediaItem track)
-        {
-            ViewModel.PlayTrackCommand.Execute(track);
-        }
-    }
-
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MusicLibraryViewModel.Tracks))
@@ -441,6 +433,13 @@ public sealed partial class MusicLibraryPage : Page
             var selected = ViewModel.Tracks.Where(t => t.IsSelected).ToList();
             if (selected.Count > 0)
             {
+                string label = selected.Count == 1 ? $"\"{selected[0].Title}\"" : $"{selected.Count} selected tracks";
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Remove tracks from library?",
+                    $"Remove {label} from your library? Files on disk will not be deleted.");
+                if (!confirmed) return;
+
                 await MediaLibraryService.RemoveTracksAsync(selected);
                 MusicSelectionRibbon?.ClearSelection();
                 SetSelectAllCheckBoxState(false);
@@ -452,9 +451,20 @@ public sealed partial class MusicLibraryPage : Page
         }
     }
 
+    private static bool IsInsideInteractiveControl(DependencyObject? source)
+    {
+        var cur = source;
+        while (cur != null)
+        {
+            if (cur is CheckBox or Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return true;
+            cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
     private void OnTrackRowTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
-        if (e.OriginalSource is CheckBox || (e.OriginalSource is DependencyObject d && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d) is CheckBox))
+        if (IsInsideInteractiveControl(e.OriginalSource as DependencyObject))
         {
             return;
         }
@@ -479,7 +489,11 @@ public sealed partial class MusicLibraryPage : Page
                     else SetSelectAllCheckBoxState(null);
                 }
                 e.Handled = true;
+                return;
             }
+
+            ViewModel.PlayTrackCommand.Execute(track);
+            e.Handled = true;
         }
     }
 
@@ -508,9 +522,9 @@ public sealed partial class MusicLibraryPage : Page
         if (HeaderSelectAllCheckBox != null)
         {
             int selectedCount = ViewModel.Tracks.Count(t => t.IsSelected);
-            if (selectedCount == 0) HeaderSelectAllCheckBox.IsChecked = false;
-            else if (selectedCount == ViewModel.Tracks.Count) HeaderSelectAllCheckBox.IsChecked = true;
-            else HeaderSelectAllCheckBox.IsChecked = null;
+            if (selectedCount == 0) SetSelectAllCheckBoxState(false);
+            else if (selectedCount == ViewModel.Tracks.Count) SetSelectAllCheckBoxState(true);
+            else SetSelectAllCheckBoxState(null);
         }
     }
 
@@ -518,6 +532,10 @@ public sealed partial class MusicLibraryPage : Page
     {
         try
         {
+            if (Helpers.MediaFlyoutHelper.IsTextInputFocused(this.XamlRoot, e.OriginalSource))
+            {
+                return;
+            }
             var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
             bool isCtrl = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
             if (isCtrl && e.Key == Windows.System.VirtualKey.A)
@@ -533,13 +551,17 @@ public sealed partial class MusicLibraryPage : Page
             }
             if (e.Key == Windows.System.VirtualKey.Escape)
             {
-                e.Handled = true;
-                foreach (var t in ViewModel.Tracks)
+                bool anySelected = ViewModel.Tracks.Any(t => t.IsSelected) || (MusicSelectionRibbon?.SelectedItems.Count ?? 0) > 0;
+                if (anySelected)
                 {
-                    t.IsSelected = false;
+                    e.Handled = true;
+                    foreach (var t in ViewModel.Tracks)
+                    {
+                        t.IsSelected = false;
+                    }
+                    MusicSelectionRibbon?.ClearSelection();
+                    SetSelectAllCheckBoxState(false);
                 }
-                MusicSelectionRibbon?.ClearSelection();
-                SetSelectAllCheckBoxState(false);
                 return;
             }
             if (e.Key == Windows.System.VirtualKey.Delete)
@@ -548,6 +570,13 @@ public sealed partial class MusicLibraryPage : Page
                 if (selected.Count > 0)
                 {
                     e.Handled = true;
+                    string label = selected.Count == 1 ? $"\"{selected[0].Title}\"" : $"{selected.Count} selected tracks";
+                    bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                        this.XamlRoot,
+                        "Remove tracks from library?",
+                        $"Remove {label} from your library? Files on disk will not be deleted.");
+                    if (!confirmed) return;
+
                     await MediaLibraryService.RemoveTracksAsync(selected);
                     MusicSelectionRibbon?.ClearSelection();
                     SetSelectAllCheckBoxState(false);

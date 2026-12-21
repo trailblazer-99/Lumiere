@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -56,7 +58,12 @@ internal static class LumexSignalingStore
     private const int NearLimitTurnTtlSeconds = 3600;
     private const long DefaultTurnMonthlyLimitGb = 950; // Leaves 50 GB buffer under 1,000 GB (1 TB) free tier
     private const int MaxDrainSignalsPerPoll = 128;
+    private const int MaxSignalsPerPeerInMemory = 64;
+    private const int MaxMemoryPeers = 2048;
+    private const int MaxMemoryPairs = 1024;
     private static readonly Regex SafeTurnKeyIdRegex = new(@"^[a-zA-Z0-9_\-]+$", RegexOptions.Compiled);
+    private static readonly Regex SafeInviteCodeRegex = new(@"^[A-Z0-9]{4,32}$", RegexOptions.Compiled);
+    private static readonly Regex SafePeerIdRegex = new(@"^[a-f0-9]{1,64}$", RegexOptions.Compiled);
     private static readonly SemaphoreSlim _quotaCheckLock = new(1, 1);
 
     private sealed record CachedQuotaSnapshot(DateTimeOffset ExpiresAtUtc, long EgressBytes, string Status);
@@ -140,7 +147,16 @@ internal static class LumexSignalingStore
         }
 
         string body = await cfResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(body);
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return new StatusCodeResult(StatusCodes.Status502BadGateway);
+        }
+        using var ownedDoc = doc;
         var iceServers = new List<object>();
 
         if (doc.RootElement.TryGetProperty("iceServers", out var iceProp))
@@ -189,7 +205,8 @@ internal static class LumexSignalingStore
 
         long limitBytes = checked(limitGb * 1_000_000_000L);
         long nearLimitBytes = (long)(limitBytes * 0.80);
-        bool failClosed = string.Equals(Environment.GetEnvironmentVariable("CLOUDFLARE_TURN_FAIL_CLOSED"), "true", StringComparison.OrdinalIgnoreCase);
+        // Fail closed by default so analytics misconfiguration or outages cannot silently bypass the 1 TB free-tier cap.
+        bool failClosed = !string.Equals(Environment.GetEnvironmentVariable("CLOUDFLARE_TURN_FAIL_CLOSED"), "false", StringComparison.OrdinalIgnoreCase);
 
         CachedQuotaSnapshot snapshot = Volatile.Read(ref _cachedQuota);
         if (DateTimeOffset.UtcNow < snapshot.ExpiresAtUtc)
@@ -256,13 +273,21 @@ internal static class LumexSignalingStore
             }
 
             string json = await gqlResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(json);
+            }
+            catch (JsonException)
+            {
+                var parseErrSnapshot = new CachedQuotaSnapshot(now.AddMinutes(1), snapshot.EgressBytes, "analytics_error:invalid_json");
+                Volatile.Write(ref _cachedQuota, parseErrSnapshot);
+                return EvaluateQuotaSnapshot(parseErrSnapshot, limitBytes, nearLimitBytes, failClosed, limitGb);
+            }
+            using var ownedDoc = doc;
             if (doc.RootElement.TryGetProperty("errors", out var errs) && errs.ValueKind == JsonValueKind.Array && errs.GetArrayLength() > 0)
             {
-                string rawMsg = errs[0].TryGetProperty("message", out var msgEl) ? (msgEl.GetString() ?? "graphql_error") : "graphql_error";
-                string sanitizedMsg = rawMsg.Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (sanitizedMsg.Length > 140) sanitizedMsg = sanitizedMsg[..140];
-                var errSnapshot = new CachedQuotaSnapshot(now.AddMinutes(1), snapshot.EgressBytes, $"analytics_error:{sanitizedMsg}");
+                var errSnapshot = new CachedQuotaSnapshot(now.AddMinutes(1), snapshot.EgressBytes, "analytics_error:graphql");
                 Volatile.Write(ref _cachedQuota, errSnapshot);
                 return EvaluateQuotaSnapshot(errSnapshot, limitBytes, nearLimitBytes, failClosed, limitGb);
             }
@@ -358,21 +383,54 @@ internal static class LumexSignalingStore
 
     private static async Task<IActionResult> HandlePairingAsync(HttpRequest req, string[] segments, CancellationToken ct)
     {
+        string routeLower = $"lumex/{string.Join('/', segments).ToLowerInvariant()}";
+
         // POST /api/lumex/pair
         if (req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase) && segments.Length == 1)
         {
             string? body = await ReadBoundedAsync(req, MaxEnvelopeBytes, ct).ConfigureAwait(false);
             if (body == null) return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
 
-            var dto = JsonSerializer.Deserialize<PairRecordDto>(body, JsonOptions);
-            if (dto == null || string.IsNullOrWhiteSpace(dto.InviteCode))
+            if (!TryVerifyPeerSignature(req, routeLower, body, out string authPeerId, out string authPubKey))
+            {
+                return new UnauthorizedObjectResult("Valid per-peer signature required.");
+            }
+
+            PairRecordDto? dto;
+            try
+            {
+                dto = JsonSerializer.Deserialize<PairRecordDto>(body, JsonOptions);
+            }
+            catch (JsonException)
+            {
+                return new BadRequestObjectResult("Invalid JSON pairing record.");
+            }
+            if (dto == null || string.IsNullOrWhiteSpace(dto.InviteCode) || string.IsNullOrWhiteSpace(dto.HostPeerId) || string.IsNullOrWhiteSpace(dto.HostPublicKeyBase64))
             {
                 return new BadRequestObjectResult("Invalid pairing record.");
             }
 
             string code = dto.InviteCode.Trim().ToUpperInvariant();
+            string hostPeerId = dto.HostPeerId.Trim().ToLowerInvariant();
+            if (!SafeInviteCodeRegex.IsMatch(code) || !SafePeerIdRegex.IsMatch(hostPeerId))
+            {
+                return new BadRequestObjectResult("Invalid invite code or host peer ID format.");
+            }
+
+            if (!string.Equals(hostPeerId, authPeerId, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(dto.HostPublicKeyBase64.Trim(), authPubKey, StringComparison.Ordinal))
+            {
+                return new StatusCodeResult(StatusCodes.Status403Forbidden);
+            }
+
+            dto.InviteCode = code;
+            dto.HostPeerId = hostPeerId;
             dto.ExpiresAtUtc = DateTimeOffset.UtcNow.Add(InviteTtl);
-            await SavePairAsync(code, dto, ct).ConfigureAwait(false);
+            bool created = await TryCreatePairAsync(code, dto, ct).ConfigureAwait(false);
+            if (!created)
+            {
+                return new ConflictObjectResult("An active pairing invite already exists for that code.");
+            }
             return new OkObjectResult(dto);
         }
 
@@ -382,28 +440,58 @@ internal static class LumexSignalingStore
             segments[1].Equals("accept", StringComparison.OrdinalIgnoreCase))
         {
             string code = segments[2].Trim().ToUpperInvariant();
+            if (!SafeInviteCodeRegex.IsMatch(code))
+            {
+                return new BadRequestObjectResult("Invalid invite code format.");
+            }
+
+            string? body = await ReadBoundedAsync(req, MaxEnvelopeBytes, ct).ConfigureAwait(false);
+            if (body == null) return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
+
+            if (!TryVerifyPeerSignature(req, routeLower, body, out string authPeerId, out string authPubKey))
+            {
+                return new UnauthorizedObjectResult("Valid per-peer signature required.");
+            }
+
             var (existing, etag) = await GetPairWithETagAsync(code, ct).ConfigureAwait(false);
             if (existing == null || existing.ExpiresAtUtc <= DateTimeOffset.UtcNow)
             {
                 return new NotFoundObjectResult("Invite expired or not found.");
             }
 
-            string? body = await ReadBoundedAsync(req, MaxEnvelopeBytes, ct).ConfigureAwait(false);
-            if (body == null) return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
-
-            var acceptDto = JsonSerializer.Deserialize<PairRecordDto>(body, JsonOptions);
-            if (acceptDto == null || string.IsNullOrWhiteSpace(acceptDto.JoinerPeerId))
+            PairRecordDto? acceptDto;
+            try
+            {
+                acceptDto = JsonSerializer.Deserialize<PairRecordDto>(body, JsonOptions);
+            }
+            catch (JsonException)
+            {
+                return new BadRequestObjectResult("Invalid JSON joiner pairing payload.");
+            }
+            if (acceptDto == null || string.IsNullOrWhiteSpace(acceptDto.JoinerPeerId) || string.IsNullOrWhiteSpace(acceptDto.JoinerPublicKeyBase64))
             {
                 return new BadRequestObjectResult("Invalid joiner pairing payload.");
             }
 
-            if (!string.IsNullOrWhiteSpace(existing.JoinerPeerId) &&
-                !string.Equals(existing.JoinerPeerId, acceptDto.JoinerPeerId, StringComparison.OrdinalIgnoreCase))
+            string joinerId = acceptDto.JoinerPeerId.Trim().ToLowerInvariant();
+            if (!SafePeerIdRegex.IsMatch(joinerId) || string.Equals(joinerId, existing.HostPeerId, StringComparison.OrdinalIgnoreCase))
             {
-                return new ConflictObjectResult("Pairing invite was already claimed by another device.");
+                return new BadRequestObjectResult("Invalid joiner peer ID.");
             }
 
-            existing.JoinerPeerId = acceptDto.JoinerPeerId;
+            if (!string.Equals(joinerId, authPeerId, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(acceptDto.JoinerPublicKeyBase64.Trim(), authPubKey, StringComparison.Ordinal))
+            {
+                return new StatusCodeResult(StatusCodes.Status403Forbidden);
+            }
+
+            // Once claimed, never allow overwriting joiner identity/public key (even with the same JoinerPeerId).
+            if (!string.IsNullOrWhiteSpace(existing.JoinerPeerId))
+            {
+                return new ConflictObjectResult("Pairing invite was already claimed.");
+            }
+
+            existing.JoinerPeerId = joinerId;
             existing.JoinerDisplayName = acceptDto.JoinerDisplayName;
             existing.JoinerPublicKeyBase64 = acceptDto.JoinerPublicKeyBase64;
             existing.JoinerSignalAddressJson = acceptDto.JoinerSignalAddressJson;
@@ -419,11 +507,35 @@ internal static class LumexSignalingStore
         // GET /api/lumex/pair/{code}
         if (req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase) && segments.Length == 2)
         {
+            if (!TryVerifyPeerSignature(req, routeLower, string.Empty, out string authPeerId, out _))
+            {
+                return new UnauthorizedObjectResult("Valid per-peer signature required.");
+            }
+
             string code = segments[1].Trim().ToUpperInvariant();
+            if (!SafeInviteCodeRegex.IsMatch(code))
+            {
+                return new BadRequestObjectResult("Invalid invite code format.");
+            }
+
             var (existing, _) = await GetPairWithETagAsync(code, ct).ConfigureAwait(false);
             if (existing == null || existing.ExpiresAtUtc <= DateTimeOffset.UtcNow)
             {
                 return new NotFoundObjectResult("Invite expired or not found.");
+            }
+
+            bool isHost = string.Equals(authPeerId, existing.HostPeerId, StringComparison.OrdinalIgnoreCase);
+            bool isJoiner = !string.IsNullOrWhiteSpace(existing.JoinerPeerId) &&
+                            string.Equals(authPeerId, existing.JoinerPeerId, StringComparison.OrdinalIgnoreCase);
+            if (!isHost && !isJoiner)
+            {
+                return new StatusCodeResult(StatusCodes.Status403Forbidden);
+            }
+
+            if (isHost && !string.IsNullOrWhiteSpace(existing.JoinerPeerId))
+            {
+                // Single-use invite cleanup once host retrieves the claimed pairing record.
+                await DeletePairAsync(code, ct).ConfigureAwait(false);
             }
 
             return new OkObjectResult(existing);
@@ -440,15 +552,42 @@ internal static class LumexSignalingStore
         }
 
         string peerId = segments[1].Trim().ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(peerId) || peerId.Length > 128)
+        if (!SafePeerIdRegex.IsMatch(peerId))
         {
             return new BadRequestObjectResult("Invalid peerId.");
         }
+
+        string routeLower = $"lumex/signal/{peerId}";
 
         if (req.Method.Equals("POST", StringComparison.OrdinalIgnoreCase))
         {
             string? body = await ReadBoundedAsync(req, MaxEnvelopeBytes, ct).ConfigureAwait(false);
             if (body == null) return new StatusCodeResult(StatusCodes.Status413PayloadTooLarge);
+
+            if (!TryVerifyPeerSignature(req, routeLower, body, out string authPeerId, out _))
+            {
+                return new UnauthorizedObjectResult("Valid per-peer signature required.");
+            }
+
+            try
+            {
+                using var parsed = JsonDocument.Parse(body);
+                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return new BadRequestObjectResult("Signal payload must be a JSON object.");
+                }
+
+                if (parsed.RootElement.TryGetProperty("fromPeerId", out var fromProp) &&
+                    fromProp.ValueKind == JsonValueKind.String &&
+                    !string.Equals(fromProp.GetString()?.Trim(), authPeerId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new StatusCodeResult(StatusCodes.Status403Forbidden);
+                }
+            }
+            catch (JsonException)
+            {
+                return new BadRequestObjectResult("Invalid JSON signal payload.");
+            }
 
             string rowKey = $"{DateTimeOffset.UtcNow.Ticks:D20}_{Guid.NewGuid():N}";
             DateTimeOffset expiresAt = DateTimeOffset.UtcNow.Add(SignalTtl);
@@ -464,8 +603,15 @@ internal static class LumexSignalingStore
             }
             else
             {
+                SweepExpiredMemoryState(DateTimeOffset.UtcNow);
+                if (!_memorySignals.ContainsKey(peerId) && _memorySignals.Count >= MaxMemoryPeers)
+                {
+                    return new StatusCodeResult(StatusCodes.Status429TooManyRequests);
+                }
+
                 var queue = _memorySignals.GetOrAdd(peerId, _ => new ConcurrentQueue<MemoryEntity>());
                 queue.Enqueue(new MemoryEntity(peerId, rowKey, body, expiresAt));
+                while (queue.Count > MaxSignalsPerPeerInMemory && queue.TryDequeue(out _)) { }
             }
 
             return new OkResult();
@@ -473,6 +619,16 @@ internal static class LumexSignalingStore
 
         if (req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
         {
+            if (!TryVerifyPeerSignature(req, routeLower, string.Empty, out string authPeerId, out _))
+            {
+                return new UnauthorizedObjectResult("Valid per-peer signature required.");
+            }
+
+            if (!string.Equals(authPeerId, peerId, StringComparison.OrdinalIgnoreCase))
+            {
+                return new StatusCodeResult(StatusCodes.Status403Forbidden);
+            }
+
             var envelopes = new List<JsonElement>();
             var now = DateTimeOffset.UtcNow;
 
@@ -486,8 +642,15 @@ internal static class LumexSignalingStore
                     string? raw = entity.GetString("Payload");
                     if (exp > now && !string.IsNullOrEmpty(raw))
                     {
-                        using var doc = JsonDocument.Parse(raw);
-                        envelopes.Add(doc.RootElement.Clone());
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(raw);
+                            envelopes.Add(doc.RootElement.Clone());
+                        }
+                        catch (JsonException)
+                        {
+                            // Skip malformed/poisoned signal entries while still deleting them.
+                        }
                     }
                     if (toDelete.Count >= MaxDrainSignalsPerPoll)
                     {
@@ -510,9 +673,20 @@ internal static class LumexSignalingStore
                 {
                     if (item.ExpiresAtUtc > now)
                     {
-                        using var doc = JsonDocument.Parse(item.JsonPayload);
-                        envelopes.Add(doc.RootElement.Clone());
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(item.JsonPayload);
+                            envelopes.Add(doc.RootElement.Clone());
+                        }
+                        catch (JsonException)
+                        {
+                        }
                     }
+                }
+
+                if (queue.IsEmpty)
+                {
+                    _memorySignals.TryRemove(peerId, out _);
                 }
             }
 
@@ -522,21 +696,156 @@ internal static class LumexSignalingStore
         return new BadRequestObjectResult("Unsupported signal HTTP method.");
     }
 
-    private static async Task SavePairAsync(string code, PairRecordDto dto, CancellationToken ct)
+    private static async Task<bool> TryCreatePairAsync(string code, PairRecordDto dto, CancellationToken ct)
     {
         string json = JsonSerializer.Serialize(dto, JsonOptions);
         if (_pairTable != null)
         {
+            var existingResp = await _pairTable.GetEntityIfExistsAsync<TableEntity>("PAIR", code, cancellationToken: ct).ConfigureAwait(false);
+            if (existingResp.HasValue && existingResp.Value != null)
+            {
+                var exp = existingResp.Value.GetDateTimeOffset("ExpiresAt") ?? DateTimeOffset.MaxValue;
+                if (exp > DateTimeOffset.UtcNow)
+                {
+                    return false;
+                }
+
+                try { await _pairTable.DeleteEntityAsync("PAIR", code, ETag.All, ct).ConfigureAwait(false); } catch { }
+            }
+
             var entity = new TableEntity("PAIR", code)
             {
                 ["Payload"] = json,
                 ["ExpiresAt"] = dto.ExpiresAtUtc
             };
-            await _pairTable.UpsertEntityAsync(entity, TableUpdateMode.Replace, ct).ConfigureAwait(false);
+            try
+            {
+                await _pairTable.AddEntityAsync(entity, ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (RequestFailedException ex) when (ex.Status == 409)
+            {
+                return false;
+            }
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        SweepExpiredMemoryState(now);
+        if (_memoryPairs.TryGetValue(code, out var mem))
+        {
+            if (mem.ExpiresAtUtc > now)
+            {
+                return false;
+            }
+
+            _memoryPairs.TryRemove(code, out _);
+        }
+
+        if (_memoryPairs.Count >= MaxMemoryPairs)
+        {
+            return false;
+        }
+
+        return _memoryPairs.TryAdd(code, new MemoryEntity("PAIR", code, json, dto.ExpiresAtUtc));
+    }
+
+    private static bool TryVerifyPeerSignature(
+        HttpRequest req,
+        string routeLower,
+        string body,
+        out string authenticatedPeerId,
+        out string authenticatedPubKeyBase64)
+    {
+        authenticatedPeerId = string.Empty;
+        authenticatedPubKeyBase64 = string.Empty;
+
+        if (!req.Headers.TryGetValue("X-Lumex-Peer-Id", out var peerIdHdr) ||
+            !req.Headers.TryGetValue("X-Lumex-Timestamp", out var tsHdr) ||
+            !req.Headers.TryGetValue("X-Lumex-PubKey", out var pubHdr) ||
+            !req.Headers.TryGetValue("X-Lumex-Signature", out var sigHdr))
+        {
+            return false;
+        }
+
+        string peerId = peerIdHdr.ToString().Trim().ToLowerInvariant();
+        string pubKeyBase64 = pubHdr.ToString().Trim();
+        string sigBase64 = sigHdr.ToString().Trim();
+        if (!SafePeerIdRegex.IsMatch(peerId) ||
+            !long.TryParse(tsHdr.ToString().Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long unixTs))
+        {
+            return false;
+        }
+
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (Math.Abs(nowUnix - unixTs) > 300)
+        {
+            return false;
+        }
+
+        try
+        {
+            byte[] spkiBytes = Convert.FromBase64String(pubKeyBase64);
+            string derivedPeerId = Convert.ToHexString(SHA256.HashData(spkiBytes)).ToLowerInvariant();
+            if (!string.Equals(derivedPeerId, peerId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            byte[] sigBytes = Convert.FromBase64String(sigBase64);
+            byte[] bodyBytes = string.IsNullOrEmpty(body) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(body);
+            string bodyHashHex = Convert.ToHexString(SHA256.HashData(bodyBytes)).ToLowerInvariant();
+            string canonical = $"{req.Method.ToUpperInvariant()}\n{routeLower}\n{unixTs}\n{bodyHashHex}";
+
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(spkiBytes, out _);
+            if (!ecdsa.VerifyData(Encoding.UTF8.GetBytes(canonical), sigBytes, HashAlgorithmName.SHA256))
+            {
+                return false;
+            }
+
+            authenticatedPeerId = peerId;
+            authenticatedPubKeyBase64 = pubKeyBase64;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task DeletePairAsync(string code, CancellationToken ct)
+    {
+        if (_pairTable != null)
+        {
+            try { await _pairTable.DeleteEntityAsync("PAIR", code, ETag.All, ct).ConfigureAwait(false); } catch { }
             return;
         }
 
-        _memoryPairs[code] = new MemoryEntity("PAIR", code, json, dto.ExpiresAtUtc);
+        _memoryPairs.TryRemove(code, out _);
+    }
+
+    private static void SweepExpiredMemoryState(DateTimeOffset now)
+    {
+        foreach (var kvp in _memoryPairs)
+        {
+            if (kvp.Value.ExpiresAtUtc <= now)
+            {
+                _memoryPairs.TryRemove(kvp.Key, out _);
+            }
+        }
+
+        foreach (var kvp in _memorySignals)
+        {
+            while (kvp.Value.TryPeek(out var head) && head.ExpiresAtUtc <= now)
+            {
+                kvp.Value.TryDequeue(out _);
+            }
+
+            if (kvp.Value.IsEmpty)
+            {
+                _memorySignals.TryRemove(kvp.Key, out _);
+            }
+        }
     }
 
     private static async Task<(PairRecordDto? Record, ETag ETag)> GetPairWithETagAsync(string code, CancellationToken ct)

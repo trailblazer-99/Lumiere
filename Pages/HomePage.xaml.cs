@@ -495,17 +495,46 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         UpdateOpenFileButtonVisibility();
     }
 
+    private async System.Threading.Tasks.Task RemoveSelectedHomeItemsAsync(System.Collections.Generic.List<MediaItem> selected)
+    {
+        if (selected.Count == 0) return;
+
+        var historyItems = selected.Where(i => ViewModel.RecentlyPlayed.Contains(i)).ToList();
+        var favoriteItems = selected.Where(i => ViewModel.FavoriteVideos.Contains(i)).ToList();
+        if (historyItems.Count == 0 && favoriteItems.Count == 0)
+        {
+            historyItems = selected;
+        }
+
+        string title = selected.Count == 1 ? "Remove item from Home?" : $"Remove {selected.Count} items from Home?";
+        string message = (historyItems.Count > 0 && favoriteItems.Count > 0)
+            ? $"This will remove {historyItems.Count} item(s) from Recently Played and remove {favoriteItems.Count} item(s) from Favorite Videos. Files on disk will not be deleted."
+            : favoriteItems.Count > 0
+                ? $"This will remove {favoriteItems.Count} item(s) from Favorite Videos. Files on disk will not be deleted."
+                : $"This will remove {historyItems.Count} item(s) from Recently Played. Files on disk will not be deleted.";
+
+        bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(this.XamlRoot, title, message);
+        if (!confirmed) return;
+
+        if (historyItems.Count > 0)
+        {
+            await AppServices.History.RemoveRangeFromHistoryAsync(historyItems);
+        }
+        foreach (var fav in favoriteItems)
+        {
+            Services.MediaLibraryService.SetFavorite(fav, false);
+        }
+
+        HomeSelectionRibbon?.ClearSelection();
+        UpdateOpenFileButtonVisibility();
+    }
+
     private async void OnRemoveSelectedRequested(object? sender, EventArgs e)
     {
         try
         {
             var selected = GetAllHomeItems().Where(i => i.IsSelected).ToList();
-            if (selected.Count > 0)
-            {
-                await AppServices.History.RemoveRangeFromHistoryAsync(selected);
-                HomeSelectionRibbon?.ClearSelection();
-                UpdateOpenFileButtonVisibility();
-            }
+            await RemoveSelectedHomeItemsAsync(selected);
         }
         catch (Exception ex)
         {
@@ -513,10 +542,29 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         }
     }
 
+    internal bool TryClearSelection()
+    {
+        var items = GetAllHomeItems().ToList();
+        bool anySelected = items.Any(i => i.IsSelected) || (HomeSelectionRibbon?.SelectedItems.Count ?? 0) > 0;
+        if (!anySelected) return false;
+
+        foreach (var item in items)
+        {
+            item.IsSelected = false;
+        }
+        HomeSelectionRibbon?.ClearSelection();
+        UpdateOpenFileButtonVisibility();
+        return true;
+    }
+
     private async void OnPageKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         try
         {
+            if (Helpers.MediaFlyoutHelper.IsTextInputFocused(this.XamlRoot, e.OriginalSource))
+            {
+                return;
+            }
             var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
             bool isCtrl = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
             if (isCtrl && e.Key == Windows.System.VirtualKey.A)
@@ -527,16 +575,15 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
                     item.IsSelected = true;
                 }
                 HomeSelectionRibbon?.UpdateSelection(GetAllHomeItems());
+                UpdateOpenFileButtonVisibility();
                 return;
             }
             if (e.Key == Windows.System.VirtualKey.Escape)
             {
-                e.Handled = true;
-                foreach (var item in GetAllHomeItems())
+                if (TryClearSelection())
                 {
-                    item.IsSelected = false;
+                    e.Handled = true;
                 }
-                HomeSelectionRibbon?.ClearSelection();
                 return;
             }
             if (e.Key == Windows.System.VirtualKey.Delete)
@@ -545,8 +592,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
                 if (selected.Count > 0)
                 {
                     e.Handled = true;
-                    await AppServices.History.RemoveRangeFromHistoryAsync(selected);
-                    HomeSelectionRibbon?.ClearSelection();
+                    await RemoveSelectedHomeItemsAsync(selected);
                 }
             }
         }

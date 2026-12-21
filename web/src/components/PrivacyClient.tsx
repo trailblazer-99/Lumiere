@@ -69,9 +69,9 @@ export function PrivacyClient({ latestVersion }: { latestVersion: string }) {
         </section>
 
         <section className={styles.card}>
-          <Body1Strong>2. Region Lookup &amp; Third-Party Streaming APIs</Body1Strong>
+          <Body1Strong>2. Region Lookup, Streaming APIs &amp; Optional Features</Body1Strong>
           <Body1 style={{ color: tokens.colorNeutralForeground2 }}>
-            Metadata discovery (TMDB, Watchmode, MusicAPI, YouTube, Twitch) is routed through our isolated Azure Function proxy (LumiereProxy) so secrets are never embedded inside binaries, while optional developer keys remain protected inside Windows DPAPI PasswordVault.
+            Metadata discovery (TMDB, Watchmode, MusicAPI) is routed through our isolated Azure Function proxy (LumiereProxy) so server secrets are never embedded inside binaries. Region detection uses Windows Location only when enabled (or standard IP-based lookup). Optional AI features (local Ollama or your own Gemini key), embedded YouTube trailers (privacy-enhanced embeds), and Lumex peer-to-peer streaming communicate only when you use those features; refer to the repository PRIVACY_POLICY.md for exact storage and service disclosures.
           </Body1>
         </section>
 

@@ -742,8 +742,6 @@ public static class FlyoutHelper
 
             CleanupFastSubItems(flyout);
 
-            ClearFastSubItems();
-
             Control? presenter = GetPresenterForFlyout(flyout);
 
             if (presenter == null)
@@ -823,60 +821,6 @@ public static class FlyoutHelper
                 }
 
             }
-
-        }
-
-        var xamlRoots = new HashSet<XamlRoot>();
-
-        CollectActiveXamlRoots(xamlRoots);
-
-        if (App.MainWindowContent?.XamlRoot is { } xr1) xamlRoots.Add(xr1);
-
-        if (App.MainWindowInstance?.Content?.XamlRoot is { } xr2) xamlRoots.Add(xr2);
-
-        if (App.MainWindowInstance?.TransportBarElement?.XamlRoot is { } xr3) xamlRoots.Add(xr3);
-
-        foreach (var xr in xamlRoots)
-
-        {
-
-            try
-
-            {
-
-                var openPopups = SafeGetOpenPopupsForXamlRoot(xr);
-
-                if (openPopups == null) continue;
-
-                foreach (var p in openPopups)
-
-                {
-
-                    if (!p.IsOpen) continue;
-
-                    if (flyout is Flyout && p.Child is FlyoutPresenter fp) return fp;
-
-                    if (flyout is MenuFlyout && p.Child is MenuFlyoutPresenter mfp) return mfp;
-
-                    if (p.Child != null)
-
-                    {
-
-                        var fpChild = FindVisualChild<FlyoutPresenter>(p.Child);
-
-                        if (fpChild != null && flyout is Flyout) return fpChild;
-
-                        var mfpChild = FindVisualChild<MenuFlyoutPresenter>(p.Child);
-
-                        if (mfpChild != null && flyout is MenuFlyout) return mfpChild;
-
-                    }
-
-                }
-
-            }
-
-            catch { }
 
         }
 

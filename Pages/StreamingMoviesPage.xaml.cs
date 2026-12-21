@@ -36,6 +36,7 @@ namespace LumiereMediaPlayer.Pages
                     VerticalTopRatedButton,
                     VerticalFreeButton
                 }, 50f, 1.08f);
+                UpdateActiveFiltersBadge();
             };
             ViewModel.OnSurpriseMeRequested += OnSurpriseMePicked;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -51,6 +52,36 @@ namespace LumiereMediaPlayer.Pages
                 {
                     _ = LoadTrendingAsync();
                 }
+            }
+            else if (e.PropertyName is nameof(StreamingMoviesViewModel.SelectedProvider)
+                     or nameof(StreamingMoviesViewModel.SelectedGenre)
+                     or nameof(StreamingMoviesViewModel.SelectedAccessType)
+                     or nameof(StreamingMoviesViewModel.SelectedRating)
+                     or nameof(StreamingMoviesViewModel.SelectedSortOrder))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateActiveFiltersBadge);
+            }
+        }
+
+        private void UpdateActiveFiltersBadge()
+        {
+            if (ActiveFiltersBadge == null || ActiveFiltersCountText == null) return;
+            int count = 0;
+            if (!string.Equals(ViewModel.SelectedProvider, "All Services", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedGenre, "All Genres", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedAccessType, "All Access Types", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedRating, "All Ratings", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedSortOrder, "Popularity", StringComparison.OrdinalIgnoreCase)) count++;
+            ActiveFiltersCountText.Text = count.ToString();
+            ActiveFiltersBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnFiltersFlyoutOpening(object sender, object e)
+        {
+            UpdateActiveFiltersBadge();
+            if (FiltersFlyoutPanel != null)
+            {
+                Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(FiltersFlyoutPanel);
             }
         }
 
@@ -156,6 +187,10 @@ namespace LumiereMediaPlayer.Pages
                 if (e.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back)
                 {
                     await ViewModel.ApplyPendingRegionReloadAsync();
+                    if (SearchBox != null)
+                    {
+                        SearchBox.Text = ViewModel.ActiveSearchQuery ?? string.Empty;
+                    }
                     // Preserve search results, active filters, and pivot tabs when returning from Details Page
                     return;
                 }
@@ -206,7 +241,7 @@ namespace LumiereMediaPlayer.Pages
                         _searchSuggestCts = cts;
                         try
                         {
-                            await System.Threading.Tasks.Task.Delay(250);
+                            await System.Threading.Tasks.Task.Delay(250, cts.Token);
                             if (cts.IsCancellationRequested || sender == null || !this.IsLoaded) return;
                             var suggestions = await ViewModel.WatchmodeSearchSuggestionsAsync(query);
                             if (!cts.IsCancellationRequested && sender.Text == query)
@@ -449,9 +484,11 @@ namespace LumiereMediaPlayer.Pages
         private readonly ITmdbService _tmdbService = AppServices.TmdbService;
 
         private DispatcherTimer? _heroTimer;
+        private int _trendingRequestVersion;
 
         private async System.Threading.Tasks.Task LoadTrendingAsync()
         {
+            int requestVersion = ++_trendingRequestVersion;
             if (TrendingLoadingRing != null)
             {
                 TrendingLoadingRing.Visibility = Visibility.Visible;
@@ -464,16 +501,19 @@ namespace LumiereMediaPlayer.Pages
                 while ((TrendingGridView == null || TrendingHeroCarousel == null) && retries < 20)
                 {
                     await System.Threading.Tasks.Task.Delay(50);
+                    if (requestVersion != _trendingRequestVersion) return;
                     retries++;
                 }
-                if (TrendingGridView == null || TrendingHeroCarousel == null) return;
+                if (requestVersion != _trendingRequestVersion || TrendingGridView == null || TrendingHeroCarousel == null) return;
 
                 string targetRegion = ViewModel?.SelectedRegion ?? "US";
                 var trendingResp = await _tmdbService.GetTrendingPagedAsync("movie", "week", 1, targetRegion);
+                if (requestVersion != _trendingRequestVersion) return;
                 var finalMovies = trendingResp?.Results;
                 if (finalMovies == null || finalMovies.Count == 0)
                 {
                     finalMovies = await _tmdbService.GetStreamablePopularMoviesAsync(1, targetRegion);
+                    if (requestVersion != _trendingRequestVersion) return;
                 }
                 if (finalMovies == null || finalMovies.Count == 0) return;
 
@@ -497,7 +537,7 @@ namespace LumiereMediaPlayer.Pages
             }
             finally
             {
-                if (TrendingLoadingRing != null)
+                if (TrendingLoadingRing != null && requestVersion == _trendingRequestVersion)
                 {
                     TrendingLoadingRing.IsActive = false;
                     TrendingLoadingRing.Visibility = Visibility.Collapsed;

@@ -142,7 +142,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         ActiveTierText = prep.InitialTier switch
         {
             ActivePlaybackTier.DirectByteRange => "Full Quality (Direct)",
-            ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (MF Audio)",
+            ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Hybrid Direct (Audio Converted)",
             _ => prep.InitialProfile?.Label ?? "Variable Quality"
         };
         SourceBitrateText = $"{prep.Media.AverageBitrateBps / 1_000_000.0:F1} Mbps";
@@ -245,8 +245,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                 : string.Empty;
 
             string? posterUrl = null;
-            if (!string.IsNullOrWhiteSpace(remoteSource.Item.PosterUrl) &&
-                remoteSource.Item.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            if (LumexViewModel.IsSafeRemoteArtworkUrl(remoteSource.Item.PosterUrl))
             {
                 posterUrl = remoteSource.Item.PosterUrl;
             }

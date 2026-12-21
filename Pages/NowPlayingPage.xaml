@@ -512,8 +512,8 @@
                                     FontSize="14"
                                     Text="Lyrics" />
                             </StackPanel>
-                            <Button Grid.Column="1" x:Name="TranslateLyricsButton" Click="OnTranslateLyricsClick" ToolTipService.ToolTip="Translate Lyrics" Style="{StaticResource TransportIconButtonStyle}" Height="32" Width="32" Visibility="Collapsed" VerticalAlignment="Center">
-                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="15" Glyph="&#xE8C8;"/>
+                            <Button Grid.Column="1" x:Name="TranslateLyricsButton" Click="OnTranslateLyricsClick" AutomationProperties.Name="Translate lyrics" ToolTipService.ToolTip="Translate Lyrics" Style="{StaticResource TransportIconButtonStyle}" Height="32" Width="32" Visibility="Collapsed" VerticalAlignment="Center">
+                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="15" Glyph="&#xF2B7;"/>
                             </Button>
                         </Grid>
 

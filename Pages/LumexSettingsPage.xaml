@@ -107,7 +107,7 @@
                         </controls:WrapPanel>
                         <TextBlock
                             Style="{StaticResource PageSubtitleTextStyle}"
-                            Text="Manage shared video folders, host transcoding guardrails, peer permissions &amp; network traversal."
+                            Text="Manage shared folders, limits, and peer access. Toggles &amp; shares apply immediately; text and number fields save with Save Changes."
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextWrapping="Wrap" />
                     </StackPanel>
@@ -120,7 +120,7 @@
                         Height="32"
                         Padding="14,0"
                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Content="Save Network Settings"
+                        Content="Save Changes"
                         VerticalAlignment="Center"
                         Command="{x:Bind ViewModel.SaveNetworkSettingsCommand}" />
                 </Grid>
@@ -186,10 +186,10 @@
                             </Grid.ColumnDefinitions>
                             <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Headless Host Sharing" />
-                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Stream your shared videos silently to paired peers without interrupting your local player." TextWrapping="Wrap" />
+                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Share in Background" />
+                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Let paired PCs browse and stream your shared videos without interrupting playback on this PC." TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="2" MinWidth="0" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.IsSharingEnabled, Mode=TwoWay}" OnContent="" OffContent="" />
+                            <ToggleSwitch Grid.Column="2" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Share in Background" IsOn="{x:Bind ViewModel.IsSharingEnabled, Mode=TwoWay}" OnContent="" OffContent="" />
                         </Grid>
                     </Border>
 
@@ -248,9 +248,9 @@
                     </Border>
                 </StackPanel>
 
-                <!-- Group 2: Host Hardware & Bandwidth Guardrails -->
+                <!-- Group 2: Performance & Limits -->
                 <StackPanel Spacing="4">
-                    <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Host Hardware &amp; Bandwidth Guardrails" />
+                    <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Performance &amp; Limits" />
 
                     <Border Style="{StaticResource SettingsCardTopStyle}">
                         <Grid ColumnSpacing="16">
@@ -261,10 +261,10 @@
                             </Grid.ColumnDefinitions>
                             <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE950;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Allow Live Hardware Transcoding" />
+                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Adaptive Quality Streaming" />
                                 <TextBlock Text="{x:Bind ViewModel.HardwareEncoderLabel, Mode=OneWay}" Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch Grid.Column="2" MinWidth="0" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.AllowLiveTranscoding, Mode=TwoWay}" OnContent="" OffContent="" />
+                            <ToggleSwitch Grid.Column="2" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Adaptive Quality Streaming" IsOn="{x:Bind ViewModel.AllowLiveTranscoding, Mode=TwoWay}" OnContent="" OffContent="" />
                         </Grid>
                     </Border>
 
@@ -288,7 +288,8 @@
                                 Minimum="1"
                                 Maximum="8"
                                 SpinButtonPlacementMode="Inline"
-                                Value="{x:Bind ViewModel.MaxConcurrentPeers, Mode=TwoWay}" />
+                                ValidationMode="InvalidInputOverwritten"
+                                Value="{x:Bind ViewModel.MaxConcurrentPeersValue, Mode=TwoWay}" />
                             <NumberBox
                                 x:Name="UploadCapNumberBox"
                                 Grid.Row="0"
@@ -299,7 +300,8 @@
                                 Minimum="0"
                                 Maximum="1000"
                                 SpinButtonPlacementMode="Inline"
-                                Value="{x:Bind ViewModel.MaxUploadMbps, Mode=TwoWay}" />
+                                ValidationMode="InvalidInputOverwritten"
+                                Value="{x:Bind ViewModel.MaxUploadMbpsValue, Mode=TwoWay}" />
                         </Grid>
                     </Border>
                 </StackPanel>
@@ -414,7 +416,7 @@
                                                     Padding="12,0"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}"
                                                     VerticalAlignment="Center"
-                                                    Content="Kick"
+                                                    Content="Stop stream"
                                                     Tag="{x:Bind}"
                                                     Click="OnKickViewerClick" />
                                             </Grid>
@@ -431,11 +433,11 @@
                     <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Identity &amp; P2P Network" />
 
                     <Border Style="{StaticResource SettingsCardTopStyle}">
-                        <TextBox MinWidth="0" HorizontalAlignment="Stretch" Header="Local peer display name" Text="{x:Bind ViewModel.LocalDeviceName, Mode=TwoWay}" />
+                        <TextBox MinWidth="0" HorizontalAlignment="Stretch" Header="This PC's display name" Text="{x:Bind ViewModel.LocalDeviceName, Mode=TwoWay}" />
                     </Border>
 
                     <Border Style="{StaticResource SettingsCardMiddleStyle}">
-                        <TextBox MinWidth="0" HorizontalAlignment="Stretch" Header="STUN servers (comma-separated, zero-cost)" Text="{x:Bind ViewModel.StunServersText, Mode=TwoWay}" />
+                        <TextBox MinWidth="0" HorizontalAlignment="Stretch" Header="STUN servers (direct connection discovery, comma-separated)" Text="{x:Bind ViewModel.StunServersText, Mode=TwoWay}" />
                     </Border>
 
                     <Border Style="{StaticResource SettingsCardMiddleStyle}">
@@ -446,10 +448,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Custom TURN Relay (Optional Override)" />
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Custom Relay Server (Optional)" />
                                     <TextBlock
                                         Style="{StaticResource SubtleCaptionTextStyle}"
-                                        Text="Leave blank to use Lumiere's built-in automatic relay on strict networks / mobile hotspots, or enter your own free TURN credentials below (supports comma-separated turn:/turns: URLs)."
+                                        Text="Leave blank to use Lumiere's built-in automatic relay on strict networks or mobile hotspots, or enter your own TURN/UDP credentials below (comma-separated turn: URLs; turns: and TCP are currently skipped by the built-in WebRTC engine)."
                                         TextWrapping="Wrap" />
                                 </StackPanel>
                                 <Button
@@ -480,9 +482,9 @@
                                     Grid.Column="0"
                                     MinWidth="0"
                                     HorizontalAlignment="Stretch"
-                                    Header="TURN / TURNS URLs (comma-separated)"
+                                    Header="TURN / UDP URLs (comma-separated)"
                                     Text="{x:Bind ViewModel.CustomTurnUrl, Mode=TwoWay}"
-                                    PlaceholderText="turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp" />
+                                    PlaceholderText="turn:relay.example.com:3478, turn:relay.example.com:443" />
                                 <TextBox
                                     x:Name="CustomTurnUserBox"
                                     Grid.Row="0"
@@ -547,11 +549,11 @@
 
                                 <!-- Alternative B: Free Personal TURN Server -->
                                 <StackPanel Spacing="4">
-                                    <TextBlock Text="3. Free Alternative: Personal BYO-TURN Server (Cloudflare, Metered, or Self-Hosted coturn)" Style="{StaticResource BodyStrongTextStyle}" />
+                                    <TextBlock Text="3. Free Alternative: Your Own Relay Server (Cloudflare, Metered, or Self-Hosted coturn)" Style="{StaticResource BodyStrongTextStyle}" />
                                     <TextBlock
                                         Style="{StaticResource SubtleCaptionTextStyle}"
                                         TextWrapping="Wrap"
-                                        Text="• Metered / Managed Free TURN: Create a free TURN account (e.g. Metered 20 GB/mo free tier or Cloudflare Realtime 1 TB/mo free tier), generate TURN credentials, and paste comma-separated URLs such as turn:global.turn.metered.ca:80, turns:global.turn.metered.ca:443?transport=tcp along with username &amp; credential into the Custom TURN fields above.&#x0A;• Self-Hosted coturn: Run coturn on any free Linux/Oracle Cloud VPS or home server with --lt-cred-mech, open UDP/TCP 3478 (and TLS 443 for strict mobile carriers), then enter turn:your-host:3478, turns:your-host:443?transport=tcp above.&#x0A;• Click Save Network Settings at the top-right to apply changes immediately (click Use Auto Relay anytime to revert)." />
+                                        Text="• Metered / Managed Free TURN: Create a free TURN account (e.g. Metered 20 GB/mo free tier or Cloudflare Realtime 1 TB/mo free tier), generate TURN credentials, and paste comma-separated UDP URLs such as turn:global.turn.metered.ca:80, turn:global.turn.metered.ca:443 along with username &amp; credential into the Custom Relay fields above. (Note: turns: and transport=tcp are currently skipped by the built-in WebRTC engine.)&#x0A;• Self-Hosted coturn: Run coturn on any free Linux/Oracle Cloud VPS or home server with --lt-cred-mech, open UDP 3478 (and UDP 443 if needed), then enter turn:your-host:3478, turn:your-host:443 above.&#x0A;• Click Save Changes at the top-right to apply immediately (click Use Auto Relay anytime to revert)." />
                                 </StackPanel>
                             </StackPanel>
                         </Expander.Content>

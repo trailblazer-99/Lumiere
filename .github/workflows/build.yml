@@ -384,6 +384,18 @@ jobs:
             [Parameter(Mandatory = $true)][int]$TimeoutSeconds
           )
 
+          $loggedArguments = New-Object System.Collections.Generic.List[string]
+          for ($i = 0; $i -lt $ArgumentList.Count; $i++) {
+            $arg = [string]$ArgumentList[$i]
+            if ($i -gt 0 -and [string]$ArgumentList[$i - 1] -ieq '/p') {
+              $loggedArguments.Add('***')
+            } elseif ($arg -match '\s') {
+              $loggedArguments.Add('"' + $arg.Replace('"', '""') + '"')
+            } else {
+              $loggedArguments.Add($arg)
+            }
+          }
+
           $quotedArguments = ($ArgumentList | ForEach-Object {
             $arg = [string]$_
             if ($arg -match '\s') {
@@ -394,7 +406,7 @@ jobs:
           }) -join ' '
 
           Write-Output "Starting $([System.IO.Path]::GetFileName($FilePath)) (timeout: ${TimeoutSeconds}s)."
-          Write-Output "  Command: $FilePath $quotedArguments"
+          Write-Output "  Command: $FilePath $($loggedArguments -join ' ')"
 
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
           $startInfo.FileName = $FilePath
@@ -550,7 +562,7 @@ jobs:
           # Windows App Installer accepts it during differential update flows.
           Write-Output "Signing bundle with RFC 3161 timestamp: $bundlePath"
           Invoke-ProcessWithTimeout -FilePath $signtool -ArgumentList @(
-            "sign", "/fd", "SHA256", "/f", $pfxPath, "/p", $env:LUMIERE_SIGNING_PFX_PASSWORD, "/tr", "http://timestamp.digicert.com", "/td", "SHA256", $bundlePath
+            "sign", "/fd", "SHA256", "/f", $pfxPath, "/p", $env:LUMIERE_SIGNING_PFX_PASSWORD, "/tr", "https://timestamp.digicert.com", "/td", "SHA256", $bundlePath
           ) -TimeoutSeconds 120
           Write-Output "Bundle signed and timestamped successfully."
 

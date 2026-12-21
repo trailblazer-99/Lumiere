@@ -1897,6 +1897,21 @@ public sealed partial class MainWindow : Window
             case "streamTvShows":
                 NavigateToStreamingOption(typeof(StreamingTvShowsPage));
                 break;
+            case "streamYouTube":
+                NavigateToStreamingOption(typeof(StreamingYouTubePage));
+                break;
+            case "streamTwitch":
+                NavigateToStreamingOption(typeof(StreamingTwitchPage));
+                break;
+            case "streamNetflix":
+                NavigateToStreamingOption(typeof(StreamingNetflixPage));
+                break;
+            case "streamPrimeVideo":
+                NavigateToStreamingOption(typeof(StreamingPrimeVideoPage));
+                break;
+            case "streamSports":
+                NavigateToStreamingOption(typeof(StreamingSportsPage));
+                break;
             case "lumex":
                 NavigateToLumex();
                 break;
@@ -2087,19 +2102,26 @@ public sealed partial class MainWindow : Window
 
     private void OnLumexTelemetryBannerChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (LumexWarningInfoBar == null) return;
         if (e.PropertyName is
             nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsWarningBannerVisible) or
             nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.WarningBannerText) or
             nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CanSwitchToVariableQuality))
         {
-            var vm = AppServices.LumexTelemetryViewModel;
-            LumexWarningInfoBar.Message = vm.WarningBannerText;
-            LumexWarningInfoBar.IsOpen = vm.IsWarningBannerVisible && vm.IsStreamingRemote;
-            if (LumexSwitchVariableButton != null)
+            var dq = DispatcherQueue;
+            if (dq == null) return;
+            void ApplyBannerState()
             {
-                LumexSwitchVariableButton.Visibility = vm.CanSwitchToVariableQuality ? Visibility.Visible : Visibility.Collapsed;
+                if (LumexWarningInfoBar == null) return;
+                var vm = AppServices.LumexTelemetryViewModel;
+                LumexWarningInfoBar.Message = vm.WarningBannerText;
+                LumexWarningInfoBar.IsOpen = vm.IsWarningBannerVisible && vm.IsStreamingRemote;
+                if (LumexSwitchVariableButton != null)
+                {
+                    LumexSwitchVariableButton.Visibility = vm.CanSwitchToVariableQuality ? Visibility.Visible : Visibility.Collapsed;
+                }
             }
+            if (dq.HasThreadAccess) ApplyBannerState();
+            else dq.TryEnqueue(ApplyBannerState);
         }
     }
 
@@ -3077,6 +3099,11 @@ public sealed partial class MainWindow : Window
             nint windowHandle = WindowHelper.GetWindowHandle(this);
             if (windowHandle != IntPtr.Zero)
             {
+                if (IsFullscreenPresenterOrExpected)
+                {
+                    ApplyFullscreenDwmAttributesOnly(isFullscreen: true);
+                    return;
+                }
                 bool flag = !ThemeHelper.ResolveIsLight(theme);
                 uint pvAttribute = (flag ? 1u : 0u);
                 DwmSetWindowAttribute(windowHandle, 20u, ref pvAttribute, 4u);
@@ -5677,6 +5704,8 @@ public sealed partial class MainWindow : Window
                 {
                     SafeSetPresenter(AppWindowPresenterKind.FullScreen);
                 }
+                try { SystemBackdrop = null; } catch { }
+                ApplyFullscreenWindowChromeState(isFullscreen: true, forceRefresh: true);
                 RefreshFullscreenStateCaches();
                 await WaitForPresenterGeometrySettleAsync(expectFullscreen: true, expectedSize: ResolveFullscreenTargetViewportSize(), maxWaitMs: 180);
                 return;
@@ -5860,6 +5889,7 @@ public sealed partial class MainWindow : Window
                     SafeSetPresenter(AppWindowPresenterKind.FullScreen);
                 }
                 try { SystemBackdrop = null; } catch { }
+                ApplyFullscreenWindowChromeState(isFullscreen: true, forceRefresh: true);
                 RefreshFullscreenStateCaches();
 
                 Size fullViewport = ResolveFullscreenTargetViewportSize();
@@ -5891,6 +5921,7 @@ public sealed partial class MainWindow : Window
                     SafeSetPresenter(AppWindowPresenterKind.FullScreen);
                 }
                 try { SystemBackdrop = null; } catch { }
+                ApplyFullscreenWindowChromeState(isFullscreen: true, forceRefresh: true);
                 RefreshFullscreenStateCaches();
 
                 Size fullViewport = ResolveFullscreenTargetViewportSize();
@@ -5951,7 +5982,7 @@ public sealed partial class MainWindow : Window
                 UpdateFullscreenPlayerLayout();
                 SyncFrameServerVideoSurface();
                 MoveTransportControlsToFullscreenOverlay();
-                ApplyTitleBarDragRegion();
+                ApplyFullscreenWindowChromeState(isFullscreen: true);
                 ApplyPresentationUiVisuals(isFullscreen: true);
 
                 // Single clean entrance for HUD without duplicate overwriting FadeElement calls.
@@ -6138,6 +6169,7 @@ public sealed partial class MainWindow : Window
             AppWindow appWindow = AppWindow;
             if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.Overlapped)
             {
+                PrepareExtendedTitleBarForWindowedExit(isPipTarget: false);
                 if (shouldMaximize)
                 {
                     BeginMaximizedExitOverlappedLock();
@@ -6176,6 +6208,7 @@ public sealed partial class MainWindow : Window
             }
 
             RefreshFullscreenStateCaches();
+            ApplyFullscreenWindowChromeState(isFullscreen: false, forceRefresh: true, isPipTarget: false);
 
             // Restore windowed chrome, backdrop, and VideoPage layout underneath the black curtain BEFORE measuring shrink destination.
             if (FullscreenVideoContainer != null)
@@ -8736,6 +8769,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (IsFullscreenPresenterOrExpected || AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                return;
+            }
             if (DragRegion != null)
             {
                 SetTitleBar(DragRegion);
@@ -8754,6 +8791,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (IsFullscreenPresenterOrExpected || AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                return;
+            }
             if (!AppWindowTitleBar.IsCustomizationSupported() || !(AppWindow != null) || !(AppWindow.TitleBar != null) || !(AppTitleBar != null))
             {
                 return;
@@ -8966,9 +9007,21 @@ public sealed partial class MainWindow : Window
             AppWindow appWindow = AppWindow;
             if ((object)appWindow == null || appWindow.Presenter?.Kind != AppWindowPresenterKind.FullScreen || !(ContentFrame?.Content is IStreamingWebViewPage))
             {
-                bool flag = isCtrlDown;
-                bool flag2 = isShiftDown;
-                if (flag)
+                if (isAltDown)
+                {
+                    if (!isCtrlDown && e.Key == VirtualKey.Left)
+                    {
+                        NavigateBack();
+                        e.Handled = true;
+                    }
+                    else if (!isCtrlDown && e.Key == VirtualKey.Right)
+                    {
+                        NavigateForward();
+                        e.Handled = true;
+                    }
+                    return;
+                }
+                if (isCtrlDown)
                 {
                     switch (e.Key)
                     {
@@ -9000,7 +9053,7 @@ public sealed partial class MainWindow : Window
                             e.Handled = true;
                             return;
                         case VirtualKey.E:
-                            if (flag2)
+                            if (isShiftDown)
                             {
                                 TransportControls?.TriggerEqualiser();
                                 e.Handled = true;
@@ -9015,6 +9068,7 @@ public sealed partial class MainWindow : Window
                             e.Handled = true;
                             return;
                     }
+                    return;
                 }
                 switch (e.Key)
                 {
@@ -9180,6 +9234,16 @@ public sealed partial class MainWindow : Window
                             if ((object)appWindow4 != null && appWindow4.Presenter?.Kind == AppWindowPresenterKind.FullScreen)
                             {
                                 ToggleFullscreen();
+                                e.Handled = true;
+                                break;
+                            }
+                            if (ContentFrame?.Content is HomePage homePage && homePage.TryClearSelection())
+                            {
+                                e.Handled = true;
+                                break;
+                            }
+                            if (ContentFrame?.Content is PlaylistsPage playlistsPage && playlistsPage.TryCloseDetail())
+                            {
                                 e.Handled = true;
                                 break;
                             }

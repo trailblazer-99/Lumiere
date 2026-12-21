@@ -744,7 +744,9 @@ namespace LumiereMediaPlayer.Pages
                                 {
                                     AppleTvLifecycleService.Instance.NotifyAppleTvLaunched();
                                 }
-                                if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out var fbUri))
+                                if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out var fbUri) &&
+                                    (string.Equals(fbUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(fbUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
                                 {
                                     await Windows.System.Launcher.LaunchUriAsync(fbUri);
                                 }
@@ -1039,7 +1041,7 @@ namespace LumiereMediaPlayer.Pages
             ViewModel.UpdateLibraryStatus();
             if (ViewModel.IsSaved)
             {
-                LibraryIcon.Glyph = "\uE738"; // Checkmark
+                LibraryIcon.Glyph = "\uE73E"; // Checkmark
                 LibraryButtonText.Text = $"Saved ({ViewModel.SavedWatchlistCategory})";
             }
             else

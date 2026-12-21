@@ -36,6 +36,8 @@
             <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="#50FFFFFF" />
             <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="#15FFFFFF" />
             <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="#10FFFFFF" />
+            <StaticResource x:Key="LiquidGlassControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="LiquidGlassPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
 
         </ResourceDictionary>
 
@@ -69,6 +71,8 @@
             <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="#35FFFFFF" />
             <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="#0DFFFFFF" />
             <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="#08FFFFFF" />
+            <StaticResource x:Key="LiquidGlassControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="LiquidGlassPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="HighContrast">
@@ -79,6 +83,9 @@
             <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="SpecularAccentRimBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="LiquidGlassControlPointerOverForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="LiquidGlassPillPressedForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
@@ -141,6 +148,7 @@
                                     <VisualState.Setters>
                                         <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPointerOverFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassControlPointerOverForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
@@ -244,12 +252,14 @@
                                     <VisualState.Setters>
                                         <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPointerOverFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassControlPointerOverForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
                                         <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPressedFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassPillPressedForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">

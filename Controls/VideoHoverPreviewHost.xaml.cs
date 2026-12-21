@@ -35,6 +35,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private MediaSource? _activeMediaSource;
     private Stream? _activeFileStream;
     private Windows.Storage.Streams.IRandomAccessStream? _activeRandomAccessStream;
+    private int _playbackLoadGeneration;
     private TypedEventHandler<MediaPlayer, object>? _activeMediaOpenedHandler;
     private TypedEventHandler<MediaPlayer, MediaPlayerFailedEventArgs>? _activeMediaFailedHandler;
     private CancellationTokenSource? _episodesThumbnailCts;
@@ -853,30 +854,35 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             DetachPlayerEvents(player);
             CleanupActiveSources();
+            int loadGen = Volatile.Read(ref _playbackLoadGeneration);
             _currentlyLoadedPath = null;
 
-            var mediaSource = await CreateMediaSourceForPathAsync(path, ct);
-            if (ct.IsCancellationRequested || !IsPreviewActive || mediaSource == null)
+            var mediaResult = await PreviewPlaybackCoordinator.CreateMediaSourceForPathAsync(path, ct);
+            if (ct.IsCancellationRequested || !IsPreviewActive || loadGen != Volatile.Read(ref _playbackLoadGeneration) || mediaResult.Source == null)
             {
-                try { mediaSource?.Dispose(); } catch { }
-                CleanupActiveSources();
+                try { mediaResult.Source?.Dispose(); } catch { }
+                try { mediaResult.RandomAccessStream?.Dispose(); } catch { }
+                try { mediaResult.FileStream?.Dispose(); } catch { }
                 return;
             }
 
-            _activeMediaSource = mediaSource;
+            _activeMediaSource = mediaResult.Source;
+            _activeRandomAccessStream = mediaResult.RandomAccessStream;
+            _activeFileStream = mediaResult.FileStream;
             _currentlyLoadedPath = path;
 
             CalculatePreviewOffsets(targetItem);
 
-            _activeMediaOpenedHandler = (sender, args) =>
+            TypedEventHandler<MediaPlayer, object>? openedHandler = null;
+            openedHandler = (sender, args) =>
             {
-                if (_activeMediaOpenedHandler != null)
+                var current = Interlocked.Exchange(ref _activeMediaOpenedHandler, null);
+                if (current != null)
                 {
-                    try { sender.MediaOpened -= _activeMediaOpenedHandler; } catch { }
-                    _activeMediaOpenedHandler = null;
+                    try { sender.MediaOpened -= current; } catch { }
                 }
 
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || loadGen != Volatile.Read(ref _playbackLoadGeneration)) return;
 
                 App.MainDispatcher?.TryEnqueue(() =>
                 {
@@ -959,12 +965,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 });
             };
 
+            _activeMediaOpenedHandler = openedHandler;
+
             _activeMediaFailedHandler = (sender, args) =>
             {
-                if (_activeMediaFailedHandler != null)
+                var current = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
+                if (current != null)
                 {
-                    try { sender.MediaFailed -= _activeMediaFailedHandler; } catch { }
-                    _activeMediaFailedHandler = null;
+                    try { sender.MediaFailed -= current; } catch { }
                 }
                 Debug.WriteLine($"[VideoHoverPreview] MediaPlayer error: {args.Error} ({args.ErrorMessage})");
             };
@@ -1199,8 +1207,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         var targetSeries = (_activeItem?.IsSeries == true && _activeItem.Episodes?.Count > 0) ? _activeItem : _effectiveParentSeries;
         bool inWatchlist = _activeItem != null && ((targetSeries?.Episodes?.Count > 0)
-            ? targetSeries.Episodes.Any(ep => AppServices.Playback.Queue.Any(t => t.Equals(ep) || t.Id == ep.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == ep.SourcePath)))
-            : AppServices.Playback.Queue.Any(t => t.Equals(_activeItem) || t.Id == _activeItem.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == _activeItem.SourcePath)));
+            ? targetSeries.Episodes.Any(ep => AppServices.Playback.Queue.Any(t => IsQueueMatch(t, ep)))
+            : AppServices.Playback.Queue.Any(t => IsQueueMatch(t, _activeItem)));
         UpdateWatchlistVisuals(inWatchlist);
         UpdateFavoriteVisuals((_activeItem?.IsFavorite == true) || (targetSeries?.IsFavorite == true));
         UpdateSelectionVisuals(_activeItem?.IsSelected == true || _activeSourceCard?.IsSelected == true || targetSeries?.IsSelected == true);
@@ -2923,19 +2931,19 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (player == null) return;
         try
         {
-            if (_activeMediaOpenedHandler != null)
+            var opened = Interlocked.Exchange(ref _activeMediaOpenedHandler, null);
+            if (opened != null)
             {
-                player.MediaOpened -= _activeMediaOpenedHandler;
-                _activeMediaOpenedHandler = null;
+                player.MediaOpened -= opened;
             }
         }
         catch { }
         try
         {
-            if (_activeMediaFailedHandler != null)
+            var failed = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
+            if (failed != null)
             {
-                player.MediaFailed -= _activeMediaFailedHandler;
-                _activeMediaFailedHandler = null;
+                player.MediaFailed -= failed;
             }
         }
         catch { }
@@ -2948,6 +2956,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     private void CleanupActiveSources()
     {
+        Interlocked.Increment(ref _playbackLoadGeneration);
         try
         {
             if (_sharedPlayer != null)
@@ -3674,8 +3683,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             // Synchronize all toggle button states in expanded view
             bool inWatchlist = displayItem.Episodes?.Count > 0
-                ? displayItem.Episodes.Any(ep => AppServices.Playback.Queue.Any(t => t.Equals(ep) || t.Id == ep.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == ep.SourcePath)))
-                : AppServices.Playback.Queue.Any(t => t.Equals(displayItem) || t.Id == displayItem.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == displayItem.SourcePath));
+                ? displayItem.Episodes.Any(ep => AppServices.Playback.Queue.Any(t => IsQueueMatch(t, ep)))
+                : AppServices.Playback.Queue.Any(t => IsQueueMatch(t, displayItem));
             UpdateWatchlistVisuals(inWatchlist);
             UpdateFavoriteVisuals(displayItem.IsFavorite);
             UpdateSelectionVisuals(displayItem.IsSelected);
@@ -4702,12 +4711,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         if (targetSeries != null && targetSeries.Episodes != null && targetSeries.Episodes.Count > 0)
         {
-            bool anyInQueue = targetSeries.Episodes.Any(ep => AppServices.Playback.Queue.Any(q => q.Equals(ep) || q.Id == ep.Id || (!string.IsNullOrEmpty(q.SourcePath) && q.SourcePath == ep.SourcePath)));
+            bool anyInQueue = targetSeries.Episodes.Any(ep => AppServices.Playback.Queue.Any(q => IsQueueMatch(q, ep)));
             if (!anyInQueue)
             {
                 foreach (var ep in targetSeries.Episodes)
                 {
-                    if (!AppServices.Playback.Queue.Any(q => q.Equals(ep) || q.Id == ep.Id || (!string.IsNullOrEmpty(q.SourcePath) && q.SourcePath == ep.SourcePath)))
+                    if (!AppServices.Playback.Queue.Any(q => IsQueueMatch(q, ep)))
                     {
                         AppServices.Playback.AddToQueue(ep);
                     }
@@ -4720,7 +4729,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 for (int i = queueList.Count - 1; i >= 0; i--)
                 {
                     var qItem = queueList[i];
-                    if (targetSeries.Episodes.Any(ep => ep.Equals(qItem) || ep.Id == qItem.Id || (!string.IsNullOrEmpty(qItem.SourcePath) && qItem.SourcePath == ep.SourcePath)))
+                    if (targetSeries.Episodes.Any(ep => IsQueueMatch(ep, qItem)))
                     {
                         AppServices.Playback.RemoveFromQueueAt(i);
                     }
@@ -4730,7 +4739,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
         else if (_activeItem != null)
         {
-            bool inQueue = AppServices.Playback.Queue.Any(t => t.Equals(_activeItem) || t.Id == _activeItem.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == _activeItem.SourcePath));
+            bool inQueue = AppServices.Playback.Queue.Any(t => IsQueueMatch(t, _activeItem));
             if (!inQueue)
             {
                 AppServices.Playback.AddToQueue(_activeItem);
@@ -4738,7 +4747,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
             else
             {
-                var idx = AppServices.Playback.Queue.ToList().FindIndex(t => t.Equals(_activeItem) || t.Id == _activeItem.Id || (!string.IsNullOrEmpty(t.SourcePath) && t.SourcePath == _activeItem.SourcePath));
+                var idx = AppServices.Playback.Queue.ToList().FindIndex(t => IsQueueMatch(t, _activeItem));
                 if (idx >= 0)
                 {
                     AppServices.Playback.RemoveFromQueueAt(idx);
@@ -5065,22 +5074,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         QualityPillBorder.Visibility = Visibility.Collapsed;
     }
 
+    private static bool IsQueueMatch(MediaItem a, MediaItem b) =>
+        ReferenceEquals(a, b) ||
+        a.Equals(b) ||
+        (!string.IsNullOrEmpty(a.Id) && !string.IsNullOrEmpty(b.Id) && string.Equals(a.Id, b.Id, StringComparison.Ordinal)) ||
+        (!string.IsNullOrEmpty(a.SourcePath) && !string.IsNullOrEmpty(b.SourcePath) && string.Equals(a.SourcePath, b.SourcePath, StringComparison.OrdinalIgnoreCase));
+
     private static string GetVideoContentType(string path) =>
         PreviewPlaybackCoordinator.GetVideoContentType(path);
-
-    private async Task<MediaSource?> CreateMediaSourceForPathAsync(string path, CancellationToken ct)
-    {
-        var result = await PreviewPlaybackCoordinator.CreateMediaSourceForPathAsync(path, ct);
-        if (result.FileStream != null)
-        {
-            _activeFileStream = result.FileStream;
-        }
-        if (result.RandomAccessStream != null)
-        {
-            _activeRandomAccessStream = result.RandomAccessStream;
-        }
-        return result.Source;
-    }
 }
 
 internal static class HoverPreviewGeometryHelper

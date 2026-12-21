@@ -706,7 +706,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 item.Track.Equals(currentTrack) ||
                 (!string.IsNullOrEmpty(item.Track.Id) && string.Equals(item.Track.Id, currentTrack.Id, StringComparison.Ordinal)) ||
                 (!string.IsNullOrEmpty(item.Track.SourcePath) && string.Equals(item.Track.SourcePath, currentTrack.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
-                (playback != null && i == currentQueueIndex));
+                (playback != null && playback.Queue.Count == _allEpisodeItems.Count && i == currentQueueIndex));
 
             item.IsCurrent = isCurrent;
             if (isCurrent)

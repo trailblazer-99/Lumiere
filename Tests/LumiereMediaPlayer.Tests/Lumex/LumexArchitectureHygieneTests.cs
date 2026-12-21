@@ -53,8 +53,8 @@ public class LumexArchitectureHygieneTests
         string lumexXaml = File.ReadAllText(Path.Combine(root, "Pages", "LumexPage.xaml"));
         Assert.IsFalse(lumexXaml.Contains("<RadioButton") && lumexXaml.Contains("DefaultButtonStyle"),
             "LumexPage.xaml must never apply Button-targeted styles to RadioButton controls.");
-        Assert.IsTrue(lumexXaml.Contains("Text=\"Peer-to-peer media Server\""),
-            "LumexPage.xaml must display 'Peer-to-peer media Server' subtitle under Lumex.");
+        Assert.IsTrue(lumexXaml.Contains("Text=\"Stream your videos privately with paired PCs\""),
+            "LumexPage.xaml must display the polished subtitle under Lumex.");
         Assert.IsFalse(lumexXaml.Contains("HardwareEncoderLabel"),
             "LumexPage.xaml must not show the 'Native MF...' hardware encoder banner text.");
         Assert.IsTrue(lumexXaml.Contains("PillAutoSuggestBoxStyle"),
@@ -512,7 +512,7 @@ public class LumexArchitectureHygieneTests
             DateTimeOffset.UtcNow);
 
         var offlineSource = new Lumiere.Domain.Streaming.Policies.PooledMediaSource(
-            new Lumiere.Domain.Streaming.Models.PeerId("peer1"),
+            new Lumiere.Domain.Streaming.Models.PeerId("aaaa0001"),
             "GOURAV-HP",
             IsLocal: false,
             IsOnline: false,
@@ -574,8 +574,8 @@ public class LumexArchitectureHygieneTests
     [TestMethod]
     public void LumexLibraryConsolidator_GroupsTvShowsAndSortsEpisodesLikeMainApp()
     {
-        var onlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("peer_online");
-        var offlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("peer_offline");
+        var onlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("bbbb0001");
+        var offlinePeer = new Lumiere.Domain.Streaming.Models.PeerId("bbbb0002");
 
         Lumiere.Domain.Streaming.Policies.PooledMediaEntry MakeEntry(string key, string title, bool isOnline, string? series = null, int? season = null, int? ep = null)
         {
@@ -754,7 +754,7 @@ public class LumexArchitectureHygieneTests
             await provider.LoadAndIndexSharesAsync();
             await provider.AddSharedFolderAsync(showDir);
 
-            var peerId = new Lumiere.Domain.Streaming.Models.PeerId("local_host");
+            var peerId = new Lumiere.Domain.Streaming.Models.PeerId("cccc0001");
             var rawItems = provider.GetLocalPoolableLibraryItems();
             Assert.AreEqual(6, rawItems.Count);
 

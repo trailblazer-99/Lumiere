@@ -52,51 +52,66 @@
 
         <MenuFlyoutSeparator />
 
-        <!-- Live Telemetry (2-4 Hz Throttled) -->
-        <TextBlock Text="Live Stream Telemetry" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" />
-        <Grid ColumnSpacing="12" RowSpacing="4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <!-- Collapsible Stream Details (calm default; one click for power-user telemetry) -->
+        <Expander
+            IsExpanded="False"
+            HorizontalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch"
+            Padding="0,8,0,0">
+            <Expander.Header>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Stream Details" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.BufferAndSpeedText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                </Grid>
+            </Expander.Header>
+            <Grid ColumnSpacing="12" RowSpacing="4" Padding="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" Style="{StaticResource CaptionTextStyle}" />
-            <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.ActiveTierText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.ActiveTierText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="Transfer vs Source" Style="{StaticResource CaptionTextStyle}" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}">
-                <Run Text="{x:Bind ViewModel.TransferRateText, Mode=OneWay}" />
-                <Run Text=" / " />
-                <Run Text="{x:Bind ViewModel.SourceBitrateText, Mode=OneWay}" />
-            </TextBlock>
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Transfer vs Source" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}">
+                    <Run Text="{x:Bind ViewModel.TransferRateText, Mode=OneWay}" />
+                    <Run Text=" / " />
+                    <Run Text="{x:Bind ViewModel.SourceBitrateText, Mode=OneWay}" />
+                </TextBlock>
 
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" Style="{StaticResource CaptionTextStyle}" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Buffer Health" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.BufferHealthText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <ProgressBar
-                Grid.Row="3"
-                Grid.ColumnSpan="2"
-                Minimum="0"
-                Maximum="100"
-                Value="{x:Bind ViewModel.BufferPercent, Mode=OneWay}"
-                Margin="0,2,0,4" />
+                <ProgressBar
+                    Grid.Row="3"
+                    Grid.ColumnSpan="2"
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{x:Bind ViewModel.BufferPercent, Mode=OneWay}"
+                    Margin="0,2,0,4" />
 
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="Peer Latency" Style="{StaticResource CaptionTextStyle}" />
-            <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Peer Latency" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.RttText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
-            <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" Style="{StaticResource CaptionTextStyle}" />
-            <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxWidth="160" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind ViewModel.EncoderText, Mode=OneWay}" />
-        </Grid>
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxWidth="160" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind ViewModel.EncoderText, Mode=OneWay}" />
+            </Grid>
+        </Expander>
 
-        <!-- Low-Throughput / Relay Warning + One-Click Variable Fallback -->
+        <!-- Low-Throughput / Relay Warning + One-Click Auto Fallback -->
         <Border
             Visibility="{x:Bind ViewModel.IsWarningBannerVisible, Mode=OneWay}"
             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
@@ -108,7 +123,7 @@
                 <TextBlock Text="{x:Bind ViewModel.WarningBannerText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
                 <Button
                     Style="{StaticResource AccentButtonStyle}"
-                    Content="Switch to Variable Quality"
+                    Content="Switch to Auto (Adaptive)"
                     Visibility="{x:Bind ViewModel.CanSwitchToVariableQuality, Mode=OneWay}"
                     Height="32"
                     CornerRadius="{ThemeResource ControlCornerRadius}"

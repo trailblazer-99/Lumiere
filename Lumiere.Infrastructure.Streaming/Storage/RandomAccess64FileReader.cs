@@ -35,6 +35,17 @@ public sealed class RandomAccess64FileReader : IChunkFileReader
             FileShare.ReadWrite | FileShare.Delete,
             FileOptions.RandomAccess | FileOptions.Asynchronous);
 
+        // Verify the opened kernel handle still resolves to the exact canonical file validated by CanonicalShareGuard (blocks reopen TOCTOU swaps).
+        if (OperatingSystem.IsWindows())
+        {
+            string expectedPath = CanonicalShareGuard.NormalizeExtendedPath(canonicalPath);
+            if (!CanonicalShareGuard.TryGetFinalPathFromHandle(handle, out string actualPath) ||
+                !string.Equals(actualPath, expectedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UnauthorizedAccessException("File target changed after share containment verification.");
+            }
+        }
+
         long length = RandomAccess.GetLength(handle);
         if (offset >= length)
         {

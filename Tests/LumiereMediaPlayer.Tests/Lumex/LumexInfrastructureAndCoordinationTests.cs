@@ -786,6 +786,41 @@ public class LumexInfrastructureAndCoordinationTests
         }
     }
 
+    [TestMethod]
+    public void LumexSignalV2_ProvidesForwardSecrecy_AadBinding_AndRejectsDowngradeOrReflection()
+    {
+        using var ecdhA = System.Security.Cryptography.ECDiffieHellman.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        using var ecdhB = System.Security.Cryptography.ECDiffieHellman.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+
+        byte[] pubABytes = ecdhA.PublicKey.ExportSubjectPublicKeyInfo();
+        byte[] pubBBytes = ecdhB.PublicKey.ExportSubjectPublicKeyInfo();
+        var peerA = PeerId.FromPublicKey(pubABytes);
+        var peerB = PeerId.FromPublicKey(pubBBytes);
+        string pubA = Convert.ToBase64String(pubABytes);
+        string privA = Convert.ToBase64String(ecdhA.ExportPkcs8PrivateKey());
+        string pubB = Convert.ToBase64String(pubBBytes);
+        string privB = Convert.ToBase64String(ecdhB.ExportPkcs8PrivateKey());
+
+        var now = DateTimeOffset.UtcNow;
+        string c1 = LumexMeshCoordinator.SealEnvelopePayload("v=0\r\nsecret", peerA, peerB, "offer", "msg1", now, pubB, privA);
+        string c2 = LumexMeshCoordinator.SealEnvelopePayload("v=0\r\nsecret", peerA, peerB, "offer", "msg1", now, pubB, privA);
+
+        Assert.IsTrue(c1.StartsWith("v2:", StringComparison.Ordinal));
+        Assert.AreNotEqual(c1, c2, "Fresh ephemeral ECDH keypair must produce distinct ciphertexts.");
+
+        var env = new SignalingEnvelope("msg1", peerA, peerB, "offer", c1, now);
+        Assert.AreEqual("v=0\r\nsecret", LumexMeshCoordinator.UnsealEnvelopePayload(env, pubA, privB));
+
+        // Tampered envelope metadata (Kind / MessageId / ToPeerId / reflection) must fail AAD authentication.
+        Assert.AreEqual(string.Empty, LumexMeshCoordinator.UnsealEnvelopePayload(env with { Kind = "answer" }, pubA, privB));
+        Assert.AreEqual(string.Empty, LumexMeshCoordinator.UnsealEnvelopePayload(env with { MessageId = "msg2" }, pubA, privB));
+        Assert.AreEqual(string.Empty, LumexMeshCoordinator.UnsealEnvelopePayload(env with { FromPeerId = peerB, ToPeerId = peerA }, pubB, privA));
+
+        // Legacy non-v2 ciphertexts must be rejected on the v2 wire path (no downgrade).
+        string legacy = LumexMeshCoordinator.SealPayloadForPeer("v=0\r\nsecret", pubB, privA);
+        Assert.AreEqual(string.Empty, LumexMeshCoordinator.UnsealEnvelopePayload(env with { CiphertextBase64 = legacy }, pubA, privB));
+    }
+
     private sealed class InMemoryPeerStore : ITrustedPeerStore
     {
         private readonly string _name;

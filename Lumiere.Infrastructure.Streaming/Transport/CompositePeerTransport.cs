@@ -106,14 +106,20 @@ public sealed class CompositePeerTransport : IPeerTransport
         private const byte FlagMiddle = 2;
         private const byte FlagLast = 3;
         private const int EnvelopeHeaderSize = 13; // 8B MessageSeq + 4B TotalLen + 1B Flags + (4B Offset in body)
+        private const int MaxReassemblyEntries = 32;
+        private const long MaxReassemblyTotalBytes = 64L * 1024 * 1024;
+        private static readonly TimeSpan ReassemblyTtl = TimeSpan.FromSeconds(30);
 
         private readonly IPeerConnection _inner;
-        private readonly ConcurrentDictionary<ulong, ReassemblyBuffer> _reassembly = new();
+        private readonly object _reassemblySync = new();
+        private readonly Dictionary<ulong, ReassemblyBuffer> _reassembly = new();
+        private long _reassemblyBytes;
         private long _nextMsgId = 1;
 
         private sealed class ReassemblyBuffer
         {
             public readonly byte[] Buffer;
+            public readonly DateTimeOffset CreatedAtUtc = DateTimeOffset.UtcNow;
             public int ReceivedBytes;
 
             public ReassemblyBuffer(int totalLength) => Buffer = new byte[totalLength];
@@ -181,14 +187,64 @@ public sealed class CompositePeerTransport : IPeerTransport
             int sliceOffset = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(span.Slice(13, 4));
             var sliceData = span.Slice(17);
 
-            var entry = _reassembly.GetOrAdd(msgId, _ => new ReassemblyBuffer(totalLen));
-            if (sliceOffset >= 0 && sliceOffset + sliceData.Length <= entry.Buffer.Length)
+            byte[]? completed = null;
+            lock (_reassemblySync)
             {
-                sliceData.CopyTo(entry.Buffer.AsSpan(sliceOffset));
-                int newTotal = Interlocked.Add(ref entry.ReceivedBytes, sliceData.Length);
-                if (newTotal >= entry.Buffer.Length && _reassembly.TryRemove(msgId, out var completed))
+                EvictStaleReassemblyUnsafe(DateTimeOffset.UtcNow);
+
+                if (!_reassembly.TryGetValue(msgId, out var entry))
                 {
-                    BulkFrameReceived?.Invoke(this, completed.Buffer);
+                    if (_reassembly.Count >= MaxReassemblyEntries || _reassemblyBytes + totalLen > MaxReassemblyTotalBytes)
+                    {
+                        return;
+                    }
+
+                    entry = new ReassemblyBuffer(totalLen);
+                    _reassembly[msgId] = entry;
+                    _reassemblyBytes += totalLen;
+                }
+
+                if (sliceOffset >= 0 && sliceOffset <= entry.Buffer.Length && sliceData.Length <= entry.Buffer.Length - sliceOffset)
+                {
+                    sliceData.CopyTo(entry.Buffer.AsSpan(sliceOffset));
+                    entry.ReceivedBytes += sliceData.Length;
+                    if (entry.ReceivedBytes >= entry.Buffer.Length)
+                    {
+                        _reassembly.Remove(msgId);
+                        _reassemblyBytes = Math.Max(0, _reassemblyBytes - entry.Buffer.Length);
+                        completed = entry.Buffer;
+                    }
+                }
+            }
+
+            if (completed != null)
+            {
+                BulkFrameReceived?.Invoke(this, completed);
+            }
+        }
+
+        private void EvictStaleReassemblyUnsafe(DateTimeOffset nowUtc)
+        {
+            List<ulong>? expired = null;
+            foreach (var kvp in _reassembly)
+            {
+                if (nowUtc - kvp.Value.CreatedAtUtc > ReassemblyTtl)
+                {
+                    expired ??= new List<ulong>();
+                    expired.Add(kvp.Key);
+                }
+            }
+
+            if (expired == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < expired.Count; i++)
+            {
+                if (_reassembly.Remove(expired[i], out var removed))
+                {
+                    _reassemblyBytes = Math.Max(0, _reassemblyBytes - removed.Buffer.Length);
                 }
             }
         }

@@ -117,6 +117,8 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
         }
     }
 
+    private readonly SemaphoreSlim _connectionGate = new(32, 32);
+
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -124,8 +126,24 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
             try
             {
                 var client = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                if (!_connectionGate.Wait(0))
+                {
+                    client.Dispose();
+                    continue;
+                }
+
                 client.NoDelay = true;
-                _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleClientAsync(client, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _connectionGate.Release();
+                    }
+                }, ct);
             }
             catch (OperationCanceledException)
             {
@@ -153,7 +171,25 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
                     return;
                 }
 
-                var (method, path, token, rangeHeader) = request.Value;
+                var (method, path, token, rangeHeader, hostHeader, badRequest) = request.Value;
+                if (badRequest)
+                {
+                    await WriteStatusAsync(stream, "400 Bad Request", socketCts.Token).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!IsAllowedLoopbackHost(hostHeader))
+                {
+                    await WriteStatusAsync(stream, "403 Forbidden", socketCts.Token).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteStatusAsync(stream, "405 Method Not Allowed", socketCts.Token).ConfigureAwait(false);
+                    return;
+                }
 
                 if (path.StartsWith("/direct/", StringComparison.OrdinalIgnoreCase) &&
                     _routes.TryGetValue(path, out var directObj) && directObj is DirectRoute direct)
@@ -250,10 +286,14 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
         long responseLength = total <= 0 ? 0 : (end - start + 1);
         string status = isPartial ? "206 Partial Content" : "200 OK";
 
+        string safeContentType = direct.ContentType.Replace("\r", string.Empty).Replace("\n", string.Empty);
         var sb = new StringBuilder();
         sb.Append($"HTTP/1.1 {status}\r\n");
-        sb.Append($"Content-Type: {direct.ContentType}\r\n");
+        sb.Append($"Content-Type: {safeContentType}\r\n");
         sb.Append("Accept-Ranges: bytes\r\n");
+        sb.Append("X-Content-Type-Options: nosniff\r\n");
+        sb.Append("Cache-Control: no-store\r\n");
+        sb.Append("Cross-Origin-Resource-Policy: same-origin\r\n");
         sb.Append($"Content-Length: {responseLength}\r\n");
         if (isPartial)
         {
@@ -296,19 +336,25 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
 
         if (string.Equals(leaf, "playlist.m3u8", StringComparison.OrdinalIgnoreCase))
         {
-            int segCount = Math.Max(1, (int)Math.Ceiling(variable.TotalDurationSeconds / variable.SegmentDurationSeconds));
+            double safeSegDur = double.IsFinite(variable.SegmentDurationSeconds) && variable.SegmentDurationSeconds >= 0.2
+                ? variable.SegmentDurationSeconds
+                : 2.0;
+            double safeTotalDur = double.IsFinite(variable.TotalDurationSeconds) && variable.TotalDurationSeconds > 0
+                ? variable.TotalDurationSeconds
+                : safeSegDur;
+            int segCount = Math.Clamp((int)Math.Ceiling(safeTotalDur / safeSegDur), 1, 50_000);
             var sb = new StringBuilder();
             sb.AppendLine("#EXTM3U");
             sb.AppendLine("#EXT-X-VERSION:7");
-            sb.AppendLine($"#EXT-X-TARGETDURATION:{(int)Math.Ceiling(variable.SegmentDurationSeconds)}");
+            sb.AppendLine($"#EXT-X-TARGETDURATION:{(int)Math.Ceiling(safeSegDur)}");
             sb.AppendLine("#EXT-X-MEDIA-SEQUENCE:0");
             sb.AppendLine("#EXT-X-PLAYLIST-TYPE:VOD");
             sb.AppendLine($"#EXT-X-MAP:URI=\"init.mp4?token={tokenParam}\"");
 
             for (int i = 0; i < segCount; i++)
             {
-                double remaining = Math.Max(0.2, variable.TotalDurationSeconds - (i * variable.SegmentDurationSeconds));
-                double dur = Math.Min(variable.SegmentDurationSeconds, remaining);
+                double remaining = Math.Max(0.2, safeTotalDur - (i * safeSegDur));
+                double dur = Math.Min(safeSegDur, remaining);
                 sb.AppendLine($"#EXTINF:{dur:F3},");
                 sb.AppendLine($"seg_{i}.m4s?token={tokenParam}");
             }
@@ -353,13 +399,15 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
         await WriteStatusAsync(stream, "404 Not Found", ct).ConfigureAwait(false);
     }
 
-    private static async Task<(string Method, string Path, string Token, string? Range)?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+    private static async Task<(string Method, string Path, string Token, string? Range, string? Host, bool BadRequest)?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
     {
+        using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        readTimeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
         byte[] buffer = new byte[8192];
         int total = 0;
         while (total < buffer.Length)
         {
-            int n = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct).ConfigureAwait(false);
+            int n = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), readTimeoutCts.Token).ConfigureAwait(false);
             if (n <= 0)
             {
                 return null;
@@ -381,6 +429,7 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
                 string target = reqLine[1];
                 string path = target;
                 string token = string.Empty;
+                bool sawToken = false;
 
                 int q = target.IndexOf('?');
                 if (q >= 0)
@@ -391,25 +440,58 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
                     {
                         if (pair.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
                         {
-                            token = Uri.UnescapeDataString(pair["token=".Length..]);
+                            if (sawToken)
+                            {
+                                return (method, path, string.Empty, null, null, true);
+                            }
+
+                            sawToken = true;
+                            try
+                            {
+                                token = Uri.UnescapeDataString(pair["token=".Length..]);
+                            }
+                            catch (UriFormatException)
+                            {
+                                return (method, path, string.Empty, null, null, true);
+                            }
                         }
                     }
                 }
 
                 string? range = null;
+                string? host = null;
                 for (int i = 1; i < lines.Length; i++)
                 {
                     if (lines[i].StartsWith("Range:", StringComparison.OrdinalIgnoreCase))
                     {
                         range = lines[i]["Range:".Length..].Trim();
                     }
+                    else if (lines[i].StartsWith("Host:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        host = lines[i]["Host:".Length..].Trim();
+                    }
                 }
 
-                return (method, path, token, range);
+                return (method, path, token, range, host, false);
             }
         }
 
         return null;
+    }
+
+    private bool IsAllowedLoopbackHost(string? hostHeader)
+    {
+        if (string.IsNullOrWhiteSpace(hostHeader))
+        {
+            return true;
+        }
+
+        return string.Equals(hostHeader, $"127.0.0.1:{Port}", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostHeader, $"localhost:{Port}", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostHeader, $"[::1]:{Port}", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostHeader, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostHeader, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(hostHeader, "[::1]", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool ValidateToken(string expected, string actual)
@@ -429,7 +511,8 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
 
     private static Task WriteBytesResponseAsync(NetworkStream stream, string status, string contentType, ReadOnlyMemory<byte> payload, int contentLength, CancellationToken ct)
     {
-        string headers = $"HTTP/1.1 {status}\r\nContent-Type: {contentType}\r\nAccept-Ranges: bytes\r\nContent-Length: {contentLength}\r\nConnection: close\r\n\r\n";
+        string safeContentType = contentType.Replace("\r", string.Empty).Replace("\n", string.Empty);
+        string headers = $"HTTP/1.1 {status}\r\nContent-Type: {safeContentType}\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Length: {contentLength}\r\nConnection: close\r\n\r\n";
         return WriteHeaderAndBodyAsync(stream, Encoding.ASCII.GetBytes(headers), payload, ct);
     }
 

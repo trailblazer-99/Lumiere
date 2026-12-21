@@ -86,7 +86,8 @@ public static class ThemeHelper
 
     private static readonly ConditionalWeakTable<Border, object> _shadowLoadHooked = new ConditionalWeakTable<Border, object>();
 
-    private static readonly HashSet<Popup> _hookedPopups = new HashSet<Popup>();
+    private static readonly ConditionalWeakTable<Popup, object> _hookedPopups = new();
+    private static readonly object _hookedPopupMarker = new();
 
     public static bool IsBatterySaverActive => SystemAccentProvider.IsBatterySaverActive;
 
@@ -1791,9 +1792,9 @@ public static class ThemeHelper
                     {
                         anyNewlyOpenedPopup = true;
                     }
-                    if (!_hookedPopups.Contains(item4))
+                    if (!_hookedPopups.TryGetValue(item4, out _))
                     {
-                        _hookedPopups.Add(item4);
+                        _hookedPopups.Add(item4, _hookedPopupMarker);
                         item4.Closed += (object? s, object e) =>
                         {
                             if (s is Popup popup)

@@ -210,6 +210,13 @@ public static class MediaFlyoutHelper
         {
             try
             {
+                var xamlRoot = targetElement?.XamlRoot ?? App.MainWindowContent?.XamlRoot;
+                bool confirmed = await ConfirmDestructiveAsync(
+                    xamlRoot,
+                    "Remove item?",
+                    $"Remove \"{item.Title}\" from your library and recently played history? The file on disk will not be deleted.");
+                if (!confirmed) return;
+
                 await MediaLibraryService.RemoveTrackAsync(item);
                 await AppServices.History.RemoveFromHistoryAsync(item);
                 onRemoved?.Invoke();
@@ -271,9 +278,19 @@ public static class MediaFlyoutHelper
             Margin = new Thickness(0, 10, 0, 0)
         };
 
+        var errorText = new TextBlock
+        {
+            Foreground = ThemeResourceHelper.GetThemeBrush("SystemFillColorCriticalBrush")
+                ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 77, 77)),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(inputTextBox);
         panel.Children.Add(descTextBox);
+        panel.Children.Add(errorText);
 
         var dialog = new ContentDialog
         {
@@ -285,15 +302,143 @@ public static class MediaFlyoutHelper
             XamlRoot = xamlRoot
         };
 
+        dialog.Closing += (_, args) =>
+        {
+            if (args.Result != ContentDialogResult.Primary) return;
+            string candidate = inputTextBox.Text?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                errorText.Text = "Please enter a playlist name.";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
+            if (MediaLibraryService.Playlists.Any(p => string.Equals(p.Name?.Trim(), candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                errorText.Text = $"A playlist named \"{candidate}\" already exists.";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
+            errorText.Visibility = Visibility.Collapsed;
+        };
+
         var result = await ShowDialogSafeAsync(dialog);
         if (result == ContentDialogResult.Primary)
         {
-            string name = string.IsNullOrWhiteSpace(inputTextBox.Text) ? "New Playlist" : inputTextBox.Text.Trim();
+            string name = inputTextBox.Text!.Trim();
             string desc = descTextBox.Text?.Trim() ?? string.Empty;
             await MediaLibraryService.CreatePlaylistAsync(name, desc, list);
             return true;
         }
         return false;
+    }
+
+    public static async Task<bool> ShowEditPlaylistDialogAsync(Playlist playlist, XamlRoot? xamlRoot)
+    {
+        if (playlist == null || !playlist.IsEditable || xamlRoot == null) return false;
+
+        var inputTextBox = new TextBox
+        {
+            PlaceholderText = "Playlist Name",
+            Text = playlist.Name ?? string.Empty
+        };
+
+        var descTextBox = new TextBox
+        {
+            PlaceholderText = "Description (optional)",
+            Text = playlist.Description ?? string.Empty,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        var errorText = new TextBlock
+        {
+            Foreground = ThemeResourceHelper.GetThemeBrush("SystemFillColorCriticalBrush")
+                ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 77, 77)),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(inputTextBox);
+        panel.Children.Add(descTextBox);
+        panel.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Edit Playlist",
+            Content = panel,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = xamlRoot
+        };
+
+        dialog.Closing += (_, args) =>
+        {
+            if (args.Result != ContentDialogResult.Primary) return;
+            string candidate = inputTextBox.Text?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                errorText.Text = "Please enter a playlist name.";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
+            if (MediaLibraryService.Playlists.Any(p =>
+                !string.Equals(p.Id, playlist.Id, StringComparison.Ordinal) &&
+                string.Equals(p.Name?.Trim(), candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                errorText.Text = $"A playlist named \"{candidate}\" already exists.";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
+            errorText.Visibility = Visibility.Collapsed;
+        };
+
+        var result = await ShowDialogSafeAsync(dialog);
+        if (result == ContentDialogResult.Primary)
+        {
+            return await MediaLibraryService.RenamePlaylistAsync(
+                playlist.Id,
+                inputTextBox.Text!.Trim(),
+                descTextBox.Text?.Trim() ?? string.Empty);
+        }
+        return false;
+    }
+
+    public static async Task<bool> ConfirmDestructiveAsync(
+        XamlRoot? xamlRoot,
+        string title,
+        string message,
+        string primaryButtonText = "Remove")
+    {
+        if (xamlRoot == null) return false;
+
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            PrimaryButtonText = primaryButtonText,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = xamlRoot
+        };
+
+        return await ShowDialogSafeAsync(dialog) == ContentDialogResult.Primary;
+    }
+
+    public static bool IsTextInputFocused(XamlRoot? xamlRoot, object? originalSource)
+    {
+        if (originalSource is TextBox or AutoSuggestBox or PasswordBox or RichEditBox or ComboBox or NumberBox)
+        {
+            return true;
+        }
+        if (xamlRoot == null) return false;
+        var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot);
+        return focused is TextBox or AutoSuggestBox or PasswordBox or RichEditBox or ComboBox or NumberBox;
     }
 
     private static readonly System.Threading.SemaphoreSlim _dialogLock = new(1, 1);

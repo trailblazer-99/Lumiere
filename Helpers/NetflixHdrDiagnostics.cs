@@ -46,6 +46,13 @@ internal static class NetflixHdrDiagnostics
             await LogLock.WaitAsync();
             try
             {
+                const long MaxLogBytes = 2 * 1024 * 1024;
+                if (File.Exists(path) && new FileInfo(path).Length > MaxLogBytes)
+                {
+                    string backupPath = path + ".old";
+                    File.Move(path, backupPath, overwrite: true);
+                }
+
                 await File.AppendAllTextAsync(path, entry + Environment.NewLine);
             }
             finally

@@ -82,9 +82,10 @@
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="10,4"
-                                VerticalAlignment="Center">
+                                VerticalAlignment="Center"
+                                ToolTipService.ToolTip="Your device's short Lumex identifier">
                                 <TextBlock Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="1">
-                                    <Run Text="Peer ID:" />
+                                    <Run Text="ID:" />
                                     <Run Text="{x:Bind ViewModel.LocalPeerShortId, Mode=OneWay}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </TextBlock>
                             </Border>
@@ -108,7 +109,7 @@
                                 </StackPanel>
                             </Border>
                         </controls:WrapPanel>
-                        <TextBlock Style="{StaticResource PageSubtitleTextStyle}" Text="Peer-to-peer media Server" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource PageSubtitleTextStyle}" Text="Stream your videos privately with paired PCs" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
 
                     <controls:WrapPanel
@@ -271,7 +272,7 @@
                                                                     <Button
                                                                         Grid.Column="1"
                                                                         Style="{StaticResource DefaultButtonStyle}"
-                                                                        Content="Kick"
+                                                                        Content="Stop stream"
                                                                         Height="30"
                                                                         Padding="10,0"
                                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
@@ -398,8 +399,8 @@
                     Severity="Informational"
                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
 
-                <!-- Connected Devices Strip -->
-                <StackPanel Spacing="10">
+                <!-- Connected Devices Strip (hidden completely when no computers are paired) -->
+                <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.HasTrustedPeers, Mode=OneWay}">
                     <Grid ColumnSpacing="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -410,7 +411,7 @@
                             <ColumnDefinition x:Name="PeersHeaderCol1" Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource SectionHeaderTextStyle}" Text="Paired Computers" Margin="0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="PeersHeaderHint" Grid.Row="0" Grid.Column="1" Text="Pair once — stays saved until you unpair" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock x:Name="PeersHeaderHint" Grid.Row="0" Grid.Column="1" Text="Saved until you unpair" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
                     </Grid>
 
                     <Border
@@ -418,8 +419,7 @@
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         CornerRadius="{StaticResource CardCornerRadiusFull}"
-                        Padding="12"
-                        Visibility="{x:Bind ViewModel.HasTrustedPeers, Mode=OneWay}">
+                        Padding="12">
                         <ItemsRepeater x:Name="TrustedPeersRepeater" ItemsSource="{x:Bind ViewModel.TrustedPeers, Mode=OneWay}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinColumnSpacing="12" MinRowSpacing="10" MinItemWidth="340" MinItemHeight="68" ItemsJustification="Start" />

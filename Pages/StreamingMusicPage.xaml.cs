@@ -60,6 +60,7 @@ namespace LumiereMediaPlayer.Pages
             }, 50f, 1.08f);
 
             UpdateQuickFilterHighlights();
+            UpdateActiveFiltersBadge();
             ComboBoxHelper.ApplyBackdropToVisualTree(this);
         }
 
@@ -81,6 +82,32 @@ namespace LumiereMediaPlayer.Pages
             else if (e.PropertyName == nameof(ViewModel.SelectedRegion))
             {
                 DispatcherQueue?.TryEnqueue(UpdateTrendingCaption);
+            }
+            else if (e.PropertyName is nameof(ViewModel.SearchFilter)
+                     or nameof(ViewModel.SelectedGenre)
+                     or nameof(ViewModel.SelectedSortOrder))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateActiveFiltersBadge);
+            }
+        }
+
+        private void UpdateActiveFiltersBadge()
+        {
+            if (ActiveFiltersBadge == null || ActiveFiltersCountText == null) return;
+            int count = 0;
+            if (!string.Equals(ViewModel.SearchFilter, "Songs", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedGenre, "All Genres", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedSortOrder, "Popularity", StringComparison.OrdinalIgnoreCase)) count++;
+            ActiveFiltersCountText.Text = count.ToString();
+            ActiveFiltersBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnFiltersFlyoutOpening(object sender, object e)
+        {
+            UpdateActiveFiltersBadge();
+            if (FiltersFlyoutPanel != null)
+            {
+                ComboBoxHelper.ApplyBackdropToVisualTree(FiltersFlyoutPanel);
             }
         }
 
@@ -449,7 +476,11 @@ namespace LumiereMediaPlayer.Pages
                         if (border.Child is Grid noAnimGrid)
                         {
                             var hoverOverlay = noAnimGrid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
-                            if (hoverOverlay != null) hoverOverlay.Opacity = 1.0;
+                            if (hoverOverlay != null)
+                            {
+                                hoverOverlay.IsHitTestVisible = true;
+                                hoverOverlay.Opacity = 1.0;
+                            }
                         }
                         if (ThemeResourceHelper.TryGetThemeBrush("AccentFillColorDefaultBrush", out var noAnimAccent))
                         {
@@ -502,6 +533,7 @@ namespace LumiereMediaPlayer.Pages
                         var hoverOverlay = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
                         if (hoverOverlay != null)
                         {
+                            hoverOverlay.IsHitTestVisible = true;
                             var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hoverOverlay);
                             var overlayAnim = compositor.CreateScalarKeyFrameAnimation();
                             overlayAnim.InsertKeyFrame(1.0f, 1.0f);
@@ -530,7 +562,11 @@ namespace LumiereMediaPlayer.Pages
                         if (border.Child is Grid noAnimGrid)
                         {
                             var hoverOverlay = noAnimGrid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
-                            if (hoverOverlay != null) hoverOverlay.Opacity = 0.0;
+                            if (hoverOverlay != null)
+                            {
+                                hoverOverlay.Opacity = 0.0;
+                                hoverOverlay.IsHitTestVisible = false;
+                            }
                         }
                         if (ThemeResourceHelper.TryGetThemeBrush("CardStrokeColorDefaultBrush", out var noAnimDefault))
                         {
@@ -564,6 +600,7 @@ namespace LumiereMediaPlayer.Pages
                         var hoverOverlay = grid.Children.OfType<Border>().FirstOrDefault(b => b.Name == "HoverOverlay");
                         if (hoverOverlay != null)
                         {
+                            hoverOverlay.IsHitTestVisible = false;
                             var overlayVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(hoverOverlay);
                             var overlayAnim = compositor.CreateScalarKeyFrameAnimation();
                             overlayAnim.InsertKeyFrame(1.0f, 0.0f);

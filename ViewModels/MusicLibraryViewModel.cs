@@ -193,6 +193,13 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
             genreList.AddRange(genres);
             AvailableGenres.UpdateInPlace(genreList);
 
+            if (!string.Equals(SelectedGenre, "All", StringComparison.OrdinalIgnoreCase) &&
+                !genreList.Any(g => string.Equals(g, SelectedGenre, StringComparison.OrdinalIgnoreCase)))
+            {
+                SelectedGenre = "All";
+                return;
+            }
+
             ApplySortAndFilter();
         });
     }
@@ -282,9 +289,26 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
 
             if (version == _searchVersion)
             {
+                IEnumerable<MediaItem> result = filtered;
+                if (!string.Equals(SelectedGenre, "All", StringComparison.OrdinalIgnoreCase))
+                {
+                    result = result.Where(t => string.Equals(t.Genre, SelectedGenre, StringComparison.OrdinalIgnoreCase));
+                }
+                result = SelectedSort switch
+                {
+                    "Title (A-Z)" => result.OrderBy(t => t.Title),
+                    "Title (Z-A)" => result.OrderByDescending(t => t.Title),
+                    "Artist (A-Z)" => result.OrderBy(t => t.Artist),
+                    "Artist (Z-A)" => result.OrderByDescending(t => t.Artist),
+                    "Album (A-Z)" => result.OrderBy(t => t.Album),
+                    "Duration (Longest)" => result.OrderByDescending(t => t.Duration),
+                    "Duration (Shortest)" => result.OrderBy(t => t.Duration),
+                    _ => result
+                };
+                var finalResults = result.ToList();
                 _dispatcherQueue.TryEnqueue(() =>
                 {
-                    Tracks.UpdateInPlace(filtered);
+                    Tracks.UpdateInPlace(finalResults);
                 });
             }
         }

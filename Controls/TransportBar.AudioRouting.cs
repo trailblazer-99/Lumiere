@@ -81,7 +81,9 @@ public sealed partial class TransportBar : UserControl
         if (delta != 0)
         {
             double step = delta > 0 ? 5 : -5;
-            double current = VolumeSlider != null ? VolumeSlider.Value : Volume;
+            double current = (IsMuted && delta > 0)
+                ? Volume
+                : (VolumeSlider != null ? VolumeSlider.Value : Volume);
             if (IsMuted && delta > 0)
             {
                 IsMuted = false;
@@ -590,7 +592,8 @@ public sealed partial class TransportBar : UserControl
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
     {
-        if (sender is RadioMenuFlyoutItem radioItem && radioItem.Tag is string speedStr && double.TryParse(speedStr, out double speed))
+        if (sender is RadioMenuFlyoutItem radioItem && radioItem.Tag is string speedStr &&
+            double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double speed))
         {
             try
             {
@@ -599,7 +602,8 @@ public sealed partial class TransportBar : UserControl
             }
             catch { }
         }
-        else if (sender is MenuFlyoutItem item && item.Tag is string speedStr2 && double.TryParse(speedStr2, out double speed2))
+        else if (sender is MenuFlyoutItem item && item.Tag is string speedStr2 &&
+            double.TryParse(speedStr2, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double speed2))
         {
             try
             {
@@ -698,7 +702,15 @@ public sealed partial class TransportBar : UserControl
                         valueTexts[index].Text = $"{(int)ev.NewValue}dB";
                         if (!isApplyingPreset && presetCombo.SelectedItem?.ToString() != "Custom")
                         {
-                            presetCombo.SelectedItem = EqualizerPreset.Custom;
+                            presetCombo.Tag = "SwitchingToCustomFromSlider";
+                            try
+                            {
+                                presetCombo.SelectedItem = EqualizerPreset.Custom;
+                            }
+                            finally
+                            {
+                                presetCombo.Tag = null;
+                            }
                         }
                     };
                     cell.Children.Add(sliders[i]);
@@ -720,6 +732,10 @@ public sealed partial class TransportBar : UserControl
 
                 presetCombo.SelectionChanged += (s, ev) =>
                 {
+                    if (presetCombo.Tag as string == "SwitchingToCustomFromSlider")
+                    {
+                        return;
+                    }
                     if (presetCombo.SelectedItem is EqualizerPreset p)
                     {
                         float[] presetGains = p == EqualizerPreset.Custom

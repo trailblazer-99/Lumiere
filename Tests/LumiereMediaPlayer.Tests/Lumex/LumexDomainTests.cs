@@ -377,4 +377,23 @@ public class LumexDomainTests
         Assert.IsTrue(climbed.ShouldSwitch);
         Assert.AreEqual(AbrProfile.StandardLadder[2].Id, climbed.TargetVariableProfile?.Id);
     }
+
+    [TestMethod]
+    public void PeerId_And_ScopedSessionToken_RejectTraversalAndFailClosed()
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => new PeerId("../secret"));
+        Assert.ThrowsExactly<ArgumentException>(() => new PeerId("peer\\escape"));
+        Assert.ThrowsExactly<ArgumentException>(() => new PeerId("not-hex!"));
+        Assert.ThrowsExactly<ArgumentException>(() => new PeerId(new string('a', 65)));
+
+        var peerId = new PeerId("aabbccdd");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        var scoped = new ScopedSessionToken(Guid.NewGuid(), peerId, shareId, mediaId, now, now.AddMinutes(5));
+        Assert.IsTrue(scoped.IsValidAt(now.AddMinutes(1), peerId, shareId, mediaId));
+        Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: null, requestedMediaId: mediaId));
+        Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: shareId, requestedMediaId: null));
+    }
 }

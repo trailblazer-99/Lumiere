@@ -28,7 +28,11 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         var appData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
         var logFolder = System.IO.Path.Combine(appData, "LumiereMediaPlayer");
-        var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n";
+        string redacted = System.Text.RegularExpressions.Regex.Replace(
+            message,
+            @"(?i)([?&](?:token|api_key|apiKey|key)=)[^&\s""']+",
+            "$1***");
+        var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {redacted}\n";
         RollingFileLogger.Enqueue(logFolder, "playback_log.txt", "playback_log.bak.txt", line);
     }
 

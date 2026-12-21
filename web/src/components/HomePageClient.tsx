@@ -96,7 +96,9 @@ export function HomePageClient({
           Lumière Media Player Web App
         </h1>
         {/* Full-Viewport Authentic Web Copy of Lumière Media Player */}
-        <LumiereAppCanvas latestVersion={feed.latestVersion} />
+        <section id="app">
+          <LumiereAppCanvas latestVersion={feed.latestVersion} />
+        </section>
 
         {/* Clean Windows Desktop Install & Releases Section Below */}
         <div className={styles.lowerBand}>

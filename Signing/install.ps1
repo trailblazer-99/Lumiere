@@ -47,13 +47,13 @@ if (-not $isAdmin) {
     
     $scriptPath = $MyInvocation.MyCommand.Definition
     if (-not $scriptPath -or -not (Test-Path $scriptPath)) {
-        # Running from memory / one-liner (irm | iex)
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((irm https://trailblazer-99.github.io/Lumiere/install.ps1)))
-        $args = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        Write-ErrMsg "Please download and save Install-Lumiere.ps1 locally before running it so the script can be inspected and elevated safely."
+        exit 1
     } else {
-        $args = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`""
-        if ($PackagePath) { $args += " -PackagePath `"$PackagePath`"" }
-        if ($CertificatePath) { $args += " -CertificatePath `"$CertificatePath`"" }
+        $escapedScript = $scriptPath.Replace('"', '""')
+        $args = "-NoProfile -ExecutionPolicy Bypass -File `"$escapedScript`""
+        if ($PackagePath) { $args += " -PackagePath `"$($PackagePath.Replace('"', '""'))`"" }
+        if ($CertificatePath) { $args += " -CertificatePath `"$($CertificatePath.Replace('"', '""'))`"" }
         if ($SkipLaunch) { $args += " -SkipLaunch" }
         if ($NonInteractive) { $args += " -NonInteractive" }
     }
@@ -75,7 +75,6 @@ try {
         New-Item -Path $regPath -Force | Out-Null
     }
     Set-ItemProperty -Path $regPath -Name "AllowAllTrustedApps" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $regPath -Name "AllowDevelopmentWithoutDevLicense" -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
     Write-Ok "Sideloading policies confirmed (AllowAllTrustedApps = 1)."
 } catch {
     Write-WarnMsg "Could not set sideloading registry policy automatically: $($_.Message)"
@@ -107,14 +106,19 @@ try {
             } elseif ($localDir -and (Test-Path (Join-Path $localDir "..\Signing\LumiereMediaPlayer.cer"))) {
                 $certCandidate = Join-Path $localDir "..\Signing\LumiereMediaPlayer.cer"
             } else {
-                # Download certificate from GitHub Pages
-                $certCandidate = Join-Path $env:TEMP "LumiereMediaPlayer.cer"
+                # Download certificate from GitHub Pages into an isolated per-run folder
+                $tempRunDir = Join-Path $env:TEMP ("LumiereSetup_" + [Guid]::NewGuid().ToString("N"))
+                New-Item -Path $tempRunDir -ItemType Directory -Force | Out-Null
+                $certCandidate = Join-Path $tempRunDir "LumiereMediaPlayer.cer"
                 Write-Host "    Downloading certificate from GitHub Pages..." -ForegroundColor Gray
                 Invoke-WebRequest -Uri "https://trailblazer-99.github.io/Lumiere/LumiereMediaPlayer.cer" -OutFile $certCandidate -UseBasicParsing -TimeoutSec 15
             }
         }
 
         $certObj = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certCandidate)
+        if ($certObj.Thumbprint -ne $expectedThumbprint) {
+            throw "Certificate thumbprint mismatch (got '$($certObj.Thumbprint)', expected '$expectedThumbprint'). Aborting import."
+        }
         $store.Add($certObj)
         Write-Ok "Imported Lumiere certificate (Thumbprint: $($certObj.Thumbprint)) into LocalMachine\TrustedPeople."
         $certFound = $true
@@ -161,19 +165,37 @@ if (-not $targetPackage -or -not (Test-Path $targetPackage)) {
         }
 
         $downloadUrl = $bundleAsset.browser_download_url
-        $tempBundle = Join-Path $env:TEMP $bundleAsset.name
-        Write-Host "    Downloading $($bundleAsset.name) ($([math]::Round($bundleAsset.size / 1MB, 1)) MB)..." -ForegroundColor Cyan
+        $parsedUrl = [Uri]$downloadUrl
+        $allowedHosts = @("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "trailblazer-99.github.io")
+        if ($parsedUrl.Scheme -ne "https" -or ($allowedHosts -notcontains $parsedUrl.Host.ToLowerInvariant())) {
+            throw "Untrusted package download URL: $downloadUrl"
+        }
+
+        $safeFileName = [System.IO.Path]::GetFileName([string]$bundleAsset.name)
+        if (-not $safeFileName -or $safeFileName -notmatch '^[A-Za-z0-9._\-]+\.(msixbundle|msix)$') {
+            throw "Unexpected release asset filename: $($bundleAsset.name)"
+        }
+
+        $tempRunDir = Join-Path $env:TEMP ("LumiereSetup_" + [Guid]::NewGuid().ToString("N"))
+        New-Item -Path $tempRunDir -ItemType Directory -Force | Out-Null
+        $tempBundle = Join-Path $tempRunDir $safeFileName
+        Write-Host "    Downloading $safeFileName ($([math]::Round($bundleAsset.size / 1MB, 1)) MB)..." -ForegroundColor Cyan
         
         # Use curl if available for high-speed download with progress, otherwise Invoke-WebRequest
         if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-            & curl.exe -L -# -o $tempBundle $downloadUrl
+            & curl.exe --proto "=https" --tlsv1.2 -L -# -o $tempBundle $downloadUrl
         } else {
             Invoke-WebRequest -Uri $downloadUrl -OutFile $tempBundle -UseBasicParsing
         }
 
         if (Test-Path $tempBundle) {
+            $sig = Get-AuthenticodeSignature -FilePath $tempBundle
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
+                Remove-Item -Path $tempBundle -Force -ErrorAction SilentlyContinue
+                throw "Package signer thumbprint verification failed (expected '$expectedThumbprint')."
+            }
             $targetPackage = $tempBundle
-            Write-Ok "Downloaded release bundle to $tempBundle."
+            Write-Ok "Downloaded and verified release bundle at $tempBundle."
         } else {
             throw "Failed to download release bundle."
         }

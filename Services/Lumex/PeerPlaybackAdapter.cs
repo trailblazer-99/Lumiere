@@ -524,7 +524,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
     private string? ResolvePosterForPlayback(VirtualMediaItem media)
     {
-        if (!string.IsNullOrWhiteSpace(media.PosterUrl) && media.PosterUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(media.PosterUrl) && ViewModels.Lumex.LumexViewModel.IsSafeRemoteArtworkUrl(media.PosterUrl))
         {
             return media.PosterUrl;
         }
@@ -535,7 +535,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
     private string? ResolveBackdropForPlayback(VirtualMediaItem media, string? fallbackPoster)
     {
-        if (!string.IsNullOrWhiteSpace(media.BackdropUrl) && media.BackdropUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(media.BackdropUrl) && ViewModels.Lumex.LumexViewModel.IsSafeRemoteArtworkUrl(media.BackdropUrl))
         {
             return media.BackdropUrl;
         }

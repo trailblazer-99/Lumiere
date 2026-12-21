@@ -486,6 +486,17 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const createdObjectUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const urls = createdObjectUrlsRef.current;
+    return () => {
+      urls.forEach((u) => {
+        try { URL.revokeObjectURL(u); } catch { }
+      });
+      urls.length = 0;
+    };
+  }, []);
 
   const [navView, setNavView] = useState<NavViewId>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -589,7 +600,7 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
 
   // Simulated tick when playing preview (real <video>/<audio> overrides via timeupdate)
   useEffect(() => {
-    if (!isPlaying || playerMode === 'local-video') return;
+    if (!isPlaying || playerMode === 'local-video' || (playerMode === 'audio' && audioRef.current?.src)) return;
     const id = window.setInterval(() => {
       setCurrentSec((s) => (s + 1 >= durationSec ? 0 : s + 1));
     }, 1000);
@@ -599,9 +610,23 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
   const openDetails = async (item: LumiereMediaEntry) => {
     if (item.localObjectUrl) {
       setActiveMedia(item);
-      setPlayerMode('local-video');
-      setNavView('nowPlaying');
-      setIsPlaying(true);
+      setCurrentSec(0);
+      setDetailsPayload(null);
+      if (item.mediaType === 'music') {
+        videoRef.current?.pause();
+        setPlayerMode('audio');
+        setNavView('nowPlaying');
+        setIsPlaying(true);
+        if (audioRef.current) {
+          audioRef.current.src = item.localObjectUrl;
+          void audioRef.current.play().catch(() => {});
+        }
+      } else {
+        audioRef.current?.pause();
+        setPlayerMode('local-video');
+        setNavView('nowPlaying');
+        setIsPlaying(true);
+      }
       return;
     }
 
@@ -630,6 +655,7 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
     if (!files || files.length === 0) return;
     const added: LumiereMediaEntry[] = Array.from(files).map((f, idx) => {
       const url = URL.createObjectURL(f);
+      createdObjectUrlsRef.current.push(url);
       const isAudio = f.type.startsWith('audio/') || /\.(mp3|flac|wav|m4a|ogg)$/i.test(f.name);
       return {
         id: `local-${Date.now()}-${idx}`,
@@ -656,6 +682,7 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
     setDetailsPayload(null);
 
     if (first.mediaType === 'music') {
+      videoRef.current?.pause();
       setPlayerMode('audio');
       setNavView('nowPlaying');
       if (audioRef.current && first.localObjectUrl) {
@@ -663,6 +690,7 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
         void audioRef.current.play().catch(() => {});
       }
     } else {
+      audioRef.current?.pause();
       setPlayerMode('local-video');
       setNavView('nowPlaying');
     }
@@ -680,6 +708,8 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
   };
 
   const launchTrailer = (entry: LumiereMediaEntry, key: string) => {
+    videoRef.current?.pause();
+    audioRef.current?.pause();
     setActiveMedia(entry);
     setTrailerYoutubeKey(key);
     setPlayerMode('trailer');
@@ -741,7 +771,23 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
     setActiveMedia(next);
     setCurrentSec(0);
     setIsPlaying(true);
-    setPlayerMode(next.localObjectUrl ? 'local-video' : 'hdr-lab');
+    if (next.localObjectUrl) {
+      if (next.mediaType === 'music') {
+        videoRef.current?.pause();
+        setPlayerMode('audio');
+        if (audioRef.current) {
+          audioRef.current.src = next.localObjectUrl;
+          void audioRef.current.play().catch(() => {});
+        }
+      } else {
+        audioRef.current?.pause();
+        setPlayerMode('local-video');
+      }
+    } else {
+      videoRef.current?.pause();
+      audioRef.current?.pause();
+      setPlayerMode('hdr-lab');
+    }
   };
 
   const applyFilterRefresh = (nextSort: 'trending' | 'top_rated', nextGenre: string) => {
@@ -1596,7 +1642,7 @@ export function LumiereAppCanvas({ latestVersion }: { latestVersion: string }) {
                           <div className={styles.realVideoFrame} style={{ aspectRatio: '16 / 9' }}>
                             <iframe
                               title={`${activeMedia.title} Official Trailer`}
-                              src={`https://www.youtube.com/embed/${trailerYoutubeKey}?autoplay=1&rel=0`}
+                              src={`https://www.youtube-nocookie.com/embed/${trailerYoutubeKey}?autoplay=1&rel=0`}
                               style={{ width: '100%', height: '100%', border: 0 }}
                               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                               allowFullScreen

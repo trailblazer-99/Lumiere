@@ -509,7 +509,6 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.OpenFilePositionCorner = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedOpenFilePositionCornerIndex));
-        OnPropertyChanged(nameof(SelectedUpdateChannelIndex));
     }
 
     partial void OnAutomaticLibraryScanChanged(bool value)

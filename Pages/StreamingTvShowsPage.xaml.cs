@@ -35,6 +35,7 @@ namespace LumiereMediaPlayer.Pages
                     VerticalTopRatedButton,
                     VerticalFreeButton
                 }, 50f, 1.08f);
+                UpdateActiveFiltersBadge();
             };
             this.Unloaded += OnUnloaded;
             ViewModel.OnSurpriseMeRequested += OnSurpriseMePicked;
@@ -51,6 +52,38 @@ namespace LumiereMediaPlayer.Pages
                 {
                     _ = LoadTrendingAsync();
                 }
+            }
+            else if (e.PropertyName is nameof(StreamingTvShowsViewModel.SelectedProvider)
+                     or nameof(StreamingTvShowsViewModel.SelectedNetwork)
+                     or nameof(StreamingTvShowsViewModel.SelectedGenre)
+                     or nameof(StreamingTvShowsViewModel.SelectedAccessType)
+                     or nameof(StreamingTvShowsViewModel.SelectedRating)
+                     or nameof(StreamingTvShowsViewModel.SelectedSortOrder))
+            {
+                DispatcherQueue?.TryEnqueue(UpdateActiveFiltersBadge);
+            }
+        }
+
+        private void UpdateActiveFiltersBadge()
+        {
+            if (ActiveFiltersBadge == null || ActiveFiltersCountText == null) return;
+            int count = 0;
+            if (!string.Equals(ViewModel.SelectedProvider, "All Services", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedNetwork, "All Networks", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedGenre, "All Genres", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedAccessType, "All Access Types", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedRating, "All Ratings", StringComparison.OrdinalIgnoreCase)) count++;
+            if (!string.Equals(ViewModel.SelectedSortOrder, "Popularity", StringComparison.OrdinalIgnoreCase)) count++;
+            ActiveFiltersCountText.Text = count.ToString();
+            ActiveFiltersBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnFiltersFlyoutOpening(object sender, object e)
+        {
+            UpdateActiveFiltersBadge();
+            if (FiltersFlyoutPanel != null)
+            {
+                Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(FiltersFlyoutPanel);
             }
         }
 

@@ -322,7 +322,7 @@ public class GlassContainer : ContentControl, IDisposable
         DisposeVisualClip(target);
         using var canvasGeom = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(builder);
         var compPath = new CompositionPath(canvasGeom);
-        using var pathGeom = _compositor.CreatePathGeometry(compPath);
+        var pathGeom = _compositor.CreatePathGeometry(compPath);
         target.Clip = _compositor.CreateGeometricClip(pathGeom);
     }
 
@@ -386,7 +386,8 @@ public class GlassContainer : ContentControl, IDisposable
         if (_effectBrush == null || !ThemeHelper.IsAnimationEnabled) return;
         try
         {
-            float dynamicBlur = (float)Math.Clamp(BlurRadius + Math.Abs(velocityDelta) * 0.15f, BlurRadius, 64.0);
+            double maxBlur = Math.Max(BlurRadius, 64.0);
+            float dynamicBlur = (float)Math.Clamp(BlurRadius + Math.Abs(velocityDelta) * 0.15f, BlurRadius, maxBlur);
             _effectBrush.Properties.InsertScalar("BlurEffect.BlurAmount", dynamicBlur);
         }
         catch { }

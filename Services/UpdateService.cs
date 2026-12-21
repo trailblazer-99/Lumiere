@@ -830,6 +830,16 @@ public static class UpdateService
         return report;
     }
 
+    private const string ExpectedSignerThumbprint = "9BA44958B5874C2D566CC281F1F1634A6BBD5207";
+    private static readonly HashSet<string> TrustedUpdateHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "trailblazer-99.github.io"
+    };
+
     private static string GetUpdateDownloadDirectory()
     {
         try
@@ -838,7 +848,13 @@ public static class UpdateService
         }
         catch
         {
-            return Path.GetTempPath();
+            // Use a per-user directory instead of shared %TEMP% when running unpackaged.
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LumiereMediaPlayer",
+                "Updates");
+            Directory.CreateDirectory(dir);
+            return dir;
         }
     }
 
@@ -898,6 +914,11 @@ public static class UpdateService
         return true;
     }
 
+    internal static bool IsTrustedUpdateHost(Uri uri) =>
+        uri != null &&
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+        TrustedUpdateHosts.Contains(uri.Host);
+
     internal static bool ValidateDownloadedPackageIntegrity(string filePath, string? expectedPackagePath = null)
     {
         try
@@ -913,15 +934,28 @@ public static class UpdateService
                 var doc = XDocument.Load(filePath);
                 var root = doc.Root;
                 if (root == null || root.Name.LocalName != "AppInstaller") return false;
+                bool foundMain = false;
                 foreach (var elem in root.Elements())
                 {
                     if (elem.Name.LocalName is "MainBundle" or "MainPackage")
                     {
                         var uriAttr = elem.Attribute("Uri")?.Value;
-                        return IsSafeUpdateUri(uriAttr, out _);
+                        if (!IsSafeUpdateUri(uriAttr, out _)) return false;
+                        foundMain = true;
+                    }
+                    else if (elem.Name.LocalName == "Dependencies")
+                    {
+                        foreach (var dep in elem.Elements())
+                        {
+                            var depUri = dep.Attribute("Uri")?.Value;
+                            if (!string.IsNullOrWhiteSpace(depUri) && !IsSafeUpdateUri(depUri, out _))
+                            {
+                                return false;
+                            }
+                        }
                     }
                 }
-                return false;
+                return foundMain;
             }
 
             if (extension.Equals(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
@@ -981,6 +1015,17 @@ public static class UpdateService
                 Succeeded = false,
                 Outcome = UpdateInstallOutcome.Failed,
                 StatusMessage = "Update URL is invalid or insecure."
+            };
+        }
+
+        if (httpClientOverride == null && !IsTrustedUpdateHost(safeTargetUri))
+        {
+            Debug.WriteLine($"[UpdateService] Rejected untrusted update host: {safeTargetUri.Host}");
+            return new UpdateInstallResult
+            {
+                Succeeded = false,
+                Outcome = UpdateInstallOutcome.Failed,
+                StatusMessage = "Update host is not trusted."
             };
         }
 
@@ -1258,6 +1303,223 @@ public static class UpdateService
         }
     }
 
+    private static bool VerifyPackageSignatureAndThumbprint(string packagePath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        const uint CERT_E_UNTRUSTEDROOT = 0x800B0109;
+        uint trustStatus = CheckAuthenticodeTrust(packagePath);
+        if (trustStatus != 0 && trustStatus != CERT_E_UNTRUSTEDROOT)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(packagePath);
+            var sigEntry = archive.Entries.FirstOrDefault(e => e.FullName.Equals("AppxSignature.p7x", StringComparison.OrdinalIgnoreCase));
+            if (sigEntry == null || sigEntry.Length <= 4 || sigEntry.Length > 2 * 1024 * 1024)
+            {
+                return false;
+            }
+
+            using var entryStream = sigEntry.Open();
+            using var ms = new MemoryStream();
+            entryStream.CopyTo(ms);
+            byte[] raw = ms.ToArray();
+            // AppxSignature.p7x starts with the 4-byte "PKCX" magic header before the DER PKCS#7 blob.
+            byte[] pkcs7 = raw.Length > 4 && raw[0] == (byte)'P' && raw[1] == (byte)'K' && raw[2] == (byte)'C' && raw[3] == (byte)'X'
+                ? raw[4..]
+                : raw;
+
+            var thumbprints = ExtractPkcs7CertificateThumbprints(pkcs7);
+            if (trustStatus == 0)
+            {
+                return thumbprints.Count > 0;
+            }
+
+            // Self-signed cert path: require the single embedded signer cert to match the pinned Lumiere thumbprint.
+            return thumbprints.Count == 1 &&
+                   string.Equals(thumbprints[0], ExpectedSignerThumbprint, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[UpdateService] Signature thumbprint check failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static List<string> ExtractPkcs7CertificateThumbprints(byte[] pkcs7Bytes)
+    {
+        var thumbprints = new List<string>();
+        IntPtr rawPtr = Marshal.AllocHGlobal(pkcs7Bytes.Length);
+        IntPtr blobPtr = IntPtr.Zero;
+        IntPtr certStore = IntPtr.Zero;
+        IntPtr cryptMsg = IntPtr.Zero;
+        try
+        {
+            Marshal.Copy(pkcs7Bytes, 0, rawPtr, pkcs7Bytes.Length);
+            var blob = new CryptoApiBlob { cbData = (uint)pkcs7Bytes.Length, pbData = rawPtr };
+            blobPtr = Marshal.AllocHGlobal(Marshal.SizeOf<CryptoApiBlob>());
+            Marshal.StructureToPtr(blob, blobPtr, false);
+
+            const uint CERT_QUERY_OBJECT_BLOB = 2;
+            const uint CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED = 1 << 8;
+            const uint CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED = 1 << 10;
+            const uint CERT_QUERY_FORMAT_FLAG_BINARY = 1 << 1;
+
+            if (!CryptQueryObject(
+                CERT_QUERY_OBJECT_BLOB,
+                blobPtr,
+                CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED | CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+                CERT_QUERY_FORMAT_FLAG_BINARY,
+                0,
+                out _,
+                out _,
+                out _,
+                out certStore,
+                out cryptMsg,
+                out _))
+            {
+                return thumbprints;
+            }
+
+            IntPtr ctxPtr = IntPtr.Zero;
+            while ((ctxPtr = CertEnumCertificatesInStore(certStore, ctxPtr)) != IntPtr.Zero)
+            {
+                var ctx = Marshal.PtrToStructure<CertContext>(ctxPtr);
+                if (ctx.pbCertEncoded != IntPtr.Zero && ctx.cbCertEncoded > 0 && ctx.cbCertEncoded < 128 * 1024)
+                {
+                    byte[] der = new byte[ctx.cbCertEncoded];
+                    Marshal.Copy(ctx.pbCertEncoded, der, 0, der.Length);
+                    using var cert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(der);
+                    thumbprints.Add(cert.Thumbprint);
+                }
+            }
+        }
+        finally
+        {
+            if (certStore != IntPtr.Zero) CertCloseStore(certStore, 0);
+            if (cryptMsg != IntPtr.Zero) CryptMsgClose(cryptMsg);
+            if (blobPtr != IntPtr.Zero) Marshal.FreeHGlobal(blobPtr);
+            Marshal.FreeHGlobal(rawPtr);
+        }
+
+        return thumbprints;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CryptoApiBlob
+    {
+        public uint cbData;
+        public IntPtr pbData;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CertContext
+    {
+        public uint dwCertEncodingType;
+        public IntPtr pbCertEncoded;
+        public uint cbCertEncoded;
+        public IntPtr pCertInfo;
+        public IntPtr hCertStore;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern bool CryptQueryObject(
+        uint dwObjectType,
+        IntPtr pvObject,
+        uint dwExpectedContentTypeFlags,
+        uint dwExpectedFormatTypeFlags,
+        uint dwFlags,
+        out uint pdwMsgAndCertEncodingType,
+        out uint pdwContentType,
+        out uint pdwFormatType,
+        out IntPtr phCertStore,
+        out IntPtr phMsg,
+        out IntPtr ppvContext);
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern IntPtr CertEnumCertificatesInStore(IntPtr hCertStore, IntPtr pPrevCertContext);
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern bool CertCloseStore(IntPtr hCertStore, uint dwFlags);
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern bool CryptMsgClose(IntPtr hCryptMsg);
+
+    private static uint CheckAuthenticodeTrust(string filePath)
+    {
+        var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
+        IntPtr filePathPtr = Marshal.StringToCoTaskMemUni(filePath);
+        IntPtr fileInfoPtr = IntPtr.Zero;
+        try
+        {
+            var fileInfo = new WinTrustFileInfo
+            {
+                cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+                pcwszFilePath = filePathPtr
+            };
+            fileInfoPtr = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustFileInfo>());
+            Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+
+            var data = new WinTrustData
+            {
+                cbStruct = (uint)Marshal.SizeOf<WinTrustData>(),
+                dwUIChoice = 2, // WTD_UI_NONE
+                fdwRevocationChecks = 0, // WTD_REVOKE_NONE
+                dwUnionChoice = 1, // WTD_CHOICE_FILE
+                pInfoStruct = fileInfoPtr,
+                dwStateAction = 0, // WTD_STATEACTION_IGNORE
+                dwProvFlags = 0x00000010 | 0x00000400 // WTD_SAFER_FLAG | WTD_CACHE_ONLY_URL_RETRIEVAL
+            };
+
+            return unchecked((uint)WinVerifyTrust(IntPtr.Zero, ref action, ref data));
+        }
+        finally
+        {
+            if (fileInfoPtr != IntPtr.Zero)
+            {
+                Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPtr);
+                Marshal.FreeCoTaskMem(fileInfoPtr);
+            }
+            Marshal.FreeCoTaskMem(filePathPtr);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustFileInfo
+    {
+        public uint cbStruct;
+        public IntPtr pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustData
+    {
+        public uint cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public uint dwUIChoice;
+        public uint fdwRevocationChecks;
+        public uint dwUnionChoice;
+        public IntPtr pInfoStruct;
+        public uint dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszUrlReference;
+        public uint dwProvFlags;
+        public uint dwUIContext;
+        public IntPtr pSignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, [In] ref Guid pgActionID, [In] ref WinTrustData pWVTData);
+
     private static bool IsCurrentProcessPackaged()
     {
         try
@@ -1279,6 +1541,16 @@ public static class UpdateService
         if (cancellationToken.IsCancellationRequested)
         {
             return UpdateInstallOutcome.Cancelled;
+        }
+
+        string ext = Path.GetExtension(localPackagePath);
+        if ((ext.Equals(".msixbundle", StringComparison.OrdinalIgnoreCase) ||
+             ext.Equals(".msix", StringComparison.OrdinalIgnoreCase)) &&
+            !VerifyPackageSignatureAndThumbprint(localPackagePath))
+        {
+            Debug.WriteLine($"[UpdateService] Rejected update package failing Authenticode/thumbprint verification: {localPackagePath}");
+            DeleteFileQuietly(localPackagePath);
+            return UpdateInstallOutcome.Failed;
         }
 
         // Unpackaged execution can deploy directly via PackageManager without packageManagement manifest limits.

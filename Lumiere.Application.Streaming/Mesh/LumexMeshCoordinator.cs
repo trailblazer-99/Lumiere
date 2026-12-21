@@ -46,6 +46,10 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]>> _pendingPosters = new();
     private readonly ConcurrentDictionary<PeerId, DateTimeOffset> _pendingOfferTimestamps = new();
     private readonly ConcurrentDictionary<PeerId, DateTimeOffset> _lastAcceptedOfferTimestamps = new();
+    private readonly object _seenSignalSync = new();
+    private readonly HashSet<string> _seenSignalIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _seenSignalOrder = new();
+    private const int MaxSeenSignalIds = 512;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
@@ -140,6 +144,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             }
 
             _identity = await _peerStore.GetOrCreateDeviceIdentityAsync(defaultDisplayName, ct).ConfigureAwait(false);
+            _signaling.BindIdentity(_identity);
             var peers = await _peerStore.GetTrustedPeersAsync(ct).ConfigureAwait(false);
 
             foreach (var peer in peers)
@@ -213,7 +218,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             identity.Id,
             identity.DisplayName,
             identity.PublicKeyBase64,
-            ShortAuthString: code[..6],
+            ShortAuthString: string.Empty,
             inviteRecord.ExpiresAtUtc,
             SingleUse: true);
     }
@@ -240,6 +245,20 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             return null;
         }
 
+        // Verify cryptographic binding between claimed HostPeerId and HostPublicKeyBase64.
+        try
+        {
+            if (PeerId.FromPublicKeyBase64(mailbox.HostPublicKeyBase64) != mailbox.HostPeerId)
+            {
+                LogDiagnostic($"Rejected pairing invite: HostPeerId does not match HostPublicKeyBase64.");
+                return null;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
         string sas = PeerId.ComputeShortAuthString(identity.Id, mailbox.HostPeerId, Encoding.UTF8.GetBytes(normalized));
         var trust = new TrustedPeerRecord
         {
@@ -261,7 +280,10 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         return (trust, sas);
     }
 
-    public async Task<TrustedPeerRecord?> PollPairingCompletionAsync(string inviteCode, CancellationToken ct = default)
+    public async Task<TrustedPeerRecord?> PollPairingCompletionAsync(string inviteCode, CancellationToken ct = default) =>
+        (await PollPairingCompletionWithSasAsync(inviteCode, ct).ConfigureAwait(false))?.Peer;
+
+    public async Task<(TrustedPeerRecord Peer, string ShortAuthString)?> PollPairingCompletionWithSasAsync(string inviteCode, CancellationToken ct = default)
     {
         var identity = _identity;
         if (identity == null || !_signaling.IsConfigured)
@@ -269,12 +291,28 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             return null;
         }
 
-        var mailbox = await _signaling.PollPairingAsync(inviteCode.Trim().ToUpperInvariant(), ct).ConfigureAwait(false);
+        string normalized = inviteCode.Trim().ToUpperInvariant();
+        var mailbox = await _signaling.PollPairingAsync(normalized, ct).ConfigureAwait(false);
         if (mailbox?.JoinerPeerId == null || string.IsNullOrWhiteSpace(mailbox.JoinerPublicKeyBase64))
         {
             return null;
         }
 
+        // Verify cryptographic binding between claimed JoinerPeerId and JoinerPublicKeyBase64.
+        try
+        {
+            if (PeerId.FromPublicKeyBase64(mailbox.JoinerPublicKeyBase64) != mailbox.JoinerPeerId.Value)
+            {
+                LogDiagnostic($"Rejected pairing completion: JoinerPeerId does not match JoinerPublicKeyBase64.");
+                return null;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        string sas = PeerId.ComputeShortAuthString(identity.Id, mailbox.JoinerPeerId.Value, Encoding.UTF8.GetBytes(normalized));
         var trust = new TrustedPeerRecord
         {
             Id = mailbox.JoinerPeerId.Value,
@@ -290,7 +328,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         ActivateFastSignalingWindow(TimeSpan.FromSeconds(30));
         MeshStateChanged?.Invoke(this, EventArgs.Empty);
         await PollSignalingOnceAsync(ct).ConfigureAwait(false);
-        return trust;
+        return (trust, sas);
     }
 
     public async Task<bool> ConnectToPeerAsync(PeerId peerId, CancellationToken ct = default)
@@ -330,9 +368,11 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             PeerLinkEndpoints effectiveEndpoints = await ResolveEffectiveEndpointsAsync(ct).ConfigureAwait(false);
             var (offerPayload, _) = await _transport.CreateOfferAsync(identity.Id, peerId, effectiveEndpoints, ct).ConfigureAwait(false);
             LogDiagnostic($"Offer created for peer {ShortId(peerId)} ({SummarizeSdpCandidates(offerPayload)}, relayUrls={CountRelayUrls(effectiveEndpoints)})");
-            string cipher = SealPayloadForPeer(offerPayload, entry.Trust.PublicKeyBase64, identity.PrivateKeyPkcs8Base64);
+            string offerMsgId = Guid.NewGuid().ToString("N");
+            var offerCreatedAt = DateTimeOffset.UtcNow;
+            string cipher = SealEnvelopePayload(offerPayload, identity.Id, peerId, "offer", offerMsgId, offerCreatedAt, entry.Trust.PublicKeyBase64, identity.PrivateKeyPkcs8Base64);
             await _signaling.PostSignalAsync(
-                new SignalingEnvelope(Guid.NewGuid().ToString("N"), identity.Id, peerId, "offer", cipher, DateTimeOffset.UtcNow),
+                new SignalingEnvelope(offerMsgId, identity.Id, peerId, "offer", cipher, offerCreatedAt),
                 ct).ConfigureAwait(false);
 
             entry.StatusDetail = "Waiting for peer response...";
@@ -890,9 +930,12 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             var reqBytes = WireControlEnvelope.Encode(ControlMessageTypes.CatalogRequest, new CatalogSyncRequestMessage(knownRev));
             await connection.SendControlAsync(reqBytes, ct).ConfigureAwait(false);
 
-            var localSnap = _localCatalog.BuildLocalCatalogSnapshot(identity.Id, trust.Id, trust);
-            var pushBytes = WireControlEnvelope.Encode(ControlMessageTypes.CatalogResponse, new CatalogSyncResponseMessage(localSnap));
-            await connection.SendControlAsync(pushBytes, ct).ConfigureAwait(false);
+            if (_hostShare.IsSharingEnabled && !trust.IsRevoked && trust.Permissions.HasFlag(SharePermissions.BrowseCatalog))
+            {
+                var localSnap = _localCatalog.BuildLocalCatalogSnapshot(identity.Id, trust.Id, trust);
+                var pushBytes = WireControlEnvelope.Encode(ControlMessageTypes.CatalogResponse, new CatalogSyncResponseMessage(localSnap));
+                await connection.SendControlAsync(pushBytes, ct).ConfigureAwait(false);
+            }
         }
         catch { }
     }
@@ -909,6 +952,11 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
             if (envelope.Type == ControlMessageTypes.CatalogRequest && _identity != null)
             {
+                if (!_hostShare.IsSharingEnabled || trust.IsRevoked || !trust.Permissions.HasFlag(SharePermissions.BrowseCatalog))
+                {
+                    return;
+                }
+
                 var localSnap = _localCatalog.BuildLocalCatalogSnapshot(_identity.Id, trust.Id, trust);
                 var resp = WireControlEnvelope.Encode(ControlMessageTypes.CatalogResponse, new CatalogSyncResponseMessage(localSnap));
                 await connection.SendControlAsync(resp, _lifetimeCts.Token).ConfigureAwait(false);
@@ -918,7 +966,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             if (envelope.Type == ControlMessageTypes.CatalogResponse)
             {
                 var catRes = envelope.DeserializePayload<CatalogSyncResponseMessage>();
-                if (catRes?.Snapshot != null)
+                if (catRes?.Snapshot != null && catRes.Snapshot.OwnerPeerId == trust.Id)
                 {
                     _peerCatalogs[trust.Id] = catRes.Snapshot;
                     await _peerStore.SaveCachedCatalogAsync(catRes.Snapshot, _lifetimeCts.Token).ConfigureAwait(false);
@@ -1033,7 +1081,16 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
 
     private async Task ProcessSignalingEnvelopeAsync(SignalingEnvelope env, CancellationToken ct)
     {
-        if (_identity == null || !_peerLinks.TryGetValue(env.FromPeerId, out var entry) || entry.Trust.IsRevoked)
+        if (_identity == null ||
+            env.ToPeerId != _identity.Id ||
+            !_peerLinks.TryGetValue(env.FromPeerId, out var entry) ||
+            entry.Trust.IsRevoked)
+        {
+            return;
+        }
+
+        if (Math.Abs((DateTimeOffset.UtcNow - env.CreatedAtUtc).TotalMinutes) > 5.0 ||
+            !TryMarkSignalSeen(env.MessageId))
         {
             return;
         }
@@ -1042,7 +1099,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
         {
             if (env.Kind == "offer")
             {
-                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                string payload = UnsealEnvelopePayload(env, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
                 if (string.IsNullOrEmpty(payload))
                 {
                     return;
@@ -1079,15 +1136,17 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
                 _pendingOfferTimestamps.TryRemove(env.FromPeerId, out _);
                 AttachPeerConnection(entry.Trust, conn);
 
-                string cipher = SealPayloadForPeer(answer, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                string answerMsgId = Guid.NewGuid().ToString("N");
+                var answerCreatedAt = DateTimeOffset.UtcNow;
+                string cipher = SealEnvelopePayload(answer, _identity.Id, env.FromPeerId, "answer", answerMsgId, answerCreatedAt, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
                 await _signaling.PostSignalAsync(
-                    new SignalingEnvelope(Guid.NewGuid().ToString("N"), _identity.Id, env.FromPeerId, "answer", cipher, DateTimeOffset.UtcNow),
+                    new SignalingEnvelope(answerMsgId, _identity.Id, env.FromPeerId, "answer", cipher, answerCreatedAt),
                     ct).ConfigureAwait(false);
                 ActivateFastSignalingWindow(TimeSpan.FromSeconds(20));
             }
             else if (env.Kind == "answer")
             {
-                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                string payload = UnsealEnvelopePayload(env, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
                 if (string.IsNullOrEmpty(payload))
                 {
                     return;
@@ -1099,7 +1158,7 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             }
             else if (env.Kind == "candidate")
             {
-                string payload = UnsealPayloadFromPeer(env.CiphertextBase64, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
+                string payload = UnsealEnvelopePayload(env, entry.Trust.PublicKeyBase64, _identity.PrivateKeyPkcs8Base64);
                 if (string.IsNullOrEmpty(payload))
                 {
                     return;
@@ -1115,6 +1174,173 @@ public sealed class LumexMeshCoordinator : IAsyncDisposable
             MeshStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    private bool TryMarkSignalSeen(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return false;
+        }
+
+        lock (_seenSignalSync)
+        {
+            if (!_seenSignalIds.Add(messageId))
+            {
+                return false;
+            }
+
+            _seenSignalOrder.Enqueue(messageId);
+            while (_seenSignalOrder.Count > MaxSeenSignalIds)
+            {
+                _seenSignalIds.Remove(_seenSignalOrder.Dequeue());
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Seals signaling payloads with ephemeral ECDH P-256 + static ECDH P-256 (forward secrecy),
+    /// directional HKDF info, and AES-GCM Associated Data bound to envelope metadata (anti-replay/reflection).
+    /// </summary>
+    internal static string SealEnvelopePayload(
+        string plaintext,
+        PeerId fromPeerId,
+        PeerId toPeerId,
+        string kind,
+        string messageId,
+        DateTimeOffset createdAtUtc,
+        string peerPublicKeyBase64,
+        string localPrivateKeyPkcs8Base64)
+    {
+        byte[] aad = BuildEnvelopeAad(fromPeerId, toPeerId, kind, messageId, createdAtUtc);
+        byte[] localPrivBytes = Convert.FromBase64String(localPrivateKeyPkcs8Base64);
+        byte[] ephemSecret = Array.Empty<byte>();
+        byte[] staticSecret = Array.Empty<byte>();
+        byte[] ikm = Array.Empty<byte>();
+        byte[] key = Array.Empty<byte>();
+        try
+        {
+            using var localStatic = ECDiffieHellman.Create();
+            localStatic.ImportPkcs8PrivateKey(localPrivBytes, out _);
+
+            using var peerStatic = ECDiffieHellman.Create();
+            peerStatic.ImportSubjectPublicKeyInfo(Convert.FromBase64String(peerPublicKeyBase64), out _);
+
+            using var ephem = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            byte[] ephemSpki = ephem.PublicKey.ExportSubjectPublicKeyInfo();
+
+            ephemSecret = ephem.DeriveRawSecretAgreement(peerStatic.PublicKey);
+            staticSecret = localStatic.DeriveRawSecretAgreement(peerStatic.PublicKey);
+            ikm = new byte[ephemSecret.Length + staticSecret.Length];
+            ephemSecret.CopyTo(ikm, 0);
+            staticSecret.CopyTo(ikm, ephemSecret.Length);
+
+            key = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 32, info: aad);
+            byte[] plainBytes = Encoding.UTF8.GetBytes(plaintext);
+            byte[] nonce = RandomNumberGenerator.GetBytes(12);
+            byte[] cipher = new byte[plainBytes.Length];
+            byte[] tag = new byte[16];
+
+            using var aes = new AesGcm(key, 16);
+            aes.Encrypt(nonce, plainBytes, cipher, tag, aad);
+
+            byte[] packed = new byte[2 + ephemSpki.Length + 12 + 16 + cipher.Length];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(packed.AsSpan(0, 2), (ushort)ephemSpki.Length);
+            ephemSpki.CopyTo(packed, 2);
+            nonce.CopyTo(packed, 2 + ephemSpki.Length);
+            tag.CopyTo(packed, 2 + ephemSpki.Length + 12);
+            cipher.CopyTo(packed, 2 + ephemSpki.Length + 28);
+            return "v2:" + Convert.ToBase64String(packed);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(localPrivBytes);
+            CryptographicOperations.ZeroMemory(ephemSecret);
+            CryptographicOperations.ZeroMemory(staticSecret);
+            CryptographicOperations.ZeroMemory(ikm);
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    internal static string UnsealEnvelopePayload(
+        SignalingEnvelope envelope,
+        string peerPublicKeyBase64,
+        string localPrivateKeyPkcs8Base64)
+    {
+        if (string.IsNullOrEmpty(envelope.CiphertextBase64) ||
+            !envelope.CiphertextBase64.StartsWith("v2:", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        byte[] localPrivBytes = Array.Empty<byte>();
+        byte[] ephemSecret = Array.Empty<byte>();
+        byte[] staticSecret = Array.Empty<byte>();
+        byte[] ikm = Array.Empty<byte>();
+        byte[] key = Array.Empty<byte>();
+        try
+        {
+            byte[] packed = Convert.FromBase64String(envelope.CiphertextBase64[3..]);
+            if (packed.Length < 30)
+            {
+                return string.Empty;
+            }
+
+            int ephemLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(packed.AsSpan(0, 2));
+            if (ephemLen <= 0 || ephemLen > 512 || packed.Length < 2 + ephemLen + 28)
+            {
+                return string.Empty;
+            }
+
+            byte[] aad = BuildEnvelopeAad(envelope.FromPeerId, envelope.ToPeerId, envelope.Kind, envelope.MessageId, envelope.CreatedAtUtc);
+            localPrivBytes = Convert.FromBase64String(localPrivateKeyPkcs8Base64);
+
+            using var localStatic = ECDiffieHellman.Create();
+            localStatic.ImportPkcs8PrivateKey(localPrivBytes, out _);
+
+            using var peerStatic = ECDiffieHellman.Create();
+            peerStatic.ImportSubjectPublicKeyInfo(Convert.FromBase64String(peerPublicKeyBase64), out _);
+
+            using var ephemPub = ECDiffieHellman.Create();
+            ephemPub.ImportSubjectPublicKeyInfo(packed.AsSpan(2, ephemLen), out _);
+
+            ephemSecret = localStatic.DeriveRawSecretAgreement(ephemPub.PublicKey);
+            staticSecret = localStatic.DeriveRawSecretAgreement(peerStatic.PublicKey);
+            ikm = new byte[ephemSecret.Length + staticSecret.Length];
+            ephemSecret.CopyTo(ikm, 0);
+            staticSecret.CopyTo(ikm, ephemSecret.Length);
+
+            key = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 32, info: aad);
+            int headerLen = 2 + ephemLen;
+            int cipherLen = packed.Length - headerLen - 28;
+            byte[] plain = new byte[cipherLen];
+
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(packed.AsSpan(headerLen, 12), packed.AsSpan(headerLen + 28), packed.AsSpan(headerLen + 12, 16), plain, aad);
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(localPrivBytes);
+            CryptographicOperations.ZeroMemory(ephemSecret);
+            CryptographicOperations.ZeroMemory(staticSecret);
+            CryptographicOperations.ZeroMemory(ikm);
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    private static byte[] BuildEnvelopeAad(
+        PeerId fromPeerId,
+        PeerId toPeerId,
+        string kind,
+        string messageId,
+        DateTimeOffset createdAtUtc) =>
+        Encoding.UTF8.GetBytes($"LumexSignalV2|{fromPeerId.Value}|{toPeerId.Value}|{kind}|{messageId}|{createdAtUtc.ToUnixTimeSeconds()}");
 
     internal static string SealPayloadForPeer(string plaintext, string peerPublicKeyBase64, string localPrivateKeyPkcs8Base64)
     {

@@ -45,7 +45,8 @@ public sealed partial class TransportBar
                 double currentRate = AppServices.Playback.MediaPlayer.PlaybackRate;
                 foreach (var subItem in MenuSpeedSubItem.Items)
                 {
-                    if (subItem is RadioMenuFlyoutItem radio && radio.Tag is string s && double.TryParse(s, out double rate))
+                    if (subItem is RadioMenuFlyoutItem radio && radio.Tag is string s &&
+                        double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double rate))
                     {
                         radio.IsChecked = Math.Abs(rate - currentRate) < 0.05;
                     }

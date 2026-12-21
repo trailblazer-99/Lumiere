@@ -317,6 +317,8 @@ public sealed class SettingsService : ISettingsService
         if (settingsValues.TryGetValue(GeminiApiKeyKey, out var legacyKey) && legacyKey is string sLegacyKey && !string.IsNullOrWhiteSpace(sLegacyKey))
         {
             Current.GeminiApiKey = sLegacyKey;
+            Helpers.SecureStorageHelper.SaveSecret(GeminiApiKeyKey, sLegacyKey);
+            settingsValues.Remove(GeminiApiKeyKey);
         }
         _lastSavedGeminiKey = Current.GeminiApiKey ?? string.Empty;
         _lastSavedTurnCredential = Current.LumexTurnCredential ?? string.Empty;

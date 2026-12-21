@@ -154,7 +154,14 @@ export function AudioEqPlayground({ onAudioStateChange }: { onAudioStateChange?:
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const pannerRef = useRef<StereoPannerNode | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
+  const isStartingRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const onAudioStateChangeRef = useRef(onAudioStateChange);
+  useEffect(() => {
+    onAudioStateChangeRef.current = onAudioStateChange;
+  }, [onAudioStateChange]);
 
   useEffect(() => {
     filtersRef.current.forEach((filter, idx) => {
@@ -164,7 +171,18 @@ export function AudioEqPlayground({ onAudioStateChange }: { onAudioStateChange?:
     });
   }, [gains]);
 
+  useEffect(() => {
+    if (pannerRef.current && audioCtxRef.current) {
+      pannerRef.current.pan.setTargetAtTime(monoAudio ? 0 : balance / 100, audioCtxRef.current.currentTime, 0.04);
+    }
+    if (audioCtxRef.current && masterGainRef.current) {
+      masterGainRef.current.channelCountMode = monoAudio ? 'explicit' : 'max';
+      masterGainRef.current.channelCount = monoAudio ? 1 : Math.min(2, audioCtxRef.current.destination.maxChannelCount || 2);
+    }
+  }, [balance, monoAudio]);
+
   const stopAudio = () => {
+    isStartingRef.current = false;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -174,14 +192,18 @@ export function AudioEqPlayground({ onAudioStateChange }: { onAudioStateChange?:
       audioCtxRef.current = null;
     }
     filtersRef.current = [];
+    pannerRef.current = null;
+    masterGainRef.current = null;
     setIsPlayingTone(false);
     onAudioStateChange?.(false);
   };
 
   useEffect(() => {
     return () => {
+      isStartingRef.current = false;
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
       if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
+      onAudioStateChangeRef.current?.(false);
     };
   }, []);
 
@@ -190,15 +212,30 @@ export function AudioEqPlayground({ onAudioStateChange }: { onAudioStateChange?:
       stopAudio();
       return;
     }
+    if (isStartingRef.current || audioCtxRef.current) {
+      return;
+    }
+    isStartingRef.current = true;
 
     try {
       const ctx = new window.AudioContext();
       await ctx.resume();
+      if (!isStartingRef.current) {
+        ctx.close().catch(() => {});
+        return;
+      }
       audioCtxRef.current = ctx;
 
       const masterGain = ctx.createGain();
       masterGain.gain.value = 0.08;
-      masterGain.connect(ctx.destination);
+      masterGain.channelCountMode = monoAudio ? 'explicit' : 'max';
+      masterGain.channelCount = monoAudio ? 1 : Math.min(2, ctx.destination.maxChannelCount || 2);
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = monoAudio ? 0 : balance / 100;
+      masterGain.connect(panner);
+      panner.connect(ctx.destination);
+      masterGainRef.current = masterGain;
+      pannerRef.current = panner;
 
       const nodes: BiquadFilterNode[] = EQ_BANDS.map((band, i) => {
         const filter = ctx.createBiquadFilter();
@@ -424,6 +461,7 @@ export function AudioEqPlayground({ onAudioStateChange }: { onAudioStateChange?:
                 setBalance(0);
                 setMonoAudio(false);
                 setCrossfadeSec(3);
+                setGapless(true);
               }}
             >
               Reset Studio

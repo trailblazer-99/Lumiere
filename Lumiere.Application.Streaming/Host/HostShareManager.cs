@@ -52,6 +52,10 @@ public sealed class HostShareManager : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, ActiveHostStream> _activeStreams = new();
     private readonly ConcurrentDictionary<PeerId, PeerRuntimeState> _connectedPeers = new();
     private readonly object _policyLock = new();
+    private readonly object _transcodeAdmissionLock = new();
+    private readonly object _wakeLockSync = new();
+    private const int MaxActiveStreamsPerPeer = 8;
+    private int _reservedTranscodes;
 
     private ShareSessionPolicy _policy = new();
     private IDisposable? _wakeLock;
@@ -339,7 +343,7 @@ public sealed class HostShareManager : IAsyncDisposable
                 var segReq = envelope.DeserializePayload<SegmentRequestMessage>();
                 if (segReq != null)
                 {
-                    await HandleSegmentRequestAsync(fromPeerId, connection, segReq, ct).ConfigureAwait(false);
+                    await HandleSegmentRequestAsync(fromPeerId, trust, connection, segReq, ct).ConfigureAwait(false);
                 }
                 break;
 
@@ -347,7 +351,7 @@ public sealed class HostShareManager : IAsyncDisposable
                 var subReq = envelope.DeserializePayload<SubtitleRequestMessage>();
                 if (subReq != null)
                 {
-                    await HandleSubtitleRequestAsync(fromPeerId, connection, subReq, ct).ConfigureAwait(false);
+                    await HandleSubtitleRequestAsync(fromPeerId, trust, connection, subReq, ct).ConfigureAwait(false);
                 }
                 break;
 
@@ -561,8 +565,54 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
-        int activeTranscodes = _activeStreams.Values.Count(s => s.SessionId != req.SessionId && s.TranscodeSession != null);
-        if (activeTranscodes >= policy.MaxConcurrentTranscodes)
+        if (!double.IsFinite(req.StartSeconds) || req.StartSeconds < 0)
+        {
+            var badStart = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Invalid", 2.0, "Invalid start position."));
+            await connection.SendControlAsync(badStart, ct).ConfigureAwait(false);
+            return;
+        }
+
+        double maxStart = resolved.Metadata.Duration.TotalSeconds > 0
+            ? Math.Max(0.0, resolved.Metadata.Duration.TotalSeconds - 0.5)
+            : req.StartSeconds;
+        double safeStartSeconds = Math.Min(req.StartSeconds, maxStart);
+
+        if (_activeStreams.TryGetValue(req.SessionId, out var existingStream) && existingStream.ViewerPeerId != fromPeerId)
+        {
+            var forbidden = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Forbidden", 2.0, "Session belongs to another peer."));
+            await connection.SendControlAsync(forbidden, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (existingStream == null && !CanAdmitNewSession(fromPeerId, policy))
+        {
+            var full = WireControlEnvelope.Encode(
+                ControlMessageTypes.TranscodeOpenResponse,
+                new TranscodeOpenResponseMessage(req.SessionId, false, "Busy", 2.0, $"Host max concurrent peers ({policy.MaxConcurrentPeers}) or session limit reached."));
+            await connection.SendControlAsync(full, ct).ConfigureAwait(false);
+            return;
+        }
+
+        bool slotReserved = false;
+        lock (_transcodeAdmissionLock)
+        {
+            int activeTranscodes = _activeStreams.Values.Count(s => s.SessionId != req.SessionId && s.TranscodeSession != null);
+            if (activeTranscodes + _reservedTranscodes >= policy.MaxConcurrentTranscodes)
+            {
+                slotReserved = false;
+            }
+            else
+            {
+                _reservedTranscodes++;
+                slotReserved = true;
+            }
+        }
+
+        if (!slotReserved)
         {
             var busy = WireControlEnvelope.Encode(
                 ControlMessageTypes.TranscodeOpenResponse,
@@ -571,98 +621,128 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
-        var profile = AbrProfile.StandardLadder.FirstOrDefault(p => string.Equals(p.Id, req.ProfileId, StringComparison.OrdinalIgnoreCase))
-                      ?? AbrProfile.StandardLadder[2];
-
-        var stream = _activeStreams.GetOrAdd(req.SessionId, _ => new ActiveHostStream
+        try
         {
-            SessionId = req.SessionId,
-            ViewerPeerId = fromPeerId,
-            ViewerDisplayName = trust.DisplayName,
-            ResolvedFile = resolved,
-            Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented,
-            LinkType = connection.LinkType,
-            StartedAtUtc = DateTimeOffset.UtcNow,
-            Connection = connection,
-            ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label
-        });
+            var profile = AbrProfile.StandardLadder.FirstOrDefault(p => string.Equals(p.Id, req.ProfileId, StringComparison.OrdinalIgnoreCase))
+                          ?? AbrProfile.StandardLadder[2];
 
-        if (stream.TranscodeSession != null)
-        {
-            await stream.TranscodeSession.DisposeAsync().ConfigureAwait(false);
-            stream.TranscodeSession = null;
-        }
+            var stream = _activeStreams.GetOrAdd(req.SessionId, _ => new ActiveHostStream
+            {
+                SessionId = req.SessionId,
+                ViewerPeerId = fromPeerId,
+                ViewerDisplayName = trust.DisplayName,
+                ResolvedFile = resolved,
+                Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented,
+                LinkType = connection.LinkType,
+                StartedAtUtc = DateTimeOffset.UtcNow,
+                Connection = connection,
+                ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label
+            });
 
-        EnsureWakeLock();
-        stream.Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented;
-        stream.ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label;
+            if (stream.ViewerPeerId != fromPeerId)
+            {
+                var forbidden = WireControlEnvelope.Encode(
+                    ControlMessageTypes.TranscodeOpenResponse,
+                    new TranscodeOpenResponseMessage(req.SessionId, false, "Forbidden", 2.0, "Session belongs to another peer."));
+                await connection.SendControlAsync(forbidden, ct).ConfigureAwait(false);
+                return;
+            }
 
-        var session = await _transcoder.OpenSessionAsync(
-            new TranscodeRequest(req.SessionId, resolved.CanonicalPath, req.StartSeconds, profile, req.VideoCopyOnly),
-            ct).ConfigureAwait(false);
+            if (stream.TranscodeSession != null)
+            {
+                await stream.TranscodeSession.DisposeAsync().ConfigureAwait(false);
+                stream.TranscodeSession = null;
+            }
 
-        stream.TranscodeSession = session;
-        ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+            EnsureWakeLock();
+            stream.Tier = req.VideoCopyOnly ? ActivePlaybackTier.HybridVideoCopyAudioTranscode : ActivePlaybackTier.VariableSegmented;
+            stream.ProfileLabel = req.VideoCopyOnly ? "Hybrid Direct" : profile.Label;
 
-        var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
-        if (initBytes.IsEmpty)
-        {
-            LogDiagnostic($"Host TranscodeOpen FAILED: start={req.StartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', warn='{session.CompatibilityWarning}'");
-            var failedInit = new TranscodeOpenResponseMessage(
+            var session = await _transcoder.OpenSessionAsync(
+                new TranscodeRequest(req.SessionId, resolved.CanonicalPath, safeStartSeconds, profile, req.VideoCopyOnly),
+                ct).ConfigureAwait(false);
+
+            stream.TranscodeSession = session;
+            ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+
+            var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
+            if (initBytes.IsEmpty)
+            {
+                LogDiagnostic($"Host TranscodeOpen FAILED: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', warn='{session.CompatibilityWarning}'");
+                var failedInit = new TranscodeOpenResponseMessage(
+                    req.SessionId,
+                    Success: false,
+                    EncoderName: session.EncoderName,
+                    SegmentDurationSeconds: session.SegmentDurationSeconds,
+                    WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.",
+                    OutputPreservesHdr: false);
+
+                await connection.SendControlAsync(
+                    WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, failedInit),
+                    ct).ConfigureAwait(false);
+                await CloseStreamSessionAsync(req.SessionId).ConfigureAwait(false);
+                return;
+            }
+
+            if (stream.Tier == ActivePlaybackTier.HybridVideoCopyAudioTranscode &&
+                !string.Equals(session.EncoderName, "MF Video Copy + AAC MFT", StringComparison.OrdinalIgnoreCase))
+            {
+                stream.Tier = ActivePlaybackTier.VariableSegmented;
+                stream.ProfileLabel = profile.Label;
+                ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+            }
+
+            LogDiagnostic($"Host TranscodeOpen OK: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', isHdr={session.OutputIsHdr}, initBytes={initBytes.Length}, warn='{session.CompatibilityWarning}'");
+
+            await SendBinaryFrameAsync(
+                connection,
+                BulkFrameKind.VariableInitSegment,
                 req.SessionId,
-                Success: false,
+                requestId: 0,
+                seekEpoch: stream.LatestSeekEpoch,
+                offsetOrSeq: -1,
+                totalSize: initBytes.Length,
+                payload: initBytes,
+                ct).ConfigureAwait(false);
+
+            var openRes = new TranscodeOpenResponseMessage(
+                req.SessionId,
+                Success: true,
                 EncoderName: session.EncoderName,
                 SegmentDurationSeconds: session.SegmentDurationSeconds,
-                WarningOrError: session.CompatibilityWarning ?? "Host transcoder failed to emit an initialization segment.",
-                OutputPreservesHdr: false);
+                WarningOrError: session.CompatibilityWarning,
+                OutputPreservesHdr: session.OutputIsHdr);
 
             await connection.SendControlAsync(
-                WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, failedInit),
+                WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, openRes),
                 ct).ConfigureAwait(false);
-            await CloseStreamSessionAsync(req.SessionId).ConfigureAwait(false);
-            return;
         }
-
-        if (stream.Tier == ActivePlaybackTier.HybridVideoCopyAudioTranscode &&
-            !string.Equals(session.EncoderName, "MF Video Copy + AAC MFT", StringComparison.OrdinalIgnoreCase))
+        finally
         {
-            stream.Tier = ActivePlaybackTier.VariableSegmented;
-            stream.ProfileLabel = profile.Label;
-            ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
+            lock (_transcodeAdmissionLock)
+            {
+                _reservedTranscodes = Math.Max(0, _reservedTranscodes - 1);
+            }
         }
-
-        LogDiagnostic($"Host TranscodeOpen OK: start={req.StartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', isHdr={session.OutputIsHdr}, initBytes={initBytes.Length}, warn='{session.CompatibilityWarning}'");
-
-        await SendBinaryFrameAsync(
-            connection,
-            BulkFrameKind.VariableInitSegment,
-            req.SessionId,
-            requestId: 0,
-            seekEpoch: stream.LatestSeekEpoch,
-            offsetOrSeq: -1,
-            totalSize: initBytes.Length,
-            payload: initBytes,
-            ct).ConfigureAwait(false);
-
-        var openRes = new TranscodeOpenResponseMessage(
-            req.SessionId,
-            Success: true,
-            EncoderName: session.EncoderName,
-            SegmentDurationSeconds: session.SegmentDurationSeconds,
-            WarningOrError: session.CompatibilityWarning,
-            OutputPreservesHdr: session.OutputIsHdr);
-
-        await connection.SendControlAsync(
-            WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenResponse, openRes),
-            ct).ConfigureAwait(false);
     }
 
     private async Task HandleSegmentRequestAsync(
         PeerId fromPeerId,
+        TrustedPeerRecord trust,
         IPeerConnection connection,
         SegmentRequestMessage req,
         CancellationToken ct)
     {
+        var policy = Policy;
+        if (!IsSharingEnabled ||
+            trust.IsRevoked ||
+            !policy.AllowLiveTranscoding ||
+            !trust.AllowLiveTranscode ||
+            !trust.Permissions.HasFlag(SharePermissions.StreamVariable))
+        {
+            return;
+        }
+
         if (!_activeStreams.TryGetValue(req.SessionId, out var stream) ||
             stream.ViewerPeerId != fromPeerId ||
             stream.TranscodeSession == null)
@@ -708,10 +788,16 @@ public sealed class HostShareManager : IAsyncDisposable
 
     private async Task HandleSubtitleRequestAsync(
         PeerId fromPeerId,
+        TrustedPeerRecord trust,
         IPeerConnection connection,
         SubtitleRequestMessage req,
         CancellationToken ct)
     {
+        if (!IsSharingEnabled || trust.IsRevoked || !trust.Permissions.HasFlag(SharePermissions.BrowseCatalog))
+        {
+            return;
+        }
+
         if (!_shareResolver.TryResolveSubtitle(req.SubtitleVirtualId, fromPeerId, out var canonicalPath, out _))
         {
             return;
@@ -729,6 +815,7 @@ public sealed class HostShareManager : IAsyncDisposable
             int read = await _fileReader.ReadAsync(canonicalPath, 0, buffer.AsMemory(0, (int)length), ct).ConfigureAwait(false);
             if (read > 0)
             {
+                await _bandwidthLimiter.WaitForBudgetAsync(read, ct).ConfigureAwait(false);
                 await SendBinaryFrameAsync(
                     connection,
                     BulkFrameKind.SubtitlePayload,
@@ -777,6 +864,11 @@ public sealed class HostShareManager : IAsyncDisposable
             payload = ReadOnlyMemory<byte>.Empty;
         }
 
+        if (payload.Length > 0)
+        {
+            await _bandwidthLimiter.WaitForBudgetAsync(payload.Length, ct).ConfigureAwait(false);
+        }
+
         await SendBinaryFrameAsync(
             connection,
             BulkFrameKind.PosterThumbnail,
@@ -799,6 +891,11 @@ public sealed class HostShareManager : IAsyncDisposable
         if (_activeStreams.TryGetValue(sessionId, out var existing))
         {
             return existing.ViewerPeerId == fromPeerId ? existing : null;
+        }
+
+        if (!CanAdmitNewSession(fromPeerId, Policy))
+        {
+            return null;
         }
 
         if (!_shareResolver.TryResolveMedia(virtualMediaId, fromPeerId, out var resolved))
@@ -826,7 +923,28 @@ public sealed class HostShareManager : IAsyncDisposable
             return created;
         }
 
-        return _activeStreams.TryGetValue(sessionId, out var race) ? race : null;
+        return _activeStreams.TryGetValue(sessionId, out var race) && race.ViewerPeerId == fromPeerId ? race : null;
+    }
+
+    private bool CanAdmitNewSession(PeerId peerId, ShareSessionPolicy policy)
+    {
+        var activePeers = new HashSet<PeerId>();
+        int peerStreamCount = 0;
+        foreach (var s in _activeStreams.Values)
+        {
+            activePeers.Add(s.ViewerPeerId);
+            if (s.ViewerPeerId == peerId)
+            {
+                peerStreamCount++;
+            }
+        }
+
+        if (peerStreamCount >= MaxActiveStreamsPerPeer)
+        {
+            return false;
+        }
+
+        return activePeers.Contains(peerId) || activePeers.Count < policy.MaxConcurrentPeers;
     }
 
     private static async Task SendBinaryFrameAsync(
@@ -882,18 +1000,24 @@ public sealed class HostShareManager : IAsyncDisposable
 
     private void EnsureWakeLock()
     {
-        if (_wakeLock == null)
+        lock (_wakeLockSync)
         {
-            _wakeLock = _powerGuard.AcquireActiveTransferLock("Lumex active peer stream");
+            if (_wakeLock == null)
+            {
+                _wakeLock = _powerGuard.AcquireActiveTransferLock("Lumex active peer stream");
+            }
         }
     }
 
     private void ReleaseWakeLockIfIdle()
     {
-        if (_activeStreams.IsEmpty && _wakeLock != null)
+        lock (_wakeLockSync)
         {
-            _wakeLock.Dispose();
-            _wakeLock = null;
+            if (_activeStreams.IsEmpty && _wakeLock != null)
+            {
+                _wakeLock.Dispose();
+                _wakeLock = null;
+            }
         }
     }
 

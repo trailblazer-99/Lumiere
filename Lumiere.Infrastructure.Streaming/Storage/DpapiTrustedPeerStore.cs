@@ -59,31 +59,44 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
                 {
                     byte[] protectedBytes = Convert.FromBase64String(dto.ProtectedPrivateKeyBase64);
                     byte[] rawPrivate = UnprotectBytes(protectedBytes);
-                    return new DeviceIdentity(
-                        new PeerId(dto.PeerId),
-                        dto.DisplayName,
-                        dto.PublicKeyBase64,
-                        Convert.ToBase64String(rawPrivate));
+                    try
+                    {
+                        return new DeviceIdentity(
+                            new PeerId(dto.PeerId),
+                            dto.DisplayName,
+                            dto.PublicKeyBase64,
+                            Convert.ToBase64String(rawPrivate));
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(rawPrivate);
+                    }
                 }
             }
 
             using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             byte[] pubSpki = ecdh.PublicKey.ExportSubjectPublicKeyInfo();
             byte[] privPkcs8 = ecdh.ExportPkcs8PrivateKey();
+            try
+            {
+                var peerId = PeerId.FromPublicKey(pubSpki);
+                string displayName = string.IsNullOrWhiteSpace(defaultDisplayName) ? Environment.MachineName : defaultDisplayName.Trim();
+                string pubBase64 = Convert.ToBase64String(pubSpki);
+                string privBase64 = Convert.ToBase64String(privPkcs8);
 
-            var peerId = PeerId.FromPublicKey(pubSpki);
-            string displayName = string.IsNullOrWhiteSpace(defaultDisplayName) ? Environment.MachineName : defaultDisplayName.Trim();
-            string pubBase64 = Convert.ToBase64String(pubSpki);
-            string privBase64 = Convert.ToBase64String(privPkcs8);
+                var newDto = new StoredIdentityDto(
+                    peerId.Value,
+                    displayName,
+                    pubBase64,
+                    Convert.ToBase64String(ProtectBytes(privPkcs8)));
 
-            var newDto = new StoredIdentityDto(
-                peerId.Value,
-                displayName,
-                pubBase64,
-                Convert.ToBase64String(ProtectBytes(privPkcs8)));
-
-            await File.WriteAllTextAsync(_identityPath, JsonSerializer.Serialize(newDto, JsonOptions), ct).ConfigureAwait(false);
-            return new DeviceIdentity(peerId, displayName, pubBase64, privBase64);
+                await File.WriteAllTextAsync(_identityPath, JsonSerializer.Serialize(newDto, JsonOptions), ct).ConfigureAwait(false);
+                return new DeviceIdentity(peerId, displayName, pubBase64, privBase64);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privPkcs8);
+            }
         }
         finally
         {
@@ -180,7 +193,7 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
             Directory.CreateDirectory(_rootDir);
             await File.WriteAllTextAsync(_peersPath, JsonSerializer.Serialize(peers, JsonOptions), ct).ConfigureAwait(false);
 
-            string catFile = Path.Combine(_catalogsDir, $"{peerId.Value}.json");
+            string catFile = ResolveCatalogPath(peerId);
             if (File.Exists(catFile))
             {
                 File.Delete(catFile);
@@ -197,7 +210,7 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            string catFile = Path.Combine(_catalogsDir, $"{peerId.Value}.json");
+            string catFile = ResolveCatalogPath(peerId);
             if (!File.Exists(catFile))
             {
                 return null;
@@ -222,13 +235,30 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
         try
         {
             Directory.CreateDirectory(_catalogsDir);
-            string catFile = Path.Combine(_catalogsDir, $"{snapshot.OwnerPeerId.Value}.json");
+            string catFile = ResolveCatalogPath(snapshot.OwnerPeerId);
             await File.WriteAllTextAsync(catFile, JsonSerializer.Serialize(snapshot, JsonOptions), ct).ConfigureAwait(false);
         }
         finally
         {
             _ioLock.Release();
         }
+    }
+
+    private string ResolveCatalogPath(PeerId peerId)
+    {
+        if (peerId.IsEmpty)
+        {
+            throw new ArgumentException("PeerId cannot be empty.", nameof(peerId));
+        }
+
+        string root = Path.GetFullPath(_catalogsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string candidate = Path.GetFullPath(Path.Combine(root, $"{peerId.Value}.json"));
+        if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAccessException("Catalog path escaped catalogs directory.");
+        }
+
+        return candidate;
     }
 
     private async Task<List<TrustedPeerRecord>> ReadPeersUnsafeAsync(CancellationToken ct)
@@ -238,15 +268,9 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
             return new List<TrustedPeerRecord>();
         }
 
-        try
-        {
-            string json = await File.ReadAllTextAsync(_peersPath, ct).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<List<TrustedPeerRecord>>(json, JsonOptions) ?? new List<TrustedPeerRecord>();
-        }
-        catch
-        {
-            return new List<TrustedPeerRecord>();
-        }
+        // Propagate parse/I/O failures on write paths so transient corruption never silently wipes saved trust records or revocations.
+        string json = await File.ReadAllTextAsync(_peersPath, ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<List<TrustedPeerRecord>>(json, JsonOptions) ?? new List<TrustedPeerRecord>();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -283,7 +307,7 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
     {
         if (!OperatingSystem.IsWindows())
         {
-            return plain;
+            throw new PlatformNotSupportedException("DPAPI identity key protection requires Windows.");
         }
 
         IntPtr ptr = Marshal.AllocHGlobal(plain.Length);
@@ -309,6 +333,7 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
         }
         finally
         {
+            ZeroUnmanaged(ptr, plain.Length);
             Marshal.FreeHGlobal(ptr);
         }
     }
@@ -317,7 +342,7 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
     {
         if (!OperatingSystem.IsWindows())
         {
-            return encrypted;
+            throw new PlatformNotSupportedException("DPAPI identity key unprotection requires Windows.");
         }
 
         IntPtr ptr = Marshal.AllocHGlobal(encrypted.Length);
@@ -338,12 +363,24 @@ public sealed class DpapiTrustedPeerStore : ITrustedPeerStore
             }
             finally
             {
-                if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+                if (outBlob.pbData != IntPtr.Zero)
+                {
+                    ZeroUnmanaged(outBlob.pbData, outBlob.cbData);
+                    LocalFree(outBlob.pbData);
+                }
             }
         }
         finally
         {
             Marshal.FreeHGlobal(ptr);
+        }
+    }
+
+    private static unsafe void ZeroUnmanaged(IntPtr ptr, int length)
+    {
+        if (ptr != IntPtr.Zero && length > 0)
+        {
+            new Span<byte>((void*)ptr, length).Clear();
         }
     }
 }

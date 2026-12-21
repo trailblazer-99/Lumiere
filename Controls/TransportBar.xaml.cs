@@ -176,15 +176,19 @@ public sealed partial class TransportBar : UserControl
 
     private void OnLiquidGlassServiceParametersChanged()
     {
-        if (LiquidGlassTuneFlyout?.IsOpen == true) return;
+        void Apply()
+        {
+            if (LiquidGlassTuneFlyout?.IsOpen == true) return;
+            SyncLiquidGlassSlidersUi();
+        }
 
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
         {
-            DispatcherQueue.TryEnqueue(SyncLiquidGlassSlidersUi);
+            DispatcherQueue.TryEnqueue(Apply);
         }
         else
         {
-            SyncLiquidGlassSlidersUi();
+            Apply();
         }
     }
 
@@ -1012,7 +1016,7 @@ public sealed partial class TransportBar : UserControl
         RefreshTransportButtonsEnabledForeground();
         if (HoverPreviewPopup != null)
         {
-            var effectivePopupTheme = ThemeHelper.GetEffectiveElementTheme();
+            var effectivePopupTheme = IsActiveFullscreenVideo ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
             HoverPreviewPopup.RequestedTheme = effectivePopupTheme;
             if (HoverPreviewPopup.Child is FrameworkElement popupContent)
             {
@@ -2418,17 +2422,17 @@ public sealed partial class TransportBar : UserControl
         if (bar != null)
         {
             FrameworkElement? anchorBtn = null;
-            if (bar.MoreButton != null && (bar.MoreMenuFlyout?.IsOpen == true || IsRootMenuPresenter(presenter)))
-            {
-                anchorBtn = bar.MoreButton;
-            }
-            else if (bar.AudioButton != null && bar.AudioMenuFlyout?.IsOpen == true)
+            if (bar.AudioButton != null && bar.AudioMenuFlyout?.IsOpen == true)
             {
                 anchorBtn = bar.AudioButton;
             }
             else if (bar.SubtitlesButton != null && bar.SubtitlesMenuFlyout?.IsOpen == true)
             {
                 anchorBtn = bar.SubtitlesButton;
+            }
+            else if (bar.MoreButton != null && (bar.MoreMenuFlyout?.IsOpen == true || IsRootMenuPresenter(presenter)))
+            {
+                anchorBtn = bar.MoreButton;
             }
 
             if (anchorBtn != null && anchorBtn.IsLoaded)

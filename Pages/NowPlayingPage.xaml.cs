@@ -454,10 +454,26 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         }
     }
 
+    private Windows.Foundation.Rect _lastVideoHostBounds;
+
     private void OnNowPlayingVideoHostLayoutUpdated(object? sender, object e)
     {
         if (IsHostingVideoOnScreen && NowPlayingVideoHost != null && NowPlayingVideoHost.IsLoaded && NowPlayingVideoHost.ActualWidth > 0)
         {
+            try
+            {
+                var pt = NowPlayingVideoHost.TransformToVisual(this).TransformPoint(new Windows.Foundation.Point(0, 0));
+                var bounds = new Windows.Foundation.Rect(pt.X, pt.Y, NowPlayingVideoHost.ActualWidth, NowPlayingVideoHost.ActualHeight);
+                if (Math.Abs(bounds.X - _lastVideoHostBounds.X) < 0.5 &&
+                    Math.Abs(bounds.Y - _lastVideoHostBounds.Y) < 0.5 &&
+                    Math.Abs(bounds.Width - _lastVideoHostBounds.Width) < 0.5 &&
+                    Math.Abs(bounds.Height - _lastVideoHostBounds.Height) < 0.5)
+                {
+                    return;
+                }
+                _lastVideoHostBounds = bounds;
+            }
+            catch { }
             VideoPlayerHostLayoutChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -609,7 +625,6 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
     {
         base.OnNavigatedFrom(e);
         _isNavigatedFrom = true;
-        VideoPlayerHostLayoutChanged = null;
         if (NowPlayingVideoHost != null)
         {
             App.MainWindowInstance?.UndockGlobalVideoPlayerToFloatingContainer(NowPlayingVideoHost);
@@ -1038,6 +1053,10 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         }
         catch (Exception ex)
         {
+            if (_isNavigatedFrom || cts.IsCancellationRequested || reqVer != Volatile.Read(ref _metadataLookupVersion))
+            {
+                return;
+            }
             InternetMetadataPanel.Children.Remove(loadingRing);
             InternetMetadataPanel.Children.Add(new TextBlock
             {
@@ -1365,9 +1384,11 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
 
     private List<LyricLine> _lyrics = new();
     private int _currentLyricIndex = -1;
+    private int _lyricsLoadVersion;
 
     private void LoadLyrics(string? audioPath)
     {
+        int version = Interlocked.Increment(ref _lyricsLoadVersion);
         _lyrics.Clear();
         _currentLyricIndex = -1;
 
@@ -1376,71 +1397,100 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
             LyricsListView.ItemsSource = null;
         }
 
+        if (string.IsNullOrEmpty(audioPath))
+        {
+            ShowNoLyrics();
+            return;
+        }
+
+        _ = LoadLyricsAsync(audioPath, version);
+    }
+
+    private async Task LoadLyricsAsync(string audioPath, int version)
+    {
         try
         {
-            if (string.IsNullOrEmpty(audioPath) || !File.Exists(audioPath))
+            var parsed = await Task.Run(() =>
             {
-                ShowNoLyrics();
-                return;
-            }
+                if (!File.Exists(audioPath)) return null;
+                string lrcPath = Path.ChangeExtension(audioPath, ".lrc");
+                if (!File.Exists(lrcPath)) return null;
 
-            string lrcPath = Path.ChangeExtension(audioPath, ".lrc");
-            if (!File.Exists(lrcPath))
-            {
-                ShowNoLyrics();
-                return;
-            }
+                var lines = File.ReadAllLines(lrcPath);
+                var tempLyrics = new List<LyricLine>();
+                // Matches [mm:ss.xx], [mm:ss:xx], or [h:mm:ss.xx]
+                var lrcRegex = new Regex(@"^\[(?:(\d+):)?(\d+):(\d+)(?:[.:](\d+))?\](.*)$");
 
-            var lines = File.ReadAllLines(lrcPath);
-            var tempLyrics = new List<LyricLine>();
-
-            // Matches [mm:ss.xx] or [mm:ss:xx] or [h:mm:ss.xx]
-            var lrcRegex = new Regex(@"^\[(\d+):(\d+)(?:[.:](\d+))?\](.*)$");
-
-            foreach (var line in lines)
-            {
-                var match = lrcRegex.Match(line.Trim());
-                if (match.Success)
+                foreach (var line in lines)
                 {
-                    int min = int.Parse(match.Groups[1].Value);
-                    int sec = int.Parse(match.Groups[2].Value);
+                    var match = lrcRegex.Match(line.Trim());
+                    if (!match.Success) continue;
+
+                    int hours = 0;
+                    if (match.Groups[1].Success && !int.TryParse(match.Groups[1].Value, out hours)) continue;
+                    if (!int.TryParse(match.Groups[2].Value, out int min)) continue;
+                    if (!int.TryParse(match.Groups[3].Value, out int sec)) continue;
+
                     int ms = 0;
-                    if (match.Groups[3].Success)
+                    if (match.Groups[4].Success)
                     {
-                        string msStr = match.Groups[3].Value;
-                        if (msStr.Length == 2) ms = int.Parse(msStr) * 10;
-                        else if (msStr.Length == 3) ms = int.Parse(msStr);
+                        string msStr = match.Groups[4].Value;
+                        if (msStr.Length == 1 && int.TryParse(msStr, out int d1)) ms = d1 * 100;
+                        else if (msStr.Length == 2 && int.TryParse(msStr, out int d2)) ms = d2 * 10;
+                        else if (msStr.Length >= 3 && int.TryParse(msStr[..3], out int d3)) ms = d3;
                     }
 
-                    string text = match.Groups[4].Value.Trim();
-                    var timestamp = new TimeSpan(0, 0, min, sec, ms);
+                    string text = match.Groups[5].Value.Trim();
+                    var timestamp = new TimeSpan(0, hours, min, sec, ms);
                     tempLyrics.Add(new LyricLine { Timestamp = timestamp, Text = text });
+                }
+
+                return tempLyrics.Count > 0 ? tempLyrics.OrderBy(l => l.Timestamp).ToList() : null;
+            }).ConfigureAwait(false);
+
+            void Apply()
+            {
+                if (_isNavigatedFrom || version != Volatile.Read(ref _lyricsLoadVersion)) return;
+
+                if (parsed != null && parsed.Count > 0)
+                {
+                    _lyrics = parsed;
+                    _lastAutoTranslatedKey = null;
+                    if (LyricsListView != null)
+                    {
+                        LyricsListView.ItemsSource = _lyrics;
+                        LyricsListView.Visibility = Visibility.Visible;
+                    }
+                    if (NoLyricsPlaceholder != null)
+                    {
+                        NoLyricsPlaceholder.Visibility = Visibility.Collapsed;
+                    }
+                    ApplyLyricsTranslationPreference(triggerAutoTranslate: true);
+                }
+                else
+                {
+                    ShowNoLyrics();
                 }
             }
 
-            if (tempLyrics.Count > 0)
+            if (DispatcherQueue != null)
             {
-                _lyrics = tempLyrics.OrderBy(l => l.Timestamp).ToList();
-                _lastAutoTranslatedKey = null;
-                if (LyricsListView != null)
-                {
-                    LyricsListView.ItemsSource = _lyrics;
-                    LyricsListView.Visibility = Visibility.Visible;
-                }
-                if (NoLyricsPlaceholder != null)
-                {
-                    NoLyricsPlaceholder.Visibility = Visibility.Collapsed;
-                }
-                ApplyLyricsTranslationPreference(triggerAutoTranslate: true);
-            }
-            else
-            {
-                ShowNoLyrics();
+                if (DispatcherQueue.HasThreadAccess) Apply();
+                else DispatcherQueue.TryEnqueue(Apply);
             }
         }
         catch
         {
-            ShowNoLyrics();
+            if (DispatcherQueue != null)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_isNavigatedFrom && version == Volatile.Read(ref _lyricsLoadVersion))
+                    {
+                        ShowNoLyrics();
+                    }
+                });
+            }
         }
     }
 
@@ -1536,7 +1586,8 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         {
             var translations = await Services.AiAssistantService.TranslateLyricsAsync(currentTrackId, rawLines, targetLang);
 
-            if (AppServices.PlaybackViewModel.CurrentTrack?.Id != currentTrack?.Id ||
+            if (_isNavigatedFrom ||
+                AppServices.PlaybackViewModel.CurrentTrack?.Id != currentTrack?.Id ||
                 _lyrics == null ||
                 AppServices.Settings?.Current?.AiLyricsTranslationEnabled != true)
             {
@@ -1591,11 +1642,6 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 foreach (var line in _lyrics)
                 {
                     line.Translation = string.Empty;
-                }
-                if (LyricsListView != null)
-                {
-                    LyricsListView.ItemsSource = null;
-                    LyricsListView.ItemsSource = _lyrics;
                 }
                 return;
             }

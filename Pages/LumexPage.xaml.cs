@@ -6,6 +6,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.ViewModels.Lumex;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 
@@ -406,7 +407,15 @@ public sealed partial class LumexPage : Page
                 Text = "Remove from Lumex Shares",
                 Icon = new FontIcon { Glyph = "\uE74D" }
             };
-            removeItem.Click += (_, _) => _ = RunUiActionSafeAsync(() => ViewModel.RemovePooledCardCommand.ExecuteAsync(card));
+            removeItem.Click += (_, _) => _ = RunUiActionSafeAsync(async () =>
+            {
+                bool confirmed = await MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    XamlRoot,
+                    "Remove from Lumex Shares?",
+                    $"Stop sharing \"{card.DisplayMedia.Title}\" over Lumex? Files on disk will not be deleted.");
+                if (!confirmed) return;
+                await ViewModel.RemovePooledCardCommand.ExecuteAsync(card);
+            });
             flyout.Items.Add(removeItem);
         }
 
@@ -460,83 +469,179 @@ public sealed partial class LumexPage : Page
 
     private async void OnOpenPairDialogClick(object sender, RoutedEventArgs e)
     {
+        System.ComponentModel.PropertyChangedEventHandler? pairPropHandler = null;
         try
         {
             static Microsoft.UI.Xaml.Media.Brush LookupBrush(string key, Microsoft.UI.Xaml.Media.Brush fallback) =>
                 Application.Current?.Resources?.TryGetValue(key, out object? val) == true && val is Microsoft.UI.Xaml.Media.Brush b ? b : fallback;
 
+            static Style? LookupStyle(string key) =>
+                Application.Current?.Resources?.TryGetValue(key, out object? val) == true ? val as Style : null;
+
             var cardBg = LookupBrush("CardBackgroundFillColorDefaultBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent));
             var cardBorder = LookupBrush("CardStrokeColorDefaultBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray));
             var subtleFg = LookupBrush("TextFillColorSecondaryBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray));
+            var accentFg = LookupBrush("AccentFillColorDefaultBrush", new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue));
+            var controlRadius = Application.Current?.Resources?.TryGetValue("ControlCornerRadius", out object? crObj) == true && crObj is CornerRadius cr
+                ? cr
+                : new CornerRadius(4);
+
+            var intro = new TextBlock
+            {
+                Text = "Pair two PCs once to share videos privately. Do Step 1 on one PC, then Step 2 on the other.",
+                Style = LookupStyle("CaptionTextStyle"),
+                Foreground = subtleFg,
+                TextWrapping = TextWrapping.Wrap
+            };
 
             var codeDisplay = new TextBox
             {
                 IsReadOnly = true,
-                Header = "Share this invite code",
-                PlaceholderText = "Click Generate Code",
+                PlaceholderText = "Click Create Invite Code",
                 Text = ViewModel.ActiveInviteCode,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
+            var copyBtn = new Button
+            {
+                Content = new FontIcon { Glyph = "\uE8C8", FontSize = 14 },
+                Width = 34,
+                Height = 32,
+                Padding = new Thickness(0),
+                CornerRadius = controlRadius,
+                IsEnabled = !string.IsNullOrWhiteSpace(ViewModel.ActiveInviteCode),
+                Style = LookupStyle("DefaultButtonStyle")
+            };
+            ToolTipService.SetToolTip(copyBtn, "Copy invite code");
+            AutomationProperties.SetName(copyBtn, "Copy invite code");
+            copyBtn.Click += async (_, _) =>
+            {
+                string code = codeDisplay.Text?.Trim() ?? string.Empty;
+                if (string.IsNullOrEmpty(code)) return;
+                try
+                {
+                    var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                    pkg.SetText(code);
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+                    copyBtn.Content = new FontIcon { Glyph = "\uE73E", FontSize = 14, Foreground = accentFg };
+                    await System.Threading.Tasks.Task.Delay(1500);
+                    copyBtn.Content = new FontIcon { Glyph = "\uE8C8", FontSize = 14 };
+                }
+                catch { }
+            };
+
+            var codeRow = new Grid { ColumnSpacing = 6 };
+            codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            codeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(codeDisplay, 0);
+            Grid.SetColumn(copyBtn, 1);
+            codeRow.Children.Add(codeDisplay);
+            codeRow.Children.Add(copyBtn);
+
             var joinInput = new TextBox
             {
-                Header = "Enter friend's invite code",
                 PlaceholderText = "e.g. A7K9P2QX",
                 Text = ViewModel.JoinInviteCode,
+                CharacterCasing = CharacterCasing.Upper,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
 
             var statusLabel = new TextBlock
             {
                 Text = ViewModel.PairingStatusText,
-                FontSize = 12,
+                Style = LookupStyle("CaptionTextStyle"),
                 Foreground = subtleFg,
                 TextWrapping = TextWrapping.Wrap
             };
 
+            var statusBorder = new Border
+            {
+                Background = cardBg,
+                BorderBrush = cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = controlRadius,
+                Padding = new Thickness(12, 8, 12, 8),
+                Visibility = string.IsNullOrWhiteSpace(ViewModel.PairingStatusText) ? Visibility.Collapsed : Visibility.Visible,
+                Child = statusLabel
+            };
+
+            void SyncPairingUi()
+            {
+                codeDisplay.Text = ViewModel.ActiveInviteCode;
+                copyBtn.IsEnabled = !string.IsNullOrWhiteSpace(ViewModel.ActiveInviteCode);
+                statusLabel.Text = ViewModel.PairingStatusText;
+                statusBorder.Visibility = string.IsNullOrWhiteSpace(ViewModel.PairingStatusText) ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            // Live-update dialog text when background pairing polling completes on the Host (shows the matching 6-digit verification code).
+            pairPropHandler = (_, args) =>
+            {
+                if (args.PropertyName is nameof(ViewModel.ActiveInviteCode) or nameof(ViewModel.PairingStatusText))
+                {
+                    DispatcherQueue?.TryEnqueue(SyncPairingUi);
+                }
+            };
+            ViewModel.PropertyChanged += pairPropHandler;
+
             var generateBtn = new Button
             {
-                Content = "Generate 8-Char Code",
+                Content = "Create Invite Code",
+                Height = 32,
+                CornerRadius = controlRadius,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Style = Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? styleObj) ? styleObj as Style : null
+                Style = LookupStyle("AccentButtonStyle")
             };
             generateBtn.Click += async (_, _) =>
             {
                 try
                 {
+                    generateBtn.IsEnabled = false;
                     await ViewModel.CreatePairingCodeCommand.ExecuteAsync(null);
-                    codeDisplay.Text = ViewModel.ActiveInviteCode;
-                    statusLabel.Text = ViewModel.PairingStatusText;
+                    SyncPairingUi();
                 }
                 catch (Exception ex)
                 {
                     statusLabel.Text = ex.Message;
+                    statusBorder.Visibility = Visibility.Visible;
+                }
+                finally
+                {
+                    generateBtn.IsEnabled = true;
                 }
             };
 
             var joinBtn = new Button
             {
-                Content = "Pair & Connect",
+                Content = "Join Computer",
+                Height = 32,
+                CornerRadius = controlRadius,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Style = Application.Current.Resources.TryGetValue("DefaultButtonStyle", out object? defStyleObj) ? defStyleObj as Style : null
+                Style = LookupStyle("DefaultButtonStyle")
             };
             joinBtn.Click += async (_, _) =>
             {
                 try
                 {
+                    joinBtn.IsEnabled = false;
                     ViewModel.JoinInviteCode = joinInput.Text;
                     await ViewModel.AcceptPairingCodeCommand.ExecuteAsync(null);
-                    statusLabel.Text = ViewModel.PairingStatusText;
+                    SyncPairingUi();
                 }
                 catch (Exception ex)
                 {
                     statusLabel.Text = ex.Message;
+                    statusBorder.Visibility = Visibility.Visible;
+                }
+                finally
+                {
+                    joinBtn.IsEnabled = true;
                 }
             };
 
-            var leftStack = new StackPanel { Spacing = 10 };
-            leftStack.Children.Add(new TextBlock { Text = "Host This PC", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            leftStack.Children.Add(codeDisplay);
+            var leftStack = new StackPanel { Spacing = 8 };
+            leftStack.Children.Add(new TextBlock { Text = "1. Share from this PC", Style = LookupStyle("BodyStrongTextStyle") });
+            leftStack.Children.Add(new TextBlock { Text = "Create a one-time code and send it to your other PC.", Style = LookupStyle("CaptionTextStyle"), Foreground = subtleFg, TextWrapping = TextWrapping.Wrap });
+            leftStack.Children.Add(codeRow);
             leftStack.Children.Add(generateBtn);
 
             var leftCard = new Border
@@ -549,8 +654,9 @@ public sealed partial class LumexPage : Page
                 Child = leftStack
             };
 
-            var rightStack = new StackPanel { Spacing = 10 };
-            rightStack.Children.Add(new TextBlock { Text = "Join Friend's PC", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            var rightStack = new StackPanel { Spacing = 8 };
+            rightStack.Children.Add(new TextBlock { Text = "2. Join another PC", Style = LookupStyle("BodyStrongTextStyle") });
+            rightStack.Children.Add(new TextBlock { Text = "Enter the 8-character code shown on the other PC.", Style = LookupStyle("CaptionTextStyle"), Foreground = subtleFg, TextWrapping = TextWrapping.Wrap });
             rightStack.Children.Add(joinInput);
             rightStack.Children.Add(joinBtn);
 
@@ -572,13 +678,14 @@ public sealed partial class LumexPage : Page
             grid.Children.Add(leftCard);
             grid.Children.Add(rightCard);
 
-            var container = new StackPanel { Spacing = 12, MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var container = new StackPanel { Spacing = 12, MaxWidth = 520, HorizontalAlignment = HorizontalAlignment.Stretch };
+            container.Children.Add(intro);
             container.Children.Add(grid);
-            container.Children.Add(statusLabel);
+            container.Children.Add(statusBorder);
 
             var dialog = new ContentDialog
             {
-                Title = "Pair a Trusted Computer",
+                Title = "Pair a Computer",
                 Content = container,
                 CloseButtonText = "Done",
                 XamlRoot = XamlRoot
@@ -589,6 +696,13 @@ public sealed partial class LumexPage : Page
         catch (Exception ex)
         {
             ViewModel.StatusMessage = ex.Message;
+        }
+        finally
+        {
+            if (pairPropHandler != null)
+            {
+                ViewModel.PropertyChanged -= pairPropHandler;
+            }
         }
     }
 }

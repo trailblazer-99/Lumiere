@@ -448,7 +448,15 @@ namespace LumiereMediaPlayer.ViewModels
                 // AI Semantic Search Mode
                 if (IsAiSearchActive && !string.IsNullOrWhiteSpace(rawQuery))
                 {
-                    var recommended = await AiAssistantService.RecommendTitlesForPromptAsync(rawQuery, "song").ConfigureAwait(false);
+                    string aiMediaType = SearchFilter.ToLowerInvariant() switch
+                    {
+                        var f when f.Contains("album") => "album",
+                        var f when f.Contains("artist") => "artist",
+                        var f when f.Contains("playlist") => "playlist",
+                        var f when f.Contains("video") => "music video",
+                        _ => "song"
+                    };
+                    var recommended = await AiAssistantService.RecommendTitlesForPromptAsync(rawQuery, aiMediaType).ConfigureAwait(false);
                     if (token.IsCancellationRequested || requestVersion != _contentRequestVersion) return;
 
                     if (recommended.Count > 0)

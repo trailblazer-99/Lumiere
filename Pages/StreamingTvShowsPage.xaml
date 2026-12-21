@@ -95,18 +95,33 @@
                                         </AnimatedIcon>
                                     </AutoSuggestBox.QueryIcon>
                                 </AutoSuggestBox>
-                                <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" Click="OnAiSearchToggleClick" ToolTipService.ToolTip="Toggle AI Semantic Search" AutomationProperties.Name="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="8" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True">
+                                <ToggleButton x:Name="AiSearchToggle" IsChecked="{x:Bind ViewModel.IsAiSearchActive, Mode=TwoWay}" Checked="OnAiSearchToggleChecked" Unchecked="OnAiSearchToggleUnchecked" Click="OnAiSearchToggleClick" ToolTipService.ToolTip="Toggle AI Semantic Search" AutomationProperties.Name="Toggle AI Semantic Search" Height="32" Width="32" Padding="0" VerticalAlignment="Center" CornerRadius="{ThemeResource ControlCornerRadius}" ManipulationMode="None" helpers:SpringAnimationHelper.EnableHoverSpring="True">
                                     <FontIcon FontSize="16" Glyph="&#xED37;" x:Name="AiSearchIcon" Foreground="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False"/>
                                 </ToggleButton>
                             </StackPanel>
                         </StackPanel>
-                        <ComboBox Header="Region" ItemsSource="{x:Bind ViewModel.RegionOptions, Mode=OneWay}" SelectedValuePath="Code" SelectedValue="{x:Bind ViewModel.SelectedRegion, Mode=TwoWay}" SelectionChanged="RegionComboBox_SelectionChanged" DropDownClosed="RegionComboBox_DropDownClosed" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Service" ItemsSource="{x:Bind ViewModel.ProviderOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedProvider, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Network" ItemsSource="{x:Bind ViewModel.NetworkOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedNetwork, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.GenreOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Access Type" ItemsSource="{x:Bind ViewModel.AccessTypeOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedAccessType, Mode=TwoWay}" Width="155" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Rating" ItemsSource="{x:Bind ViewModel.RatingOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRating, Mode=TwoWay}" Width="145" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
-                        <ComboBox Header="Sort by" ItemsSource="{x:Bind ViewModel.SortOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedSortOrder, Mode=TwoWay}" Width="150" CornerRadius="8" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <ComboBox Header="Region" ItemsSource="{x:Bind ViewModel.RegionOptions, Mode=OneWay}" SelectedValuePath="Code" SelectedValue="{x:Bind ViewModel.SelectedRegion, Mode=TwoWay}" SelectionChanged="RegionComboBox_SelectionChanged" DropDownClosed="RegionComboBox_DropDownClosed" Width="145" CornerRadius="{ThemeResource ControlCornerRadius}" VerticalAlignment="Bottom" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                        <Button x:Name="FiltersButton" Height="32" Padding="12,0" CornerRadius="{ThemeResource ControlCornerRadius}" VerticalAlignment="Bottom" AutomationProperties.Name="More filters" ToolTipService.ToolTip="Filter and sort options">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE71C;" FontSize="14" />
+                                <TextBlock Text="Filters" FontSize="13" />
+                                <Border x:Name="ActiveFiltersBadge" Visibility="Collapsed" MinWidth="18" Height="18" Padding="5,0" CornerRadius="9" Background="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ActiveFiltersCountText" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout x:Name="FiltersFlyout" Placement="BottomEdgeAlignedLeft" Opening="OnFiltersFlyoutOpening" helpers:FlyoutHelper.FollowBackdrop="True">
+                                    <StackPanel x:Name="FiltersFlyoutPanel" Spacing="12" Width="260">
+                                        <ComboBox Header="Service" ItemsSource="{x:Bind ViewModel.ProviderOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedProvider, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                        <ComboBox Header="Network" ItemsSource="{x:Bind ViewModel.NetworkOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedNetwork, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                        <ComboBox Header="Genre" ItemsSource="{x:Bind ViewModel.GenreOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedGenre, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                        <ComboBox Header="Access Type" ItemsSource="{x:Bind ViewModel.AccessTypeOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedAccessType, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                        <ComboBox Header="Rating" ItemsSource="{x:Bind ViewModel.RatingOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedRating, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                        <ComboBox Header="Sort by" ItemsSource="{x:Bind ViewModel.SortOptions, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedSortOrder, Mode=TwoWay}" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource ControlCornerRadius}" helpers:ComboBoxHelper.FollowBackdrop="True" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
                     </controls:WrapPanel>
 
                     <InfoBar Grid.Row="1"

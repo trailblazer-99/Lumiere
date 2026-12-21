@@ -107,6 +107,12 @@ public sealed partial class LumexSettingsPage : Page
         {
             if (sender is FrameworkElement { Tag: Guid shareId })
             {
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Remove shared folder?",
+                    "Stop sharing this folder over Lumex? Files on disk will not be deleted.");
+                if (!confirmed) return;
+
                 await ViewModel.RemoveShareCommand.ExecuteAsync(shareId);
             }
         }
@@ -122,6 +128,13 @@ public sealed partial class LumexSettingsPage : Page
         {
             if (sender is FrameworkElement { Tag: ActiveViewerDisplayModel viewer })
             {
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Stop active stream?",
+                    $"Disconnect {viewer.ViewerDisplayName} from their current stream?",
+                    "Stop Stream");
+                if (!confirmed) return;
+
                 await ViewModel.KickViewerCommand.ExecuteAsync(viewer.ViewerPeerId);
             }
         }
@@ -152,6 +165,13 @@ public sealed partial class LumexSettingsPage : Page
         {
             if (sender is FrameworkElement { Tag: TrustedPeerDisplayModel peer })
             {
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Unpair device?",
+                    $"Unpair {peer.DisplayName}? You will need to pair again to stream between these devices.",
+                    "Unpair");
+                if (!confirmed) return;
+
                 await ViewModel.RevokePeerCommand.ExecuteAsync(peer.PeerId);
             }
         }

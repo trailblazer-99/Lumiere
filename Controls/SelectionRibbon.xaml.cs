@@ -397,6 +397,13 @@ public sealed partial class SelectionRibbon : UserControl
             else if (_selectedItems.Count > 0)
             {
                 var itemsSnapshot = _selectedItems.ToList();
+                string label = itemsSnapshot.Count == 1 ? $"\"{itemsSnapshot[0].Title}\"" : $"{itemsSnapshot.Count} selected items";
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Remove selected items?",
+                    $"Remove {label} from your library? Files on disk will not be deleted.");
+                if (!confirmed) return;
+
                 await MediaLibraryService.RemoveTracksAsync(itemsSnapshot);
                 ClearSelection();
             }

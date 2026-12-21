@@ -22,7 +22,23 @@ public readonly record struct PeerId
             throw new ArgumentException("PeerId cannot be null or whitespace.", nameof(value));
         }
 
-        Value = value.Trim().ToLowerInvariant();
+        string normalized = value.Trim().ToLowerInvariant();
+        if (normalized.Length > 64)
+        {
+            throw new ArgumentException("PeerId exceeds maximum length of 64 hex characters.", nameof(value));
+        }
+
+        for (int i = 0; i < normalized.Length; i++)
+        {
+            char c = normalized[i];
+            bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!isHex)
+            {
+                throw new ArgumentException("PeerId must contain only hexadecimal characters.", nameof(value));
+            }
+        }
+
+        Value = normalized;
     }
 
     public bool IsEmpty => string.IsNullOrEmpty(Value);
@@ -199,12 +215,12 @@ public sealed record ScopedSessionToken(
             return false;
         }
 
-        if (ScopedShareId.HasValue && requestedShareId.HasValue && ScopedShareId.Value != requestedShareId.Value)
+        if (ScopedShareId.HasValue && ScopedShareId.Value != requestedShareId)
         {
             return false;
         }
 
-        if (ScopedVirtualMediaId.HasValue && requestedMediaId.HasValue && ScopedVirtualMediaId.Value != requestedMediaId.Value)
+        if (ScopedVirtualMediaId.HasValue && ScopedVirtualMediaId.Value != requestedMediaId)
         {
             return false;
         }

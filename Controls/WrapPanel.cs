@@ -47,12 +47,12 @@ public sealed class WrapPanel : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        double maxWidth = double.IsPositiveInfinity(availableSize.Width) ? double.MaxValue : availableSize.Width;
-        double hSpacing = HorizontalSpacing;
-        double vSpacing = VerticalSpacing;
+        double maxWidth = double.IsNaN(availableSize.Width) || double.IsPositiveInfinity(availableSize.Width) ? double.MaxValue : Math.Max(0, availableSize.Width);
+        double hSpacing = double.IsFinite(HorizontalSpacing) ? Math.Max(0, HorizontalSpacing) : 0;
+        double vSpacing = double.IsFinite(VerticalSpacing) ? Math.Max(0, VerticalSpacing) : 0;
         var childConstraint = new Size(
-            double.IsPositiveInfinity(availableSize.Width) ? double.PositiveInfinity : availableSize.Width,
-            double.IsPositiveInfinity(availableSize.Height) ? double.PositiveInfinity : availableSize.Height);
+            double.IsNaN(availableSize.Width) || double.IsPositiveInfinity(availableSize.Width) ? double.PositiveInfinity : Math.Max(0, availableSize.Width),
+            double.IsNaN(availableSize.Height) || double.IsPositiveInfinity(availableSize.Height) ? double.PositiveInfinity : Math.Max(0, availableSize.Height));
 
         double totalWidth = 0;
         double totalHeight = 0;
@@ -69,19 +69,21 @@ public sealed class WrapPanel : Panel
 
             child.Measure(childConstraint);
             var desired = child.DesiredSize;
-            double nextX = rowHasItems ? rowWidth + hSpacing + desired.Width : desired.Width;
+            double dw = double.IsFinite(desired.Width) ? Math.Max(0, desired.Width) : 0;
+            double dh = double.IsFinite(desired.Height) ? Math.Max(0, desired.Height) : 0;
+            double nextX = rowHasItems ? rowWidth + hSpacing + dw : dw;
 
             if (rowHasItems && nextX > maxWidth)
             {
                 totalWidth = Math.Max(totalWidth, rowWidth);
                 totalHeight += rowHeight + vSpacing;
-                rowWidth = desired.Width;
-                rowHeight = desired.Height;
+                rowWidth = dw;
+                rowHeight = dh;
             }
             else
             {
                 rowWidth = nextX;
-                rowHeight = Math.Max(rowHeight, desired.Height);
+                rowHeight = Math.Max(rowHeight, dh);
                 rowHasItems = true;
             }
         }
@@ -97,9 +99,9 @@ public sealed class WrapPanel : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        double maxWidth = double.IsPositiveInfinity(finalSize.Width) ? double.MaxValue : finalSize.Width;
-        double hSpacing = HorizontalSpacing;
-        double vSpacing = VerticalSpacing;
+        double maxWidth = double.IsNaN(finalSize.Width) || double.IsPositiveInfinity(finalSize.Width) ? double.MaxValue : Math.Max(0, finalSize.Width);
+        double hSpacing = double.IsFinite(HorizontalSpacing) ? Math.Max(0, HorizontalSpacing) : 0;
+        double vSpacing = double.IsFinite(VerticalSpacing) ? Math.Max(0, VerticalSpacing) : 0;
 
         double rowY = 0;
         double rowWidth = 0;

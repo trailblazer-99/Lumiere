@@ -13,8 +13,9 @@ const TMDB_API_BASE = 'https://api.themoviedb.org/3';
 const TMDB_W500 = 'https://image.tmdb.org/t/p/w500';
 const TMDB_W1280 = 'https://image.tmdb.org/t/p/w1280';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN?.trim() || '';
+const CORS_HEADERS: Record<string, string> = {
+  ...(ALLOWED_ORIGIN ? { 'Access-Control-Allow-Origin': ALLOWED_ORIGIN } : {}),
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
   'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
@@ -211,7 +212,7 @@ async function resolveEpisode(rawQuery: string, auth: ProxyAuth): Promise<Episod
     kind: 'TV Episode',
     showTitle: candidateShow || 'Star Wars: Visions',
     episodeLabel: candidateEpisode ? `Episode: ${candidateEpisode}` : 'Local filename parse preview',
-    overview: 'Configure Azure LumiereProxy credentials in .env.local or Vercel Environment Variables for live stills and posters.',
+    overview: 'Live TMDB stills and posters are currently unavailable; showing local filename parse preview.',
     posterUrl: null,
     stillUrl: null,
     logoUrl: null,

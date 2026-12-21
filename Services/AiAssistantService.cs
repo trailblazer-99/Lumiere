@@ -287,27 +287,6 @@ public static class AiAssistantService
                             break;
                         }
                     }
-
-                    // 2. Fallback: try with URL query parameter ?key=
-                    string urlWithKey = $"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
-                    using (var requestKey = new HttpRequestMessage(HttpMethod.Post, urlWithKey) { Content = createContent() })
-                    {
-                        using var responseKey = await _httpClient.SendAsync(requestKey);
-                        if (responseKey.IsSuccessStatusCode)
-                        {
-                            var responseJson = await responseKey.Content.ReadAsStringAsync();
-                            var parsed = ParseGeminiResponse(responseJson);
-                            if (!string.IsNullOrWhiteSpace(parsed))
-                            {
-                                _verifiedGeminiEndpoint = $"{version}/models/{model}";
-                                return parsed;
-                            }
-                        }
-                        else if (IsNonRetryableGeminiAuthStatus(responseKey.StatusCode))
-                        {
-                            break;
-                        }
-                    }
                 }
                 catch (Exception ex)
                 {
@@ -361,13 +340,7 @@ public static class AiAssistantService
                     {
                         return result;
                     }
-                    using var reqKey = new HttpRequestMessage(HttpMethod.Get, $"{url}?key={Uri.EscapeDataString(apiKey)}");
-                    resp2 = await _httpClient.SendAsync(reqKey);
-                    respToUse = resp2;
-                    if (!resp2.IsSuccessStatusCode && IsNonRetryableGeminiAuthStatus(resp2.StatusCode))
-                    {
-                        return result;
-                    }
+                    continue;
                 }
 
                 try
@@ -512,37 +485,13 @@ public static class AiAssistantService
                             break;
                         }
 
+                        string errJson = await response.Content.ReadAsStringAsync();
+                        string? parsedErr = ExtractGoogleErrorMessage(errJson);
+                        geminiInfo = !string.IsNullOrWhiteSpace(parsedErr)
+                            ? $"{parsedErr} (HTTP {(int)response.StatusCode})"
+                            : $"Gemini API HTTP {(int)response.StatusCode}";
+
                         if (IsNonRetryableGeminiAuthStatus(response.StatusCode))
-                        {
-                            string errorJson = await response.Content.ReadAsStringAsync();
-                            string? parsedError = ExtractGoogleErrorMessage(errorJson);
-                            geminiInfo = !string.IsNullOrWhiteSpace(parsedError)
-                                ? $"{parsedError} (HTTP {(int)response.StatusCode})"
-                                : $"Gemini API key rejected (HTTP {(int)response.StatusCode})";
-                            break;
-                        }
-
-                        string urlWithKey = $"https://generativelanguage.googleapis.com/{version}/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
-                        using var requestKey = new HttpRequestMessage(HttpMethod.Post, urlWithKey) { Content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json") };
-                        using var responseKey = await _httpClient.SendAsync(requestKey);
-                        geminiLatency = stopwatch.ElapsedMilliseconds;
-
-                        if (responseKey.IsSuccessStatusCode)
-                        {
-                            geminiOk = true;
-                            geminiModelUsed = model;
-                            _verifiedGeminiEndpoint = $"{version}/models/{model}";
-                            geminiInfo = $"Google Gemini API ({model})";
-                            break;
-                        }
-
-                        string keyErrJson = await responseKey.Content.ReadAsStringAsync();
-                        string? parsedKeyErr = ExtractGoogleErrorMessage(keyErrJson);
-                        geminiInfo = !string.IsNullOrWhiteSpace(parsedKeyErr)
-                            ? $"{parsedKeyErr} (HTTP {(int)responseKey.StatusCode})"
-                            : $"Gemini API HTTP {(int)responseKey.StatusCode}";
-
-                        if (IsNonRetryableGeminiAuthStatus(responseKey.StatusCode))
                         {
                             break;
                         }

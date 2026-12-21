@@ -88,10 +88,6 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         {
             CloseMetadataButton.Click += (_, _) => HideMetadataOverlay();
         }
-        if (StreamingDetailsButton != null)
-        {
-            StreamingDetailsButton.Click += OnStreamingDetailsButtonClick;
-        }
     }
 
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
@@ -1196,27 +1192,6 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 }
                 catch { }
 
-                if (StreamingDetailsButton != null && StreamingDetailsButton.IsLoaded && this.IsLoaded && StreamingDetailsButton.XamlRoot == this.XamlRoot && StreamingDetailsButton.Visibility == Visibility.Visible && MetadataOverlay?.Visibility == Visibility.Visible)
-                {
-                    try
-                    {
-                        GeneralTransform btnTransform = StreamingDetailsButton.TransformToVisual(this);
-                        Point btnPt = btnTransform.TransformPoint(new Point(0, 0));
-                        Rect btnBounds = new Rect(btnPt.X, btnPt.Y, StreamingDetailsButton.ActualWidth, StreamingDetailsButton.ActualHeight);
-                        if (btnBounds.Contains(tapPt))
-                        {
-                            AntiGravityLogger.Log($"[VideoPage.OnVideoTapped] Click at {tapPt} fell directly on StreamingDetailsButton bounds {btnBounds}! Triggering streaming navigation.");
-                            e.Handled = true;
-                            OnStreamingDetailsButtonClick(StreamingDetailsButton, new RoutedEventArgs());
-                            return;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AntiGravityLogger.Log($"[VideoPage.OnVideoTapped] Error checking StreamingDetailsButton bounds: {ex.Message}");
-                    }
-                }
-
                 if (IsSourceInsideMetadataOverlay(e.OriginalSource as DependencyObject, tapPt))
                 {
                     AntiGravityLogger.Log("[VideoPage.OnVideoTapped] Click inside metadata overlay ignored.");
@@ -1507,10 +1482,15 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     private void UpdateQueueSelectAllState()
     {
-        if (QueueSelectAllCheckBox == null || ViewModel.FilteredVideos.Count == 0) return;
+        if (QueueSelectAllCheckBox == null) return;
         _isUpdatingQueueSelectAll = true;
         try
         {
+            if (ViewModel.FilteredVideos.Count == 0)
+            {
+                QueueSelectAllCheckBox.IsChecked = false;
+                return;
+            }
             int selectedCount = ViewModel.FilteredVideos.Count(v => v.IsSelected);
             if (selectedCount == 0)
             {
@@ -1591,6 +1571,13 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             var selected = ViewModel.FilteredVideos.Where(v => v.IsSelected).ToList();
             if (selected.Count > 0)
             {
+                string label = selected.Count == 1 ? $"\"{selected[0].Title}\"" : $"{selected.Count} selected videos";
+                bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                    this.XamlRoot,
+                    "Remove videos from library?",
+                    $"Remove {label} from your library? Files on disk will not be deleted.");
+                if (!confirmed) return;
+
                 await MediaLibraryService.RemoveTracksAsync(selected);
                 VideoSelectionRibbon?.ClearSelection();
                 UpdateQueueSelectAllState();
@@ -1606,6 +1593,10 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
     {
         try
         {
+            if (Helpers.MediaFlyoutHelper.IsTextInputFocused(this.XamlRoot, e.OriginalSource))
+            {
+                return;
+            }
             var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
             bool isCtrl = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
             if (isCtrl && e.Key == Windows.System.VirtualKey.A)
@@ -1621,13 +1612,17 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             }
             if (e.Key == Windows.System.VirtualKey.Escape)
             {
-                e.Handled = true;
-                foreach (var v in ViewModel.FilteredVideos)
+                bool anySelected = ViewModel.FilteredVideos.Any(v => v.IsSelected) || (VideoSelectionRibbon?.SelectedItems.Count ?? 0) > 0;
+                if (anySelected)
                 {
-                    v.IsSelected = false;
+                    e.Handled = true;
+                    foreach (var v in ViewModel.FilteredVideos)
+                    {
+                        v.IsSelected = false;
+                    }
+                    VideoSelectionRibbon?.ClearSelection();
+                    UpdateQueueSelectAllState();
                 }
-                VideoSelectionRibbon?.ClearSelection();
-                UpdateQueueSelectAllState();
                 return;
             }
             if (e.Key == Windows.System.VirtualKey.Delete)
@@ -1636,6 +1631,13 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 if (selected.Count > 0)
                 {
                     e.Handled = true;
+                    string label = selected.Count == 1 ? $"\"{selected[0].Title}\"" : $"{selected.Count} selected videos";
+                    bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                        this.XamlRoot,
+                        "Remove videos from library?",
+                        $"Remove {label} from your library? Files on disk will not be deleted.");
+                    if (!confirmed) return;
+
                     await MediaLibraryService.RemoveTracksAsync(selected);
                     VideoSelectionRibbon?.ClearSelection();
                     UpdateQueueSelectAllState();

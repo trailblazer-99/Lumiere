@@ -224,15 +224,15 @@ public sealed partial class TvEpisodeQueueCard : UserControl
                     }
                     tcs.TrySetResult();
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    tcs.TrySetException(ex);
+                    tcs.TrySetResult();
                 }
             });
 
             if (enqueued)
             {
-                await tcs.Task.ConfigureAwait(false);
+                await tcs.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }

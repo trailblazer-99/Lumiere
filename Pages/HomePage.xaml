@@ -128,7 +128,7 @@
                             helpers:SpringAnimationHelper.HoverScale="1.04"
                             Style="{StaticResource DefaultButtonStyle}" />
                     </Grid>
-                    <ItemsRepeater x:Name="RecentItemsRepeater" ItemsSource="{Binding ViewModel.RecentlyPlayed, ElementName=PageRoot}" MaxHeight="4000" ElementPrepared="OnMediaItemElementPrepared">
+                    <ItemsRepeater x:Name="RecentItemsRepeater" ItemsSource="{Binding ViewModel.RecentlyPlayed, ElementName=PageRoot}" ElementPrepared="OnMediaItemElementPrepared">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
                                 x:Name="RecentGridLayout"
@@ -191,7 +191,7 @@
                             <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Favorite Videos" Margin="0" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
-                    <ItemsRepeater x:Name="FavoritesItemsRepeater" ItemsSource="{Binding ViewModel.FavoriteVideos, ElementName=PageRoot}" MaxHeight="4000" ElementPrepared="OnMediaItemElementPrepared">
+                    <ItemsRepeater x:Name="FavoritesItemsRepeater" ItemsSource="{Binding ViewModel.FavoriteVideos, ElementName=PageRoot}" ElementPrepared="OnMediaItemElementPrepared">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout
                                 x:Name="FavoritesGridLayout"

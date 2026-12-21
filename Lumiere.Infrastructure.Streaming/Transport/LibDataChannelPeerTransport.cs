@@ -397,11 +397,21 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
     private static unsafe void HandleChannelMessage(int id, byte* message, int size, void* ptr)
     {
         if (ptr == null || message == null) return;
+        const int MaxWireMessageBytes = MaxMessageSizeBytes + 4096;
+        if (size > MaxWireMessageBytes) return;
         if (_channelsByToken.TryGetValue((IntPtr)ptr, out var binding))
         {
-            byte[] payload = size < 0
-                ? Encoding.UTF8.GetBytes(Marshal.PtrToStringUTF8((IntPtr)message) ?? string.Empty)
-                : new ReadOnlySpan<byte>(message, size).ToArray();
+            byte[] payload;
+            if (size < 0)
+            {
+                string text = Marshal.PtrToStringUTF8((IntPtr)message) ?? string.Empty;
+                if (Encoding.UTF8.GetByteCount(text) > MaxWireMessageBytes) return;
+                payload = Encoding.UTF8.GetBytes(text);
+            }
+            else
+            {
+                payload = new ReadOnlySpan<byte>(message, size).ToArray();
+            }
 
             binding.Session.DispatchMessage(binding, payload);
         }
@@ -430,6 +440,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         private readonly bool[] _received;
         private int _receivedCount;
         private int _totalBytes;
+        public int TotalBytes => _totalBytes;
 
         public FragmentAccumulator(int totalParts)
         {
@@ -483,6 +494,8 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         public object ReassemblyLock { get; } = new();
         public Dictionary<uint, FragmentAccumulator> InFlightFragments { get; } = new();
         public Queue<uint> FragmentOrder { get; } = new();
+        public long InFlightFragmentBytes;
+        public const long MaxInFlightFragmentBytes = 64L * 1024 * 1024;
 
         private TaskCompletionSource? _lowBufferTcs;
 
@@ -901,14 +914,41 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                         binding.FragmentOrder.Enqueue(msgId);
                         while (binding.InFlightFragments.Count > 16 && binding.FragmentOrder.TryDequeue(out uint oldestId))
                         {
-                            binding.InFlightFragments.Remove(oldestId);
+                            if (binding.InFlightFragments.Remove(oldestId, out var removed))
+                            {
+                                binding.InFlightFragmentBytes = Math.Max(0, binding.InFlightFragmentBytes - removed.TotalBytes);
+                            }
                         }
                     }
 
-                    if (acc.TryAddPart(partIndex, payload.AsSpan(FragmentHeaderBytes), out var fullBytes))
+                    var slice = payload.AsSpan(FragmentHeaderBytes);
+                    if (binding.InFlightFragmentBytes + slice.Length > RtcChannelBinding.MaxInFlightFragmentBytes)
+                    {
+                        while (binding.InFlightFragments.Count > 0 &&
+                               binding.InFlightFragmentBytes + slice.Length > RtcChannelBinding.MaxInFlightFragmentBytes &&
+                               binding.FragmentOrder.TryDequeue(out uint evictId))
+                        {
+                            if (binding.InFlightFragments.Remove(evictId, out var evicted))
+                            {
+                                binding.InFlightFragmentBytes = Math.Max(0, binding.InFlightFragmentBytes - evicted.TotalBytes);
+                            }
+                        }
+                        if (binding.InFlightFragmentBytes + slice.Length > RtcChannelBinding.MaxInFlightFragmentBytes)
+                        {
+                            return;
+                        }
+                    }
+
+                    int beforeBytes = acc.TotalBytes;
+                    if (acc.TryAddPart(partIndex, slice, out var fullBytes))
                     {
                         binding.InFlightFragments.Remove(msgId);
+                        binding.InFlightFragmentBytes = Math.Max(0, binding.InFlightFragmentBytes - beforeBytes);
                         reassembled = fullBytes;
+                    }
+                    else
+                    {
+                        binding.InFlightFragmentBytes += Math.Max(0, acc.TotalBytes - beforeBytes);
                     }
                 }
 
@@ -1049,9 +1089,12 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
     {
         public byte* Pointer { get; }
 
+        public int Length { get; }
+
         public Utf8Z(string value)
         {
             byte[] utf8 = Encoding.UTF8.GetBytes(value);
+            Length = utf8.Length;
             Pointer = (byte*)Marshal.AllocHGlobal(utf8.Length + 1);
             Marshal.Copy(utf8, 0, (IntPtr)Pointer, utf8.Length);
             Pointer[utf8.Length] = 0;
@@ -1061,6 +1104,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
         {
             if (Pointer != null)
             {
+                new Span<byte>(Pointer, Length + 1).Clear();
                 Marshal.FreeHGlobal((IntPtr)Pointer);
             }
         }

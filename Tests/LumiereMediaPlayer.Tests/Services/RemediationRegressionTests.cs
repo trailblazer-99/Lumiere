@@ -2514,4 +2514,52 @@ public class RemediationRegressionTests
                       !transportCs.Contains("MiniAlbumArt.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);"),
             "SyncFloatingVideoPlayer must flush layout and guard X/Y bounds while TransportBar preserves card backing beneath the mini-player.");
     }
+
+    [TestMethod]
+    public void FullscreenWindowChrome_DwmBorderAndTitleBarSuppression_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string chromeCs = File.ReadAllText(Path.Combine(root, "MainWindow.WindowChrome.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string hostCs = File.ReadAllText(Path.Combine(root, "MainWindow.PlaybackHost.cs"));
+        string pipCs = File.ReadAllText(Path.Combine(root, "MainWindow.Pip.cs"));
+
+        Assert.IsTrue(chromeCs.Contains("DWMWA_BORDER_COLOR") &&
+                      chromeCs.Contains("DWMWA_COLOR_NONE") &&
+                      chromeCs.Contains("DWMWA_CAPTION_COLOR") &&
+                      chromeCs.Contains("DWMWCP_DONOTROUND") &&
+                      chromeCs.Contains("DwmExtendFrameIntoClientArea") &&
+                      chromeCs.Contains("SWP_FRAMECHANGED") &&
+                      chromeCs.Contains("ApplyFullscreenDwmAttributesOnly") &&
+                      chromeCs.Contains("ApplyFullscreenWindowChromeState") &&
+                      chromeCs.Contains("PrepareExtendedTitleBarForFullscreenEntry") &&
+                      chromeCs.Contains("PrepareExtendedTitleBarForWindowedExit") &&
+                      chromeCs.Contains("SnapFullscreenDesktopChildSiteBridgeToOrigin") &&
+                      chromeCs.Contains("Microsoft.UI.Content.DesktopChildSiteBridge") &&
+                      chromeCs.Contains("WM_ERASEBKGND") &&
+                      chromeCs.Contains("IsFullscreenPresenterOrExpected ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT"),
+            "MainWindow.WindowChrome.cs must suppress extended titlebar before FullScreen presenter switch, snap DesktopChildSiteBridge to (0,0), paint parent erase black, and guard WM_SIZE corner restoration.");
+
+        Assert.IsTrue(mainCs.Contains("ApplyFullscreenDwmAttributesOnly(isFullscreen: true)") &&
+                      mainCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: true") &&
+                      mainCs.Contains("PrepareExtendedTitleBarForWindowedExit(isPipTarget: false)") &&
+                      mainCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: false") &&
+                      mainCs.Contains("IsFullscreenPresenterOrExpected || AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen"),
+            "MainWindow.xaml.cs must route fullscreen entry/exit chrome state and guard theme, drag region, and titlebar insets while fullscreen.");
+
+        Assert.IsTrue(hostCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: true)") &&
+                      hostCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: false)"),
+            "MainWindow.PlaybackHost.cs must synchronize fullscreen window chrome state with layout transitions.");
+
+        Assert.IsTrue(pipCs.Contains("PrepareExtendedTitleBarForWindowedExit(isPipTarget: true)") &&
+                      pipCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: false, forceRefresh: true, isPipTarget: true)"),
+            "MainWindow.Pip.cs must restore extended title bar and windowed DWM attributes cleanly when entering PiP from fullscreen.");
+    }
 }

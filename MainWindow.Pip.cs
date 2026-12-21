@@ -305,7 +305,15 @@ public sealed partial class MainWindow
                     await Task.Delay(60);
                     if (transitionSeq == _pipTransitionCounter)
                     {
+                        if (isFromFullscreen)
+                        {
+                            PrepareExtendedTitleBarForWindowedExit(isPipTarget: true);
+                        }
                         SafeSetPresenter(AppWindowPresenterKind.CompactOverlay);
+                        if (isFromFullscreen)
+                        {
+                            ApplyFullscreenWindowChromeState(isFullscreen: false, forceRefresh: true, isPipTarget: true);
+                        }
                         await Task.Delay(30);
                         if (transitionSeq == _pipTransitionCounter)
                         {

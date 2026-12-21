@@ -96,6 +96,18 @@ public sealed partial class MainWindow
         public RECT rcNormalPosition;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int cxLeftWidth;
+
+        public int cxRightWidth;
+
+        public int cyTopHeight;
+
+        public int cyBottomHeight;
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint SUBCLASSPROC(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
 
@@ -197,11 +209,29 @@ public sealed partial class MainWindow
 
     private const uint DWMWA_CAPTION_COLOR = 35u;
 
+    private const uint DWMWA_SYSTEMBACKDROP_TYPE = 38u;
+
     private const uint DWMWA_COLOR_NONE = 4294967294u;
+
+    private const uint DWMWA_COLOR_DEFAULT = 4294967295u;
 
     private const uint DWMWCP_DEFAULT = 0u;
 
+    private const uint DWMWCP_DONOTROUND = 1u;
+
     private const uint DWMWCP_ROUND = 2u;
+
+    private const uint DWMSBT_AUTO = 0u;
+
+    private const uint DWMSBT_NONE = 1u;
+
+    private const uint WM_ERASEBKGND = 20u;
+
+    private const int BLACK_BRUSH = 4;
+
+    private const string DesktopChildSiteBridgeClass = "Microsoft.UI.Content.DesktopChildSiteBridge";
+
+    private delegate bool EnumChildProc(nint hwnd, nint lParam);
 
     private AppWindowPresenterKind _expectedPresenterKind = AppWindowPresenterKind.Overlapped;
 
@@ -219,6 +249,12 @@ public sealed partial class MainWindow
 
     private bool _isMinimizing;
 
+    private bool _isFullscreenChromeApplied;
+
+    private bool IsFullscreenPresenterOrExpected =>
+        _expectedPresenterKind == AppWindowPresenterKind.FullScreen ||
+        AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
+
     private bool _lockExitBoundsToWorkArea;
 
     private RECT _exitWorkAreaLockRect;
@@ -229,6 +265,9 @@ public sealed partial class MainWindow
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, ref uint pvAttribute, uint cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS pMarInset);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -283,6 +322,27 @@ public sealed partial class MainWindow
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(nint hWnd, uint Msg, nuint wParam, nint lParam);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(nint hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumChildWindows(nint hWndParent, EnumChildProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(nint hDC, [In] ref RECT lprc, nint hbr);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint GetStockObject(int i);
+
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
     private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
 
@@ -323,6 +383,242 @@ public sealed partial class MainWindow
                 uint pvAttribute = disabled ? 1u : 0u;
                 DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref pvAttribute, 4u);
             }
+        }
+        catch
+        {
+        }
+    }
+
+    private void SetExtendedTitleBarEnabled(bool enabled)
+    {
+        if (!enabled)
+        {
+            try
+            {
+                SetTitleBar(null);
+            }
+            catch
+            {
+            }
+        }
+
+        try
+        {
+            if (AppWindow?.TitleBar != null && AppWindow.TitleBar.ExtendsContentIntoTitleBar != enabled)
+            {
+                AppWindow.TitleBar.ExtendsContentIntoTitleBar = enabled;
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            if (ExtendsContentIntoTitleBar != enabled)
+            {
+                ExtendsContentIntoTitleBar = enabled;
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void PrepareExtendedTitleBarForFullscreenEntry()
+    {
+        SetExtendedTitleBarEnabled(false);
+        ApplyFullscreenDwmAttributesOnly(isFullscreen: true);
+    }
+
+    private void PrepareExtendedTitleBarForWindowedExit(bool isPipTarget = false)
+    {
+        SetExtendedTitleBarEnabled(true);
+        _ = isPipTarget;
+    }
+
+    private void SnapFullscreenDesktopChildSiteBridgeToOrigin(nint hwnd)
+    {
+        try
+        {
+            if (hwnd == IntPtr.Zero ||
+                !IsFullscreenPresenterOrExpected ||
+                AppWindow?.Presenter?.Kind != AppWindowPresenterKind.FullScreen ||
+                !GetClientRect(hwnd, out RECT clientRect))
+            {
+                return;
+            }
+
+            int clientW = clientRect.Right - clientRect.Left;
+            int clientH = clientRect.Bottom - clientRect.Top;
+            if (clientW <= 0 || clientH <= 0)
+            {
+                return;
+            }
+
+            // WinUI 3 places Microsoft.UI.Content.DesktopChildSiteBridge at Top = 1 when entering
+            // FullScreen from an extended title bar, exposing y = 0 of the parent HWND behind XAML.
+            var classBuf = new System.Text.StringBuilder(128);
+            EnumChildWindows(hwnd, (child, _) =>
+            {
+                classBuf.Clear();
+                if (GetClassName(child, classBuf, classBuf.Capacity) <= 0 ||
+                    !string.Equals(classBuf.ToString(), DesktopChildSiteBridgeClass, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                if (!GetWindowRect(child, out RECT childRect))
+                {
+                    return true;
+                }
+
+                POINT topLeft = new() { X = childRect.Left, Y = childRect.Top };
+                if (!ScreenToClient(hwnd, ref topLeft))
+                {
+                    return true;
+                }
+
+                int childW = childRect.Right - childRect.Left;
+                int childH = childRect.Bottom - childRect.Top;
+                if (topLeft.X != 0 || topLeft.Y != 0 || childW != clientW || childH != clientH)
+                {
+                    SetWindowPos(child, IntPtr.Zero, 0, 0, clientW, clientH, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+
+                return false;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyFullscreenDwmAttributesOnly(bool isFullscreen)
+    {
+        try
+        {
+            nint hwnd = _subclassHwnd != IntPtr.Zero ? _subclassHwnd : WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if (isFullscreen)
+            {
+                uint darkMode = 1u;
+                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, 4u);
+
+                if (Environment.OSVersion.Version.Build >= 22000)
+                {
+                    uint cornerPref = DWMWCP_DONOTROUND;
+                    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, 4u);
+
+                    uint borderColor = DWMWA_COLOR_NONE;
+                    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, 4u);
+
+                    uint captionColor = 0u;
+                    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, 4u);
+
+                    uint backdropType = DWMSBT_NONE;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, 4u);
+                }
+
+                MARGINS zeroMargins = default;
+                DwmExtendFrameIntoClientArea(hwnd, ref zeroMargins);
+                return;
+            }
+
+            if (Environment.OSVersion.Version.Build >= 22000)
+            {
+                uint cornerPref = DWMWCP_DEFAULT;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, 4u);
+
+                uint borderColor = DWMWA_COLOR_DEFAULT;
+                DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, 4u);
+
+                uint captionColor = DWMWA_COLOR_DEFAULT;
+                DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, 4u);
+
+                uint backdropType = DWMSBT_AUTO;
+                DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, 4u);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyFullscreenWindowChromeState(bool isFullscreen, bool forceRefresh = false, bool isPipTarget = false)
+    {
+        try
+        {
+            nint hwnd = _subclassHwnd != IntPtr.Zero ? _subclassHwnd : WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+
+            if (isFullscreen)
+            {
+                if (!IsFullscreenPresenterOrExpected)
+                {
+                    return;
+                }
+
+                bool isActualFullscreenPresenter = AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
+                bool needsTitleBarSuppression = isActualFullscreenPresenter &&
+                    (ExtendsContentIntoTitleBar || (AppWindow?.TitleBar?.ExtendsContentIntoTitleBar ?? false));
+
+                if (!forceRefresh && _isFullscreenChromeApplied && !needsTitleBarSuppression)
+                {
+                    if (isActualFullscreenPresenter)
+                    {
+                        SnapFullscreenDesktopChildSiteBridgeToOrigin(hwnd);
+                    }
+                    return;
+                }
+
+                ApplyFullscreenDwmAttributesOnly(isFullscreen: true);
+
+                if (isActualFullscreenPresenter)
+                {
+                    SetExtendedTitleBarEnabled(false);
+
+                    // Re-apply after disabling the extended title bar in case WinUI resets DWM frame margins or border color.
+                    ApplyFullscreenDwmAttributesOnly(isFullscreen: true);
+                    SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    SnapFullscreenDesktopChildSiteBridgeToOrigin(hwnd);
+                    _isFullscreenChromeApplied = true;
+                }
+                else if (forceRefresh)
+                {
+                    SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                }
+
+                return;
+            }
+
+            bool needsTitleBarRestore = !ExtendsContentIntoTitleBar ||
+                (AppWindow?.TitleBar != null && !AppWindow.TitleBar.ExtendsContentIntoTitleBar);
+
+            if (!forceRefresh && !_isFullscreenChromeApplied && !needsTitleBarRestore)
+            {
+                return;
+            }
+
+            _isFullscreenChromeApplied = false;
+            PrepareExtendedTitleBarForWindowedExit(isPipTarget);
+            ApplyFullscreenDwmAttributesOnly(isFullscreen: false);
+            UpdateWindowFrameTheme(ThemeHelper.GetEffectiveElementTheme());
+
+            if (!isPipTarget)
+            {
+                ApplyTitleBarDragRegion();
+                UpdateTitleBarInsets();
+            }
+
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
         catch
         {
@@ -426,6 +722,11 @@ public sealed partial class MainWindow
             if (AppWindow == null)
             {
                 return false;
+            }
+            if (kind == AppWindowPresenterKind.FullScreen)
+            {
+                _expectedPresenterKind = AppWindowPresenterKind.FullScreen;
+                PrepareExtendedTitleBarForFullscreenEntry();
             }
             AppWindow.SetPresenter(kind);
             _expectedPresenterKind = kind;
@@ -767,6 +1068,17 @@ public sealed partial class MainWindow
                         });
                     }
                     break;
+                case WM_ERASEBKGND:
+                    if (IsFullscreenPresenterOrExpected && wParam != 0 && GetClientRect(hWnd, out RECT eraseRect))
+                    {
+                        nint blackBrush = GetStockObject(BLACK_BRUSH);
+                        if (blackBrush != IntPtr.Zero)
+                        {
+                            FillRect((nint)wParam, ref eraseRect, blackBrush);
+                            return 1;
+                        }
+                    }
+                    break;
                 case 5u:
                     {
                         switch ((long)(nint)wParam)
@@ -806,8 +1118,15 @@ public sealed partial class MainWindow
                                     }
                                     if (Environment.OSVersion.Version.Build >= 22000)
                                     {
-                                        uint pvAttribute = 0u;
-                                        DwmSetWindowAttribute(hWnd, 33u, ref pvAttribute, 4u);
+                                        uint pvAttribute = IsFullscreenPresenterOrExpected ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT;
+                                        DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pvAttribute, 4u);
+                                        if (IsFullscreenPresenterOrExpected)
+                                        {
+                                            uint borderColor = DWMWA_COLOR_NONE;
+                                            DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, ref borderColor, 4u);
+                                            uint captionColor = 0u;
+                                            DwmSetWindowAttribute(hWnd, DWMWA_CAPTION_COLOR, ref captionColor, 4u);
+                                        }
                                     }
                                     goto end_IL_001a;
                                 }
@@ -821,6 +1140,10 @@ public sealed partial class MainWindow
                             }
                             catch
                             {
+                            }
+                            if (IsFullscreenPresenterOrExpected)
+                            {
+                                SnapFullscreenDesktopChildSiteBridgeToOrigin(hWnd);
                             }
                         }
                         break;
@@ -1095,6 +1418,17 @@ public sealed partial class MainWindow
             }
             bool flag2 = (object)sender != null && sender.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
             RefreshFullscreenStateCaches();
+            if (!_isPresenterSwitching && flag2 && (args.DidSizeChange || args.DidPresenterChange))
+            {
+                if (args.DidPresenterChange)
+                {
+                    ApplyFullscreenWindowChromeState(isFullscreen: true, forceRefresh: true);
+                }
+                else
+                {
+                    SnapFullscreenDesktopChildSiteBridgeToOrigin(_subclassHwnd != IntPtr.Zero ? _subclassHwnd : WindowNative.GetWindowHandle(this));
+                }
+            }
             try
             {
                 AppServices.HdrPipeline.SetFullscreenState(flag2);
