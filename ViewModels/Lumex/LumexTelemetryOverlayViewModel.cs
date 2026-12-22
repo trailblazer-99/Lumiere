@@ -159,8 +159,10 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         CompactQualityPillText = FormatCompactQualityPill(SelectedPreference, prep.InitialTier, prep.InitialProfile?.Label);
 
         string hdr = prep.Media.HdrFormat?.Trim() ?? string.Empty;
+        bool outputHdr = prep.InitialTier == ActivePlaybackTier.DirectByteRange || prep.OutputPreservesHdr;
         bool showBadgeSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
         IsHdrBadgeVisible = showBadgeSetting &&
+                            outputHdr &&
                             !string.IsNullOrEmpty(hdr) &&
                             !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
         HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;

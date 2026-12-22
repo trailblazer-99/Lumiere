@@ -450,7 +450,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 ? prepared.Media.HdrFormat
                 : "SDR";
             string effectiveCodec = prepared.InitialTier == ActivePlaybackTier.VariableSegmented
-                ? "H.264"
+                ? (prepared.OutputPreservesHdr ? "HEVC (H.265)" : "H.264")
                 : FormatCodecLabel(prepared.Media.VideoCodec);
 
             double? resumeOverride = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
@@ -485,9 +485,26 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 streamStartOffsetSeconds: streamStartOffset);
 
             var activeTrack = _playbackSession.CurrentTrack;
-            if (activeTrack != null && (string.IsNullOrWhiteSpace(activeTrack.PosterUrl) || string.IsNullOrWhiteSpace(activeTrack.BackdropUrl) || string.IsNullOrWhiteSpace(activeTrack.Description)))
+            if (activeTrack != null && activeTrack.IsLumexStream)
             {
-                _ = EnrichActivePeerTrackAsync(activeTrack, prepared.OwnerPeerId, prepared.Media.VirtualMediaId);
+                var mostRecent = AppServices.History.RecentlyPlayed.FirstOrDefault();
+                bool alreadyAtTop = mostRecent != null &&
+                                    mostRecent.IsLumexStream &&
+                                    ((activeTrack.LumexVirtualMediaId.HasValue && mostRecent.LumexVirtualMediaId == activeTrack.LumexVirtualMediaId) ||
+                                     string.Equals(mostRecent.Id, activeTrack.Id, StringComparison.OrdinalIgnoreCase));
+                if (!alreadyAtTop)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try { await AppServices.History.AddToHistoryAsync(activeTrack).ConfigureAwait(false); }
+                        catch (Exception ex) { AntiGravityLogger.Log($"[Lumex] AddToHistoryAsync failed: {ex.Message}"); }
+                    });
+                }
+
+                if (string.IsNullOrWhiteSpace(activeTrack.PosterUrl) || string.IsNullOrWhiteSpace(activeTrack.BackdropUrl) || string.IsNullOrWhiteSpace(activeTrack.Description))
+                {
+                    _ = EnrichActivePeerTrackAsync(activeTrack, prepared.OwnerPeerId, prepared.Media.VirtualMediaId);
+                }
             }
 
             if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)

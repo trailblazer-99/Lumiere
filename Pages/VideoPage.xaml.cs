@@ -343,11 +343,23 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             if (width <= 0) return;
         }
 
-        bool shouldBeNarrowHeader = width < 960;
+        bool shouldBeNarrowHeader = width < 1520;
         if (_isNarrowHeader != shouldBeNarrowHeader)
         {
             _isNarrowHeader = shouldBeNarrowHeader;
             VisualStateManager.GoToState(this, shouldBeNarrowHeader ? "NarrowHeader" : "WideHeader", true);
+            ApplyHeaderLayout(shouldBeNarrowHeader);
+        }
+
+        if (PageContent != null)
+        {
+            string marginKey = width < 960 ? "PageContentMarginNarrow" : "PageContentMargin";
+            if (Application.Current?.Resources?.TryGetValue(marginKey, out object? marginObj) == true &&
+                marginObj is Thickness targetMargin &&
+                PageContent.Margin != targetMargin)
+            {
+                PageContent.Margin = targetMargin;
+            }
         }
 
         // When window is narrow or snapped (< 1000px):
@@ -356,6 +368,39 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         {
             bool shouldCollapseQueue = width < 1000;
             SetQueueVisibility(!shouldCollapseQueue);
+        }
+    }
+
+    private void ApplyHeaderLayout(bool isNarrow)
+    {
+        if (HeaderCol0 == null || HeaderCol1 == null || TitlePanel == null || ControlsPanel == null)
+        {
+            return;
+        }
+
+        if (isNarrow)
+        {
+            HeaderCol0.Width = new GridLength(1, GridUnitType.Star);
+            HeaderCol1.Width = new GridLength(0);
+            Grid.SetColumnSpan(TitlePanel, 2);
+            Grid.SetRow(ControlsPanel, 1);
+            Grid.SetColumn(ControlsPanel, 0);
+            Grid.SetColumnSpan(ControlsPanel, 2);
+            ControlsPanel.Margin = new Thickness(0, 12, 0, 0);
+            ControlsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            ControlsPanel.VerticalAlignment = VerticalAlignment.Top;
+        }
+        else
+        {
+            HeaderCol0.Width = GridLength.Auto;
+            HeaderCol1.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumnSpan(TitlePanel, 1);
+            Grid.SetRow(ControlsPanel, 0);
+            Grid.SetColumn(ControlsPanel, 1);
+            Grid.SetColumnSpan(ControlsPanel, 1);
+            ControlsPanel.Margin = new Thickness(0);
+            ControlsPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            ControlsPanel.VerticalAlignment = VerticalAlignment.Center;
         }
     }
 
@@ -1701,12 +1746,41 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         {
             DispatcherQueue?.TryEnqueue(UpdateLumexPlayerPresentation);
         }
+        else if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.IsWarningBannerVisible))
+        {
+            DispatcherQueue?.TryEnqueue(SyncLumexWarningToastVisibility);
+        }
+    }
+
+    private void SyncLumexWarningToastVisibility()
+    {
+        if (LumexWarningToast == null) return;
+        bool visible = LumexTelemetry.IsStreamingRemote && LumexTelemetry.IsWarningBannerVisible;
+        LumexWarningToast.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnDismissLumexWarningClick(object sender, RoutedEventArgs e)
+    {
+        LumexTelemetry.DismissWarning();
+        if (LumexWarningToast != null)
+        {
+            LumexWarningToast.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSwitchToAutoLumexWarningClick(object sender, RoutedEventArgs e)
+    {
+        if (LumexTelemetry.SwitchToVariableFallbackCommand.CanExecute(null))
+        {
+            LumexTelemetry.SwitchToVariableFallbackCommand.Execute(null);
+        }
     }
 
     private void UpdateLumexPlayerPresentation()
     {
         bool isLumex = LumexTelemetry.IsStreamingRemote;
         bool showHud = isLumex && !_isFullscreen;
+        SyncLumexWarningToastVisibility();
 
         if (LumexPlayerHudBar != null)
         {

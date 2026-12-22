@@ -37,6 +37,7 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_HEVC = new("43564548-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_NV12 = new("3231564E-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFVideoFormat_P010 = new("30313050-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFAudioFormat_AAC = new("00001610-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFAudioFormat_PCM = new("00000001-0000-0010-8000-00AA00389B71");
 
@@ -61,12 +62,18 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid MF_MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
     internal static readonly Guid MF_MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
     internal static readonly Guid MF_MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
+    internal static readonly Guid MF_MT_VIDEO_CHROMA_SITING = new("65df2370-c773-4c33-aa64-843e068efb0c");
 
     internal const uint MFVideoPrimaries_BT709 = 2;
+    internal const uint MFVideoPrimaries_BT2020 = 9;
     internal const uint MFVideoTransFunc_709 = 5;
+    internal const uint MFVideoTransFunc_2084 = 15;
     internal const uint MFVideoTransferMatrix_BT709 = 1;
+    internal const uint MFVideoTransferMatrix_BT2020_10 = 4;
+    internal const uint MFVideoChromaSubsampling_MPEG2 = 5;
     internal const uint MFNominalRange_16_235 = 2;
     internal const uint eAVEncH264VProfile_High = 100;
+    internal const uint eAVEncH265VProfile_Main_420_10 = 2;
     internal const uint eAVEncCommonRateControlMode_PeakConstrainedVBR = 1;
 
     internal static readonly Guid MF_SOURCE_READER_D3D_MANAGER = new("ec822da2-e1e9-4b29-a0d8-563c719f5269");

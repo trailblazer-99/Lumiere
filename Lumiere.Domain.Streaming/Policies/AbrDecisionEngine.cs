@@ -176,7 +176,11 @@ public sealed class AbrDecisionEngine
                     {
                         _lowConditionStartedUtc = null;
                         _lastStepDownUtc = input.NowUtc;
-                        var fallbackProfile = PlaybackTierSelector.PickBestVariableProfile(_ewmaBps);
+                        // Never pick a Variable fallback rung whose bitrate exceeds the source bitrate we just starved on.
+                        long cappedBps = input.SourceBitrateBps > 0
+                            ? Math.Max(1L, Math.Min(_ewmaBps, (long)(input.SourceBitrateBps * 0.90)))
+                            : _ewmaBps;
+                        var fallbackProfile = PlaybackTierSelector.PickBestVariableProfile(cappedBps);
                         return new AbrDecision(
                             ActivePlaybackTier.VariableSegmented,
                             fallbackProfile,

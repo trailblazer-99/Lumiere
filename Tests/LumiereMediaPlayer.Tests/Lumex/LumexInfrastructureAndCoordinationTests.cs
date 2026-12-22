@@ -3101,4 +3101,98 @@ public class LumexInfrastructureAndCoordinationTests
             }
         }
     }
+
+    [TestMethod]
+    public async Task HostShareManager_AllowHdr10Output_GatedByResolutionAndViewerCapability()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_hdr10_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+        var shareGuard = new CanonicalShareGuard();
+        var hdrPeerId = new PeerId("aaaa1111");
+        var sdrPeerId = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "HDR Movie", null, null, null,
+            30_000_000_000L, TimeSpan.FromMinutes(120), ".mkv", "hevc", "eac3",
+            24_000_000, 3840, 2160, 24.0, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+        var hdrTrust = new TrustedPeerRecord { Id = hdrPeerId, DisplayName = "HDR Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        var sdrTrust = new TrustedPeerRecord { Id = sdrPeerId, DisplayName = "SDR Viewer", PublicKeyBase64 = "BB==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([hdrTrust, sdrTrust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var recorded = new List<(string ProfileId, bool AllowHdr10)>();
+        var recorder = new HdrRecordingTranscoder(recorded);
+        var hdrConn = new LoopbackPairConnection { RemotePeerId = hdrPeerId };
+        var sdrConn = new LoopbackPairConnection { RemotePeerId = sdrPeerId };
+        hdrConn.Partner = new LoopbackPairConnection { RemotePeerId = new PeerId("cccc3333") };
+        sdrConn.Partner = new LoopbackPairConnection { RemotePeerId = new PeerId("cccc3333") };
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, recorder, new TokenBucketRateLimiter(), new NoopPowerGuard());
+        hostShare.UpdatePolicy(new ShareSessionPolicy { MaxConcurrentTranscodes = 4 });
+        hostShare.RegisterPeerConnection(hdrTrust, hdrConn);
+        hostShare.RegisterPeerConnection(sdrTrust, sdrConn);
+
+        try
+        {
+            await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.PreflightRequest,
+                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = true }, StreamQualityPreference.Locked1080pBalanced, false)))!,
+                CancellationToken.None);
+            await hostShare.HandleControlMessageAsync(sdrPeerId, sdrTrust, sdrConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.PreflightRequest,
+                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = false }, StreamQualityPreference.Locked1080pBalanced, false)))!,
+                CancellationToken.None);
+
+            // 1. HDR viewer @ 1080p_bal -> AllowHdr10Output = true
+            await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_bal", false)))!,
+                CancellationToken.None);
+            // 2. SDR viewer @ 1080p_bal -> AllowHdr10Output = false (separate fan-out session, never shares HDR session!)
+            await hostShare.HandleControlMessageAsync(sdrPeerId, sdrTrust, sdrConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_bal", false)))!,
+                CancellationToken.None);
+            // 3. HDR viewer @ 720p -> AllowHdr10Output = false (only >= 1080p enables HDR10)
+            await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "720p", false)))!,
+                CancellationToken.None);
+
+            Assert.AreEqual(3, recorded.Count, $"Expected 3 distinct sessions, got {recorded.Count}");
+            Assert.AreEqual(("1080p_bal", true), recorded[0]);
+            Assert.AreEqual(("1080p_bal", false), recorded[1]);
+            Assert.AreEqual(("720p", false), recorded[2]);
+            Assert.IsTrue(ViewerStreamCoordinator.VariablePostOpenGracePeriod >= TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    private sealed class HdrRecordingTranscoder(List<(string ProfileId, bool AllowHdr10)> recorded) : IHardwareTranscoder
+    {
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "HdrStub", true, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct)
+        {
+            lock (recorded) recorded.Add((request.TargetProfile.Id, request.AllowHdr10Output));
+            return Task.FromResult<ITranscodeSession>(new HdrStubSession(request));
+        }
+
+        private sealed class HdrStubSession(TranscodeRequest req) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => req.AllowHdr10Output ? "HdrStub (HDR10)" : "HdrStub";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => null;
+            public bool OutputIsHdr => req.AllowHdr10Output;
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) => Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) => Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
 }

@@ -17,6 +17,7 @@ namespace Lumiere.Infrastructure.Streaming.Transcoding;
 public sealed class MediaFoundationHardwareTranscoder : IHardwareTranscoder
 {
     private HardwareEncoderCapabilities? _cachedCaps;
+    private string? _preferredHevcEncoderName;
 
     public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct)
     {
@@ -42,7 +43,8 @@ public sealed class MediaFoundationHardwareTranscoder : IHardwareTranscoder
 
                 var allNames = h264Names.Concat(hevcNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 bool hasHw = allNames.Count > 0;
-                string preferred = h264Names.FirstOrDefault() ?? hevcNames.FirstOrDefault() ?? "Microsoft H.264 MFT (Software Fallback)";
+                _preferredHevcEncoderName = hevcNames.FirstOrDefault();
+                string preferred = h264Names.FirstOrDefault() ?? _preferredHevcEncoderName ?? "Microsoft H.264 MFT (Software Fallback)";
 
                 _cachedCaps = new HardwareEncoderCapabilities(
                     HasHardwareEncoder: hasHw,
@@ -64,7 +66,11 @@ public sealed class MediaFoundationHardwareTranscoder : IHardwareTranscoder
     public async Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct)
     {
         var caps = await ProbeCapabilitiesAsync(ct).ConfigureAwait(false);
-        var session = new MediaFoundationTranscodeSession(request, caps.PreferredEncoderName);
+        var session = new MediaFoundationTranscodeSession(
+            request,
+            caps.PreferredEncoderName,
+            caps.SupportsHevcEncode,
+            _preferredHevcEncoderName);
         await session.StartAsync(ct).ConfigureAwait(false);
         return session;
     }
@@ -129,9 +135,12 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     private readonly SegmentedFmp4BoxSinkStream _boxSink = new();
     private readonly CancellationTokenSource _pumpCts = new();
     private readonly string _hardwareEncoderName;
+    private readonly bool _supportsHevcEncode;
+    private readonly string? _hevcEncoderName;
     private volatile string _activeEncoderName;
     private volatile bool _outputIsHdr;
     private bool _attemptedSurroundAudio;
+    private bool _attemptedHdr10Encode;
     private Task? _pumpTask;
     private string? _compatibilityWarning;
     private string _diagnosticStage = "Init";
@@ -144,10 +153,16 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
     public override string ToString() => $"stage={_diagnosticStage}(act={_lastActualStream}->sink={_lastTargetSinkStream},ts={_lastSampleTimestamp}),samples={_samplesWritten},log=[{_diagnosticLog}],warn='{_compatibilityWarning}',sink=[{_boxSink.GetDiagnostics()}]";
 
-    public MediaFoundationTranscodeSession(TranscodeRequest request, string encoderName)
+    public MediaFoundationTranscodeSession(
+        TranscodeRequest request,
+        string encoderName,
+        bool supportsHevcEncode = false,
+        string? hevcEncoderName = null)
     {
         _request = request;
         _hardwareEncoderName = encoderName;
+        _supportsHevcEncode = supportsHevcEncode;
+        _hevcEncoderName = hevcEncoderName;
         _activeEncoderName = request.VideoCopyOnly ? "MF Video Copy + AAC MFT" : encoderName;
     }
 
@@ -192,41 +207,30 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         try
         {
             bool allowSurround = _request.VideoCopyOnly || _request.TargetProfile.TargetAudioBps >= 256_000;
+            bool wantHdr10 = !string.IsNullOrWhiteSpace(_request.SourceCanonicalPath) &&
+                             _request.AllowHdr10Output &&
+                             _request.TargetProfile.MaxHeight >= 1080 &&
+                             _supportsHevcEncode;
+
             if (_request.VideoCopyOnly)
             {
-                if (RunTranscodeLoopWindows(videoCopyOnly: true, allowSurroundAudio: allowSurround) || _pumpCts.IsCancellationRequested)
+                if (RunTranscodeLoopWindows(videoCopyOnly: true, allowSurroundAudio: allowSurround, allowHdr10Output: false) || _pumpCts.IsCancellationRequested)
                 {
                     return;
                 }
 
-                // Hybrid compressed MKV video copy failed before producing video; reset any partial header bytes and fall back to GPU H.264 SDR transcode.
+                // Hybrid compressed MKV video copy failed before producing video; reset any partial header bytes and fall back to GPU transcode.
                 _compatibilityWarning = null;
                 _activeEncoderName = _hardwareEncoderName;
                 _outputIsHdr = false;
                 _boxSink.ResetBeforeRetry();
-                if (!RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround) &&
-                    !_pumpCts.IsCancellationRequested &&
-                    _attemptedSurroundAudio &&
-                    _samplesWritten == 0)
-                {
-                    _compatibilityWarning = null;
-                    _boxSink.ResetBeforeRetry();
-                    RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false);
-                }
+                RunTranscodeWithFallbacks(allowSurround, allowHdr10: false);
             }
             else
             {
                 _activeEncoderName = _hardwareEncoderName;
                 _outputIsHdr = false;
-                if (!RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround) &&
-                    !_pumpCts.IsCancellationRequested &&
-                    _attemptedSurroundAudio &&
-                    _samplesWritten == 0)
-                {
-                    _compatibilityWarning = null;
-                    _boxSink.ResetBeforeRetry();
-                    RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false);
-                }
+                RunTranscodeWithFallbacks(allowSurround, allowHdr10: wantHdr10);
             }
         }
         finally
@@ -236,9 +240,43 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     }
 
     [SupportedOSPlatform("windows")]
-    private unsafe bool RunTranscodeLoopWindows(bool videoCopyOnly, bool allowSurroundAudio)
+    private void RunTranscodeWithFallbacks(bool allowSurround, bool allowHdr10)
+    {
+        if (RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround, allowHdr10Output: allowHdr10) ||
+            _pumpCts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        // If HEVC Main10 HDR10 failed before producing any samples, fall back cleanly to H.264 BT.709 SDR.
+        if (_attemptedHdr10Encode && _samplesWritten == 0)
+        {
+            _compatibilityWarning = null;
+            _activeEncoderName = _hardwareEncoderName;
+            _outputIsHdr = false;
+            _boxSink.ResetBeforeRetry();
+            if (RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround, allowHdr10Output: false) ||
+                _pumpCts.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+
+        if (_attemptedSurroundAudio && _samplesWritten == 0)
+        {
+            _compatibilityWarning = null;
+            _activeEncoderName = _hardwareEncoderName;
+            _outputIsHdr = false;
+            _boxSink.ResetBeforeRetry();
+            RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false, allowHdr10Output: false);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private unsafe bool RunTranscodeLoopWindows(bool videoCopyOnly, bool allowSurroundAudio, bool allowHdr10Output)
     {
         _attemptedSurroundAudio = false;
+        _attemptedHdr10Encode = false;
         IntPtr d3dDevice = IntPtr.Zero;
         IntPtr d3dCtx = IntPtr.Zero;
         IntPtr dxgiManager = IntPtr.Zero;
@@ -323,23 +361,20 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             //    (skipping TrueHD/DTS tracks when an AC3/EAC3/AAC track exists on the file).
             SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
 
-            hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType, out bool sourceIsHdr);
+            hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, allowHdr10Output, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType, out bool sourceIsHdr, out bool encodeHdr10);
             bool hasAudio = TryConfigureReaderAudio(sourceReader, allowSurroundAudio, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels, out uint audioChannelMask);
             _attemptedSurroundAudio = allowSurroundAudio && audioChannels > 2;
+            _attemptedHdr10Encode = !videoCopyOnly && encodeHdr10;
             if (!videoCopyOnly)
             {
-                _activeEncoderName = hasAudio
-                    ? $"{_hardwareEncoderName} ({(audioChannels > 2 ? "5.1 AAC" : "Stereo AAC")})"
+                string baseEnc = encodeHdr10 && !string.IsNullOrWhiteSpace(_hevcEncoderName)
+                    ? _hevcEncoderName!
                     : _hardwareEncoderName;
+                string audioTag = audioChannels > 2 ? "5.1 AAC" : "Stereo AAC";
+                string modeTag = encodeHdr10 ? $"HDR10, {audioTag}" : audioTag;
+                _activeEncoderName = hasAudio ? $"{baseEnc} ({modeTag})" : (encodeHdr10 ? $"{baseEnc} (HDR10)" : baseEnc);
             }
-            if (videoCopyOnly)
-            {
-                _outputIsHdr = hasVideo && sourceIsHdr;
-            }
-            else
-            {
-                _outputIsHdr = false;
-            }
+            _outputIsHdr = hasVideo && (videoCopyOnly ? sourceIsHdr : encodeHdr10);
 
             _diagnosticStage = $"ReaderConfigured(v={hasVideo},a={hasAudio})";
             if (!hasVideo && !hasAudio)
@@ -368,7 +403,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
             if (hasVideo)
             {
-                videoOutType = BuildTargetVideoType(_request.TargetProfile, srcW, srcH, frameRatePacked, videoCopyOnly, videoInSubtype, sourceVideoType);
+                videoOutType = BuildTargetVideoType(_request.TargetProfile, srcW, srcH, frameRatePacked, videoCopyOnly, encodeHdr10, videoInSubtype, sourceVideoType);
             }
             if (hasAudio)
             {
@@ -418,7 +453,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     else if (SourceReaderGetCurrentMediaType(sourceReader, videoNativeStreamIdx, out vidIn) >= 0)
                     {
                         ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, sinkVideoIdx, vidIn), "SinkWriterSetInputMediaType(video)");
-                        ConfigureVideoEncoderCodecApi(sinkWriter, sinkVideoIdx, ComputeKeyFrameInterval(frameRatePacked));
+                        ConfigureVideoEncoderCodecApi(sinkWriter, sinkVideoIdx, ComputeKeyFrameInterval(frameRatePacked), encodeHdr10);
                     }
                 }
                 finally
@@ -571,13 +606,15 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         IntPtr reader,
         Domain.Streaming.Models.AbrProfile profile,
         bool videoCopyOnly,
+        bool allowHdr10Output,
         out uint selectedStreamIdx,
         out uint width,
         out uint height,
         out ulong frameRatePacked,
         out Guid subtype,
         out IntPtr currentType,
-        out bool sourceIsHdr)
+        out bool sourceIsHdr,
+        out bool encodeHdr10)
     {
         selectedStreamIdx = 0;
         width = (uint)profile.MaxWidth;
@@ -586,6 +623,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         subtype = MFVideoFormat_H264;
         currentType = IntPtr.Zero;
         sourceIsHdr = false;
+        encodeHdr10 = false;
 
         IntPtr nativeType = IntPtr.Zero;
         for (uint s = 0; s < 16; s++)
@@ -638,6 +676,21 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 currentType = nativeType;
                 nativeType = IntPtr.Zero;
                 return true;
+            }
+
+            // On >= 1080p HDR10-capable sessions, try native 10-bit P010 BT.2020 PQ decode for HEVC Main10 output.
+            // If P010 isn't accepted by the decoder, fall straight back to NV12 BT.709 tone-mapped SDR below.
+            if (allowHdr10Output && sourceIsHdr)
+            {
+                if (TrySetDecodedVideoFormat(reader, selectedStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: true) ||
+                    TrySetDecodedVideoFormat(reader, selectedStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: false))
+                {
+                    encodeHdr10 = true;
+                    ComputeScaledDimensions(srcW, srcH, (uint)profile.MaxWidth, (uint)profile.MaxHeight, out uint hdrW, out uint hdrH);
+                    width = hdrW;
+                    height = hdrH;
+                    return true;
+                }
             }
 
             // Decode to native-size NV12 with explicit BT.709 colorimetry so Windows MF Video Processor
@@ -764,12 +817,46 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         return false;
     }
 
+    private static bool TrySetDecodedVideoFormat(
+        IntPtr reader,
+        uint streamIdx,
+        in Guid subtype,
+        bool applyHdr10,
+        bool includeChromaSiting)
+    {
+        if (MFCreateMediaType(out IntPtr decodedType) < 0 || decodedType == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            AttrSetGUID(decodedType, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
+            AttrSetGUID(decodedType, in MF_MT_SUBTYPE, in subtype);
+            if (applyHdr10)
+            {
+                ApplyBt2020PqColorAttributes(decodedType, includeChromaSiting);
+            }
+            else
+            {
+                ApplyBt709ColorAttributes(decodedType);
+            }
+
+            return SourceReaderSetCurrentMediaType(reader, streamIdx, decodedType) >= 0;
+        }
+        finally
+        {
+            SafeRelease(ref decodedType);
+        }
+    }
+
     private static IntPtr BuildTargetVideoType(
         Domain.Streaming.Models.AbrProfile profile,
         uint width,
         uint height,
         ulong frameRatePacked,
         bool videoCopyOnly,
+        bool encodeHdr10,
         Guid sourceSubtype,
         IntPtr sourceVideoType)
     {
@@ -780,16 +867,42 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
         ThrowIfFailed(MFCreateMediaType(out IntPtr type), "MFCreateMediaType(video)");
         AttrSetGUID(type, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
-        AttrSetGUID(type, in MF_MT_SUBTYPE, in MFVideoFormat_H264);
+        if (encodeHdr10)
+        {
+            AttrSetGUID(type, in MF_MT_SUBTYPE, in MFVideoFormat_HEVC);
+        }
+        else
+        {
+            AttrSetGUID(type, in MF_MT_SUBTYPE, in MFVideoFormat_H264);
+        }
         AttrSetUINT32(type, in MF_MT_AVG_BITRATE, (uint)profile.TargetVideoBps);
         AttrSetUINT32(type, in MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
         AttrSetUINT64(type, in MF_MT_FRAME_SIZE, PackSizeOrRate(width, height));
         AttrSetUINT64(type, in MF_MT_FRAME_RATE, frameRatePacked);
         AttrSetUINT64(type, in MF_MT_PIXEL_ASPECT_RATIO, PackSizeOrRate(1, 1));
         AttrSetUINT32(type, in MF_MT_MAX_KEYFRAME_SPACING, ComputeKeyFrameInterval(frameRatePacked));
-        AttrSetUINT32(type, in MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
-        ApplyBt709ColorAttributes(type);
+        AttrSetUINT32(type, in MF_MT_MPEG2_PROFILE, encodeHdr10 ? eAVEncH265VProfile_Main_420_10 : eAVEncH264VProfile_High);
+        if (encodeHdr10)
+        {
+            ApplyBt2020PqColorAttributes(type, includeChromaSiting: true);
+        }
+        else
+        {
+            ApplyBt709ColorAttributes(type);
+        }
         return type;
+    }
+
+    private static void ApplyBt2020PqColorAttributes(IntPtr mediaType, bool includeChromaSiting)
+    {
+        AttrSetUINT32(mediaType, in MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020);
+        AttrSetUINT32(mediaType, in MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084);
+        AttrSetUINT32(mediaType, in MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10);
+        AttrSetUINT32(mediaType, in MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        if (includeChromaSiting)
+        {
+            AttrSetUINT32(mediaType, in MF_MT_VIDEO_CHROMA_SITING, MFVideoChromaSubsampling_MPEG2);
+        }
     }
 
     private static void ApplyBt709ColorAttributes(IntPtr mediaType)
@@ -813,7 +926,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         return (uint)Math.Clamp((int)Math.Round(fps), 15, 60);
     }
 
-    private static void ConfigureVideoEncoderCodecApi(IntPtr sinkWriter, uint videoStreamIdx, uint gopFrames)
+    private static void ConfigureVideoEncoderCodecApi(IntPtr sinkWriter, uint videoStreamIdx, uint gopFrames, bool encodeHdr10)
     {
         Guid guidNull = Guid.Empty;
         if (SinkWriterGetServiceForStream(sinkWriter, videoStreamIdx, in guidNull, in IID_ICodecAPI, out IntPtr codecApi) < 0 || codecApi == IntPtr.Zero)
@@ -825,7 +938,10 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         {
             _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncMPVGOPSize, gopFrames);
             _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncMPVDefaultBPictureCount, 0u);
-            _ = CodecApiSetBool(codecApi, in CODECAPI_AVEncH264CABACEnable, true);
+            if (!encodeHdr10)
+            {
+                _ = CodecApiSetBool(codecApi, in CODECAPI_AVEncH264CABACEnable, true);
+            }
             _ = CodecApiSetUInt32(codecApi, in CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
         }
         finally

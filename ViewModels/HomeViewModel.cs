@@ -126,10 +126,13 @@ public partial class HomeViewModel : ObservableObject, IDisposable
             {
                 if (item.IsFolder) continue;
 
-                // 1. Sync from MediaLibraryService if the library item already has a poster or metadata
-                var match = MediaLibraryService.AllTracks.FirstOrDefault(t =>
-                    (!string.IsNullOrEmpty(t.SourcePath) && string.Equals(t.SourcePath, item.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)));
+                // 1. Sync from MediaLibraryService if a local library item already has a poster or metadata
+                //    (never overwrite Lumex P2P history entries with a matching local file).
+                var match = item.IsLumexStream
+                    ? null
+                    : MediaLibraryService.AllTracks.FirstOrDefault(t =>
+                        (!string.IsNullOrEmpty(t.SourcePath) && string.Equals(t.SourcePath, item.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)));
 
                 if (match != null && !string.IsNullOrEmpty(match.PosterUrl))
                 {

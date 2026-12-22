@@ -152,7 +152,8 @@ public sealed record TranscodeRequest(
     double StartPositionSeconds,
     AbrProfile TargetProfile,
     bool VideoCopyOnly,
-    double SegmentDurationSeconds = 2.0);
+    double SegmentDurationSeconds = 2.0,
+    bool AllowHdr10Output = false);
 
 public interface ITranscodeSession : IAsyncDisposable
 {

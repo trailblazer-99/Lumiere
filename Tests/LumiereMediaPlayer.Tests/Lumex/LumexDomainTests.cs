@@ -500,4 +500,27 @@ public class LumexDomainTests
             TransportLinkType.WanStunDirectP2P, 24_000_000, 800_000, 6.0, true, false, t0.AddSeconds(10.0)));
         Assert.IsTrue(autoFloor.ShowLowThroughputWarning);
     }
+
+    [TestMethod]
+    public void AbrDecisionEngine_DirectFallback_CapsProfileBelowSourceBitrate()
+    {
+        var engine = new AbrDecisionEngine();
+        engine.Reset(45_000_000L);
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Reproduces The Odyssey (23.77 Mbps source) starving on buffer during startup/seek on a fast LAN:
+        // fallback must stay strictly below source bitrate (1080p_high @ 12 Mbps), never jump to 1440p_high (24 Mbps).
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 23_767_170L, 45_000_000L, 2.0, true, false, t0));
+        var switchDecision = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 23_767_170L, 45_000_000L, 2.0, true, false, t0.AddSeconds(7.0)));
+
+        Assert.IsTrue(switchDecision.ShouldSwitch);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, switchDecision.TargetTier);
+        Assert.IsNotNull(switchDecision.TargetVariableProfile);
+        Assert.AreEqual("1080p_high", switchDecision.TargetVariableProfile.Id);
+        Assert.IsTrue(switchDecision.TargetVariableProfile.TotalBps < 23_767_170L);
+    }
 }

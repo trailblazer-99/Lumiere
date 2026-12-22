@@ -15,41 +15,38 @@
 >
 
     <Grid>
-    <Grid x:Name="PageGlassUnderlayHost">
-    <Grid x:Name="PageContent" Margin="{StaticResource PageContentMargin}" RowSpacing="16" Opacity="1">
-
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="HeaderLayoutStates">
                 <VisualState x:Name="WideHeader">
                     <VisualState.Setters>
-                        <Setter Target="PageContent.Margin" Value="{StaticResource PageContentMargin}" />
-                        <Setter Target="HeaderCol0.Width" Value="*" />
-                        <Setter Target="HeaderCol1.Width" Value="Auto" />
-                        <Setter Target="ControlsScrollViewer.(Grid.Row)" Value="0" />
-                        <Setter Target="ControlsScrollViewer.(Grid.Column)" Value="1" />
-                        <Setter Target="ControlsScrollViewer.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="ControlsScrollViewer.Margin" Value="0" />
-                        <Setter Target="ControlsScrollViewer.HorizontalAlignment" Value="Right" />
-                        <Setter Target="ControlsScrollViewer.VerticalAlignment" Value="Center" />
+                        <Setter Target="HeaderCol0.Width" Value="Auto" />
+                        <Setter Target="HeaderCol1.Width" Value="*" />
+                        <Setter Target="ControlsPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="ControlsPanel.(Grid.Column)" Value="1" />
+                        <Setter Target="ControlsPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="ControlsPanel.Margin" Value="0" />
+                        <Setter Target="ControlsPanel.HorizontalAlignment" Value="Right" />
+                        <Setter Target="ControlsPanel.VerticalAlignment" Value="Center" />
                         <Setter Target="TitlePanel.(Grid.ColumnSpan)" Value="1" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="NarrowHeader">
                     <VisualState.Setters>
-                        <Setter Target="PageContent.Margin" Value="{StaticResource PageContentMarginNarrow}" />
                         <Setter Target="HeaderCol0.Width" Value="*" />
                         <Setter Target="HeaderCol1.Width" Value="0" />
-                        <Setter Target="ControlsScrollViewer.(Grid.Row)" Value="1" />
-                        <Setter Target="ControlsScrollViewer.(Grid.Column)" Value="0" />
-                        <Setter Target="ControlsScrollViewer.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="ControlsScrollViewer.Margin" Value="0,12,0,0" />
-                        <Setter Target="ControlsScrollViewer.HorizontalAlignment" Value="Stretch" />
-                        <Setter Target="ControlsScrollViewer.VerticalAlignment" Value="Top" />
+                        <Setter Target="ControlsPanel.(Grid.Row)" Value="1" />
+                        <Setter Target="ControlsPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="ControlsPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ControlsPanel.Margin" Value="0,12,0,0" />
+                        <Setter Target="ControlsPanel.HorizontalAlignment" Value="Stretch" />
+                        <Setter Target="ControlsPanel.VerticalAlignment" Value="Top" />
                         <Setter Target="TitlePanel.(Grid.ColumnSpan)" Value="2" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
+    <Grid x:Name="PageGlassUnderlayHost">
+    <Grid x:Name="PageContent" Margin="{StaticResource PageContentMargin}" RowSpacing="16" Opacity="1">
 
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -59,14 +56,14 @@
 
         <!-- Header -->
         <StackPanel x:Name="HeaderPanel" Spacing="8" Visibility="{x:Bind ViewModel.OverlayVisibility, Mode=OneWay}">
-            <Grid x:Name="HeaderGrid">
+            <Grid x:Name="HeaderGrid" ColumnSpacing="16">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="HeaderRow0" Height="Auto" />
                     <RowDefinition x:Name="HeaderRow1" Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="HeaderCol0" Width="*" MinWidth="180" />
-                    <ColumnDefinition x:Name="HeaderCol1" Width="Auto" />
+                    <ColumnDefinition x:Name="HeaderCol0" Width="Auto" />
+                    <ColumnDefinition x:Name="HeaderCol1" Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel x:Name="TitlePanel" Grid.Column="0" Grid.Row="0" Spacing="8">
@@ -76,17 +73,15 @@
                     </StackPanel>
                     <TextBlock Style="{StaticResource PageSubtitleTextStyle}" Text="Watch videos with native Windows playback controls." MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
-                
-                <ScrollViewer
-                    x:Name="ControlsScrollViewer"
+
+                <controls:WrapPanel
+                    x:Name="ControlsPanel"
                     Grid.Column="1"
                     Grid.Row="0"
-                    HorizontalScrollBarVisibility="Hidden"
-                    HorizontalScrollMode="Enabled"
-                    VerticalScrollBarVisibility="Disabled"
-                    VerticalScrollMode="Disabled"
+                    HorizontalSpacing="8"
+                    VerticalSpacing="8"
+                    HorizontalAlignment="Right"
                     VerticalAlignment="Center">
-                    <StackPanel x:Name="ControlsPanel" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <AutoSuggestBox
                             x:Name="VideoSearchBox"
                             Width="180"
@@ -163,8 +158,7 @@
                                 <TextBlock Text="Clear All" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
-                </ScrollViewer>
+                </controls:WrapPanel>
             </Grid>
         </StackPanel>
 
@@ -345,6 +339,7 @@
                     <!-- Lumex Adaptive Streaming Warning Toast (dismissible per video session) -->
                     <Border
                         x:Name="LumexWarningToast"
+                        Canvas.ZIndex="10"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Top"
                         Margin="16,86,16,0"
@@ -354,7 +349,8 @@
                         Background="#E61C1D22"
                         BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
                         BorderThickness="1"
-                        Visibility="{x:Bind LumexTelemetry.IsWarningBannerVisible, Mode=OneWay}">
+                        Visibility="Collapsed"
+                        Tapped="OnLumexHudTapped">
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -380,7 +376,7 @@
                                 CornerRadius="4"
                                 VerticalAlignment="Center"
                                 Visibility="{x:Bind LumexTelemetry.CanSwitchToVariableQuality, Mode=OneWay}"
-                                Command="{x:Bind LumexTelemetry.SwitchToVariableFallbackCommand}" />
+                                Click="OnSwitchToAutoLumexWarningClick" />
                             <Button
                                 Grid.Column="3"
                                 Style="{StaticResource DefaultButtonStyle}"
@@ -392,7 +388,7 @@
                                 VerticalAlignment="Center"
                                 AutomationProperties.Name="Dismiss streaming warning for this video"
                                 ToolTipService.ToolTip="Hide this warning for the rest of this video session"
-                                Command="{x:Bind LumexTelemetry.DismissWarningCommand}" />
+                                Click="OnDismissLumexWarningClick" />
                         </Grid>
                     </Border>
 

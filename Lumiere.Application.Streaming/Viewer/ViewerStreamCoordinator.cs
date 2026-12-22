@@ -45,6 +45,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private readonly ConcurrentDictionary<PeerId, (long EwmaBps, TransportLinkType LinkType, DateTimeOffset MeasuredAtUtc)> _lastMeasuredBpsByPeer = new();
     private const int VariablePrefetchAheadSegments = 2;
     private const int MaxPrefetchedSegmentCacheCount = 8;
+    public static readonly TimeSpan VariablePostOpenGracePeriod = TimeSpan.FromSeconds(8.0);
     private static readonly TimeSpan PeerThroughputMemoryTtl = TimeSpan.FromMinutes(20);
 
     private TaskCompletionSource<PreflightResponseMessage>? _pendingPreflight;
@@ -70,6 +71,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private string? _lastWarningMessage;
     private long? _activeAutoDowngradeProbeBps;
     private DateTimeOffset _sessionStartedUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _variableTierOpenedUtc = DateTimeOffset.MinValue;
 
     private SeekAwareBufferController? _bufferController;
     private CancellationTokenSource? _telemetryLoopCts;
@@ -237,6 +239,13 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 _activeProfile,
                 actualStartSeconds,
                 ct).ConfigureAwait(false);
+
+            if (preRes.Manifest.SidecarSubtitles.Count > 0)
+            {
+                Guid activeSid = _activeSessionId;
+                var subsSnapshot = preRes.Manifest.SidecarSubtitles;
+                _ = Task.Run(() => PrefetchSidecarSubtitlesInBackgroundAsync(connection, activeSid, subsSnapshot));
+            }
 
             StartTelemetryLoop();
 
@@ -525,6 +534,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         Interlocked.Exchange(ref _variableTotalBytesReceived, 0);
         Interlocked.Exchange(ref _variableLastDownloadTicks, 0);
         Volatile.Write(ref _variableLastDownloadSec, 0.0);
+        _variableTierOpenedUtc = DateTimeOffset.UtcNow;
 
         return _httpBridge.RegisterVariableStream(
             _activeSessionId,
@@ -602,11 +612,16 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 double elapsedSec = Math.Max(0.02, sw.Elapsed.TotalSeconds);
                 Interlocked.Add(ref _variableTotalBytesReceived, bytes.Length);
                 Interlocked.Exchange(ref _variableLastDownloadTicks, Stopwatch.GetTimestamp());
-                Volatile.Write(ref _variableLastDownloadSec, elapsedSec);
-                if (bytes.Length >= 16 * 1024)
+                // Exclude cold seq == 0 (which includes host seek + hardware encoder warm-up) from pacing/EWMA
+                // so a new variable rung doesn't trigger a false downgrade cascade on startup.
+                if (sequenceNumber > 0)
                 {
-                    long instantBps = (long)((bytes.Length * 8.0) / elapsedSec);
-                    Interlocked.Exchange(ref _variableInstantBps, instantBps);
+                    Volatile.Write(ref _variableLastDownloadSec, elapsedSec);
+                    if (bytes.Length >= 16 * 1024)
+                    {
+                        long instantBps = (long)((bytes.Length * 8.0) / elapsedSec);
+                        Interlocked.Exchange(ref _variableInstantBps, instantBps);
+                    }
                 }
             }
 
@@ -741,6 +756,52 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         return result;
     }
 
+    private async Task PrefetchSidecarSubtitlesInBackgroundAsync(
+        IPeerConnection connection,
+        Guid sessionId,
+        IReadOnlyList<VirtualSubtitleTrack> subtitles)
+    {
+        for (int i = 0; i < subtitles.Count; i++)
+        {
+            if (sessionId != _activeSessionId)
+            {
+                return;
+            }
+
+            var subId = subtitles[i].SubtitleVirtualId;
+            if (_cachedSubtitleBytesById.ContainsKey(subId))
+            {
+                continue;
+            }
+
+            ulong reqId = (ulong)Interlocked.Increment(ref _nextReqId);
+            var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingSubtitlesByRequestId[reqId] = tcs;
+            try
+            {
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var reg = timeoutCts.Token.Register(() => tcs.TrySetCanceled(timeoutCts.Token));
+                var req = WireControlEnvelope.Encode(
+                    ControlMessageTypes.SubtitleRequest,
+                    new SubtitleRequestMessage(sessionId, subId, reqId));
+                await connection.SendControlAsync(req, timeoutCts.Token).ConfigureAwait(false);
+                byte[] bytes = await tcs.Task.ConfigureAwait(false);
+                if (sessionId == _activeSessionId && bytes.Length > 0)
+                {
+                    _cachedSubtitleBytesById[subId] = bytes;
+                }
+            }
+            catch
+            {
+                // Best-effort prefetch; on-demand HTTP request retries cleanly.
+            }
+            finally
+            {
+                _pendingSubtitlesByRequestId.TryRemove(reqId, out _);
+            }
+        }
+    }
+
     private void StartTelemetryLoop()
     {
         _telemetryLoopCts?.Cancel();
@@ -842,7 +903,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
                 TelemetryUpdated?.Invoke(this, snapshot);
 
-                if (decision.ShouldSwitch && _userPreference == StreamQualityPreference.Auto)
+                bool inVariablePostOpenGrace = _activeTier == ActivePlaybackTier.VariableSegmented &&
+                                               _variableTierOpenedUtc != DateTimeOffset.MinValue &&
+                                               (nowUtc - _variableTierOpenedUtc) < VariablePostOpenGracePeriod;
+
+                if (decision.ShouldSwitch && _userPreference == StreamQualityPreference.Auto && !inVariablePostOpenGrace)
                 {
                     // Auto switches seamlessly both Direct/Hybrid -> Variable and between Variable rungs (480p <-> 720p <-> 1080p).
                     bool enteringVariable = _activeTier != ActivePlaybackTier.VariableSegmented && decision.TargetTier == ActivePlaybackTier.VariableSegmented;
@@ -911,6 +976,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         Interlocked.Exchange(ref _variableTotalBytesReceived, 0);
         Interlocked.Exchange(ref _variableLastDownloadTicks, 0);
         Volatile.Write(ref _variableLastDownloadSec, 0);
+        _variableTierOpenedUtc = DateTimeOffset.MinValue;
 
         foreach (var kvp in _pendingSubtitlesByRequestId)
         {

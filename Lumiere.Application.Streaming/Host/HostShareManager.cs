@@ -68,7 +68,8 @@ public sealed class HostShareManager : IAsyncDisposable
         Guid VirtualMediaId,
         string ProfileId,
         bool VideoCopyOnly,
-        long StartBucket2s);
+        long StartBucket2s,
+        bool AllowHdr10Output);
 
     private sealed class SharedTranscodeEntry
     {
@@ -83,6 +84,7 @@ public sealed class HostShareManager : IAsyncDisposable
     {
         public required IPeerConnection Connection { get; init; }
         public required TrustedPeerRecord Trust { get; set; }
+        public bool SupportsHdr10 { get; set; }
     }
 
     private sealed class ActiveHostStream : IAsyncDisposable
@@ -427,6 +429,11 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
+        if (_connectedPeers.TryGetValue(fromPeerId, out var peerState))
+        {
+            peerState.SupportsHdr10 = req.ViewerCapabilities.SupportsHdr10;
+        }
+
         bool allowTranscode = policy.AllowLiveTranscoding &&
                               trust.AllowLiveTranscode &&
                               trust.Permissions.HasFlag(SharePermissions.StreamVariable);
@@ -625,12 +632,15 @@ public sealed class HostShareManager : IAsyncDisposable
 
         var profile = AbrProfile.StandardLadder.FirstOrDefault(p => string.Equals(p.Id, req.ProfileId, StringComparison.OrdinalIgnoreCase))
                       ?? AbrProfile.StandardLadder[2];
+        bool viewerSupportsHdr10 = _connectedPeers.TryGetValue(fromPeerId, out var runtimePeer) && runtimePeer.SupportsHdr10;
+        bool allowHdr10Output = !req.VideoCopyOnly && viewerSupportsHdr10 && profile.MaxHeight >= 1080;
 
         // 1. Serve pre-optimized adaptive copy directly from disk cache when available (bypasses GPU slots completely).
         if (!req.VideoCopyOnly &&
             _adaptiveCache != null &&
             TryGetSourceFileStamp(resolved.CanonicalPath, out long sourceFileSize, out var sourceLastModUtc) &&
             _adaptiveCache.TryGetCachedProfile(req.VirtualMediaId, profile.Id, sourceFileSize, sourceLastModUtc, out var cachedMeta) &&
+            (!cachedMeta.OutputIsHdr || viewerSupportsHdr10) &&
             _adaptiveCache.TryGetCachedInit(req.VirtualMediaId, profile.Id, sourceFileSize, sourceLastModUtc, out var cachedInit) &&
             !cachedInit.IsEmpty)
         {
@@ -696,12 +706,13 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
-        // 2. Shared live transcode fan-out keyed by (VirtualMediaId, ProfileId, VideoCopyOnly, StartBucket2s).
+        // 2. Shared live transcode fan-out keyed by (VirtualMediaId, ProfileId, VideoCopyOnly, StartBucket2s, AllowHdr10Output).
         var sharedKey = new SharedTranscodeKey(
             req.VirtualMediaId,
             profile.Id,
             req.VideoCopyOnly,
-            (long)Math.Round(safeStartSeconds / 2.0));
+            (long)Math.Round(safeStartSeconds / 2.0),
+            allowHdr10Output);
 
         SharedTranscodeEntry? attachedEntry = null;
         bool slotReserved = false;
@@ -782,7 +793,7 @@ public sealed class HostShareManager : IAsyncDisposable
             else
             {
                 var createdSession = await _transcoder.OpenSessionAsync(
-                    new TranscodeRequest(req.SessionId, resolved.CanonicalPath, safeStartSeconds, profile, req.VideoCopyOnly),
+                    new TranscodeRequest(req.SessionId, resolved.CanonicalPath, safeStartSeconds, profile, req.VideoCopyOnly, AllowHdr10Output: allowHdr10Output),
                     ct).ConfigureAwait(false);
 
                 ITranscodeSession? duplicateToDispose = null;
