@@ -122,6 +122,17 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IBandwidthLimiter, TokenBucketRateLimiter>();
         services.AddSingleton<IHostPowerGuard, Win32PowerRequestGuard>();
         services.AddSingleton<IHardwareTranscoder, MediaFoundationHardwareTranscoder>();
+        services.AddSingleton<IAdaptiveSegmentCache>(sp =>
+        {
+            var settings = sp.GetRequiredService<ISettingsService>().Current;
+            long capBytes = settings.LumexAdaptiveCacheMaxGb <= 0
+                ? 0L
+                : (long)settings.LumexAdaptiveCacheMaxGb * 1024L * 1024L * 1024L;
+            return new LocalAdaptiveSegmentCache(
+                sp.GetRequiredService<IHardwareTranscoder>(),
+                settings.LumexAdaptiveCachePath,
+                capBytes);
+        });
         services.AddSingleton<ILocalHttpStreamBridge, LoopbackRangeHttpServer>();
         services.AddSingleton<IPeerTransport, CompositePeerTransport>();
         services.AddSingleton<ISignalingChannel>(sp =>

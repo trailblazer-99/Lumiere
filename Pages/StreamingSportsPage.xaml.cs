@@ -15,6 +15,7 @@ namespace LumiereMediaPlayer.Pages
     {
         public StreamingSportsViewModel ViewModel { get; }
         private long _detailsVisibilityCallbackToken;
+        private bool _detailsModalPaused;
 
         public StreamingSportsPage()
         {
@@ -68,6 +69,7 @@ namespace LumiereMediaPlayer.Pages
             base.OnNavigatedFrom(e);
             this.KeyDown -= OnPageKeyDown;
             ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+            SetDetailsModalPaused(false);
             try
             {
                 ViewModel.CancelLoading();
@@ -89,6 +91,21 @@ namespace LumiereMediaPlayer.Pages
                 DetailsSheetBorder.SizeChanged -= OnDetailsSheetSizeChanged;
             }
             ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+            SetDetailsModalPaused(false);
+        }
+
+        private void SetDetailsModalPaused(bool paused)
+        {
+            if (_detailsModalPaused == paused) return;
+            _detailsModalPaused = paused;
+            if (paused)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.IncrementInPageModalOpen();
+            }
+            else
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.DecrementInPageModalOpen();
+            }
         }
 
         public void RefreshGlassyOverlays() => RefreshDetailsOverlayGlassyChrome();
@@ -106,6 +123,7 @@ namespace LumiereMediaPlayer.Pages
             if (DetailsOverlay == null || DetailsSheetBorder == null || DetailsPanelGlassHost == null) return;
 
             bool isVisible = this.IsLoaded && DetailsOverlay.Visibility == Visibility.Visible;
+            SetDetailsModalPaused(isVisible);
             ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
                 DetailsSheetBorder,
                 DetailsPanelGlassHost,

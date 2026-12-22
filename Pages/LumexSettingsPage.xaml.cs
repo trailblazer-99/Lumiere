@@ -180,4 +180,23 @@ public sealed partial class LumexSettingsPage : Page
             ViewModel.StatusMessage = ex.Message;
         }
     }
+
+    private async void OnClearAdaptiveCacheClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                this.XamlRoot,
+                "Clear adaptive cache?",
+                "Delete all pre-optimized adaptive video copies from disk? Original shared files will not be touched.",
+                "Clear Cache");
+            if (!confirmed) return;
+
+            await ViewModel.ClearAdaptiveCacheCommand.ExecuteAsync(null);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
 }

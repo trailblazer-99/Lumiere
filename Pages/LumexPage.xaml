@@ -51,6 +51,7 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer
             Margin="0,48,0,0"
             HorizontalScrollMode="Disabled"
@@ -399,6 +400,44 @@
                     Severity="Informational"
                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
 
+                <!-- Background Adaptive Copy Progress -->
+                <Border
+                    Visibility="{x:Bind ViewModel.IsPreOptimizing, Mode=OneWay}"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource CardCornerRadiusFull}"
+                    Padding="16,12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock
+                                Text="{x:Bind ViewModel.PreOptimizeStatusText, Mode=OneWay}"
+                                Style="{StaticResource CaptionTextStyle}"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                MaxLines="1" />
+                            <ProgressBar
+                                Minimum="0"
+                                Maximum="100"
+                                Value="{x:Bind ViewModel.PreOptimizeProgress, Mode=OneWay}" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="1"
+                            Style="{StaticResource DefaultButtonStyle}"
+                            Content="Cancel"
+                            Height="32"
+                            Padding="12,0"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            VerticalAlignment="Center"
+                            Command="{x:Bind ViewModel.CancelPreOptimizeCommand}" />
+                    </Grid>
+                </Border>
+
                 <!-- Connected Devices Strip (hidden completely when no computers are paired) -->
                 <StackPanel Spacing="10" Visibility="{x:Bind ViewModel.HasTrustedPeers, Mode=OneWay}">
                     <Grid ColumnSpacing="12">
@@ -615,5 +654,6 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

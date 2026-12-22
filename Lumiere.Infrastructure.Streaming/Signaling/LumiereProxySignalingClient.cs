@@ -101,11 +101,12 @@ public sealed class LumiereProxySignalingClient : ISignalingChannel
 
         using var req = CreateRequest(HttpMethod.Post, $"lumex/pair/accept/{Uri.EscapeDataString(inviteCode)}", body);
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return null;
         }
 
+        resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadFromJsonAsync<PairingMailboxRecord>(JsonOptions, ct).ConfigureAwait(false);
     }
 

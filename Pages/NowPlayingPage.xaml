@@ -32,6 +32,7 @@
 
     <!-- Background gradient overlay — derived from accent color in code-behind -->
     <Grid x:Name="PageRoot">
+        <Grid x:Name="PageGlassUnderlayHost">
         <!-- Ambient "Glow" Backdrop -->
         <Grid x:Name="AmbientArtworkHost" Opacity="0.14">
             <Image
@@ -692,5 +693,6 @@
             <TextBlock Text="Pick a track from your library or queue to start listening." FontSize="14" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320" />
             <Button Content="Open File" Click="OnIdleOpenFileClick" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" HorizontalAlignment="Center" Margin="0,8,0,0" AutomationProperties.Name="Open file" ToolTipService.ToolTip="Open file to play" />
         </StackPanel>
+        </Grid>
     </Grid>
 </Page>

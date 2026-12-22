@@ -490,14 +490,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         _isPointerInsideHost = true;
         _exitGraceTimer.Stop();
         _watchdogTimer.Start();
-        _activeSourceCard = sourceCard;
-        _activeItem = item;
-        try { sourceCard.SetHoveredTitleHidden(true); } catch { }
-        UpdateHoveredSourceMask(sourceCard);
         RequestedTheme = ThemeHelper.GetEffectiveElementTheme();
         EnsureHardwareRoundedClip();
 
-        // Ensure parent and bounds are ready
+        // Ensure parent and bounds are ready before hiding/masking the source card title
         if (Parent is not FrameworkElement parent || parent.ActualWidth <= 0 || parent.ActualHeight <= 0)
         {
             return;
@@ -513,6 +509,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             return;
         }
+
+        _activeSourceCard = sourceCard;
+        _activeItem = item;
+        try { sourceCard.SetHoveredTitleHidden(true); } catch { }
+        UpdateHoveredSourceMask(sourceCard);
 
         double srcWidth = sourceCard.ActualWidth > 0
             ? sourceCard.ActualWidth
@@ -1085,9 +1086,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             case Models.AppThemeBackdrop.LiquidGlass:
                 // Liquid Glass (Glassy): Use transparent/lightweight tint underlay when UI snapshot covers the card
                 // to avoid stacking compositor AcrylicBrush blur directly behind BottomGlassRefractionHost.
-                bool hasUiBackdropCoverage = App.MainWindowInstance?.IsVideoPlaybackActive != true &&
-                    (Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot ||
-                     Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f);
+                bool hasUiBackdropCoverage =
+                    !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                    Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                    App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                    Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot;
                 cardBg = hasUiBackdropCoverage
                     ? (_transparentCardBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
                     : CreateLiquidGlassPreviewAcrylicBrush(isLight);
@@ -3538,10 +3541,17 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             double expandedHeight;
             double videoExpandedHeight;
 
-            bool isLight = RequestedTheme == ElementTheme.Light;
+            bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
             bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+            bool modalHasUiSnapshot = isLiquidGlass &&
+                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot;
             Brush modalCardBg = isLiquidGlass
-                ? CreateLiquidGlassPreviewAcrylicBrush(isLight)
+                ? (modalHasUiSnapshot
+                    ? (_transparentCardBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
+                    : CreateLiquidGlassPreviewAcrylicBrush(isLight))
                 : new SolidColorBrush(isLight
                     ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28));

@@ -267,6 +267,7 @@ public sealed partial class TransportBar : UserControl
             if (playback.CurrentTrack == null)
             {
                 if (HoverPreviewPopup != null) HoverPreviewPopup.IsOpen = false;
+                UpdateHoverPreviewLiquidGlassHost(false);
                 return;
             }
 
@@ -357,6 +358,26 @@ public sealed partial class TransportBar : UserControl
                     popupBorder.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
                     popupBorder.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
                 }
+                else if (backdrop == AppThemeBackdrop.LiquidGlass)
+                {
+                    if (App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                        !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                    {
+                        Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                    }
+                    ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                        popupBorder,
+                        ProgressSlider,
+                        out ElementTheme popupTheme,
+                        out bool forceSmoked,
+                        out double readabilityLift);
+                    popupBorder.RequestedTheme = popupTheme;
+                    popupBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                        popupTheme == ElementTheme.Light,
+                        forceSmoked || (popupTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                    popupBorder.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, popupTheme);
+                    popupBorder.BorderThickness = new Thickness(1);
+                }
                 else
                 {
                     popupBorder.RequestedTheme = effectiveTheme;
@@ -405,6 +426,7 @@ public sealed partial class TransportBar : UserControl
             if (playback.CurrentTrack == null)
             {
                 if (HoverPreviewPopup != null) HoverPreviewPopup.IsOpen = false;
+                UpdateHoverPreviewLiquidGlassHost(false);
                 return;
             }
 

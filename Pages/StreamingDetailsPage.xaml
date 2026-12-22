@@ -35,6 +35,7 @@
         </Grid>
 
         <!-- Main Scrollable Details Area -->
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer>
             <StackPanel x:Name="DetailsScrollContent" Padding="32,48,32,24" Spacing="24">
 
@@ -401,5 +402,6 @@
 
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

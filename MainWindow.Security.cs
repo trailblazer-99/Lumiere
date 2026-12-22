@@ -197,17 +197,24 @@ public sealed partial class MainWindow
 
             if (enable)
             {
+                if (!IsVideoPlaybackActive && !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                {
+                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                }
                 Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
                     AppLockCardBorder,
                     null,
                     out ElementTheme lockTheme,
                     out bool forceSmoked,
-                    out double readabilityLift);
+                    out double readabilityLift,
+                    out double minBlurDip);
 
-                AppLockOverlay.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    lockTheme == ElementTheme.Light
-                        ? Microsoft.UI.ColorHelper.FromArgb(245, 244, 246, 250)
-                        : Microsoft.UI.ColorHelper.FromArgb(245, 12, 14, 20));
+                AppLockOverlay.Background = Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive
+                    ? Helpers.ThemeResourceHelper.GetThemeBrush("LayerFillColorDefaultBrush")
+                    : new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                        lockTheme == ElementTheme.Light
+                            ? Microsoft.UI.ColorHelper.FromArgb(245, 244, 246, 250)
+                            : Microsoft.UI.ColorHelper.FromArgb(245, 12, 14, 20));
                 AppLockCardBorder.RequestedTheme = lockTheme;
                 AppLockCardBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                     lockTheme == ElementTheme.Light,
@@ -219,7 +226,8 @@ public sealed partial class MainWindow
                     cornerRadius: 15.0,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
             }
             else
             {

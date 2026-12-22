@@ -122,10 +122,13 @@ public class AccessibilityAndTransportBarTests
         var xaml = File.ReadAllText(transportBarXamlPath);
         Assert.IsTrue(xaml.Contains("x:Name=\"BarGrid\"") && xaml.Contains("Background=\"Transparent\""),
             "TransportBar BarGrid must declare transparent background in XAML to avoid opaque black flash on load");
-        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneButton\"") && xaml.Contains("x:Name=\"LiquidGlassBlurSlider\"") && xaml.Contains("x:Name=\"LiquidGlassRefractionSlider\""),
-            "TransportBar must host conditional LiquidGlassTuneButton with blur and refraction strength sliders");
-        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassBlurSlider\"") && xaml.Contains("Maximum=\"100\"") && !xaml.Contains("Maximum=\"24\"") && !xaml.Contains("Maximum=\"64\""),
-            "TransportBar blur and refraction sliders must range from 0 to 100");
+        Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneButton\"") &&
+                      xaml.Contains("x:Name=\"TunePureCrystalButton\"") &&
+                      xaml.Contains("x:Name=\"TuneBalancedButton\"") &&
+                      xaml.Contains("x:Name=\"TuneFrostedButton\""),
+            "TransportBar must host conditional LiquidGlassTuneButton with Pure Crystal, Balanced, and Frosted preset buttons");
+        Assert.IsFalse(xaml.Contains("LiquidGlassBlurSlider") || xaml.Contains("LiquidGlassRefractionSlider"),
+            "TransportBar must replace legacy Glassy sliders with Pure Crystal, Balanced, and Frosted presets");
         Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneIcon\"") && xaml.Contains("Glyph=\"&#xE81E;\"") && !xaml.Contains("Glyph=\"&#xE7B3;\""),
             "LiquidGlassTuneIcon must use the layer glass glyph (&#xE81E;) instead of the eye glyph");
         Assert.IsTrue(xaml.Contains("x:Name=\"PlayPauseGlassHost\"") && xaml.Contains("x:Name=\"HoverButtonGlassHost\""),
@@ -255,13 +258,14 @@ public class AccessibilityAndTransportBarTests
                       !themeHelperCs.Contains("FromArgb(64, 0, 0, 0)") &&
                       backdropMgrCs.Contains("ThemeHelper.CreateLiquidGlassFresnelRimBrush"),
             "ThemeHelper and WindowBackdropManager must unify Acrylic pass-through and Light/Dark Fresnel rims");
-        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"LiquidGlassPassThroughSlider\"") &&
-                      transportBarXaml.Contains("x:Name=\"LiquidGlassSheenSlider\"") &&
+        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"TunePureCrystalButton\"") &&
+                      transportBarXaml.Contains("x:Name=\"TuneBalancedButton\"") &&
+                      transportBarXaml.Contains("x:Name=\"TuneFrostedButton\"") &&
                       transportBarXaml.Contains("x:Name=\"PreviousGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"NextGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"ProgressCapsuleGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"RightControlsCapsuleGlassHost\""),
-            "TransportBar must expose universal Pass-through/Sheen sliders and floating droplet/capsule glass hosts");
+            "TransportBar must expose Pure Crystal/Balanced/Frosted preset toggles and floating droplet/capsule glass hosts");
         Assert.IsTrue(lensCs.Contains("PixelShaderEffect") &&
                       lensCs.Contains("SamplerCoordinateMapping.Offset") &&
                       lensCs.Contains("MaxSamplerOffset") &&
@@ -399,14 +403,19 @@ public class AccessibilityAndTransportBarTests
                       schemeControlXaml.Contains("x:Name=\"CompactTransparentButton\"") &&
                       schemeControlXaml.Contains("x:Name=\"CompactGlassyButton\""),
             "FullscreenSchemeControl must declare both Settings full layout and compact switcher layout for all 3 schemes");
-        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}\""),
-            "SettingsPage must expose Blur strength slider bound to LiquidGlassBlurAmount");
-        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}\""),
-            "SettingsPage must expose Refraction strength slider bound to LiquidGlassRefractionAmount");
-        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}\""),
-            "SettingsPage must expose Pass-through clarity slider bound to LiquidGlassPassThroughAmount");
-        Assert.IsTrue(content.Contains("Value=\"{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}\""),
-            "SettingsPage must expose Specular sheen slider bound to LiquidGlassSheenAmount");
+        Assert.IsTrue(schemeControlXaml.Contains("x:Name=\"FullGlassyPresetGrid\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullPresetPureCrystalButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullPresetBalancedButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullPresetFrostedButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactPresetPureCrystalButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactPresetBalancedButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactPresetFrostedButton\""),
+            "FullscreenSchemeControl must expose Pure Crystal, Balanced, and Frosted Glassy presets in both Settings and compact layouts");
+        Assert.IsFalse(content.Contains("LiquidGlassBlurAmount") ||
+                       content.Contains("LiquidGlassRefractionAmount") ||
+                       content.Contains("LiquidGlassPassThroughAmount") ||
+                       content.Contains("LiquidGlassSheenAmount"),
+            "SettingsPage must remove the legacy Glassy blur/refraction/clarity/sheen sliders");
     }
 
     [TestMethod]

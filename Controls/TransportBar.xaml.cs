@@ -127,7 +127,7 @@ public sealed partial class TransportBar : UserControl
             catch { }
             UpdateAcrylicBackground();
             SyncVolumeUi();
-            SyncLiquidGlassSlidersUi();
+            SyncLiquidGlassPresetsUi();
             Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
             Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged += OnLiquidGlassServiceParametersChanged;
             if (_settingsChangedHandler == null && AppServices.Settings != null)
@@ -179,7 +179,7 @@ public sealed partial class TransportBar : UserControl
         void Apply()
         {
             if (LiquidGlassTuneFlyout?.IsOpen == true) return;
-            SyncLiquidGlassSlidersUi();
+            SyncLiquidGlassPresetsUi();
         }
 
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
@@ -1029,6 +1029,26 @@ public sealed partial class TransportBar : UserControl
                         popupBorder.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
                         popupBorder.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
                     }
+                    else if (AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass)
+                    {
+                        if (App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                        {
+                            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                        }
+                        ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                            popupBorder,
+                            ProgressSlider,
+                            out ElementTheme popupTheme,
+                            out bool forceSmoked,
+                            out double readabilityLift);
+                        popupBorder.RequestedTheme = popupTheme;
+                        popupBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                            popupTheme == ElementTheme.Light,
+                            forceSmoked || (popupTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                        popupBorder.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(AppThemeBackdrop.LiquidGlass, popupTheme);
+                        popupBorder.BorderThickness = new Thickness(1);
+                    }
                     else
                     {
                         var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
@@ -1052,11 +1072,21 @@ public sealed partial class TransportBar : UserControl
                 ? Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo
                 : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass));
 
-        if (enableGlass)
+        if (enableGlass && !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
         {
+            bool forceDarkSmokedGlass = false;
+            double readabilityLift = 0.0;
+            double minBlurDip = 0.0;
             if (!IsActiveFullscreenVideo && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
                 Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    HoverPreviewPopup?.Child as FrameworkElement,
+                    ProgressSlider,
+                    out _,
+                    out forceDarkSmokedGlass,
+                    out readabilityLift,
+                    out minBlurDip);
             }
             double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0);
             LiquidGlassVariant activeVariant = IsActiveFullscreenVideo
@@ -1076,7 +1106,10 @@ public sealed partial class TransportBar : UserControl
                     Variant = activeVariant,
                     LensCornerRadius = concentricRadius,
                     BlurScale = 1.0,
-                    RefractionScale = refractionScale
+                    RefractionScale = refractionScale,
+                    ForceDarkSmokedGlass = forceDarkSmokedGlass,
+                    ReadabilityLift = readabilityLift,
+                    MinimumBlurRadiusDip = activeVariant == LiquidGlassVariant.Regular ? minBlurDip : 0.0
                 };
                 HoverPreviewGlassHost.Child = lens;
             }
@@ -1087,6 +1120,9 @@ public sealed partial class TransportBar : UserControl
                 lens.LensCornerRadius = concentricRadius;
                 lens.BlurScale = 1.0;
                 lens.RefractionScale = refractionScale;
+                lens.ForceDarkSmokedGlass = forceDarkSmokedGlass;
+                lens.ReadabilityLift = readabilityLift;
+                lens.MinimumBlurRadiusDip = activeVariant == LiquidGlassVariant.Regular ? minBlurDip : 0.0;
             }
             HoverPreviewGlassHost.Visibility = Visibility.Visible;
             lens.InvalidateOriginCache();
@@ -1703,6 +1739,8 @@ public sealed partial class TransportBar : UserControl
         LiquidGlassVariant activeVariant = IsActiveFullscreenVideo
             ? LiquidGlassVariant.Clear
             : LiquidGlassVariant.Regular;
+        double capsuleReadabilityLift = 0.0;
+        double capsuleMinBlurDip = 0.0;
 
         SetCapsuleGlassHostActive(
             ProgressCapsuleGlassHost,
@@ -1710,7 +1748,9 @@ public sealed partial class TransportBar : UserControl
             cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(15.0, 1.0),
             opticalLift: 0.25,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip);
 
         bool showMetadataGlass = activate && TrackMetadataButton?.Visibility == Visibility.Visible;
         if (TrackMetadataButton != null)
@@ -1723,7 +1763,9 @@ public sealed partial class TransportBar : UserControl
             cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(16.0, 2.0),
             opticalLift: 0.28,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip);
 
         if (RightControlsPanel != null)
         {
@@ -1735,7 +1777,9 @@ public sealed partial class TransportBar : UserControl
             cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(22.0, 2.0),
             opticalLift: 0.28,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip);
 
         bool useClusterContainer = CenterClusterGlassHost != null;
         UpdatePrimaryCircularDropletButton(PreviousButton, useClusterContainer ? null : PreviousGlassHost, activate);
@@ -1756,6 +1800,8 @@ public sealed partial class TransportBar : UserControl
                 EnsureCenterClusterAttached();
                 CenterClusterGlassHost.Variant = activeVariant;
                 CenterClusterGlassHost.MaterializeOnActivate = false;
+                CenterClusterGlassHost.ReadabilityLift = capsuleReadabilityLift;
+                CenterClusterGlassHost.MinimumBlurRadiusDip = capsuleMinBlurDip;
 
                 // Recommendation #2: keep fullscreen video .clear droplets colorless crystal glass;
                 // apply subtle primary CTA accent presence only on windowed .regular Play/Pause.
@@ -1771,6 +1817,48 @@ public sealed partial class TransportBar : UserControl
                 CenterClusterGlassHost.SetActive(false);
             }
         }
+
+        UpdateGlassyTextMicroShadows(activate);
+    }
+
+    private void UpdateGlassyTextMicroShadows(bool enable)
+    {
+        bool isLight = !IsActiveFullscreenVideo && ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+        ApplyGlyphMicroShadow(ElapsedTimeShadowHost, ElapsedTimeText, enable, isLight);
+        ApplyGlyphMicroShadow(TotalTimeShadowHost, TotalTimeText, enable, isLight);
+        ApplyGlyphMicroShadow(TrackTitleShadowHost, TrackTitleText, enable, isLight);
+        ApplyGlyphMicroShadow(TrackArtistShadowHost, TrackArtistText, enable, isLight);
+    }
+
+    private static void ApplyGlyphMicroShadow(Border? shadowHost, TextBlock? textBlock, bool enable, bool isLight)
+    {
+        if (shadowHost == null || textBlock == null) return;
+        try
+        {
+            if (!enable || Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+            {
+                ElementCompositionPreview.SetElementChildVisual(shadowHost, null);
+                return;
+            }
+
+            var targetVisual = ElementCompositionPreview.GetElementVisual(textBlock);
+            var compositor = targetVisual.Compositor;
+            var shadow = compositor.CreateDropShadow();
+            shadow.Color = isLight ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+            shadow.BlurRadius = isLight ? 3.5f : 5.0f;
+            shadow.Offset = new Vector3(0f, 1f, 0f);
+            shadow.Opacity = isLight ? 0.65f : 0.72f;
+            shadow.Mask = textBlock.GetAlphaMask();
+
+            var sprite = compositor.CreateSpriteVisual();
+            sprite.Shadow = shadow;
+            var sizeAnim = compositor.CreateExpressionAnimation("target.Size");
+            sizeAnim.SetReferenceParameter("target", targetVisual);
+            sprite.StartAnimation("Size", sizeAnim);
+
+            ElementCompositionPreview.SetElementChildVisual(shadowHost, sprite);
+        }
+        catch { }
     }
 
     private void UpdatePrimaryCircularDropletButton(Button? button, Border? glassHost, bool activate)
@@ -1873,7 +1961,9 @@ public sealed partial class TransportBar : UserControl
         double cornerRadius,
         double opticalLift,
         LiquidGlassVariant variant = LiquidGlassVariant.Regular,
-        bool materialize = false)
+        bool materialize = false,
+        double readabilityLift = 0.0,
+        double minimumBlurRadiusDip = 0.0)
     {
         if (host == null) return;
 
@@ -1890,7 +1980,9 @@ public sealed partial class TransportBar : UserControl
                     IsNestedInGlassSurface = false,
                     BlurScale = 1.0,
                     RefractionScale = 1.0,
-                    OpticalLiftStrength = opticalLift
+                    OpticalLiftStrength = opticalLift,
+                    ReadabilityLift = readabilityLift,
+                    MinimumBlurRadiusDip = minimumBlurRadiusDip
                 };
                 host.Child = lens;
             }
@@ -1904,6 +1996,8 @@ public sealed partial class TransportBar : UserControl
                 lens.BlurScale = 1.0;
                 lens.RefractionScale = 1.0;
                 lens.OpticalLiftStrength = opticalLift;
+                lens.ReadabilityLift = readabilityLift;
+                lens.MinimumBlurRadiusDip = minimumBlurRadiusDip;
             }
             host.Visibility = Visibility.Visible;
             lens.SetActive(true);

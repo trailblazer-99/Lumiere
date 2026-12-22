@@ -226,3 +226,49 @@ public interface IBandwidthLimiter
     void SetLimitBitsPerSecond(long bitsPerSecond);
     ValueTask WaitForBudgetAsync(int byteCount, CancellationToken ct);
 }
+
+public sealed record AdaptiveCacheUsage(
+    long TotalBytes,
+    int CachedTitleCount,
+    int CachedProfileCount,
+    long CapBytes);
+
+public sealed record CachedProfileMetadata(
+    string ProfileId,
+    double SegmentDurationSeconds,
+    int TotalSegments,
+    long TotalBytes,
+    long SourceFileSizeBytes,
+    DateTimeOffset SourceLastModifiedUtc,
+    bool OutputIsHdr = false);
+
+public sealed record PreOptimizeResult(
+    IReadOnlyList<string> BuiltProfileIds,
+    IReadOnlyList<string> SkippedProfileMessages);
+
+/// <summary>
+/// Optional, host-controlled local disk cache for pre-optimized adaptive fMP4 copies.
+/// Zero external binaries; Full Quality Direct always reads the untouched original file.
+/// </summary>
+public interface IAdaptiveSegmentCache
+{
+    string CacheRoot { get; }
+    long CapBytes { get; }
+    void UpdateSettings(string? cacheRoot, long capBytes);
+    bool TryGetCachedProfile(Guid virtualMediaId, string profileId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out CachedProfileMetadata metadata);
+    bool TryGetCachedInit(Guid virtualMediaId, string profileId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out ReadOnlyMemory<byte> initBytes);
+    bool TryGetCachedSegment(Guid virtualMediaId, string profileId, int sequenceNumber, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out ReadOnlyMemory<byte> segmentBytes);
+    IReadOnlyList<string> GetCachedProfileIds(Guid virtualMediaId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc);
+    Task<PreOptimizeResult> PreOptimizeAsync(
+        Guid virtualMediaId,
+        string sourceCanonicalPath,
+        long sourceFileSizeBytes,
+        DateTimeOffset sourceLastModifiedUtc,
+        int sourceHeight,
+        IReadOnlyList<AbrProfile> profiles,
+        IProgress<double>? progress,
+        CancellationToken ct);
+    Task DeleteOptimizedCopyAsync(Guid virtualMediaId, CancellationToken ct = default);
+    Task ClearCacheAsync(CancellationToken ct = default);
+    AdaptiveCacheUsage GetUsageSnapshot();
+}

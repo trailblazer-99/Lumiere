@@ -27,18 +27,24 @@ public sealed partial class MainWindow
                 ElementTheme effectiveTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
                 bool forceSmoked = false;
                 double readabilityLift = 0.0;
+                double minBlurDip = 0.0;
                 if (!IsFullscreenVideoActive && !IsVideoPlaybackActive)
                 {
+                    if (!Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                    {
+                        Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                    }
                     Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
                         BottomToastHost,
                         null,
                         out effectiveTheme,
                         out forceSmoked,
-                        out readabilityLift);
+                        out readabilityLift,
+                        out minBlurDip);
                 }
                 else
                 {
-                    effectiveTheme = ElementTheme.Dark;
+                    effectiveTheme = IsFullscreenVideoActive ? ElementTheme.Dark : effectiveTheme;
                 }
 
                 if (BottomToastHost.RequestedTheme != effectiveTheme)
@@ -57,7 +63,8 @@ public sealed partial class MainWindow
                     cornerRadius: 9.0,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
             }
             else
             {
@@ -155,6 +162,7 @@ public sealed partial class MainWindow
             if (BottomToastHost != null)
             {
                 _hideBottomToastTimer?.Stop();
+                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(BottomToastGlassHost, false);
                 BottomToastHost.Visibility = Visibility.Visible;
                 BottomToastHost.Opacity = 1.0;
                 BottomToastHost.IsHitTestVisible = true;

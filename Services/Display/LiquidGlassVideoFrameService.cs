@@ -110,12 +110,16 @@ public sealed class LiquidGlassVideoFrameService
     private int _uiFrontGeneration;
     private WeakReference<MediaPlayer>? _attachedPlayer;
 
-    public const double DefaultBlurAmount = 30.0;
-    public const double DefaultRefractionAmount = 50.0;
-    public const double DefaultPassThroughAmount = 65.0;
-    public const double DefaultSheenAmount = 55.0;
     public const double MaxPhysicalBlurRadius = 24.0;
     public const double MaxPhysicalRefractionDisplacement = 64.0;
+
+    public static (double Blur, double Refraction, double PassThrough, double Sheen) GetPresetParameters(Models.GlassyStylePreset preset) =>
+        preset switch
+        {
+            Models.GlassyStylePreset.Balanced => (22.0, 55.0, 78.0, 52.0),
+            Models.GlassyStylePreset.Frosted => (55.0, 40.0, 42.0, 60.0),
+            _ => (0.0, 85.0, 96.0, 35.0)
+        };
 
     private readonly object _frostedLock = new();
     private CanvasRenderTarget? _frostedVideoFront;
@@ -324,7 +328,10 @@ public sealed class LiquidGlassVideoFrameService
         if (hasCenterOverlay && visible && !_frostedWasFullFrame)
         {
             // Force next frosted fetch to render the full frame when center drawers/modals appear
-            _frostedVideoVersion = -1;
+            lock (_frostedLock)
+            {
+                _frostedVideoVersion = -1;
+            }
         }
 
         if (visible)
@@ -1015,10 +1022,11 @@ public sealed class LiquidGlassVideoFrameService
     public bool IsEnabled => IsLiquidGlassEnabledForVideo || IsVideoFrameServerNeededForVideo;
     internal bool HasReadyUiFrame => _uiFront != null || (_hasNewMid && _sharedMid != null);
     internal bool HasReadyPresenterFrame => _presenterFront != null || _sharedMid != null || _uiFront != null;
-    public double ActiveBlurAmount => Math.Clamp(TryGetAppSettings()?.LiquidGlassBlurAmount ?? DefaultBlurAmount, 0.0, 100.0);
-    public double ActiveRefractionAmount => Math.Clamp(TryGetAppSettings()?.LiquidGlassRefractionAmount ?? DefaultRefractionAmount, 0.0, 100.0);
-    public double ActivePassThroughAmount => Math.Clamp(TryGetAppSettings()?.LiquidGlassPassThroughAmount ?? DefaultPassThroughAmount, 0.0, 100.0);
-    public double ActiveSheenAmount => Math.Clamp(TryGetAppSettings()?.LiquidGlassSheenAmount ?? DefaultSheenAmount, 0.0, 100.0);
+    public Models.GlassyStylePreset ActiveGlassyPreset => TryGetAppSettings()?.GlassyPreset ?? Models.GlassyStylePreset.PureCrystal;
+    public double ActiveBlurAmount => GetPresetParameters(ActiveGlassyPreset).Blur;
+    public double ActiveRefractionAmount => GetPresetParameters(ActiveGlassyPreset).Refraction;
+    public double ActivePassThroughAmount => GetPresetParameters(ActiveGlassyPreset).PassThrough;
+    public double ActiveSheenAmount => GetPresetParameters(ActiveGlassyPreset).Sheen;
     public float PassThroughFactor => (float)(ActivePassThroughAmount / 100.0);
     public float SheenFactor => (float)(ActiveSheenAmount / 100.0);
     public double EffectiveBlurRadius => ScaleBlurPercentToRadius(ActiveBlurAmount);
@@ -1645,7 +1653,7 @@ public sealed class LiquidGlassVideoFrameService
             {
                 if (!_hasActiveWindowedVideoRoi)
                 {
-                    return (_frostedVideoFront, rectInRoot);
+                    return (rawFrame, rectInRoot);
                 }
                 needFullFrame = true;
             }

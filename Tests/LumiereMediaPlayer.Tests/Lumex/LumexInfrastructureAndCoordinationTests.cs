@@ -2685,6 +2685,64 @@ public class LumexInfrastructureAndCoordinationTests
             relayUrls.ToArray());
     }
 
+    [TestMethod]
+    public async Task LumiereProxySignalingClient_AcceptPairingAsync_ReturnsNullOnNotFound_AndThrowsOnAuthOrServerErrors()
+    {
+        using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        byte[] pubSpki = ecdh.PublicKey.ExportSubjectPublicKeyInfo();
+        byte[] privPkcs8 = ecdh.ExportPkcs8PrivateKey();
+        var identity = new DeviceIdentity(
+            PeerId.FromPublicKey(pubSpki),
+            "Joiner PC",
+            Convert.ToBase64String(pubSpki),
+            Convert.ToBase64String(privPkcs8));
+
+        var statusQueue = new Queue<(HttpStatusCode Status, string Body)>();
+        statusQueue.Enqueue((HttpStatusCode.NotFound, "Invite expired or not found."));
+        statusQueue.Enqueue((HttpStatusCode.Unauthorized, string.Empty));
+        statusQueue.Enqueue((HttpStatusCode.InternalServerError, "Proxy fault."));
+
+        var capturedHeaders = new List<HttpRequestHeaders>();
+        using var handler = new StubResponseQueueHttpHandler(req =>
+        {
+            capturedHeaders.Add(req.Headers);
+            var (status, body) = statusQueue.Dequeue();
+            return new HttpResponseMessage(status)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var client = new LumiereProxySignalingClient(http, "https://lumiere-test.example.com/api", "test-app-token");
+        client.BindIdentity(identity);
+
+        // 404 NotFound keeps null semantics for expired/missing invite codes.
+        var notFound = await client.AcceptPairingAsync("QV6BEUF8", identity.Id, identity.DisplayName, identity.PublicKeyBase64, string.Empty, CancellationToken.None);
+        Assert.IsNull(notFound);
+
+        // 401 Unauthorized must throw instead of being disguised as a missing/expired invite code.
+        var unauthEx = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            client.AcceptPairingAsync("QV6BEUF8", identity.Id, identity.DisplayName, identity.PublicKeyBase64, string.Empty, CancellationToken.None));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthEx.StatusCode);
+
+        // 500 InternalServerError must also propagate cleanly.
+        var serverEx = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            client.AcceptPairingAsync("QV6BEUF8", identity.Id, identity.DisplayName, identity.PublicKeyBase64, string.Empty, CancellationToken.None));
+        Assert.AreEqual(HttpStatusCode.InternalServerError, serverEx.StatusCode);
+
+        Assert.AreEqual(3, capturedHeaders.Count);
+        Assert.AreEqual("test-app-token", capturedHeaders[0].GetValues("X-Lumiere-App-Token").Single());
+        Assert.AreEqual(identity.Id.Value, capturedHeaders[0].GetValues("X-Lumex-Peer-Id").Single());
+        Assert.IsTrue(capturedHeaders[0].Contains("X-Lumex-Signature"));
+    }
+
+    private sealed class StubResponseQueueHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
     private sealed class StubJsonHttpHandler(string json) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -2717,5 +2775,228 @@ public class LumexInfrastructureAndCoordinationTests
         public Task<IPeerConnection> CompleteOfferAsync(PeerId remotePeerId, string offerIdOrContext, string answerPayload, CancellationToken ct) => throw new NotSupportedException();
         public Task AddIceCandidateAsync(PeerId remotePeerId, string candidateJson, CancellationToken ct) => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [TestMethod]
+    public void LibDataChannelPeerTransport_GetSendHighWaterBytes_ReturnsLinkAwareCaps()
+    {
+        Assert.AreEqual(4 * 1024 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.LocalHost));
+        Assert.AreEqual(4 * 1024 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.LanDirect));
+        Assert.AreEqual(4 * 1024 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.VirtualLanDirect));
+        Assert.AreEqual(1 * 1024 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.WanStunDirectP2P));
+        Assert.AreEqual(1 * 1024 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.PortMappedDirectP2P));
+        Assert.AreEqual(512 * 1024, LibDataChannelPeerTransport.GetSendHighWaterBytes(TransportLinkType.TurnRelayed));
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_SharedLiveTranscodeFanOut_SharesOneSessionAndRefCountsDispose()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_fanout_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+        var shareGuard = new CanonicalShareGuard();
+        var viewerA = new PeerId("aaaa1111");
+        var viewerB = new PeerId("bbbb2222");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "FanOut Movie", null, null, null,
+            4096, TimeSpan.FromMinutes(60), ".mkv", "hevc", "aac",
+            12_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+        var trustA = new TrustedPeerRecord { Id = viewerA, DisplayName = "ViewerA", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        var trustB = new TrustedPeerRecord { Id = viewerB, DisplayName = "ViewerB", PublicKeyBase64 = "BB==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trustA, trustB]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var transcoder = new CountingTranscoder(segmentCount: 5);
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, transcoder, new TokenBucketRateLimiter(), new NoopPowerGuard());
+        hostShare.UpdatePolicy(new ShareSessionPolicy { MaxConcurrentPeers = 3, MaxConcurrentTranscodes = 1, AllowLiveTranscoding = true });
+
+        var hostConnA = new LoopbackPairConnection { RemotePeerId = viewerA };
+        var viewerConnA = new LoopbackPairConnection { RemotePeerId = new PeerId("0000aaaa") };
+        hostConnA.Partner = viewerConnA;
+        var hostConnB = new LoopbackPairConnection { RemotePeerId = viewerB };
+        var viewerConnB = new LoopbackPairConnection { RemotePeerId = new PeerId("0000bbbb") };
+        hostConnB.Partner = viewerConnB;
+
+        var openA = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var openB = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        viewerConnA.ControlMessageReceived += (_, b) =>
+        {
+            var env = WireControlEnvelope.Decode(b.Span);
+            if (env?.Type == ControlMessageTypes.TranscodeOpenResponse) openA.TrySetResult(env.DeserializePayload<TranscodeOpenResponseMessage>()!);
+        };
+        viewerConnB.ControlMessageReceived += (_, b) =>
+        {
+            var env = WireControlEnvelope.Decode(b.Span);
+            if (env?.Type == ControlMessageTypes.TranscodeOpenResponse) openB.TrySetResult(env.DeserializePayload<TranscodeOpenResponseMessage>()!);
+        };
+
+        try
+        {
+            var sidA = Guid.NewGuid();
+            var sidB = Guid.NewGuid();
+            await hostShare.HandleControlMessageAsync(viewerA, trustA, hostConnA,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(sidA, mediaId, 0.0, "1080p_bal", false)))!, CancellationToken.None);
+            await hostShare.HandleControlMessageAsync(viewerB, trustB, hostConnB,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(sidB, mediaId, 0.4, "1080p_bal", false)))!, CancellationToken.None);
+
+            var resA = await openA.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var resB = await openB.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsTrue(resA.Success);
+            Assert.IsTrue(resB.Success);
+            Assert.AreEqual(1, transcoder.OpenCount, "Two viewers in the same 2s start bucket must share one live transcode session.");
+            Assert.AreEqual(0, transcoder.DisposeCount);
+
+            await hostShare.HandleControlMessageAsync(viewerA, trustA, hostConnA,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.StreamClose,
+                    new StreamCloseMessage(sidA, "test-close")))!, CancellationToken.None);
+            Assert.AreEqual(0, transcoder.DisposeCount, "Closing viewer A must keep shared session alive for viewer B.");
+
+            await hostShare.HandleControlMessageAsync(viewerB, trustB, hostConnB,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.StreamClose,
+                    new StreamCloseMessage(sidB, "test-close")))!, CancellationToken.None);
+            Assert.AreEqual(1, transcoder.DisposeCount, "Closing the last viewer must dispose the shared transcode session.");
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    [TestMethod]
+    public async Task LocalAdaptiveSegmentCache_WritesServesInvalidatesAndHostCacheHitBypassesTranscoder()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"lumex_cache_{Guid.NewGuid():N}");
+        string sourceFile = Path.Combine(tempRoot, "movie.mkv");
+        Directory.CreateDirectory(tempRoot);
+        await File.WriteAllBytesAsync(sourceFile, new byte[2048]);
+        string cacheRoot = Path.Combine(tempRoot, "cache");
+        var fi = new FileInfo(sourceFile);
+        var mtimeUtc = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
+        var mediaId = Guid.NewGuid();
+        var shareId = Guid.NewGuid();
+
+        var cacheTranscoder = new CountingTranscoder(segmentCount: 3);
+        var cache = new LocalAdaptiveSegmentCache(cacheTranscoder, cacheRoot, 1024L * 1024 * 1024);
+
+        try
+        {
+            var preResult = await cache.PreOptimizeAsync(
+                mediaId,
+                sourceFile,
+                fi.Length,
+                mtimeUtc,
+                sourceHeight: 1080,
+                profiles: [AbrProfile.StandardLadder[2], AbrProfile.StandardLadder[6]], // 1080p_bal + 4k (skipped)
+                progress: null,
+                ct: CancellationToken.None);
+
+            CollectionAssert.AreEqual(new[] { "1080p_bal" }, preResult.BuiltProfileIds.ToArray());
+            Assert.AreEqual(1, preResult.SkippedProfileMessages.Count);
+            Assert.IsTrue(cache.TryGetCachedInit(mediaId, "1080p_bal", fi.Length, mtimeUtc, out var initBytes));
+            Assert.AreEqual(4, initBytes.Length);
+            Assert.IsTrue(cache.TryGetCachedSegment(mediaId, "1080p_bal", 2, fi.Length, mtimeUtc, out var seg2));
+            Assert.AreEqual(4, seg2.Length);
+            Assert.IsFalse(cache.TryGetCachedSegment(mediaId, "1080p_bal", 3, fi.Length, mtimeUtc, out _));
+            Assert.IsTrue(cache.GetUsageSnapshot().TotalBytes > 0);
+            Assert.AreEqual(1, cache.GetUsageSnapshot().CachedTitleCount);
+
+            // HostShareManager must serve cache hit without calling live transcoder or consuming MaxConcurrentTranscodes.
+            var liveTranscoder = new CountingTranscoder(segmentCount: 3);
+            var shareGuard = new CanonicalShareGuard();
+            var viewerId = new PeerId("cccc3333");
+            var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "ViewerC", PublicKeyBase64 = "CC==", AllowedShareIds = [shareId] };
+            var vItem = new VirtualMediaItem(
+                mediaId, shareId, "Cached Movie", null, null, null,
+                fi.Length, TimeSpan.FromSeconds(6), ".mkv", "hevc", "aac",
+                12_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+            shareGuard.UpdatePeerAcls([trust]);
+            shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), tempRoot, [(vItem, sourceFile, Array.Empty<(Guid, string, string)>())])]);
+
+            await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, liveTranscoder, new TokenBucketRateLimiter(), new NoopPowerGuard(), adaptiveCache: cache);
+            hostShare.UpdatePolicy(new ShareSessionPolicy { MaxConcurrentPeers = 3, MaxConcurrentTranscodes = 0, AllowLiveTranscoding = true });
+
+            var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+            var viewerConn = new LoopbackPairConnection { RemotePeerId = new PeerId("0000cccc") };
+            hostConn.Partner = viewerConn;
+
+            var openResTcs = new TaskCompletionSource<TranscodeOpenResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var segFrameTcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            viewerConn.ControlMessageReceived += (_, b) =>
+            {
+                var env = WireControlEnvelope.Decode(b.Span);
+                if (env?.Type == ControlMessageTypes.TranscodeOpenResponse) openResTcs.TrySetResult(env.DeserializePayload<TranscodeOpenResponseMessage>()!);
+            };
+            viewerConn.BulkFrameReceived += (_, b) =>
+            {
+                if (BulkFrameHeader.TryRead(b.Span, out var h) && h.Kind == BulkFrameKind.VariableMediaSegment)
+                {
+                    segFrameTcs.TrySetResult(b.Span.Slice(BulkFrameHeader.EncodedSize, h.PayloadLength).ToArray());
+                }
+            };
+
+            var sid = Guid.NewGuid();
+            await hostShare.HandleControlMessageAsync(viewerId, trust, hostConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(sid, mediaId, 2.0, "1080p_bal", false)))!, CancellationToken.None);
+            var openRes = await openResTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsTrue(openRes.Success);
+            Assert.AreEqual(0, liveTranscoder.OpenCount, "Cache hit must bypass live transcoder completely.");
+            StringAssert.Contains(openRes.EncoderName, "Cache");
+
+            await hostShare.HandleControlMessageAsync(viewerId, trust, hostConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.SegmentRequest,
+                    new SegmentRequestMessage(sid, 1, 0, 0)))!, CancellationToken.None);
+            var servedSeg = await segFrameTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(4, servedSeg.Length);
+            Assert.AreEqual(1, servedSeg[3], "StartSeconds=2.0 must map viewer seq 0 to cached seg_1.m4s.");
+
+            // File size mismatch must auto-invalidate stale cache entry.
+            Assert.IsFalse(cache.TryGetCachedProfile(mediaId, "1080p_bal", fi.Length + 10, mtimeUtc, out _));
+            Assert.AreEqual(0, cache.GetUsageSnapshot().CachedTitleCount);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    private sealed class CountingTranscoder(int segmentCount) : IHardwareTranscoder
+    {
+        public int OpenCount;
+        public int DisposeCount;
+
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "CountingStub", false, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref OpenCount);
+            return Task.FromResult<ITranscodeSession>(new CountingSession(this, request, segmentCount));
+        }
+
+        private sealed class CountingSession(CountingTranscoder owner, TranscodeRequest req, int count) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => "CountingStub";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => null;
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) =>
+                Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) =>
+                sequenceNumber < count
+                    ? Task.FromResult(new ReadOnlyMemory<byte>([10, 20, 30, (byte)sequenceNumber]))
+                    : Task.FromResult(ReadOnlyMemory<byte>.Empty);
+            public ValueTask DisposeAsync()
+            {
+                Interlocked.Increment(ref owner.DisposeCount);
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

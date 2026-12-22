@@ -135,14 +135,9 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public int SelectedFullscreenControlsSchemeIndex { get => Appearance.SelectedFullscreenControlsSchemeIndex; set => Appearance.SelectedFullscreenControlsSchemeIndex = value; }
     public bool LiquidGlassRefraction { get => Appearance.LiquidGlassRefraction; set => Appearance.LiquidGlassRefraction = value; }
     public bool IsLiquidGlassParametersVisible => Appearance.IsLiquidGlassParametersVisible;
-    public double LiquidGlassBlurAmount { get => Appearance.LiquidGlassBlurAmount; set => Appearance.LiquidGlassBlurAmount = value; }
-    public double LiquidGlassRefractionAmount { get => Appearance.LiquidGlassRefractionAmount; set => Appearance.LiquidGlassRefractionAmount = value; }
-    public double LiquidGlassPassThroughAmount { get => Appearance.LiquidGlassPassThroughAmount; set => Appearance.LiquidGlassPassThroughAmount = value; }
-    public double LiquidGlassSheenAmount { get => Appearance.LiquidGlassSheenAmount; set => Appearance.LiquidGlassSheenAmount = value; }
-    public string LiquidGlassBlurAmountText => Appearance.LiquidGlassBlurAmountText;
-    public string LiquidGlassRefractionAmountText => Appearance.LiquidGlassRefractionAmountText;
-    public string LiquidGlassPassThroughAmountText => Appearance.LiquidGlassPassThroughAmountText;
-    public string LiquidGlassSheenAmountText => Appearance.LiquidGlassSheenAmountText;
+    public GlassyStylePreset SelectedGlassyPreset { get => Appearance.SelectedGlassyPreset; set => Appearance.SelectedGlassyPreset = value; }
+    public int SelectedGlassyPresetIndex { get => Appearance.SelectedGlassyPresetIndex; set => Appearance.SelectedGlassyPresetIndex = value; }
+    public string SelectedGlassyPresetDescription => Appearance.SelectedGlassyPresetDescription;
     public CardOrientation SelectedCardOrientation { get => Appearance.SelectedCardOrientation; set => Appearance.SelectedCardOrientation = value; }
     public int SelectedCardOrientationIndex { get => Appearance.SelectedCardOrientationIndex; set => Appearance.SelectedCardOrientationIndex = value; }
 

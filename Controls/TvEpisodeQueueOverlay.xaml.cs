@@ -91,23 +91,31 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 {
                     LiquidGlassVariant drawerVariant = isGlassy ? LiquidGlassVariant.Clear : LiquidGlassVariant.Acrylic;
                     double drawerRefraction = isGlassy ? 1.0 : 0.0;
+                    double fsRadius = LiquidGlassGeometry.ComputeConcentricRadius(16.0, 1.5);
                     if (DrawerTintOverlay.Child is not LiquidGlassRefractionLens lens)
                     {
                         lens = new LiquidGlassRefractionLens
                         {
-                            LensCornerRadius = 16.0,
+                            LensCornerRadius = fsRadius,
                             Variant = drawerVariant,
                             BlurScale = 1.0,
                             RefractionScale = drawerRefraction,
+                            ForceDarkSmokedGlass = false,
+                            ReadabilityLift = 0.0,
+                            MinimumBlurRadiusDip = 0.0,
                             MaterializeOnActivate = isGlassy
                         };
                         DrawerTintOverlay.Child = lens;
                     }
                     else
                     {
+                        lens.LensCornerRadius = fsRadius;
                         lens.Variant = drawerVariant;
                         lens.BlurScale = 1.0;
                         lens.RefractionScale = drawerRefraction;
+                        lens.ForceDarkSmokedGlass = false;
+                        lens.ReadabilityLift = 0.0;
+                        lens.MinimumBlurRadiusDip = 0.0;
                         lens.MaterializeOnActivate = isGlassy;
                     }
                     DrawerTintOverlay.Visibility = Visibility.Visible;
@@ -138,6 +146,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             bool isWindowedGlass = backdrop == AppThemeBackdrop.LiquidGlass;
             bool forceSmoked = false;
             double readabilityLift = 0.0;
+            double minBlurDip = 0.0;
 
             if (isWindowedGlass)
             {
@@ -151,7 +160,8 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     null,
                     out drawerTheme,
                     out forceSmoked,
-                    out readabilityLift);
+                    out readabilityLift,
+                    out minBlurDip);
                 _drawerThemeShadow ??= DrawerContainer.Shadow as ThemeShadow;
                 DrawerContainer.Shadow = null;
                 DrawerContainer.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
@@ -183,7 +193,8 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     explicitVariant: LiquidGlassVariant.Regular,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
             }
             if (SeasonFilterComboBox != null)
             {
@@ -207,7 +218,13 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             (theme == ElementTheme.Default && Application.Current?.RequestedTheme == ApplicationTheme.Light);
 
         var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
-        Brush bg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
+        bool useFlatGlassButton = backdrop == AppThemeBackdrop.LiquidGlass &&
+            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        Brush bg = useFlatGlassButton
+            ? new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(40, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(48, 28, 32, 46))
+            : ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
         Brush border = ThemeHelper.GetUnifiedAcrylicBorderBrush(backdrop, isLight, elevatedOverVideo: isFullscreen);
         Brush fg = new SolidColorBrush(isLight ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White);
 
@@ -582,8 +599,13 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TvEpisodeQueueOverlay.AnimateExit] Error: {ex.Message}");
+            if (DrawerTintOverlay != null)
+            {
+                ThemeHelper.UpdateHostLiquidGlassLens(DrawerTintOverlay, enable: false);
+            }
             this.Visibility = Visibility.Collapsed;
             _isHiding = false;
+            App.MainWindowInstance?.RefreshFullscreenOverlayGlassActivity();
         }
     }
 

@@ -674,18 +674,26 @@ public static class ComboBoxHelper
         Brush effectiveBorderBrush = borderBrush;
         bool forceDarkSmokedGlass = false;
         double readabilityLift = 0.0;
+        double minBlurDip = 0.0;
 
         if (!isFullscreen && backdrop == Models.AppThemeBackdrop.LiquidGlass)
         {
             border.SizeChanged -= OnPopupBorderSizeChanged;
             border.SizeChanged += OnPopupBorderSizeChanged;
 
+            if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mainWindow &&
+                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mainWindow.LiquidGlassCaptureHost);
+            }
+
             ThemeHelper.ResolveWindowedLiquidGlassPopupState(
                 border,
                 anchor,
                 out effectiveTheme,
                 out forceDarkSmokedGlass,
-                out readabilityLift);
+                out readabilityLift,
+                out minBlurDip);
             effectiveBgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                 effectiveTheme == ElementTheme.Light,
                 forceDarkSmokedGlass || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
@@ -728,7 +736,7 @@ public static class ComboBoxHelper
 
         try
         {
-            UpdateComboBoxPopupLiquidGlassHost(border, enableLiquidGlass, forceDarkSmokedGlass, readabilityLift);
+            UpdateComboBoxPopupLiquidGlassHost(border, enableLiquidGlass, forceDarkSmokedGlass, readabilityLift, minBlurDip);
         }
         catch { }
 
@@ -758,7 +766,7 @@ public static class ComboBoxHelper
         catch { }
     }
 
-    private static void UpdateComboBoxPopupLiquidGlassHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0)
+    private static void UpdateComboBoxPopupLiquidGlassHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0, double minBlurDip = 0.0)
     {
         if (popupBorder.Child is Grid existingGrid && existingGrid.Tag as string == "ComboBoxLiquidGlassGrid")
         {
@@ -781,7 +789,7 @@ public static class ComboBoxHelper
                 existingLens.MaterializeOnActivate = comboVariant != LiquidGlassVariant.Acrylic;
                 existingLens.ForceDarkSmokedGlass = comboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass;
                 existingLens.ReadabilityLift = comboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0;
-                existingLens.MinimumBlurRadiusDip = 0.0;
+                existingLens.MinimumBlurRadiusDip = (comboVariant == LiquidGlassVariant.Regular && !ThemeHelper.IsFullscreenPresentationActive) ? minBlurDip : 0.0;
                 existingHost.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
                 existingLens.SetActive(enable);
             }
@@ -818,7 +826,7 @@ public static class ComboBoxHelper
             RefractionScale = initialComboVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0,
             ForceDarkSmokedGlass = initialComboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass,
             ReadabilityLift = initialComboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0,
-            MinimumBlurRadiusDip = 0.0
+            MinimumBlurRadiusDip = (initialComboVariant == LiquidGlassVariant.Regular && !ThemeHelper.IsFullscreenPresentationActive) ? minBlurDip : 0.0
         };
         var glassHost = new Border
         {

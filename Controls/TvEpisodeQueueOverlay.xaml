@@ -45,7 +45,8 @@
                 <!-- Transparent Backing Layer (Preserves Clean Floating Glass Look) -->
                 <Border
                     x:Name="DrawerTintOverlay"
-                    CornerRadius="16"
+                    CornerRadius="14.5"
+                    IsHitTestVisible="False"
                     Background="Transparent" />
 
                 <!-- Drawer Content -->

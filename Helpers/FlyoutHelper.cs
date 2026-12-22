@@ -1345,12 +1345,18 @@ public static class FlyoutHelper
         bool enableLiquidGlass = activeBackdrop == LumiereMediaPlayer.Models.AppThemeBackdrop.LiquidGlass;
         bool forceSmoked = false;
         double readabilityLift = 0.0;
+        double minBlurDip = 0.0;
 
         if (enableLiquidGlass)
         {
             presenter.SizeChanged -= ThemeHelper.OnWindowedPopupPresenterSizeChanged;
             presenter.SizeChanged += ThemeHelper.OnWindowedPopupPresenterSizeChanged;
-            ThemeHelper.ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift);
+            if (App.MainWindowInstance is { IsVideoPlaybackActive: false } captureWin &&
+                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+            {
+                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(captureWin.LiquidGlassCaptureHost);
+            }
+            ThemeHelper.ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift, out minBlurDip);
             bgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                 theme == ElementTheme.Light,
                 forceSmoked || (theme == ElementTheme.Dark && readabilityLift > 0.01));
@@ -1480,7 +1486,7 @@ public static class FlyoutHelper
         {
             Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
         }
-        ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter, enableLiquidGlass, forceSmoked, readabilityLift);
+        ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter, enableLiquidGlass, forceSmoked, readabilityLift, minBlurDip);
 
     }
 

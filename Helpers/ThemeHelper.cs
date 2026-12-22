@@ -1288,10 +1288,11 @@ public static class ThemeHelper
         bool hasActiveVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
         bool forceSmoked = false;
         double readabilityLift = 0.0;
+        double minBlurDip = 0.0;
 
         if (isWindowedGlass && !hasActiveVideo && refractionHost != null && overlay.Visibility == Visibility.Visible)
         {
-            ResolveWindowedLiquidGlassPopupState(overlay, null, out effectiveTheme, out forceSmoked, out readabilityLift);
+            ResolveWindowedLiquidGlassPopupState(overlay, null, out effectiveTheme, out forceSmoked, out readabilityLift, out minBlurDip);
         }
 
         bool isLight = effectiveTheme == ElementTheme.Light;
@@ -1300,10 +1301,11 @@ public static class ThemeHelper
         overlay.BorderThickness = new Thickness(1.0);
         bool lensWillCover = refractionHost != null &&
             isWindowedGlass &&
+            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+            Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
             overlay.Visibility == Visibility.Visible &&
             ((hasActiveVideo && Services.Display.LiquidGlassVideoFrameService.Instance.HasReadyUiFrame) ||
-             Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot ||
-             Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f);
+             Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot);
 
         overlay.Background = lensWillCover
             ? (_cachedTransparentOverlayBrush ??= new SolidColorBrush(Colors.Transparent))
@@ -1324,7 +1326,8 @@ public static class ThemeHelper
                 blurScale: 1.0,
                 refractionScale: 1.0,
                 forceDarkSmokedGlass: forceSmoked,
-                readabilityLift: readabilityLift);
+                readabilityLift: readabilityLift,
+                minimumBlurRadiusDip: minBlurDip);
         }
     }
 
@@ -1341,7 +1344,8 @@ public static class ThemeHelper
         double readabilityLift = 0.0,
         bool materializeOnActivate = false,
         bool isNestedInGlassSurface = false,
-        bool useSharedFrostedBackdrop = true)
+        bool useSharedFrostedBackdrop = true,
+        double minimumBlurRadiusDip = 0.0)
     {
         if (host == null) return null;
 
@@ -1383,7 +1387,7 @@ public static class ThemeHelper
                 RefractionScale = effectiveRefraction,
                 ForceDarkSmokedGlass = effectiveSmoked,
                 ReadabilityLift = effectiveLift,
-                MinimumBlurRadiusDip = 0.0,
+                MinimumBlurRadiusDip = targetVariant == LiquidGlassVariant.Regular ? minimumBlurRadiusDip : 0.0,
                 IsNestedInGlassSurface = isNestedInGlassSurface,
                 UseSharedFrostedBackdrop = useSharedFrostedBackdrop
             };
@@ -1400,7 +1404,7 @@ public static class ThemeHelper
             lens.RefractionScale = effectiveRefraction;
             lens.ForceDarkSmokedGlass = effectiveSmoked;
             lens.ReadabilityLift = effectiveLift;
-            lens.MinimumBlurRadiusDip = 0.0;
+            lens.MinimumBlurRadiusDip = targetVariant == LiquidGlassVariant.Regular ? minimumBlurRadiusDip : 0.0;
             lens.IsNestedInGlassSurface = isNestedInGlassSurface;
             lens.UseSharedFrostedBackdrop = useSharedFrostedBackdrop;
         }
@@ -1455,6 +1459,7 @@ public static class ThemeHelper
         ElementTheme effectiveTheme;
         bool forceSmoked;
         double lift;
+        double minBlurDip = 0.0;
         if (overVideo)
         {
             effectiveTheme = ElementTheme.Dark;
@@ -1463,7 +1468,7 @@ public static class ThemeHelper
         }
         else
         {
-            ResolveWindowedLiquidGlassPopupState(surface, null, out effectiveTheme, out forceSmoked, out lift);
+            ResolveWindowedLiquidGlassPopupState(surface, null, out effectiveTheme, out forceSmoked, out lift, out minBlurDip);
             if (readabilityLiftOverride > lift)
             {
                 lift = readabilityLiftOverride;
@@ -1480,10 +1485,12 @@ public static class ThemeHelper
         {
             Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
         }
-        bool lensWillCover = (overVideo
-            ? Services.Display.LiquidGlassVideoFrameService.Instance.HasReadyUiFrame
-            : Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
-            || Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f;
+        bool lensWillCover =
+            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+            Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+            (overVideo
+                ? Services.Display.LiquidGlassVideoFrameService.Instance.HasReadyUiFrame
+                : Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot);
 
         Brush bg = lensWillCover
             ? (_cachedTransparentOverlayBrush ??= new SolidColorBrush(Colors.Transparent))
@@ -1510,7 +1517,8 @@ public static class ThemeHelper
             explicitVariant: explicitVariant ?? LiquidGlassVariant.Regular,
             forceDarkSmokedGlass: forceSmoked,
             readabilityLift: lift,
-            materializeOnActivate: materializeOnActivate);
+            materializeOnActivate: materializeOnActivate,
+            minimumBlurRadiusDip: minBlurDip);
     }
 
     private static void UpdateMetadataOverlayRefractionHost(Border host, bool active, LiquidGlassVariant variant)
@@ -3440,19 +3448,38 @@ public static class ThemeHelper
         FrameworkElement? anchorTarget,
         out ElementTheme effectiveTheme,
         out bool forceDarkSmokedGlass,
-        out double readabilityLift)
+        out double readabilityLift) =>
+        ResolveWindowedLiquidGlassPopupState(
+            realizedPopupElement,
+            anchorTarget,
+            out effectiveTheme,
+            out forceDarkSmokedGlass,
+            out readabilityLift,
+            out _);
+
+    internal static bool ResolveWindowedLiquidGlassPopupState(
+        FrameworkElement? realizedPopupElement,
+        FrameworkElement? anchorTarget,
+        out ElementTheme effectiveTheme,
+        out bool forceDarkSmokedGlass,
+        out double readabilityLift,
+        out double minBlurRadiusDip)
     {
         AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
-        if (backdrop != AppThemeBackdrop.LiquidGlass || IsFullscreenPresentationActive)
+        if (backdrop != AppThemeBackdrop.LiquidGlass ||
+            IsFullscreenPresentationActive ||
+            Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive ||
+            !Services.Theme.SystemAccentProvider.IsTransparencyEnabled)
         {
             effectiveTheme = IsFullscreenPresentationActive ? ElementTheme.Dark : GetEffectiveElementTheme();
             forceDarkSmokedGlass = false;
             readabilityLift = 0.0;
+            minBlurRadiusDip = 0.0;
             return false;
         }
 
         bool appIsLight = GetEffectiveElementTheme() == ElementTheme.Light;
-        bool smokedNeeded = false;
+        var probeMode = Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.ClearCrystal;
         var uiSvc = Services.Display.LiquidGlassUiBackdropService.Instance;
         if (uiSvc.HasUiSnapshot)
         {
@@ -3488,23 +3515,52 @@ public static class ThemeHelper
 
             if (probeRect is { Width: > 1, Height: > 1 } r)
             {
-                smokedNeeded = uiSvc.ShouldUseSmokedGlassForRect(r, appIsLight);
+                probeMode = uiSvc.ProbePopupBackdropForRect(r, appIsLight).Mode;
             }
         }
 
         if (appIsLight)
         {
-            effectiveTheme = smokedNeeded ? ElementTheme.Dark : ElementTheme.Light;
-            forceDarkSmokedGlass = smokedNeeded;
-            readabilityLift = smokedNeeded ? 0.90 : 0.0;
-        }
-        else
-        {
-            effectiveTheme = ElementTheme.Dark;
+            if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.SmokedObsidian)
+            {
+                effectiveTheme = ElementTheme.Dark;
+                forceDarkSmokedGlass = true;
+                readabilityLift = 0.90;
+                minBlurRadiusDip = 8.0;
+                return true;
+            }
+            effectiveTheme = ElementTheme.Light;
             forceDarkSmokedGlass = false;
-            readabilityLift = smokedNeeded ? 0.65 : 0.0;
+            if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.TextFrost)
+            {
+                readabilityLift = 0.45;
+                minBlurRadiusDip = 7.5;
+            }
+            else
+            {
+                readabilityLift = 0.0;
+                minBlurRadiusDip = 0.0;
+            }
+            return false;
         }
-        return smokedNeeded;
+
+        effectiveTheme = ElementTheme.Dark;
+        forceDarkSmokedGlass = false;
+        if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.SmokedObsidian)
+        {
+            readabilityLift = 0.65;
+            minBlurRadiusDip = 7.5;
+            return true;
+        }
+        if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.TextFrost)
+        {
+            readabilityLift = 0.38;
+            minBlurRadiusDip = 7.5;
+            return false;
+        }
+        readabilityLift = 0.0;
+        minBlurRadiusDip = 0.0;
+        return false;
     }
 
     internal static void OnWindowedPopupPresenterSizeChanged(object sender, SizeChangedEventArgs e)
@@ -3527,7 +3583,8 @@ public static class ThemeHelper
         Control presenter,
         bool enable,
         bool forceDarkSmokedGlass = false,
-        double readabilityLift = 0.0)
+        double readabilityLift = 0.0,
+        double minimumBlurRadiusDip = 0.0)
     {
         if (presenter == null) return;
         try
@@ -3543,6 +3600,7 @@ public static class ThemeHelper
                 double targetRefractionScale = targetVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
                 bool targetSmoked = targetVariant == LiquidGlassVariant.Regular && !IsFullscreenPresentationActive && forceDarkSmokedGlass;
                 double targetLift = (targetVariant == LiquidGlassVariant.Regular && !IsFullscreenPresentationActive) ? readabilityLift : 0.0;
+                double targetMinBlur = (targetVariant == LiquidGlassVariant.Regular && !IsFullscreenPresentationActive) ? minimumBlurRadiusDip : 0.0;
 
                 if (refractionHost.Child is not Controls.LiquidGlassRefractionLens lens)
                 {
@@ -3555,7 +3613,7 @@ public static class ThemeHelper
                         RefractionScale = targetRefractionScale,
                         ForceDarkSmokedGlass = targetSmoked,
                         ReadabilityLift = targetLift,
-                        MinimumBlurRadiusDip = 0.0
+                        MinimumBlurRadiusDip = targetMinBlur
                     };
                     refractionHost.Child = lens;
                 }
@@ -3567,7 +3625,7 @@ public static class ThemeHelper
                     lens.RefractionScale = targetRefractionScale;
                     lens.ForceDarkSmokedGlass = targetSmoked;
                     lens.ReadabilityLift = targetLift;
-                    lens.MinimumBlurRadiusDip = 0.0;
+                    lens.MinimumBlurRadiusDip = targetMinBlur;
                 }
                 refractionHost.Visibility = Visibility.Visible;
                 lens.SetActive(true);
@@ -4066,6 +4124,7 @@ public static class ThemeHelper
                 bool enableWindowedLiquidGlass = valueOrDefault == AppThemeBackdrop.LiquidGlass;
                 bool forceSmoked = false;
                 double readabilityLift = 0.0;
+                double minBlurDip = 0.0;
 
                 if (enableWindowedLiquidGlass)
                 {
@@ -4075,7 +4134,7 @@ public static class ThemeHelper
                     }
                     presenter.SizeChanged -= OnWindowedPopupPresenterSizeChanged;
                     presenter.SizeChanged += OnWindowedPopupPresenterSizeChanged;
-                    ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift);
+                    ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift, out minBlurDip);
                     bgBrush = SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                         theme == ElementTheme.Light,
                         forceSmoked || (theme == ElementTheme.Dark && readabilityLift > 0.01));
@@ -4095,7 +4154,7 @@ public static class ThemeHelper
                     }
                 }
 
-                UpdatePresenterLiquidGlassRefraction(presenter, enableWindowedLiquidGlass, forceSmoked, readabilityLift);
+                UpdatePresenterLiquidGlassRefraction(presenter, enableWindowedLiquidGlass, forceSmoked, readabilityLift, minBlurDip);
                 if (presenter.ActualTheme != theme && presenter.RequestedTheme != theme)
                 {
                     presenter.RequestedTheme = theme;

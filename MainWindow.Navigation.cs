@@ -1868,6 +1868,10 @@ public sealed partial class MainWindow
                 FrameworkElement page = content as FrameworkElement;
                 if ((object)page != null)
                 {
+                    if (page.RequestedTheme != effectiveElementTheme)
+                    {
+                        page.RequestedTheme = effectiveElementTheme;
+                    }
                     bool isLiquidGlass = backdropType == AppThemeBackdrop.LiquidGlass;
                     ThemeHelper.ApplyTextControlFocusedBrushes(ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor));
                     Helpers.StartupProfiler.Mark("Navigated.PreSurface");

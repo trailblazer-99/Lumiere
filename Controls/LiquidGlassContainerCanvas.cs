@@ -42,6 +42,8 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
     private CanvasControl? _canvas;
     private BorderEffect? _borderEffect;
     private Transform2DEffect? _transformEffect;
+    private GaussianBlurEffect? _customBlurEffect;
+    private CanvasDevice? _customBlurDevice;
     private PixelShaderEffect? _shaderEffect;
     private CanvasDevice? _shaderDevice;
     private CanvasBitmap? _transparentPixel;
@@ -71,6 +73,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
     private float _lastIsVideoBackdrop;
     private float _lastTintLift;
     private float _lastHdrWhiteScale = -1f;
+    private float _lastReadabilityLift = -1f;
     private int _lastMaxSamplerOffset = -1;
 
     private Point _cachedOriginInMainRoot;
@@ -101,6 +104,8 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
     public double OpticalLiftStrength { get; set; } = 0.72;
     public Color SemanticAccentTint { get; set; } = Colors.Transparent;
     public bool MaterializeOnActivate { get; set; }
+    public double ReadabilityLift { get; set; } = 0.0;
+    public double MinimumBlurRadiusDip { get; set; } = 0.0;
 
     public LiquidGlassContainerCanvas()
     {
@@ -114,6 +119,11 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         {
             _originCacheValid = false;
             _slotTransformsDirty = true;
+            if (_canvas != null)
+            {
+                _canvas.Draw -= OnCanvasDraw;
+                _canvas.Draw += OnCanvasDraw;
+            }
             HookScopePointerTracking(attach: _isActive);
             if (_isActive)
             {
@@ -149,6 +159,10 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 LiquidGlassVideoFrameService.Instance.UnregisterViewportObserver(this);
             }
             UpdateSubscription();
+            if (_canvas != null)
+            {
+                _canvas.Draw -= OnCanvasDraw;
+            }
             DisposeResources();
         };
         SizeChanged += (_, _) =>
@@ -191,6 +205,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 IsHitTestVisible = false,
                 ClearColor = Colors.Transparent
             };
+            _canvas.Draw -= OnCanvasDraw;
             _canvas.Draw += OnCanvasDraw;
             Content = _canvas;
         }
@@ -213,7 +228,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
             var cfg = slots[i];
             if (cfg.Element == null) continue;
             _slots.Add(cfg);
-            if (_isActive)
+            if (_isActive && IsLoaded)
             {
                 cfg.Element.SizeChanged += OnSlotLayoutChanged;
                 cfg.Element.AddHandler(UIElement.PointerPressedEvent, _slotPressHandler, true);
@@ -753,13 +768,48 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 _lastShaderSource1 = null;
             }
 
-            if (!ReferenceEquals(_lastShaderSource1, _transformEffect))
+            ICanvasImage glassInput = _transformEffect!;
+            float baseBlur = eff.BlurRadius;
+            double minBlurFloor = (hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
+                ? MinimumBlurRadiusDip
+                : 0.0;
+            float effectiveTargetBlur = (float)Math.Clamp(
+                Math.Max(baseBlur, minBlurFloor),
+                0.0,
+                LiquidGlassVideoFrameService.MaxPhysicalBlurRadius);
+            if (hasRealBackdrop && effectiveTargetBlur > baseBlur + 0.05f)
             {
-                shader.Source1 = _transformEffect!;
+                float blurAmount = baseBlur <= 0.05f
+                    ? effectiveTargetBlur
+                    : MathF.Sqrt(MathF.Max(0f, (effectiveTargetBlur * effectiveTargetBlur) - (baseBlur * baseBlur)));
+                if (blurAmount > 0.1f)
+                {
+                    if (_customBlurEffect != null && !ReferenceEquals(_customBlurDevice, sender.Device))
+                    {
+                        _customBlurEffect.Source = null;
+                        try { _customBlurEffect.Dispose(); } catch { }
+                        _customBlurEffect = null;
+                        _customBlurDevice = null;
+                    }
+                    _customBlurEffect ??= new GaussianBlurEffect
+                    {
+                        Optimization = EffectOptimization.Speed,
+                        BorderMode = EffectBorderMode.Hard
+                    };
+                    _customBlurDevice = sender.Device;
+                    _customBlurEffect.Source = _transformEffect!;
+                    _customBlurEffect.BlurAmount = blurAmount;
+                    glassInput = _customBlurEffect;
+                }
+            }
+
+            if (!ReferenceEquals(_lastShaderSource1, glassInput))
+            {
+                shader.Source1 = glassInput;
                 shader.Source1Mapping = SamplerCoordinateMapping.Offset;
                 shader.Source1Interpolation = CanvasImageInterpolation.Linear;
                 shader.Source1BorderMode = EffectBorderMode.Hard;
-                _lastShaderSource1 = _transformEffect!;
+                _lastShaderSource1 = glassInput;
             }
             if (forceWrite || maxSamplerPx != _lastMaxSamplerOffset)
             {
@@ -919,6 +969,8 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 SemanticAccentTint.B / 255f,
                 eff.Variant == LiquidGlassVariant.Identity ? 0f : SemanticAccentTint.A / 255f);
             if (forceWrite || accentTintVec != _lastAccentTintColor) { props["AccentTintColor"] = accentTintVec; _lastAccentTintColor = accentTintVec; }
+            float readabilityLiftF = (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
+            if (forceWrite || readabilityLiftF != _lastReadabilityLift) { props["ReadabilityLift"] = readabilityLiftF; _lastReadabilityLift = readabilityLiftF; }
 
             args.DrawingSession.DrawImage(shader, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
         }
@@ -936,6 +988,13 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         _lastShaderSource1 = null;
         _slotTransformsDirty = true;
         _lastDrawnOverlappedVideo = false;
+        if (_customBlurEffect != null)
+        {
+            _customBlurEffect.Source = null;
+            try { _customBlurEffect.Dispose(); } catch { }
+            _customBlurEffect = null;
+            _customBlurDevice = null;
+        }
         if (_transformEffect != null)
         {
             _transformEffect.Source = null;

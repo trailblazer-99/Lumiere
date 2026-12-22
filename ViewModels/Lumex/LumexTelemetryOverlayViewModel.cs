@@ -403,7 +403,10 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             ActivePlaybackTier.DirectByteRange => "Auto • Direct",
             ActivePlaybackTier.HybridVideoCopyAudioTranscode => "Auto • Hybrid",
             ActivePlaybackTier.VariableSegmented when !string.IsNullOrWhiteSpace(activeProfileLabel) =>
-                activeProfileLabel.StartsWith("1080p High", StringComparison.OrdinalIgnoreCase) ? "Auto • 1080p+"
+                activeProfileLabel.StartsWith("4K", StringComparison.OrdinalIgnoreCase) ? "Auto • 4K"
+                : activeProfileLabel.StartsWith("1440p High", StringComparison.OrdinalIgnoreCase) ? "Auto • 1440p+"
+                : activeProfileLabel.StartsWith("1440p", StringComparison.OrdinalIgnoreCase) ? "Auto • 1440p"
+                : activeProfileLabel.StartsWith("1080p High", StringComparison.OrdinalIgnoreCase) ? "Auto • 1080p+"
                 : activeProfileLabel.StartsWith("1080p", StringComparison.OrdinalIgnoreCase) ? "Auto • 1080p"
                 : activeProfileLabel.StartsWith("720p", StringComparison.OrdinalIgnoreCase) ? "Auto • 720p"
                 : activeProfileLabel.StartsWith("480p", StringComparison.OrdinalIgnoreCase) ? "Auto • 480p"
@@ -411,6 +414,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             _ => "Auto"
         },
         StreamQualityPreference.FullQualityDirect => "Direct",
+        StreamQualityPreference.Locked4K => "4K",
+        StreamQualityPreference.Locked1440pHigh => "1440p High",
+        StreamQualityPreference.Locked1440pBalanced => "1440p",
         StreamQualityPreference.Locked1080pHigh => "1080p High",
         StreamQualityPreference.Locked1080pBalanced => "1080p",
         StreamQualityPreference.Locked720p => "720p",

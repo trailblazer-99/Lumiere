@@ -16,7 +16,8 @@ public sealed record AbrEvaluationInput(
     bool UserOverrideDirectOverRelay,
     DateTimeOffset NowUtc,
     bool IsTransferIdle = false,
-    bool IsVariablePacingHealthy = false);
+    bool IsVariablePacingHealthy = false,
+    bool IsInStartupRamp = false);
 
 public sealed record AbrDecision(
     ActivePlaybackTier TargetTier,
@@ -40,12 +41,16 @@ public sealed class AbrDecisionEngine
     public const double VariableStepDownMargin = 0.90;
     public const double VariableStepUpBufferSeconds = 18.0;
     public const double VariableStepUpMargin = 1.45;
+    public const double StartupStepUpMargin = 1.25;
+    public static readonly TimeSpan StartupRampWindow = TimeSpan.FromSeconds(30.0);
 
     private static readonly TimeSpan DirectLowDurationRequired = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan LanDirectLowDurationRequired = TimeSpan.FromSeconds(6.0);
     private static readonly TimeSpan VariableStepDownDurationRequired = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan VariableStepUpDurationRequired = TimeSpan.FromSeconds(15.0);
     private static readonly TimeSpan StepUpCooldownAfterDrop = TimeSpan.FromSeconds(30.0);
+    private static readonly TimeSpan StartupStepUpDurationRequired = TimeSpan.FromSeconds(4.0);
+    private static readonly TimeSpan StartupDropGuard = TimeSpan.FromSeconds(8.0);
 
     private readonly IReadOnlyList<AbrProfile> _ladder;
     private long _ewmaBps;
@@ -227,19 +232,24 @@ public sealed class AbrDecisionEngine
 
         _lowConditionStartedUtc = null;
 
-        // Conservative step-up with cooldown hysteresis to prevent Wi-Fi oscillation.
+        // Step-up hysteresis: faster ramp during the initial startup window, conservative mid-playback.
+        bool useStartupRamp = input.IsInStartupRamp;
+        TimeSpan requiredCooldown = useStartupRamp ? StartupDropGuard : StepUpCooldownAfterDrop;
+        TimeSpan requiredStepUpHold = useStartupRamp ? StartupStepUpDurationRequired : VariableStepUpDurationRequired;
+        double requiredMargin = useStartupRamp ? StartupStepUpMargin : VariableStepUpMargin;
+
         if (currentIndex < _ladder.Count - 1 &&
             !input.IsTransferIdle &&
-            input.NowUtc - _lastStepDownUtc >= StepUpCooldownAfterDrop)
+            input.NowUtc - _lastStepDownUtc >= requiredCooldown)
         {
             var nextProfile = _ladder[currentIndex + 1];
             bool canStepUp = (input.BufferHealthSeconds > VariableStepUpBufferSeconds || input.IsVariablePacingHealthy) &&
-                             _ewmaBps > (long)(nextProfile.TotalBps * VariableStepUpMargin);
+                             _ewmaBps > (long)(nextProfile.TotalBps * requiredMargin);
 
             if (canStepUp)
             {
                 _highConditionStartedUtc ??= input.NowUtc;
-                if (input.NowUtc - _highConditionStartedUtc.Value >= VariableStepUpDurationRequired)
+                if (input.NowUtc - _highConditionStartedUtc.Value >= requiredStepUpHold)
                 {
                     _highConditionStartedUtc = null;
                     return new AbrDecision(
@@ -250,7 +260,9 @@ public sealed class AbrDecisionEngine
                         ShowLowThroughputWarning: false,
                         ShowRelayWarning: false,
                         DirectQualityAvailableHint: false,
-                        StatusReason: $"Stepped up to {nextProfile.Label} after sustained headroom.");
+                        StatusReason: useStartupRamp
+                            ? $"Ramped up to {nextProfile.Label} during startup."
+                            : $"Stepped up to {nextProfile.Label} after sustained headroom.");
                 }
             }
             else

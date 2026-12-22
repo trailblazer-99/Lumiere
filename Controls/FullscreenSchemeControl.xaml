@@ -7,15 +7,128 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
+    <UserControl.Resources>
+        <Style x:Key="SchemeSegmentToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border
+                            x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource ControlFillColorTertiaryBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource AccentFillColorSecondaryBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource AccentFillColorTertiaryBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedDisabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource AccentFillColorDisabledBrush}" />
+                                            <Setter Target="RootBorder.Opacity" Value="0.4" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Indeterminate" />
+                                    <VisualState x:Name="IndeterminatePointerOver" />
+                                    <VisualState x:Name="IndeterminatePressed" />
+                                    <VisualState x:Name="IndeterminateDisabled" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <StackPanel Spacing="12">
-        <!-- Layout 1: Full-width two-column row for SettingsPage -->
-        <Grid x:Name="FullLayoutGrid" ColumnSpacing="16">
+        <!-- Layout 1: Full-width responsive row for SettingsPage -->
+        <Grid x:Name="FullLayoutGrid" ColumnSpacing="16" RowSpacing="12">
+            <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="LayoutWidthStates">
+                    <VisualState x:Name="WideScheme">
+                        <VisualState.StateTriggers>
+                            <AdaptiveTrigger MinWindowWidth="720" />
+                        </VisualState.StateTriggers>
+                    </VisualState>
+                    <VisualState x:Name="NarrowScheme">
+                        <VisualState.StateTriggers>
+                            <AdaptiveTrigger MinWindowWidth="0" />
+                        </VisualState.StateTriggers>
+                        <VisualState.Setters>
+                            <Setter Target="FullLayoutCol1.Width" Value="0" />
+                            <Setter Target="FullSelectorBorder.(Grid.Row)" Value="1" />
+                            <Setter Target="FullSelectorBorder.(Grid.Column)" Value="0" />
+                            <Setter Target="FullSelectorBorder.(Grid.ColumnSpan)" Value="2" />
+                            <Setter Target="FullSelectorBorder.HorizontalAlignment" Value="Left" />
+                        </VisualState.Setters>
+                    </VisualState>
+                </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="FullLayoutCol1" Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4">
+            <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="4">
                 <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Fullscreen controls scheme" />
                 <TextBlock
                     x:Name="FullDescriptionText"
@@ -25,9 +138,11 @@
             </StackPanel>
 
             <Border
+                x:Name="FullSelectorBorder"
+                Grid.Row="0"
                 Grid.Column="1"
                 VerticalAlignment="Center"
-                CornerRadius="8"
+                CornerRadius="{ThemeResource OverlayCornerRadius}"
                 Padding="3"
                 Background="{ThemeResource ControlFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
@@ -38,59 +153,145 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button
+                    <ToggleButton
                         x:Name="FullAcrylicButton"
                         Grid.Column="0"
                         Tag="Acrylic"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
-                        Height="30"
                         MinWidth="84"
-                        Padding="10,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
                         AutomationProperties.Name="Fullscreen Acrylic scheme"
                         ToolTipService.ToolTip="Windows 11 Gaussian-blurred Acrylic over video (Default)">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="FullAcrylicIcon" Glyph="&#xE790;" FontSize="14" />
-                            <TextBlock x:Name="FullAcrylicText" Text="Acrylic" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xE790;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="FullAcrylicText" Text="Acrylic" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Button>
-                    <Button
+                    </ToggleButton>
+                    <ToggleButton
                         x:Name="FullTransparentButton"
                         Grid.Column="1"
                         Tag="Transparent"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
-                        Height="30"
                         MinWidth="98"
-                        Padding="10,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
                         AutomationProperties.Name="Fullscreen Transparent scheme"
                         ToolTipService.ToolTip="Crystal transparent glass with specular rim (HDR-safe)">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="FullTransparentIcon" Glyph="&#xF570;" FontSize="14" />
-                            <TextBlock x:Name="FullTransparentText" Text="Transparent" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xF570;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="FullTransparentText" Text="Transparent" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Button>
-                    <Button
+                    </ToggleButton>
+                    <ToggleButton
                         x:Name="FullGlassyButton"
                         Grid.Column="2"
                         Tag="Glassy"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
-                        Height="30"
                         MinWidth="82"
-                        Padding="10,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
-                        AutomationProperties.Name="Fullscreen Glassy Liquid Glass scheme"
-                        ToolTipService.ToolTip="Glassy — Liquid Glass optical refraction with live backdrop">
+                        AutomationProperties.Name="Fullscreen Glassy scheme"
+                        ToolTipService.ToolTip="Glassy optical refraction with live backdrop">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon x:Name="FullGlassyIcon" Glyph="&#xE81E;" FontSize="14" />
-                            <TextBlock x:Name="FullGlassyText" Text="Glassy" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xE81E;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="FullGlassyText" Text="Glassy" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Button>
+                    </ToggleButton>
                 </Grid>
             </Border>
+
+            <!-- Contextual Glassy Preset Row (visible in Settings whenever Glassy backdrop or fullscreen scheme is active) -->
+            <Grid x:Name="FullGlassyPresetGrid" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" ColumnSpacing="16" RowSpacing="12" Padding="0,8,0,0" Visibility="Collapsed">
+                <VisualStateManager.VisualStateGroups>
+                    <VisualStateGroup x:Name="PresetLayoutWidthStates">
+                        <VisualState x:Name="WidePreset">
+                            <VisualState.StateTriggers>
+                                <AdaptiveTrigger MinWindowWidth="720" />
+                            </VisualState.StateTriggers>
+                        </VisualState>
+                        <VisualState x:Name="NarrowPreset">
+                            <VisualState.StateTriggers>
+                                <AdaptiveTrigger MinWindowWidth="0" />
+                            </VisualState.StateTriggers>
+                            <VisualState.Setters>
+                                <Setter Target="FullPresetCol1.Width" Value="0" />
+                                <Setter Target="FullPresetSelectorBorder.(Grid.Row)" Value="1" />
+                                <Setter Target="FullPresetSelectorBorder.(Grid.Column)" Value="0" />
+                                <Setter Target="FullPresetSelectorBorder.(Grid.ColumnSpan)" Value="2" />
+                                <Setter Target="FullPresetSelectorBorder.HorizontalAlignment" Value="Left" />
+                            </VisualState.Setters>
+                        </VisualState>
+                    </VisualStateGroup>
+                </VisualStateManager.VisualStateGroups>
+
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="FullPresetCol1" Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Glassy style" />
+                    <TextBlock
+                        x:Name="FullGlassyPresetDescriptionText"
+                        Style="{StaticResource SubtleCaptionTextStyle}"
+                        TextWrapping="Wrap"
+                        Text="Zero-blur refracting crystal glass with smart adaptive legibility." />
+                </StackPanel>
+
+                <Border
+                    x:Name="FullPresetSelectorBorder"
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                    Padding="3"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <Grid ColumnSpacing="3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton
+                            x:Name="FullPresetPureCrystalButton"
+                            Grid.Column="0"
+                            Tag="PureCrystal"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            MinWidth="104"
+                            AutomationProperties.Name="Pure Crystal Glassy style"
+                            ToolTipService.ToolTip="Crystal-clear refraction with smart adaptive legibility">
+                            <TextBlock Text="Pure Crystal" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </ToggleButton>
+                        <ToggleButton
+                            x:Name="FullPresetBalancedButton"
+                            Grid.Column="1"
+                            Tag="Balanced"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            MinWidth="84"
+                            AutomationProperties.Name="Balanced Glassy style"
+                            ToolTipService.ToolTip="Light frost and meniscus sheen for everyday clarity">
+                            <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </ToggleButton>
+                        <ToggleButton
+                            x:Name="FullPresetFrostedButton"
+                            Grid.Column="2"
+                            Tag="Frosted"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            MinWidth="76"
+                            AutomationProperties.Name="Frosted Glassy style"
+                            ToolTipService.ToolTip="Softer diffusion and richer tint over busy backgrounds">
+                            <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </ToggleButton>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- Layout 2: Compact Flyout Switcher for Live Fullscreen Adjustment -->
@@ -103,21 +304,18 @@
                 <TextBlock
                     Grid.Column="0"
                     Text="Fullscreen controls"
-                    FontSize="13"
-                    FontWeight="SemiBold"
-                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    Style="{StaticResource BodyStrongTextStyle}"
                     VerticalAlignment="Center" />
                 <TextBlock
                     x:Name="CompactSchemeStatusText"
                     Grid.Column="1"
                     Text="Acrylic"
-                    FontSize="12"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource SubtleCaptionTextStyle}"
                     VerticalAlignment="Center" />
             </Grid>
 
             <Border
-                CornerRadius="8"
+                CornerRadius="{ThemeResource OverlayCornerRadius}"
                 Padding="3"
                 Background="{ThemeResource ControlFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
@@ -128,90 +326,97 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Button
+                    <ToggleButton
                         x:Name="CompactAcrylicButton"
                         Grid.Column="0"
                         Tag="Acrylic"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
-                        Height="30"
                         Padding="6,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
                         AutomationProperties.Name="Acrylic fullscreen scheme">
                         <TextBlock x:Name="CompactAcrylicText" Text="Acrylic" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
-                    <Button
+                    </ToggleButton>
+                    <ToggleButton
                         x:Name="CompactTransparentButton"
                         Grid.Column="1"
                         Tag="Transparent"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
-                        Height="30"
                         Padding="6,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
                         AutomationProperties.Name="Transparent fullscreen scheme">
                         <TextBlock x:Name="CompactTransparentText" Text="Transparent" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
-                    <Button
+                    </ToggleButton>
+                    <ToggleButton
                         x:Name="CompactGlassyButton"
                         Grid.Column="2"
                         Tag="Glassy"
+                        Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
-                        Height="30"
                         Padding="6,0"
-                        CornerRadius="6"
-                        BorderThickness="0"
                         AutomationProperties.Name="Glassy fullscreen scheme">
                         <TextBlock x:Name="CompactGlassyText" Text="Glassy" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
+                    </ToggleButton>
                 </Grid>
             </Border>
 
-            <!-- Contextual Glassy Sliders (visible in compact switcher only when Glassy is active) -->
-            <StackPanel x:Name="CompactSlidersPanel" Spacing="4" Visibility="Collapsed">
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="72" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="34" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Blur" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}" />
-                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassBlurAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="72" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="34" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Refraction" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}" />
-                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassRefractionAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="72" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="34" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Clarity" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}" />
-                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassPassThroughAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="72" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="34" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Sheen" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                    <Slider Grid.Column="1" Style="{StaticResource FluentVolumeSliderStyle}" Height="28" Minimum="0" Maximum="100" StepFrequency="1" IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}" />
-                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.LiquidGlassSheenAmountText, Mode=OneWay}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Grid>
+            <!-- Contextual Glassy Style Preset (visible in compact switcher only when Glassy is active) -->
+            <StackPanel x:Name="CompactPresetPanel" Spacing="6" Visibility="Collapsed">
+                <TextBlock Text="Glassy style" Style="{StaticResource SubtleCaptionTextStyle}" />
+                <Border
+                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                    Padding="3"
+                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <Grid ColumnSpacing="3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ToggleButton
+                            x:Name="CompactPresetPureCrystalButton"
+                            Grid.Column="0"
+                            Tag="PureCrystal"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            HorizontalAlignment="Stretch"
+                            Padding="4,0"
+                            AutomationProperties.Name="Pure Crystal Glassy style">
+                            <TextBlock Text="Pure Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </ToggleButton>
+                        <ToggleButton
+                            x:Name="CompactPresetBalancedButton"
+                            Grid.Column="1"
+                            Tag="Balanced"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            HorizontalAlignment="Stretch"
+                            Padding="4,0"
+                            AutomationProperties.Name="Balanced Glassy style">
+                            <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </ToggleButton>
+                        <ToggleButton
+                            x:Name="CompactPresetFrostedButton"
+                            Grid.Column="2"
+                            Tag="Frosted"
+                            Style="{StaticResource SchemeSegmentToggleStyle}"
+                            Click="OnGlassyPresetButtonClick"
+                            HorizontalAlignment="Stretch"
+                            Padding="4,0"
+                            AutomationProperties.Name="Frosted Glassy style">
+                            <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </ToggleButton>
+                    </Grid>
+                </Border>
+                <TextBlock
+                    x:Name="CompactGlassyPresetDescriptionText"
+                    Style="{StaticResource SubtleCaptionTextStyle}"
+                    TextWrapping="Wrap"
+                    Text="Zero-blur refracting crystal glass with smart adaptive legibility." />
             </StackPanel>
         </StackPanel>
     </StackPanel>

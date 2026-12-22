@@ -18,6 +18,7 @@
             </StackPanel>
         </Grid>
 
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer>
             <StackPanel x:Name="DetailsScrollContent" Padding="32,48,32,32" Spacing="24">
 
@@ -336,5 +337,6 @@
 
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

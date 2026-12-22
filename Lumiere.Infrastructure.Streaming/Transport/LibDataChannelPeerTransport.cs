@@ -26,7 +26,24 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
     private const int FragmentHeaderBytes = 16;
     private const int MaxFragmentPayloadBytes = 192 * 1024;
     private const int SctpBufferedHighWaterBytes = 4 * 1024 * 1024;
-    private const int SctpBufferedLowWaterBytes = 1536 * 1024;
+    private const int WanSendHighWaterBytes = 1 * 1024 * 1024;
+    private const int TurnSendHighWaterBytes = 512 * 1024;
+    private const int ControlHighWaterBytes = 256 * 1024;
+    private const int SctpBufferedLowWaterBytes = 256 * 1024;
+
+    /// <summary>
+    /// Returns a link-aware per-channel SCTP send buffer high-water cap to prevent bufferbloat on WAN/hotspot/relay links.
+    /// </summary>
+    public static int GetSendHighWaterBytes(TransportLinkType linkType) => linkType switch
+    {
+        TransportLinkType.LocalHost => SctpBufferedHighWaterBytes,
+        TransportLinkType.LanDirect => SctpBufferedHighWaterBytes,
+        TransportLinkType.VirtualLanDirect => SctpBufferedHighWaterBytes,
+        TransportLinkType.PortMappedDirectP2P => WanSendHighWaterBytes,
+        TransportLinkType.WanStunDirectP2P => WanSendHighWaterBytes,
+        TransportLinkType.TurnRelayed => TurnSendHighWaterBytes,
+        _ => WanSendHighWaterBytes
+    };
 
     private static int _globalInitialized;
     private static long _nextCallbackToken;
@@ -663,7 +680,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             await ctrl.SendGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await WaitForSendWindowAsync(ctrl, ct).ConfigureAwait(false);
+                await WaitForSendWindowAsync(ctrl, ControlHighWaterBytes, ct).ConfigureAwait(false);
                 SendRawSpan(ctrl.ChannelId, utf8Payload.Span, ct);
             }
             finally
@@ -697,12 +714,13 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             await target.SendGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                int highWaterBytes = GetSendHighWaterBytes(LinkType);
                 bool startsWithFragMagic = frameBytes.Length >= 4 &&
                     BinaryPrimitives.ReadUInt32LittleEndian(frameBytes.Span) == FragmentMagic;
 
                 if (frameBytes.Length <= MaxMessageSizeBytes && !startsWithFragMagic)
                 {
-                    await WaitForSendWindowAsync(target, ct).ConfigureAwait(false);
+                    await WaitForSendWindowAsync(target, highWaterBytes, ct).ConfigureAwait(false);
                     SendRawSpan(target.ChannelId, frameBytes.Span, ct);
                     return;
                 }
@@ -729,7 +747,7 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                         BinaryPrimitives.WriteInt32LittleEndian(rented.AsSpan(12, 4), totalParts);
                         frameBytes.Span.Slice(offset, sliceLen).CopyTo(rented.AsSpan(FragmentHeaderBytes, sliceLen));
 
-                        await WaitForSendWindowAsync(target, ct).ConfigureAwait(false);
+                        await WaitForSendWindowAsync(target, highWaterBytes, ct).ConfigureAwait(false);
                         SendRawSpan(target.ChannelId, rented.AsSpan(0, FragmentHeaderBytes + sliceLen), ct);
                     }
                 }
@@ -744,18 +762,18 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
             }
         }
 
-        private static async Task WaitForSendWindowAsync(RtcChannelBinding channel, CancellationToken ct)
+        private static async Task WaitForSendWindowAsync(RtcChannelBinding channel, int highWaterBytes, CancellationToken ct)
         {
             while (channel.IsOpen)
             {
                 int buffered = rtcGetBufferedAmount(channel.ChannelId);
-                if (buffered <= SctpBufferedHighWaterBytes)
+                if (buffered <= highWaterBytes)
                 {
                     return;
                 }
 
                 var tcs = channel.ArmLowBufferWait();
-                if (rtcGetBufferedAmount(channel.ChannelId) <= SctpBufferedHighWaterBytes)
+                if (rtcGetBufferedAmount(channel.ChannelId) <= highWaterBytes)
                 {
                     return;
                 }
@@ -831,14 +849,30 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 if (count > 0)
                 {
                     int start = Math.Abs(Interlocked.Increment(ref _bulkStripeIndex)) % count;
+                    RtcChannelBinding? best = null;
+                    int bestBuffered = int.MaxValue;
                     for (int i = 0; i < count; i++)
                     {
                         var candidate = _bulkChannels[(start + i) % count];
-                        if (candidate.IsOpen)
+                        if (!candidate.IsOpen)
                         {
-                            return candidate;
+                            continue;
+                        }
+
+                        int buffered = rtcGetBufferedAmount(candidate.ChannelId);
+                        if (buffered < 0)
+                        {
+                            buffered = int.MaxValue;
+                        }
+
+                        if (best == null || buffered < bestBuffered)
+                        {
+                            best = candidate;
+                            bestBuffered = buffered;
                         }
                     }
+
+                    return best;
                 }
             }
 

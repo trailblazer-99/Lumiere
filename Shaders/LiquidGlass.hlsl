@@ -94,8 +94,11 @@ D2D_PS_ENTRY(main)
     float oneMinusT = 1.0f - t;
 
     float rimCurve = oneMinusT * oneMinusT;
-    float maxOffsetDip = clamp(minHalf * 0.28f, 1.8f, 12.5f) * effRefract * edgeWeight * stripDampen * stripHeightDampen;
-    float compactButton = saturate(1.0f - (minHalf - 16.0f) / 36.0f) * edgeWeight * circularFactor;
+    float maxOffsetDipRaw = clamp(minHalf * 0.28f, 1.8f, 12.5f) * effRefract * edgeWeight * stripDampen * stripHeightDampen;
+    float isTextBearing = saturate(max(step(0.01f, ReadabilityLift), step(1.5f, aspect)));
+    float maxOffsetDip = lerp(maxOffsetDipRaw, min(maxOffsetDipRaw, 9.5f), isTextBearing);
+    float allowCenterBend = (IsVideoBackdrop > 0.5f) ? 1.0f : (1.0f - isTextBearing);
+    float compactButton = saturate(1.0f - (minHalf - 16.0f) / 36.0f) * edgeWeight * circularFactor * allowCenterBend;
     float2 offsetDip = outNormal * (rimCurve * maxOffsetDip) - p * (0.045f * compactButton * effRefract * t);
     float2 offsetPx = offsetDip * dipScale;
 
@@ -127,11 +130,21 @@ D2D_PS_ENTRY(main)
     }
     if (HdrWhiteScale > 0.01f)
     {
-        // Map FP16 linear scRGB HDR video into perceptual [0..1] glass space with extended highlight roll-off
-        float3 normHdr = straightBg / HdrWhiteScale;
-        float3 rolled = saturate((normHdr * (1.0f + 0.08f * normHdr)) / (1.0f + 0.35f * normHdr));
-        float3 safePow = pow(max(rolled, 1e-5f), 1.0f / 2.2f);
-        straightBg = (rolled > 1e-5f) ? safePow : 0.0f;
+        // Match HdrToneMapping.hlsl SDR ACES Filmic + sRGB transfer so Blur=0% matches frosted ACES output
+        float3 normHdr = max(straightBg / HdrWhiteScale, 0.0f);
+        float safeLuma = max(dot(normHdr, float3(0.2126f, 0.7152f, 0.0722f)), 1e-6f);
+        float3 rrt = mul(float3x3(
+            0.856627f, 0.095121f, 0.048252f,
+            0.046885f, 0.918238f, 0.034877f,
+            0.021190f, 0.071319f, 0.907491f), normHdr);
+        float3 xSdr = rrt / 0.62f;
+        float3 curved = (xSdr * (2.51f * xSdr + 0.03f)) / (xSdr * (2.43f * xSdr + 0.59f) + 0.14f);
+        float desatSdr = saturate((safeLuma - 0.85f) / 1.5f) * 0.28f;
+        float yCurved = max(dot(curved, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+        float3 lin = saturate(lerp(curved, float3(yCurved, yCurved, yCurved), desatSdr));
+        float3 lo = lin * 12.92f;
+        float3 hi = 1.055f * pow(max(lin, 1e-6f), 1.0f / 2.4f) - 0.055f;
+        straightBg = lerp(lo, hi, step(0.0031308f, lin));
     }
     else
     {
@@ -154,19 +167,19 @@ D2D_PS_ENTRY(main)
     baseVeilAlpha = max(baseVeilAlpha, saturate(TintColor.a) * 0.28f);
 
     float coreZone = smoothstep(0.25f, 0.85f, t);
-    float lumDarkAdapt = 0.0f;
     float lumBrightAdapt = (1.0f - IsLightUi) * saturate((luma - 0.34f) * 1.65f) * bgAlpha;
     float videoAdaptGain = (IsVideoBackdrop > 0.5f) ? (saturate((luma - 0.68f) * 2.6f) * coreZone * 0.14f) : 0.0f;
     float darkUiBrightGuard = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * lumBrightAdapt * 0.14f * saturate(PassThrough + 0.35f);
     float smokedBase = smokedMode * 0.34f;
+    float lightTextFrost = IsLightUi * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift) * 0.28f;
     float smokedBrightGuard = smokedMode * lumBrightAdapt * 0.28f;
-    baseVeilAlpha = max(baseVeilAlpha, smokedBase);
+    baseVeilAlpha = max(baseVeilAlpha, max(smokedBase, lightTextFrost));
     float lumaProtect = max(videoAdaptGain, max(smokedBrightGuard, darkUiBrightGuard));
     baseVeilAlpha = saturate(baseVeilAlpha + lumaProtect);
 
     float rimCaustic = saturate(TintStrength) * rimCurve * 0.10f * saturate(effRefract);
 
-    // 6. Bidirectional diagonal interior meniscus sheen + interactive illumination (no hard outer specular rim border)
+    // 6. Bidirectional diagonal interior meniscus sheen + whisper-thin micro Fresnel rim + interactive illumination
     float sheenScale = saturate(Sheen) * matSmooth;
     float pulseBoost = saturate(InteractivePulse);
     float2 lightDir = float2(-0.70710678f, -0.70710678f);
@@ -178,16 +191,23 @@ D2D_PS_ENTRY(main)
     float specAlpha = sheenScale * (
         innerMeniscusGlow * (0.04f + 0.12f * diagSpec + 0.12f * pulseBoost));
 
+    float microRimBand = smoothstep(1.4f / dipScale, 0.25f / dipScale, inward) * edgeWeight * matSmooth;
+    float microTopLeftGlint = microRimBand * (0.05f + 0.10f * saturate(rawDot));
+    float microBottomRightShade = microRimBand * saturate(-rawDot - 0.12f) * ((IsLightUi > 0.5f) ? 0.12f : 0.22f);
+
     float spotRadius = max(64.0f, minHalf * 1.45f);
     float2 dPtr = pos - PointerPos;
     float ptrGlow = (HasPointer * sheenScale + pulseBoost * 0.65f) * exp(-dot(dPtr, dPtr) / (spotRadius * spotRadius)) * 0.16f;
 
-    float highlightAlpha = saturate(specAlpha + ptrGlow + rimCaustic);
+    float highlightAlpha = saturate(specAlpha + ptrGlow + rimCaustic + microTopLeftGlint);
     float overlayAlpha = saturate(baseVeilAlpha + highlightAlpha * (1.0f - baseVeilAlpha));
     float3 specTint = lerp(float3(1.0f, 1.0f, 1.0f), TintColor.rgb, saturate(TintColor.a * 0.35f));
     float3 overlayRgb = lerp(veilRgb, specTint, saturate(highlightAlpha / max(overlayAlpha, 1e-4f)));
 
     float outAlpha = overlayAlpha + bgAlpha * (1.0f - overlayAlpha);
     float3 premulRgb = overlayRgb * overlayAlpha + vibrantBg * bgAlpha * (1.0f - overlayAlpha);
+    float shadowAlpha = microBottomRightShade * (1.0f - outAlpha * 0.35f);
+    premulRgb = max(premulRgb - shadowAlpha * 0.28f, 0.0f);
+    outAlpha = saturate(outAlpha + shadowAlpha * 0.45f);
     return float4(premulRgb, outAlpha) * shapeAlpha;
 }

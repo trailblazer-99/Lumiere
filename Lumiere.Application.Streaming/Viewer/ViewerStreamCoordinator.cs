@@ -68,6 +68,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private bool _isLowBwWarning;
     private string? _lastWarningMessage;
     private long? _activeAutoDowngradeProbeBps;
+    private DateTimeOffset _sessionStartedUtc = DateTimeOffset.MinValue;
 
     private SeekAwareBufferController? _bufferController;
     private CancellationTokenSource? _telemetryLoopCts;
@@ -135,6 +136,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             preserveStepDownCooldown: false,
             seedEwmaBps: rememberedBps ?? 0,
             expectedCurrentSessionId: null,
+            resetStartupRampTimer: true,
             ct: ct).ConfigureAwait(false))!;
     }
 
@@ -152,6 +154,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         bool preserveStepDownCooldown,
         long seedEwmaBps,
         Guid? expectedCurrentSessionId,
+        bool resetStartupRampTimer,
         CancellationToken ct)
     {
         await _lifecycleLock.WaitAsync(ct).ConfigureAwait(false);
@@ -176,6 +179,10 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _overrideDirectOverRelay = overrideDirectOverRelay;
             _activeSessionId = Guid.NewGuid();
             _sessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+            if (resetStartupRampTimer || _sessionStartedUtc == DateTimeOffset.MinValue)
+            {
+                _sessionStartedUtc = DateTimeOffset.UtcNow;
+            }
             _abrEngine.Reset(seedEwmaBps, preserveStepDownCooldown ? DateTimeOffset.UtcNow : null);
 
             _pendingPreflight = new TaskCompletionSource<PreflightResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -299,6 +306,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             preserveStepDownCooldown: keepVariableDowngrade,
             seedEwmaBps: keepVariableDowngrade ? _abrEngine.SmoothedEwmaThroughputBps : 0,
             expectedCurrentSessionId: null,
+            resetStartupRampTimer: false,
             ct: ct).ConfigureAwait(false);
 
         if (prepared != null)
@@ -339,6 +347,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             preserveStepDownCooldown: true,
             seedEwmaBps: ewmaBps,
             expectedCurrentSessionId: sourceSessionId,
+            resetStartupRampTimer: false,
             ct: ct).ConfigureAwait(false);
 
         if (prepared != null)
@@ -502,7 +511,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             !string.Equals(openRes.EncoderName, "MF Video Copy + AAC MFT", StringComparison.OrdinalIgnoreCase))
         {
             _activeTier = ActivePlaybackTier.VariableSegmented;
-            _activeProfile ??= AbrProfile.StandardLadder[^1];
+            _activeProfile ??= AbrProfile.StandardLadder[Math.Min(3, AbrProfile.StandardLadder.Count - 1)];
             _outputPreservesHdr = false;
         }
         _segmentDurationSeconds = openRes.SegmentDurationSeconds > 0 ? openRes.SegmentDurationSeconds : 2.0;
@@ -755,6 +764,10 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     totalBytesReceived = _bufferController?.TotalBytesReceived ?? 0;
                 }
 
+                var nowUtc = DateTimeOffset.UtcNow;
+                bool isInStartupRamp = _sessionStartedUtc != DateTimeOffset.MinValue &&
+                                       (nowUtc - _sessionStartedUtc) < AbrDecisionEngine.StartupRampWindow;
+
                 var decision = _abrEngine.Evaluate(new AbrEvaluationInput(
                     _activeTier,
                     _activeProfile,
@@ -765,9 +778,10 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     bufferSec,
                     _hostAllowsTranscode,
                     _overrideDirectOverRelay,
-                    DateTimeOffset.UtcNow,
+                    nowUtc,
                     IsTransferIdle: isTransferIdle,
-                    IsVariablePacingHealthy: isVariablePacingHealthy));
+                    IsVariablePacingHealthy: isVariablePacingHealthy,
+                    IsInStartupRamp: isInStartupRamp));
 
                 if (decision.SmoothedEwmaThroughputBps > 100_000L)
                 {

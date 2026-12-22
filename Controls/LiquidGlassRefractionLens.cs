@@ -218,6 +218,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 IsHitTestVisible = false,
                 ClearColor = Colors.Transparent
             };
+            _canvas.Draw -= OnCanvasDraw;
             _canvas.Draw += OnCanvasDraw;
             Content = _canvas;
         }
@@ -401,6 +402,11 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _originCacheValid = false;
+        if (_canvas != null)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.Draw += OnCanvasDraw;
+        }
         SyncAutoActivationState();
         UpdateSubscription();
         HookParentPointerTracking(attach: _isActive);
@@ -432,6 +438,10 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             LiquidGlassVideoFrameService.Instance.UnregisterViewportObserver(this);
         }
         UpdateSubscription();
+        if (_canvas != null)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+        }
         DisposeResources();
     }
 
@@ -749,9 +759,11 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             }
 
             bool sampleRaw = !UseSharedFrostedBackdrop || BlurScale < 0.95 || !SystemAccentProvider.IsTransparencyEnabled;
-            Point? cachedOrigin = _originCacheValid ? _cachedOriginInMainRoot : null;
+            // Never reuse a potentially pre-placement cached origin for transient popup/flyout lenses
+            // (AutoActivateFullscreen == true), since WinUI opens Flyouts at (0,0) before final placement.
+            Point? cachedOrigin = (!_autoActivateFullscreen && _originCacheValid) ? _cachedOriginInMainRoot : null;
             AcquireBackdropForControl(this, w, h, sender, sampleRaw, useAcrylicBlur: false, out var sourceBitmap, out var sourceRectInRoot, out bool isUiBackdrop, out Point resolvedOrigin, cachedOrigin);
-            if (!_originCacheValid)
+            if (!_originCacheValid || (_autoActivateFullscreen && resolvedOrigin != _cachedOriginInMainRoot))
             {
                 _cachedOriginInMainRoot = resolvedOrigin;
                 _originCacheValid = true;
@@ -1144,6 +1156,10 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 sourceRectInRoot = frostedVideoRectInRoot.Width > 1 ? frostedVideoRectInRoot : rawVideoRectInRoot;
                 return;
             }
+
+            sourceBitmap = rawVideoFrame;
+            sourceRectInRoot = rawVideoRectInRoot;
+            return;
         }
 
         if (LiquidGlassUiBackdropService.Instance.IsThemeActive)
@@ -1560,14 +1576,28 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         DisposeEffect(ref _borderEffect);
         DisposeEffect(ref _shaderEffect);
         _shaderDevice = null;
+        if (_customBlurEffect != null) _customBlurEffect.Source = null;
         DisposeEffect(ref _customBlurEffect);
         _customBlurDevice = null;
+        if (_acrylicOutputCropEffect != null) _acrylicOutputCropEffect.Source = null;
         DisposeEffect(ref _acrylicOutputCropEffect);
+        if (_acrylicCrossFadeEffect != null)
+        {
+            _acrylicCrossFadeEffect.Source1 = null;
+            _acrylicCrossFadeEffect.Source2 = null;
+        }
         DisposeEffect(ref _acrylicCrossFadeEffect);
+        if (_acrylicLuminosityEffect != null)
+        {
+            _acrylicLuminosityEffect.Background = null;
+            _acrylicLuminosityEffect.Foreground = null;
+        }
         DisposeEffect(ref _acrylicLuminosityEffect);
+        _acrylicBackdropCompositeEffect?.Sources.Clear();
         DisposeEffect(ref _acrylicBackdropCompositeEffect);
         DisposeEffect(ref _acrylicTintColorEffect);
         DisposeEffect(ref _acrylicBlackEffect);
+        if (_acrylicCropEffect != null) _acrylicCropEffect.Source = null;
         DisposeEffect(ref _acrylicCropEffect);
     }
 

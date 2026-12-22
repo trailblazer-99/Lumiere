@@ -96,12 +96,19 @@ public sealed partial class SelectionRibbon : UserControl
 
             if (backdrop == Models.AppThemeBackdrop.LiquidGlass && this.Visibility == Visibility.Visible)
             {
+                if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw &&
+                    !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                {
+                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                }
+
                 ThemeHelper.ResolveWindowedLiquidGlassPopupState(
                     RibbonCard,
                     null,
                     out effectiveTheme,
                     out bool forceSmoked,
-                    out double readabilityLift);
+                    out double readabilityLift,
+                    out double minBlurDip);
 
                 if (RibbonCard.RequestedTheme != effectiveTheme)
                 {
@@ -119,7 +126,8 @@ public sealed partial class SelectionRibbon : UserControl
                     cornerRadius: 7.0,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
             }
             else
             {

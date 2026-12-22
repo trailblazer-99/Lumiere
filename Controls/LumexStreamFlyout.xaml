@@ -32,14 +32,19 @@
 
         <!-- Quality Selector -->
         <TextBlock Text="Stream Quality" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" />
-        <StackPanel x:Name="QualityOptionsPanel" Spacing="2">
-            <RadioButton Content="Auto (Adaptive)" GroupName="LumexFlyoutQuality" Tag="Auto" Click="OnQualityOptionClick" IsChecked="True" />
-            <RadioButton Content="Full Quality (Direct)" GroupName="LumexFlyoutQuality" Tag="FullQualityDirect" Click="OnQualityOptionClick" />
-            <RadioButton Content="1080p High (12 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pHigh" Click="OnQualityOptionClick" />
-            <RadioButton Content="1080p Balanced (6 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pBalanced" Click="OnQualityOptionClick" />
-            <RadioButton Content="720p (3.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked720p" Click="OnQualityOptionClick" />
-            <RadioButton Content="480p (1.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked480p" Click="OnQualityOptionClick" />
-        </StackPanel>
+        <ScrollViewer MaxHeight="300" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="QualityOptionsPanel" Spacing="1">
+                <RadioButton Content="Auto (Adaptive)" GroupName="LumexFlyoutQuality" Tag="Auto" Click="OnQualityOptionClick" IsChecked="True" />
+                <RadioButton Content="Full Quality (Direct)" GroupName="LumexFlyoutQuality" Tag="FullQualityDirect" Click="OnQualityOptionClick" />
+                <RadioButton Content="4K (35 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked4K" Click="OnQualityOptionClick" />
+                <RadioButton Content="1440p High (24 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1440pHigh" Click="OnQualityOptionClick" />
+                <RadioButton Content="1440p Balanced (16 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1440pBalanced" Click="OnQualityOptionClick" />
+                <RadioButton Content="1080p High (12 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pHigh" Click="OnQualityOptionClick" />
+                <RadioButton Content="1080p Balanced (6 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked1080pBalanced" Click="OnQualityOptionClick" />
+                <RadioButton Content="720p (3.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked720p" Click="OnQualityOptionClick" />
+                <RadioButton Content="480p (1.5 Mbps)" GroupName="LumexFlyoutQuality" Tag="Locked480p" Click="OnQualityOptionClick" />
+            </StackPanel>
+        </ScrollViewer>
 
         <!-- Quality Switch Status Notice -->
         <TextBlock

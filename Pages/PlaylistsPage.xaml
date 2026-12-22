@@ -33,6 +33,7 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer Margin="0,48,0,0">
             <StackPanel x:Name="PageContent" Margin="32,0,32,104" Spacing="24" Opacity="1">
                 <StackPanel.ChildrenTransitions>
@@ -277,5 +278,6 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

@@ -56,6 +56,7 @@ public static class AccessibilityHelper
         "AccentFillColorDefaultBrush",
         "AccentFillColorSecondaryBrush",
         "AccentFillColorTertiaryBrush",
+        "AccentTextFillColorPrimaryBrush",
         "ToggleSwitchFillOn",
         "SliderTrackValueFill",
         "SliderThumbBackground",
@@ -110,6 +111,7 @@ public static class AccessibilityHelper
         "AccentFillColorDefaultBrush",
         "AccentFillColorSecondaryBrush",
         "AccentFillColorTertiaryBrush",
+        "AccentTextFillColorPrimaryBrush",
         "ToggleSwitchFillOn",
         "SliderTrackValueFill",
         "SliderThumbBackground"
@@ -595,6 +597,7 @@ public static class AccessibilityHelper
         UpdateBrushResource("AccentFillColorDefaultBrush", accent);
         UpdateBrushResource("AccentFillColorSecondaryBrush", accent);
         UpdateBrushResource("AccentFillColorTertiaryBrush", accent);
+        UpdateBrushResource("AccentTextFillColorPrimaryBrush", accent);
         UpdateBrushResource("ToggleSwitchFillOn", accent);
         UpdateBrushResource("SliderTrackValueFill", accent);
         UpdateBrushResource("SliderThumbBackground", accent);
@@ -617,6 +620,7 @@ public static class AccessibilityHelper
             UpdateBrushResource("AccentFillColorDefaultBrush", accent);
             UpdateBrushResource("AccentFillColorSecondaryBrush", Mix(accent, White, 0.18));
             UpdateBrushResource("AccentFillColorTertiaryBrush", Mix(accent, White, 0.32));
+            UpdateBrushResource("AccentTextFillColorPrimaryBrush", accent);
             UpdateBrushResource("ToggleSwitchFillOn", accent);
             UpdateBrushResource("SliderTrackValueFill", accent);
             UpdateBrushResource("SliderThumbBackground", accent);

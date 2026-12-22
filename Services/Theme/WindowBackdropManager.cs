@@ -142,7 +142,8 @@ public static class WindowBackdropManager
     {
         try
         {
-            if (App.MainWindowContent == null)
+            if (App.MainWindowContent == null ||
+                LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
             {
                 return;
             }
@@ -1526,7 +1527,8 @@ public static class WindowBackdropManager
         Style? settingsExpander = TryGetAppStyle(appResources, "SettingsExpanderStyle");
 
         bool isContentPage = root is Microsoft.UI.Xaml.Controls.Page &&
-                             !string.Equals(root.GetType().Name, "SettingsPage", StringComparison.Ordinal);
+                             !string.Equals(root.GetType().Name, "SettingsPage", StringComparison.Ordinal) &&
+                             !string.Equals(root.GetType().Name, "LumexSettingsPage", StringComparison.Ordinal);
 
         bool stylePageControls = root is Microsoft.UI.Xaml.Controls.Page;
         Style? accentBtnStyle = stylePageControls ? TryGetAppStyle(appResources, "AccentButtonStyle") : null;
@@ -1747,7 +1749,7 @@ public static class WindowBackdropManager
             if (node is Microsoft.UI.Xaml.Controls.ScrollViewer sv && !_hookedScrollViewers.TryGetValue(sv, out _))
             {
                 bool isPrimaryVertical = sv.VerticalScrollMode != Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
-                if (isPrimaryVertical || sv.HorizontalScrollMode != Microsoft.UI.Xaml.Controls.ScrollMode.Disabled)
+                if (isPrimaryVertical)
                 {
                     _hookedScrollViewers.Add(sv, new object());
                     sv.ViewChanging += (_, _) =>
@@ -1826,11 +1828,6 @@ public static class WindowBackdropManager
         double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
         double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
 
-        if (density <= 0.01 && sheen <= 0.01)
-        {
-            return new SolidColorBrush(Colors.Transparent);
-        }
-
         var brush = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0.5, 0.0),
@@ -1838,10 +1835,10 @@ public static class WindowBackdropManager
         };
         if (isLight)
         {
-            byte s0 = (byte)Math.Clamp((int)Math.Round(210.0 * density + 48.0 * sheen), 0, 232);
-            byte s1 = (byte)Math.Clamp((int)Math.Round(155.0 * density + 18.0 * sheen), 0, 180);
-            byte s2 = (byte)Math.Clamp((int)Math.Round(125.0 * density), 0, 150);
-            byte s3 = (byte)Math.Clamp((int)Math.Round(175.0 * density + 26.0 * sheen), 0, 200);
+            byte s0 = (byte)Math.Clamp((int)Math.Round(210.0 * density + 48.0 * sheen), 26, 232);
+            byte s1 = (byte)Math.Clamp((int)Math.Round(155.0 * density + 18.0 * sheen), 16, 180);
+            byte s2 = (byte)Math.Clamp((int)Math.Round(125.0 * density), 12, 150);
+            byte s3 = (byte)Math.Clamp((int)Math.Round(175.0 * density + 26.0 * sheen), 20, 200);
             brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(s0, 255, 255, 255) });
             brush.GradientStops.Add(new GradientStop { Offset = 0.25, Color = Microsoft.UI.ColorHelper.FromArgb(s1, 252, 253, 255) });
             brush.GradientStops.Add(new GradientStop { Offset = 0.85, Color = Microsoft.UI.ColorHelper.FromArgb(s2, 245, 248, 255) });
@@ -1849,10 +1846,10 @@ public static class WindowBackdropManager
         }
         else
         {
-            byte s0 = (byte)Math.Clamp((int)Math.Round(96.0 * density + 38.0 * sheen), 0, 128);
-            byte s1 = (byte)Math.Clamp((int)Math.Round(68.0 * density + 12.0 * sheen), 0, 96);
-            byte s2 = (byte)Math.Clamp((int)Math.Round(52.0 * density), 0, 76);
-            byte s3 = (byte)Math.Clamp((int)Math.Round(76.0 * density + 20.0 * sheen), 0, 108);
+            byte s0 = (byte)Math.Clamp((int)Math.Round(96.0 * density + 38.0 * sheen), 26, 128);
+            byte s1 = (byte)Math.Clamp((int)Math.Round(68.0 * density + 12.0 * sheen), 18, 96);
+            byte s2 = (byte)Math.Clamp((int)Math.Round(52.0 * density), 14, 76);
+            byte s3 = (byte)Math.Clamp((int)Math.Round(76.0 * density + 20.0 * sheen), 22, 108);
             brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(s0, 42, 46, 62) });
             brush.GradientStops.Add(new GradientStop { Offset = 0.22, Color = Microsoft.UI.ColorHelper.FromArgb(s1, 28, 32, 46) });
             brush.GradientStops.Add(new GradientStop { Offset = 0.85, Color = Microsoft.UI.ColorHelper.FromArgb(s2, 22, 26, 38) });
@@ -1867,30 +1864,34 @@ public static class WindowBackdropManager
     private static Brush CreateLiquidGlassSecondaryBrush(bool isLight)
     {
         double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            pass = Math.Min(pass, 0.25);
+        }
         double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
         byte alpha = isLight
-            ? (byte)Math.Clamp((int)Math.Round(156.0 * density), 0, 170)
-            : (byte)Math.Clamp((int)Math.Round(112.0 * density), 0, 132);
-        return alpha == 0
-            ? new SolidColorBrush(Colors.Transparent)
-            : new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(alpha, 246, 249, 255)
-                : Microsoft.UI.ColorHelper.FromArgb(alpha, 24, 28, 38));
+            ? (byte)Math.Clamp((int)Math.Round(156.0 * density), 14, 170)
+            : (byte)Math.Clamp((int)Math.Round(112.0 * density), 16, 132);
+        return new SolidColorBrush(isLight
+            ? Microsoft.UI.ColorHelper.FromArgb(alpha, 246, 249, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(alpha, 24, 28, 38));
     }
 
     private static Brush CreateLiquidGlassControlBrush(bool isLight)
     {
         double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            pass = Math.Min(pass, 0.25);
+        }
         double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
         double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
         byte alpha = isLight
-            ? (byte)Math.Clamp((int)Math.Round(186.0 * density + 24.0 * sheen), 0, 212)
-            : (byte)Math.Clamp((int)Math.Round(124.0 * density + 18.0 * sheen), 0, 152);
-        return alpha == 0
-            ? new SolidColorBrush(Colors.Transparent)
-            : new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(alpha, 255, 255, 255)
-                : Microsoft.UI.ColorHelper.FromArgb(alpha, 40, 44, 58));
+            ? (byte)Math.Clamp((int)Math.Round(186.0 * density + 24.0 * sheen), 22, 212)
+            : (byte)Math.Clamp((int)Math.Round(124.0 * density + 18.0 * sheen), 24, 152);
+        return new SolidColorBrush(isLight
+            ? Microsoft.UI.ColorHelper.FromArgb(alpha, 255, 255, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(alpha, 40, 44, 58));
     }
 
     #endregion

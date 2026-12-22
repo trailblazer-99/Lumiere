@@ -50,10 +50,7 @@ public sealed class SettingsService : ISettingsService
     private const string AlwaysShowTransportBarKey = "AlwaysShowTransportBar";
     private const string FullscreenControlsSchemeKey = "FullscreenControlsScheme";
     private const string LiquidGlassRefractionKey = "LiquidGlassRefraction";
-    private const string LiquidGlassBlurAmountKey = "LiquidGlassBlurAmount";
-    private const string LiquidGlassRefractionAmountKey = "LiquidGlassRefractionAmount";
-    private const string LiquidGlassPassThroughAmountKey = "LiquidGlassPassThroughAmount";
-    private const string LiquidGlassSheenAmountKey = "LiquidGlassSheenAmount";
+    private const string GlassyPresetKey = "GlassyPreset";
     private const string AutoHideTransportBarInStreamingKey = "AutoHideTransportBarInStreaming";
     private const string CardOrientationKey = "CardOrientation";
 
@@ -232,10 +229,7 @@ public sealed class SettingsService : ISettingsService
             AlwaysShowTransportBar = ReadBool(settingsValues, AlwaysShowTransportBarKey, false),
             FullscreenControlsScheme = loadedScheme,
             LiquidGlassRefraction = loadedScheme == FullscreenControlsScheme.Glassy,
-            LiquidGlassBlurAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassBlurAmountKey, Display.LiquidGlassVideoFrameService.DefaultBlurAmount), 0.0, 100.0),
-            LiquidGlassRefractionAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassRefractionAmountKey, Display.LiquidGlassVideoFrameService.DefaultRefractionAmount), 0.0, 100.0),
-            LiquidGlassPassThroughAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassPassThroughAmountKey, Display.LiquidGlassVideoFrameService.DefaultPassThroughAmount), 0.0, 100.0),
-            LiquidGlassSheenAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassSheenAmountKey, Display.LiquidGlassVideoFrameService.DefaultSheenAmount), 0.0, 100.0),
+            GlassyPreset = ParseEnum(settingsValues, GlassyPresetKey, GlassyStylePreset.PureCrystal),
             AutoHideTransportBarInStreaming = ReadBool(settingsValues, AutoHideTransportBarInStreamingKey, true),
             CardOrientation = ParseEnum(settingsValues, CardOrientationKey, CardOrientation.Vertical),
 
@@ -563,10 +557,7 @@ public sealed class SettingsService : ISettingsService
         values[AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar;
         values[FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString();
         values[LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
-        values[LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount;
-        values[LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount;
-        values[LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount;
-        values[LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount;
+        values[GlassyPresetKey] = Current.GlassyPreset.ToString();
         values[AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming;
         values[CardOrientationKey] = Current.CardOrientation.ToString();
 
@@ -688,10 +679,7 @@ public sealed class SettingsService : ISettingsService
                 [AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar,
                 [FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString(),
                 [LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy,
-                [LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount,
-                [LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount,
-                [LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount,
-                [LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount,
+                [GlassyPresetKey] = Current.GlassyPreset.ToString(),
                 [AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming,
                 [CardOrientationKey] = Current.CardOrientation.ToString(),
 
@@ -852,7 +840,7 @@ public sealed class SettingsService : ISettingsService
                     HdrModeKey, AutoBoostHdrBrightnessKey, ToneMappingModeKey, LegacyPeakBrightnessNitsKey, ShowHdrBadgeKey,
                     BackdropTypeKey, StudioWindowBaseKey, StudioNavRailKey, StudioCanvasKey, StudioTransportBarKey,
                     AccentColorKey, CustomAccentColorHexKey, ActiveThemePresetIdKey, CustomThemePresetsKey,
-                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, LiquidGlassBlurAmountKey, LiquidGlassRefractionAmountKey, LiquidGlassPassThroughAmountKey, LiquidGlassSheenAmountKey, AutoHideTransportBarInStreamingKey, CardOrientationKey,
+                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, GlassyPresetKey, "LiquidGlassBlurAmount", "LiquidGlassRefractionAmount", "LiquidGlassPassThroughAmount", "LiquidGlassSheenAmount", AutoHideTransportBarInStreamingKey, CardOrientationKey,
                     ShowOpenFilesOnHomeKey, OpenFilePositionCornerKey,
                     EnableSoundEffectsKey, AutomaticLibraryScanKey,
                     RememberPlaybackPositionPerTrackKey, EnableAppLockKey, AppLockWhenMinimizedKey,

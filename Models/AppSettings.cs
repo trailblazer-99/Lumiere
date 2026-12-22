@@ -83,14 +83,8 @@ public sealed class AppSettings
     public FullscreenControlsScheme FullscreenControlsScheme { get; set; } = FullscreenControlsScheme.Acrylic;
     /// <summary>Enables Glassy Frame-Server Liquid Glass optical refraction inside fullscreen menus and transport controls (disables direct HDR overlay passthrough while active).</summary>
     public bool LiquidGlassRefraction { get; set; } = false;
-    /// <summary>Gaussian blur intensity (0-100) applied inside Liquid Glass refraction surfaces when enabled.</summary>
-    public double LiquidGlassBlurAmount { get; set; } = 30.0;
-    /// <summary>Optical displacement intensity (0-100) applied along curved Liquid Glass edges when enabled.</summary>
-    public double LiquidGlassRefractionAmount { get; set; } = 50.0;
-    /// <summary>Pass-through translucency (0-100) controlling how clearly underlying Mica Alt or content shines through glass surfaces.</summary>
-    public double LiquidGlassPassThroughAmount { get; set; } = 65.0;
-    /// <summary>Specular sheen and Fresnel rim highlight intensity (0-100) across Liquid Glass edges and pills.</summary>
-    public double LiquidGlassSheenAmount { get; set; } = 55.0;
+    /// <summary>Selected Glassy optical preset (Pure Crystal, Balanced, or Frosted).</summary>
+    public GlassyStylePreset GlassyPreset { get; set; } = GlassyStylePreset.PureCrystal;
     public bool AutoHideTransportBarInStreaming { get; set; } = true;
     /// <summary>Display orientation and aspect ratio for media cards (Vertical 2:3 or Horizontal 16:9).</summary>
     public CardOrientation CardOrientation { get; set; } = CardOrientation.Vertical;
@@ -168,6 +162,8 @@ public sealed class AppSettings
     public int LumexMaxConcurrentPeers { get; set; } = 3;
     public int LumexMaxUploadMbps { get; set; } = 0; // 0 = unlimited
     public bool LumexAllowLiveTranscoding { get; set; } = true;
+    public string LumexAdaptiveCachePath { get; set; } = string.Empty;
+    public int LumexAdaptiveCacheMaxGb { get; set; } = 25; // 0 = Unlimited
     public string LumexStunServers { get; set; } = "stun.l.google.com:19302, stun.cloudflare.com:3478";
     public string LumexCustomTurnUrl { get; set; } = string.Empty;
     public string LumexCustomTurnUsername { get; set; } = string.Empty;

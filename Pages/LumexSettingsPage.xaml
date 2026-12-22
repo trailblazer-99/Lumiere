@@ -56,6 +56,7 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer
             x:Name="SettingsScrollViewer"
             Margin="0,48,0,0"
@@ -303,6 +304,105 @@
                                 ValidationMode="InvalidInputOverwritten"
                                 Value="{x:Bind ViewModel.MaxUploadMbpsValue, Mode=TwoWay}" />
                         </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- Group 2.5: Adaptive Cache (Optional) -->
+                <StackPanel Spacing="4">
+                    <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Adaptive Cache (Optional)" />
+
+                    <Border Style="{StaticResource SettingsCardTopStyle}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Cache folder" />
+                                <TextBlock
+                                    Style="{StaticResource SubtleCaptionTextStyle}"
+                                    Text="{x:Bind ViewModel.AdaptiveCacheDisplayPath, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis"
+                                    MaxLines="2"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.AdaptiveCacheDisplayPath, Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button
+                                    Style="{StaticResource DefaultButtonStyle}"
+                                    Content="Browse…"
+                                    Height="32"
+                                    Padding="12,0"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    AutomationProperties.Name="Choose adaptive cache folder"
+                                    Command="{x:Bind ViewModel.PickAdaptiveCacheFolderCommand}" />
+                                <Button
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Content="Default"
+                                    Height="32"
+                                    Padding="10,0"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    AutomationProperties.Name="Reset adaptive cache folder to default"
+                                    Command="{x:Bind ViewModel.ResetAdaptiveCacheFolderCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingsCardBottomStyle}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Maximum cache size" />
+                                    <TextBlock
+                                        Style="{StaticResource SubtleCaptionTextStyle}"
+                                        Text="{x:Bind ViewModel.AdaptiveCacheUsageText, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <ComboBox
+                                        MinWidth="120"
+                                        AutomationProperties.Name="Maximum adaptive cache size"
+                                        SelectedIndex="{x:Bind ViewModel.AdaptiveCacheMaxGbIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="10 GB" />
+                                        <ComboBoxItem Content="25 GB" />
+                                        <ComboBoxItem Content="50 GB" />
+                                        <ComboBoxItem Content="100 GB" />
+                                        <ComboBoxItem Content="Unlimited" />
+                                    </ComboBox>
+                                    <Button
+                                        Style="{StaticResource DefaultButtonStyle}"
+                                        Content="Clear Cache"
+                                        Height="32"
+                                        Padding="12,0"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        AutomationProperties.Name="Clear all pre-optimized adaptive copies"
+                                        Click="OnClearAdaptiveCacheClick" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.IsPreOptimizing, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind ViewModel.PreOptimizeStatusText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind ViewModel.PreOptimizeProgress, Mode=OneWay}" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Style="{StaticResource DefaultButtonStyle}"
+                                    Content="Cancel"
+                                    Height="30"
+                                    Padding="10,0"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                    VerticalAlignment="Center"
+                                    Command="{x:Bind ViewModel.CancelPreOptimizeCommand}" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
 
@@ -562,5 +662,6 @@
 
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

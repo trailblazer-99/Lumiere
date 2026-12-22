@@ -54,11 +54,48 @@
                     </VisualState.StateTriggers>
                     <VisualState.Setters>
                         <Setter Target="PageContent.Margin" Value="16,0,16,24" />
+                        <Setter Target="PageContent.Spacing" Value="16" />
+                        <Setter Target="EqualizerPresetCol2.Width" Value="0" />
+                        <Setter Target="EqualizerPresetActions.(Grid.Row)" Value="1" />
+                        <Setter Target="EqualizerPresetActions.(Grid.Column)" Value="1" />
+                        <Setter Target="EqualizerPresetActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="EqualizerPresetActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="ThemePresetCol2.Width" Value="0" />
+                        <Setter Target="ThemePresetActions.(Grid.Row)" Value="1" />
+                        <Setter Target="ThemePresetActions.(Grid.Column)" Value="1" />
+                        <Setter Target="ThemePresetActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ThemePresetActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="AppLockCol2.Width" Value="0" />
+                        <Setter Target="AppLockActions.(Grid.Row)" Value="1" />
+                        <Setter Target="AppLockActions.(Grid.Column)" Value="1" />
+                        <Setter Target="AppLockActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="AppLockActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="ClearDataCol2.Width" Value="0" />
+                        <Setter Target="ClearDataActions.(Grid.Row)" Value="1" />
+                        <Setter Target="ClearDataActions.(Grid.Column)" Value="1" />
+                        <Setter Target="ClearDataActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ClearDataActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="SubtitlesStyleCol2.Width" Value="0" />
+                        <Setter Target="SubtitlesStyleActions.(Grid.Row)" Value="1" />
+                        <Setter Target="SubtitlesStyleActions.(Grid.Column)" Value="1" />
+                        <Setter Target="SubtitlesStyleActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="SubtitlesStyleActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="ResetSettingsCol2.Width" Value="0" />
+                        <Setter Target="ResetSettingsActions.(Grid.Row)" Value="1" />
+                        <Setter Target="ResetSettingsActions.(Grid.Column)" Value="1" />
+                        <Setter Target="ResetSettingsActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="ResetSettingsActions.HorizontalAlignment" Value="Left" />
+                        <Setter Target="CheckUpdatesCol2.Width" Value="0" />
+                        <Setter Target="CheckUpdatesActions.(Grid.Row)" Value="1" />
+                        <Setter Target="CheckUpdatesActions.(Grid.Column)" Value="1" />
+                        <Setter Target="CheckUpdatesActions.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="CheckUpdatesActions.HorizontalAlignment" Value="Left" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
+        <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer x:Name="PageScrollViewer" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Margin="0,48,0,0">
             <StackPanel x:Name="PageContent" Margin="32,0,32,24" Spacing="24" MaxWidth="1040" HorizontalAlignment="Center" Opacity="1">
 
@@ -122,15 +159,15 @@
 
                                     <ResourceDictionary.ThemeDictionaries>
                                         <ResourceDictionary x:Key="Default">
-                                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#2EFFFFFF" />
-                                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#4DFFFFFF" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
                                         </ResourceDictionary>
                                         <ResourceDictionary x:Key="Light">
-                                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#24000000" />
-                                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#3D000000" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="Transparent" />
                                             <SolidColorBrush x:Key="TextControlElevationBorderFocusedBrush" Color="Transparent" />
@@ -307,17 +344,10 @@
                         <ToggleSwitch Grid.Row="0" Grid.Column="2" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Crossfade between tracks" IsOn="{x:Bind ViewModel.CrossfadeEnabled, Mode=TwoWay}"/>
 
                         <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" Margin="0,0,0,4">
-                            <TextBlock Text="Duration" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Width="80"/>
+                            <TextBlock Text="Duration" Style="{StaticResource SubtleCaptionTextStyle}" VerticalAlignment="Center" Width="80"/>
                             <Slider Width="150" Minimum="1" Maximum="12" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Crossfade duration"
                                     Value="{x:Bind ViewModel.CrossfadeDuration, Mode=TwoWay}"
-                                    IsEnabled="{x:Bind ViewModel.CrossfadeEnabled, Mode=OneWay}">
-                                <Slider.Resources>
-                                    <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                </Slider.Resources>
-                            </Slider>
+                                    IsEnabled="{x:Bind ViewModel.CrossfadeEnabled, Mode=OneWay}" />
                             <TextBlock MinWidth="36" TextAlignment="Left" VerticalAlignment="Center" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ViewModel.CrossfadeDurationText, Mode=OneWay}"/>
                         </StackPanel>
                     </Grid>
@@ -343,16 +373,19 @@
                 <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Audio &amp; Output"/>
 
                 <Border Style="{StaticResource SettingsCardTopStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="EqualizerPresetCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE9F9;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE9F9;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Equalizer preset"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Select an equalizer curve for audio playback."/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="EqualizerPresetActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <Button Content="Customize 10-band EQ" Click="OnOpenEqualizerDialogClick" Style="{StaticResource SettingsActionButtonStyle}" VerticalAlignment="Center"/>
                             <ComboBox MinWidth="160" VerticalAlignment="Center" AutomationProperties.Name="Equalizer preset" SelectedIndex="{x:Bind ViewModel.SelectedEqualizerIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                                 <ComboBoxItem Content="Flat"/>
@@ -366,7 +399,7 @@
                                 <ComboBoxItem Content="Vocal"/>
                                 <ComboBoxItem Content="Custom"/>
                             </ComboBox>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
@@ -403,14 +436,7 @@
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Volume level set automatically on app launch."/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Slider Width="120" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Default startup volume" Value="{x:Bind ViewModel.DefaultVolume, Mode=TwoWay}">
-                                <Slider.Resources>
-                                    <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                </Slider.Resources>
-                            </Slider>
+                            <Slider Width="120" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Default startup volume" Value="{x:Bind ViewModel.DefaultVolume, Mode=TwoWay}" />
                             <TextBlock MinWidth="42" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.DefaultVolumeText, Mode=OneWay}"/>
                         </StackPanel>
                     </Grid>
@@ -465,7 +491,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Active display color profile"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Hardware profile and luminance range detected for current screen."/>
                         </StackPanel>
-                        <TextBlock Grid.Column="2" MaxWidth="280" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" Text="{x:Bind ViewModel.ActiveDisplayProfileSummary, Mode=OneWay}"/>
+                        <TextBlock Grid.Column="2" MaxWidth="280" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ViewModel.ActiveDisplayProfileSummary, Mode=OneWay}"/>
                     </Grid>
                 </Border>
 
@@ -589,46 +615,51 @@
                 <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Appearance &amp; Visuals"/>
 
                 <Border Style="{StaticResource SettingsCardTopStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ThemePresetCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE790;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE790;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Theme preset"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Quickly switch between curated styles or save your own custom appearance."/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="ThemePresetActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <ComboBox MinWidth="180" VerticalAlignment="Center" AutomationProperties.Name="Theme preset"
                                       ItemsSource="{x:Bind ViewModel.ThemePresets, Mode=OneWay}"
                                       SelectedItem="{x:Bind ViewModel.SelectedThemePreset, Mode=TwoWay}"
                                       DisplayMemberPath="Name"
                                       PlaceholderText="Select a preset..."
                                       helpers:ComboBoxHelper.FollowBackdrop="True"/>
-                            <Button ToolTipService.ToolTip="Save current appearance as a preset">
+                            <Button Style="{StaticResource SettingsActionButtonStyle}" ToolTipService.ToolTip="Save current appearance as a preset">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon FontSize="14" Glyph="&#xE74E;"/>
+                                    <FontIcon FontSize="14" Glyph="&#xE74E;" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                                     <TextBlock Text="Save" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button.Flyout>
                                     <Flyout x:Name="SavePresetFlyout" Opened="OnSavePresetFlyoutOpened">
                                         <StackPanel Spacing="12" Width="260">
-                                            <TextBlock Text="Save Current as Preset" FontWeight="SemiBold" FontSize="14"/>
-                                            <TextBox x:Name="PresetNameTextBox" PlaceholderText="Preset name..." KeyDown="OnPresetNameTextBoxKeyDown"/>
+                                            <TextBlock Text="Save Current as Preset" Style="{StaticResource BodyStrongTextStyle}"/>
+                                            <TextBox x:Name="PresetNameTextBox" AutomationProperties.Name="Preset name" PlaceholderText="Preset name..." KeyDown="OnPresetNameTextBoxKeyDown"/>
                                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                                <Button Content="Save" Style="{StaticResource AccentButtonStyle}"
+                                                <Button Content="Save" Style="{StaticResource SettingsAccentActionButtonStyle}"
                                                         Click="OnSavePresetClick"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
-                            <Button ToolTipService.ToolTip="Delete selected custom preset"
+                            <Button Style="{StaticResource SettingsActionButtonStyle}" Width="32" Padding="0"
+                                    AutomationProperties.Name="Delete selected custom preset"
+                                    ToolTipService.ToolTip="Delete selected custom preset"
                                     Visibility="{x:Bind ViewModel.IsSelectedPresetCustom, Mode=OneWay}"
                                     Command="{x:Bind ViewModel.DeletePresetCommand}">
-                                <FontIcon FontSize="14" Glyph="&#xE74D;"/>
+                                <FontIcon FontSize="14" Glyph="&#xE74D;" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                             </Button>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
@@ -699,7 +730,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Window shell base"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Root window material sampling the desktop wallpaper or solid background."/>
                                 </StackPanel>
@@ -711,7 +742,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
 
                             <!-- 2. Navigation Rail -->
                             <Grid ColumnSpacing="16">
@@ -719,7 +750,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Navigation rail"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Left navigation menu surface styling."/>
                                 </StackPanel>
@@ -730,7 +761,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
 
                             <!-- 3. Content Surface -->
                             <Grid ColumnSpacing="16">
@@ -738,7 +769,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Content surface"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Page canvas layer styling behind media cards and text."/>
                                 </StackPanel>
@@ -748,7 +779,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
 
                             <!-- 4. Playback Transport Bar -->
                             <Grid ColumnSpacing="16">
@@ -756,7 +787,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Playback transport bar"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Bottom playback controls bar material."/>
                                 </StackPanel>
@@ -848,6 +879,7 @@
                     <StackPanel Spacing="12" Padding="16,4,16,8">
                         <TextBlock Text="Custom Accent Color" FontWeight="SemiBold" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                         <ColorPicker
+                            AutomationProperties.Name="Custom accent color"
                             Color="{x:Bind ViewModel.CurrentAccentColor, Mode=TwoWay}"
                             ColorSpectrumShape="Box"
                             IsMoreButtonVisible="False"
@@ -906,101 +938,9 @@
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
-                        <StackPanel Spacing="16" Padding="12,12,12,16">
-                            <!-- Modular 3-Scheme Fullscreen Controls Selector (Acrylic / Transparent / Glassy) -->
+                        <StackPanel Spacing="16" Padding="16,12,16,16">
+                            <!-- Modular 3-Scheme Fullscreen Controls Selector (Acrylic / Transparent / Glassy) & Glassy Style Preset -->
                             <controls:FullscreenSchemeControl CompactLayout="False" />
-
-                            <!-- Blur & Refraction Strength (shown when Liquid glass refraction or Liquid Glass backdrop is active) -->
-                            <StackPanel Spacing="12" Padding="12,4,0,4"
-                                        Visibility="{x:Bind ViewModel.IsLiquidGlassParametersVisible, Mode=OneWay}">
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Blur strength"/>
-                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust frosted Gaussian spread inside refracting liquid glass surfaces." TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Glass blur strength" Value="{x:Bind ViewModel.LiquidGlassBlurAmount, Mode=TwoWay}">
-                                            <Slider.Resources>
-                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                            </Slider.Resources>
-                                        </Slider>
-                                        <TextBlock MinWidth="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassBlurAmountText, Mode=OneWay}"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Refraction strength"/>
-                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust curved meniscus light-bending intensity along menu and bar edges." TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Glass refraction strength" Value="{x:Bind ViewModel.LiquidGlassRefractionAmount, Mode=TwoWay}">
-                                            <Slider.Resources>
-                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                            </Slider.Resources>
-                                        </Slider>
-                                        <TextBlock MinWidth="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassRefractionAmountText, Mode=OneWay}"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Pass-through clarity"/>
-                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Control glass transparency and tint density uniformly across all frosted surfaces." TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Glass pass-through clarity" Value="{x:Bind ViewModel.LiquidGlassPassThroughAmount, Mode=TwoWay}">
-                                            <Slider.Resources>
-                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                            </Slider.Resources>
-                                        </Slider>
-                                        <TextBlock MinWidth="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassPassThroughAmountText, Mode=OneWay}"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid ColumnSpacing="16">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Specular sheen"/>
-                                        <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Tune edge Fresnel highlights, surface gloss, and cursor shimmer across glass controls." TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                        <Slider Width="130" Padding="8,0,8,0" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Glass specular sheen" Value="{x:Bind ViewModel.LiquidGlassSheenAmount, Mode=TwoWay}">
-                                            <Slider.Resources>
-                                                <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                                <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                            </Slider.Resources>
-                                        </Slider>
-                                        <TextBlock MinWidth="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.LiquidGlassSheenAmountText, Mode=OneWay}"/>
-                                    </StackPanel>
-                                </Grid>
-                            </StackPanel>
 
                             <!-- Auto-hide in Streaming -->
                             <Grid ColumnSpacing="16">
@@ -1091,7 +1031,7 @@
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Use Location for Region"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Use Windows location services to automatically detect the streaming region." TextWrapping="Wrap"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}"
-                                       Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                        Text="{x:Bind ViewModel.LocationRegionStatusText, Mode=OneWay}"
                                        Visibility="{x:Bind ViewModel.HasLocationRegionStatus, Mode=OneWay}"
                                        TextWrapping="Wrap"/>
@@ -1118,7 +1058,7 @@
                             </StackPanel>
                             <Button Grid.Column="2" Click="OnAddFolderClick" Style="{StaticResource SettingsAccentActionButtonStyle}" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon FontSize="16" Glyph="&#xE710;"/>
+                                    <FontIcon FontSize="16" Glyph="&#xE710;" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
                                     <TextBlock Text="Add folder"/>
                                 </StackPanel>
                             </Button>
@@ -1128,29 +1068,25 @@
                                    Text="No library folders added yet. Add a folder to automatically monitor and index media."
                                    TextWrapping="Wrap"
                                    Visibility="{x:Bind ViewModel.HasNoLibraryFolders, Mode=OneWay}"/>
-                        <ListView ItemsSource="{x:Bind ViewModel.LibraryFolders, Mode=OneWay}" SelectionMode="None" Margin="0,4,0,0" HorizontalAlignment="Stretch">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="MinHeight" Value="0" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.LibraryFolders, Mode=OneWay}" Margin="0,4,0,0" HorizontalAlignment="Stretch">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="4" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="x:String">
-                                    <Grid Padding="4,8" ColumnSpacing="12">
+                                    <Grid Padding="4,6" ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
-                                             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Grid.Column="0" FontSize="16" Glyph="&#xE838;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" FontSize="14" VerticalAlignment="Center" Text="{x:Bind}" TextTrimming="CharacterEllipsis"/>
-                                        <Button Grid.Column="2" Click="OnRemoveFolderClick" CommandParameter="{x:Bind}" AutomationProperties.Name="Remove folder" Background="Transparent" BorderThickness="0" CornerRadius="16" Height="32" Padding="8,0" Width="32" ToolTipService.ToolTip="Remove">
-                                            <FontIcon FontSize="16" Glyph="&#xE711;"/>
+                                        <TextBlock Grid.Column="1" Style="{StaticResource BodyTextStyle}" VerticalAlignment="Center" Text="{x:Bind}" TextTrimming="CharacterEllipsis"/>
+                                        <Button Grid.Column="2" Click="OnRemoveFolderClick" CommandParameter="{x:Bind}" Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="Remove folder" CornerRadius="{ThemeResource ControlCornerRadius}" Height="32" Width="32" Padding="0" ToolTipService.ToolTip="Remove">
+                                            <FontIcon FontSize="16" Glyph="&#xE711;" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                         </Button>
                                     </Grid>
                                 </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
                     </StackPanel>
                 </Border>
 
@@ -1200,7 +1136,7 @@
                         <ComboBox Grid.Column="2" x:Name="AiTranslationLanguageComboBox" AutomationProperties.Name="Translation target language"
                                   IsEnabled="{x:Bind ViewModel.AiLyricsTranslationEnabled, Mode=OneWay}"
                                   SelectedIndex="{x:Bind ViewModel.SelectedAiTranslationLanguageIndex, Mode=TwoWay}"
-                                  Width="150" VerticalAlignment="Center" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                  MinWidth="160" VerticalAlignment="Center" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Hindi"/>
                             <ComboBoxItem Content="Spanish"/>
                             <ComboBoxItem Content="French"/>
@@ -1291,7 +1227,7 @@
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
-                        <StackPanel Spacing="16" Padding="12,12,12,16">
+                        <StackPanel Spacing="16" Padding="16,12,16,16">
                             <InfoBar IsOpen="{x:Bind ViewModel.IsLocalAiSupported, Mode=OneWay}" Severity="Success"
                                      Title="Local AI Recommended" Message="{x:Bind ViewModel.LocalAiHardwareSuggestion, Mode=OneWay}"
                                      Margin="0,0,0,4" IsClosable="True" />
@@ -1305,7 +1241,7 @@
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Google Gemini API Key"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Direct API key for cloud AI features (lyrics translation, smart EQ, semantic search)." TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <PasswordBox Grid.Column="1" x:Name="GeminiApiKeyPasswordBox" PasswordChanged="OnGeminiApiKeyPasswordChanged" Width="220" VerticalAlignment="Center" PlaceholderText="AIzaSy..."/>
+                                <PasswordBox Grid.Column="1" x:Name="GeminiApiKeyPasswordBox" AutomationProperties.Name="Google Gemini API Key" PasswordChanged="OnGeminiApiKeyPasswordChanged" MinWidth="220" VerticalAlignment="Center" PlaceholderText="AIzaSy..."/>
                             </Grid>
 
                             <!-- Use Local AI (Ollama) -->
@@ -1329,7 +1265,7 @@
                                     <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Ollama Model Name"/>
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Specify the installed Ollama model to use for AI features." TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <TextBox Grid.Column="1" x:Name="OllamaModelTextBox" Text="{x:Bind ViewModel.OllamaModelName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="150" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" x:Name="OllamaModelTextBox" AutomationProperties.Name="Ollama Model Name" Text="{x:Bind ViewModel.OllamaModelName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MinWidth="160" VerticalAlignment="Center"/>
                             </Grid>
 
                             <!-- Test AI Pipeline Connection -->
@@ -1342,9 +1278,9 @@
                                     <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Ping configured local Ollama or cloud Gemini AI provider to verify latency and model readiness." TextWrapping="Wrap"/>
                                     <TextBlock Text="{x:Bind ViewModel.AiConnectionStatus, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource SystemFillColorSuccessBrush}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{x:Bind ViewModel.HasAiConnectionSuccess, Mode=OneWay}" />
                                     <TextBlock Text="{x:Bind ViewModel.AiConnectionStatus, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{x:Bind ViewModel.HasAiConnectionError, Mode=OneWay}" />
-                                    <TextBlock Text="{x:Bind ViewModel.AiConnectionStatus, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource AccentFillColorDefaultBrush}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{x:Bind ViewModel.HasAiConnectionPending, Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind ViewModel.AiConnectionStatus, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{x:Bind ViewModel.HasAiConnectionPending, Mode=OneWay}" />
                                 </StackPanel>
-                                <Button Grid.Column="1" Command="{x:Bind ViewModel.TestAiConnectionCommand}" VerticalAlignment="Center" Style="{StaticResource DefaultButtonStyle}">
+                                <Button Grid.Column="1" Command="{x:Bind ViewModel.TestAiConnectionCommand}" VerticalAlignment="Center" Style="{StaticResource SettingsActionButtonStyle}">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsTestingAi, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsTestingAi, Mode=OneWay}" />
                                         <TextBlock Text="Test Connection" />
@@ -1362,27 +1298,31 @@
 
                 <!-- App Lock with Windows Hello -->
                 <Border Style="{StaticResource SettingsCardTopStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="AppLockCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE8D7;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE8D7;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="App lock (Windows Hello / PIN)"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Require Windows Hello biometric recognition or Windows PIN to unlock Lumière."/>
-                            <TextBlock Text="{x:Bind ViewModel.WindowsHelloStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource AccentFillColorDefaultBrush}" Margin="0,2,0,0" />
+                            <TextBlock Text="{x:Bind ViewModel.WindowsHelloStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,2,0,0" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="AppLockActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <Button Click="OnOpenWindowsSignInSettingsClick"
+                                    Style="{StaticResource SettingsActionButtonStyle}"
                                     VerticalAlignment="Center"
                                     ToolTipService.ToolTip="Open Windows Sign-in options (Hello / PIN)">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE8A7;" FontSize="16"/>
-                                    <TextBlock Text="Sign-in options" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                    <TextBlock Text="Sign-in options" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                             <ToggleSwitch VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="App lock (Windows Hello / PIN)" IsOn="{x:Bind ViewModel.EnableAppLock, Mode=TwoWay}"/>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
@@ -1402,19 +1342,22 @@
                 </Border>
 
                 <Border Style="{StaticResource SettingsCardBottomStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ClearDataCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE74D;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE74D;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Clear data"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Clear search history or recently opened files."/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="ClearDataActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <Button Content="Search history" Click="OnClearSearchHistoryClick" Style="{StaticResource SettingsActionButtonStyle}" VerticalAlignment="Center"/>
                             <Button Content="Recent files" Click="OnClearRecentFilesClick" Style="{StaticResource SettingsActionButtonStyle}" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
             </StackPanel>
@@ -1423,7 +1366,7 @@
             <StackPanel x:Name="AccessibilitySection" Spacing="4" HorizontalAlignment="Stretch">
                 <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Accessibility"/>
 
-                <TextBlock Text="Vision" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,4,0,8"/>
+                <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Vision" Margin="4,4,0,4"/>
 
                 <Border Style="{StaticResource SettingsCardTopStyle}">
                     <Grid ColumnSpacing="16">
@@ -1450,14 +1393,7 @@
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Increase text size proportionally throughout the application." TextWrapping="Wrap"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Slider VerticalAlignment="Center" Minimum="1.0" Maximum="2.0" StepFrequency="0.05" Width="120" AutomationProperties.Name="Text scale" Value="{x:Bind ViewModel.TextScale, Mode=TwoWay}">
-                                <Slider.Resources>
-                                    <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                </Slider.Resources>
-                            </Slider>
+                            <Slider VerticalAlignment="Center" Minimum="1.0" Maximum="2.0" StepFrequency="0.05" Width="120" AutomationProperties.Name="Text scale" Value="{x:Bind ViewModel.TextScale, Mode=TwoWay}" />
                             <TextBlock MinWidth="42" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.TextScaleText, Mode=OneWay}"/>
                         </StackPanel>
                     </Grid>
@@ -1507,47 +1443,44 @@
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust the thickness of high-visibility focus indicators (requires Keyboard navigation highlight)." TextWrapping="Wrap"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <Slider Width="120" Minimum="1" Maximum="5" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Focus indicator thickness" IsEnabled="{x:Bind ViewModel.KeyboardNavigationHighlight, Mode=OneWay}" Value="{x:Bind ViewModel.FocusIndicatorThickness, Mode=TwoWay}">
-                                <Slider.Resources>
-                                    <SolidColorBrush x:Key="SliderContainerBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundPressed" Color="Transparent" />
-                                    <SolidColorBrush x:Key="SliderContainerBackgroundDisabled" Color="Transparent" />
-                                </Slider.Resources>
-                            </Slider>
+                            <Slider Width="120" Minimum="1" Maximum="5" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Focus indicator thickness" IsEnabled="{x:Bind ViewModel.KeyboardNavigationHighlight, Mode=OneWay}" Value="{x:Bind ViewModel.FocusIndicatorThickness, Mode=TwoWay}" />
                             <TextBlock MinWidth="36" TextAlignment="Right" VerticalAlignment="Center" FontSize="14" Text="{x:Bind ViewModel.FocusIndicatorThicknessText, Mode=OneWay}"/>
                         </StackPanel>
                     </Grid>
                 </Border>
 
-                <TextBlock Text="Hearing" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,16,0,8"/>
+                <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Hearing" Margin="4,12,0,4"/>
 
                 <!-- Subtitles Style Preset from Windows OS -->
                 <Border x:Name="SubtitlesStyleCard" Style="{StaticResource SettingsCardTopStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="SubtitlesStyleCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xED1E;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xED1E;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Subtitles style"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Select Windows subtitle appearance style, or configure custom presets in Windows Settings." TextWrapping="Wrap"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="SubtitlesStyleActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <ComboBox x:Name="SubtitlesStyleComboBox" AutomationProperties.Name="Subtitles style"
                                       MinWidth="180"
                                       VerticalAlignment="Center"
                                       SelectionChanged="OnSubtitlesStyleSelectionChanged"
                                       helpers:ComboBoxHelper.FollowBackdrop="True" />
                             <Button Click="OnOpenWindowsCaptionsSettingsClick"
+                                    Style="{StaticResource SettingsActionButtonStyle}"
                                     VerticalAlignment="Center"
                                     ToolTipService.ToolTip="Open Windows Accessibility Captions Settings">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE8A7;" FontSize="16"/>
-                                    <TextBlock Text="Windows Settings" FontSize="12"/>
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                    <TextBlock Text="Windows Settings" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
@@ -1579,7 +1512,7 @@
                     </Grid>
                 </Border>
 
-                <TextBlock Text="Motor" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,16,0,8"/>
+                <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Motor" Margin="4,12,0,4"/>
 
                 <Border Style="{StaticResource SettingsCardTopStyle}">
                     <Grid ColumnSpacing="16">
@@ -1623,7 +1556,7 @@
                     </Grid>
                 </Border>
 
-                <TextBlock Text="Cognitive" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="4,16,0,8"/>
+                <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Cognitive" Margin="4,12,0,4"/>
 
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <Grid ColumnSpacing="16">
@@ -1658,7 +1591,7 @@
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
-                        <Grid Padding="12,8,12,12" RowSpacing="8">
+                        <Grid Padding="16,12,16,16" RowSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="200"/><ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
@@ -1671,68 +1604,68 @@
                                 <RowDefinition/>
                             </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Space / K"/>
-                            <TextBlock Grid.Row="0" Grid.Column="1" FontSize="12" Text="Play / Pause"/>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Space / K"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Play / Pause"/>
 
-                            <TextBlock Grid.Row="1" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="M"/>
-                            <TextBlock Grid.Row="1" Grid.Column="1" FontSize="12" Text="Mute / Unmute"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="M"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Mute / Unmute"/>
 
-                            <TextBlock Grid.Row="2" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Left / J"/>
-                            <TextBlock Grid.Row="2" Grid.Column="1" FontSize="12" Text="Seek backward (or incremental seek in fullscreen)"/>
+                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Left / J"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Seek backward (or incremental seek in fullscreen)"/>
 
-                            <TextBlock Grid.Row="3" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Right / L"/>
-                            <TextBlock Grid.Row="3" Grid.Column="1" FontSize="12" Text="Skip forward (or incremental seek in fullscreen)"/>
+                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Right / L"/>
+                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Skip forward (or incremental seek in fullscreen)"/>
 
-                            <TextBlock Grid.Row="4" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + Left / Right"/>
-                            <TextBlock Grid.Row="4" Grid.Column="1" FontSize="12" Text="Skip backward / forward"/>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + Left / Right"/>
+                            <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Skip backward / forward"/>
 
-                            <TextBlock Grid.Row="5" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + R"/>
-                            <TextBlock Grid.Row="5" Grid.Column="1" FontSize="12" Text="Replay current track from beginning"/>
+                            <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + R"/>
+                            <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Replay current track from beginning"/>
 
-                            <TextBlock Grid.Row="6" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="P / N"/>
-                            <TextBlock Grid.Row="6" Grid.Column="1" FontSize="12" Text="Previous / Next track"/>
+                            <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="P / N"/>
+                            <TextBlock Grid.Row="6" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Previous / Next track"/>
 
-                            <TextBlock Grid.Row="7" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Up / Down"/>
-                            <TextBlock Grid.Row="7" Grid.Column="1" FontSize="12" Text="Volume Up / Down (5%)"/>
+                            <TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Up / Down"/>
+                            <TextBlock Grid.Row="7" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Volume Up / Down (5%)"/>
 
-                            <TextBlock Grid.Row="8" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="F / F11"/>
-                            <TextBlock Grid.Row="8" Grid.Column="1" FontSize="12" Text="Toggle fullscreen"/>
+                            <TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="F / F11"/>
+                            <TextBlock Grid.Row="8" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Toggle fullscreen"/>
 
-                            <TextBlock Grid.Row="9" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Esc"/>
-                            <TextBlock Grid.Row="9" Grid.Column="1" FontSize="12" Text="Exit fullscreen"/>
+                            <TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Esc"/>
+                            <TextBlock Grid.Row="9" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Exit fullscreen"/>
 
-                            <TextBlock Grid.Row="10" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + P"/>
-                            <TextBlock Grid.Row="10" Grid.Column="1" FontSize="12" Text="Toggle Picture-in-Picture (Mini Player)"/>
+                            <TextBlock Grid.Row="10" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + P"/>
+                            <TextBlock Grid.Row="10" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Toggle Picture-in-Picture (Mini Player)"/>
 
-                            <TextBlock Grid.Row="11" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + I"/>
-                            <TextBlock Grid.Row="11" Grid.Column="1" FontSize="12" Text="Toggle media properties overlay"/>
+                            <TextBlock Grid.Row="11" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + I"/>
+                            <TextBlock Grid.Row="11" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Toggle media properties overlay"/>
 
-                            <TextBlock Grid.Row="12" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + Shift + E"/>
-                            <TextBlock Grid.Row="12" Grid.Column="1" FontSize="12" Text="Open Equaliser &amp; Reverb"/>
+                            <TextBlock Grid.Row="12" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + Shift + E"/>
+                            <TextBlock Grid.Row="12" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Open Equalizer &amp; Reverb"/>
 
-                            <TextBlock Grid.Row="13" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + K"/>
-                            <TextBlock Grid.Row="13" Grid.Column="1" FontSize="12" Text="Cast to device"/>
+                            <TextBlock Grid.Row="13" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + K"/>
+                            <TextBlock Grid.Row="13" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Cast to device"/>
 
-                            <TextBlock Grid.Row="14" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Q"/>
-                            <TextBlock Grid.Row="14" Grid.Column="1" FontSize="12" Text="Toggle episode / playback queue"/>
+                            <TextBlock Grid.Row="14" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Q"/>
+                            <TextBlock Grid.Row="14" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Toggle episode / playback queue"/>
 
-                            <TextBlock Grid.Row="15" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Alt + Left / Mouse Back"/>
-                            <TextBlock Grid.Row="15" Grid.Column="1" FontSize="12" Text="Navigate back"/>
+                            <TextBlock Grid.Row="15" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Alt + Left / Mouse Back"/>
+                            <TextBlock Grid.Row="15" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Navigate back"/>
 
-                            <TextBlock Grid.Row="16" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Alt + Right / Mouse Forward"/>
-                            <TextBlock Grid.Row="16" Grid.Column="1" FontSize="12" Text="Navigate forward"/>
+                            <TextBlock Grid.Row="16" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Alt + Right / Mouse Forward"/>
+                            <TextBlock Grid.Row="16" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Navigate forward"/>
 
-                            <TextBlock Grid.Row="17" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + A"/>
-                            <TextBlock Grid.Row="17" Grid.Column="1" FontSize="12" Text="Select all items (Home, Music Library, Videos)"/>
+                            <TextBlock Grid.Row="17" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + A"/>
+                            <TextBlock Grid.Row="17" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Select all items (Home, Music Library, Videos)"/>
 
-                            <TextBlock Grid.Row="18" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Delete"/>
-                            <TextBlock Grid.Row="18" Grid.Column="1" FontSize="12" Text="Remove selected items (Home, Music Library, Videos)"/>
+                            <TextBlock Grid.Row="18" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Delete"/>
+                            <TextBlock Grid.Row="18" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Remove selected items (Home, Music Library, Videos)"/>
 
-                            <TextBlock Grid.Row="19" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + ,"/>
-                            <TextBlock Grid.Row="19" Grid.Column="1" FontSize="12" Text="Open Settings"/>
+                            <TextBlock Grid.Row="19" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + ,"/>
+                            <TextBlock Grid.Row="19" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Open Settings"/>
 
-                            <TextBlock Grid.Row="20" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Ctrl + F"/>
-                            <TextBlock Grid.Row="20" Grid.Column="1" FontSize="12" Text="Focus Settings search (on Settings page)"/>
+                            <TextBlock Grid.Row="20" Grid.Column="0" Style="{StaticResource SubtleCaptionTextStyle}" Text="Ctrl + F"/>
+                            <TextBlock Grid.Row="20" Grid.Column="1" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Text="Focus Settings search (on Settings page)"/>
                         </Grid>
                     </Expander.Content>
                 </Expander>
@@ -1743,36 +1676,42 @@
                 <TextBlock Style="{StaticResource SectionHeaderTextStyle}" Text="Reset &amp; About"/>
 
                 <Border Style="{StaticResource SettingsCardTopStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ResetSettingsCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE7E6;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE7E6;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Reset settings"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Clear caches or reset all settings to factory defaults."/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="ResetSettingsActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <Button Content="Reset history &amp; cache" Click="OnResetHistoryAndCacheClick" Style="{StaticResource SettingsActionButtonStyle}" VerticalAlignment="Center"/>
                             <Button Content="Factory reset" Style="{StaticResource SettingsAccentActionButtonStyle}" Click="OnFactoryResetClick" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
                 <Border Style="{StaticResource SettingsCardMiddleStyle}">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="CheckUpdatesCol2" Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE895;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <FontIcon Grid.Row="0" Grid.Column="0" FontSize="20" Glyph="&#xE895;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Check for updates" VerticalAlignment="Center"/>
                                 <InfoBadge Style="{StaticResource AttentionDotInfoBadgeStyle}" Visibility="{x:Bind ViewModel.IsUpdateAvailable, Mode=OneWay}" VerticalAlignment="Center"/>
                                 <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" 
                                         BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" 
                                         BorderThickness="1" 
-                                        CornerRadius="12" 
+                                        CornerRadius="{ThemeResource ControlCornerRadius}" 
                                         Padding="8,2" 
                                         Margin="4,0,0,0" 
                                         Visibility="{x:Bind ViewModel.IsDevelopmentDevice, Mode=OneWay}" 
@@ -1784,13 +1723,13 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel Orientation="Horizontal" Spacing="4" Visibility="{x:Bind ViewModel.IsNoUpdatesAvailable, Mode=OneWay}" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
-                                    <TextBlock Text="No Updates" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
+                                    <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                    <TextBlock Text="No Updates" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                                 </StackPanel>
                             </StackPanel>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="{x:Bind ViewModel.UpdateStatusText, Mode=OneWay}"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="CheckUpdatesActions" Grid.Row="0" Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="8" VerticalAlignment="Center">
                             <Button Content="What's new"
                                     Click="OnShowReleaseNotesClick"
                                     Style="{StaticResource SettingsActionButtonStyle}"
@@ -1815,7 +1754,7 @@
                                     Visibility="{x:Bind ViewModel.IsInstallingUpdate, Mode=OneWay}"
                                     Command="{x:Bind ViewModel.CancelInstallUpdateCommand}"
                                     VerticalAlignment="Center"/>
-                        </StackPanel>
+                        </controls:WrapPanel>
                     </Grid>
                 </Border>
 
@@ -1866,8 +1805,8 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE946;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Top"/>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                        <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE946;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Supported formats"/>
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap">
                                 <Run FontWeight="SemiBold" Text="Audio:"/>
@@ -1903,7 +1842,7 @@
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
-                        <StackPanel Spacing="8" Padding="12,8,12,12">
+                        <StackPanel Spacing="8" Padding="16,12,16,16">
                             <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap">
                                 <Run FontWeight="SemiBold" Text="Movies &amp; TV Metadata:"/>
                                 <Run Text=" "/>
@@ -1936,7 +1875,7 @@
                         <Image x:Name="SettingsBrandIcon" Grid.Column="0" Width="48" Height="48" UseLayoutRounding="True" Source="ms-appx:///Assets/Icons/Lumiere_Dark_Blue_small.png" VerticalAlignment="Top" Margin="0,2,0,0" Stretch="Uniform" />
                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Top">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="Lumi&#232;re Media Player" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource SubtitleTextStyle}" Text="Lumi&#232;re Media Player" VerticalAlignment="Center" />
                                 <Border
                                     x:Name="SettingsBetaBadge"
                                     Visibility="{x:Bind ViewModel.IsBetaChannel, Mode=OneWay}"
@@ -1955,7 +1894,7 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,4">
                                 <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" VerticalAlignment="Center" Text="{x:Bind ViewModel.AppVersionDisplay, Mode=OneWay}"/>
-                                <Button Content="Copy version info" Click="OnCopyVersionInfoClick" FontSize="12" Padding="10,4" VerticalAlignment="Center"/>
+                                <Button Content="Copy version info" Style="{StaticResource SettingsActionButtonStyle}" Click="OnCopyVersionInfoClick" VerticalAlignment="Center"/>
                             </StackPanel>
                             
                             <Grid ColumnSpacing="16" RowSpacing="4">
@@ -1968,10 +1907,10 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 
-                                <HyperlinkButton Grid.Row="0" Grid.Column="0" Content="Send feedback" FontSize="12" NavigateUri="https://github.com/trailblazer-99/Lumiere/issues"/>
-                                <HyperlinkButton Grid.Row="0" Grid.Column="1" Content="Rate this app" FontSize="12" NavigateUri="ms-windows-store://review/?ProductId=9NV07HCWPJLN"/>
-                                <HyperlinkButton Grid.Row="1" Grid.Column="0" Content="GitHub repository" FontSize="12" NavigateUri="https://github.com/trailblazer-99/Lumiere"/>
-                                <HyperlinkButton Grid.Row="1" Grid.Column="1" Content="Open source licenses" FontSize="12" Click="OnShowOpenSourceLicensesClick"/>
+                                <HyperlinkButton Grid.Row="0" Grid.Column="0" Content="Send feedback" FontSize="12" Padding="0,4" NavigateUri="https://github.com/trailblazer-99/Lumiere/issues"/>
+                                <HyperlinkButton Grid.Row="0" Grid.Column="1" Content="Rate this app" FontSize="12" Padding="0,4" NavigateUri="ms-windows-store://review/?ProductId=9NV07HCWPJLN"/>
+                                <HyperlinkButton Grid.Row="1" Grid.Column="0" Content="GitHub repository" FontSize="12" Padding="0,4" NavigateUri="https://github.com/trailblazer-99/Lumiere"/>
+                                <HyperlinkButton Grid.Row="1" Grid.Column="1" Content="Open source licenses" FontSize="12" Padding="0,4" Click="OnShowOpenSourceLicensesClick"/>
                             </Grid>
                         </StackPanel>
                     </Grid>
@@ -1979,6 +1918,7 @@
             </StackPanel>
         </StackPanel>
         </ScrollViewer>
+        </Grid>
 
     </Grid>
 </Page>

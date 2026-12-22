@@ -38,3 +38,10 @@ public enum FullscreenControlsScheme
     Transparent = 1,
     Glassy = 2       // formerly Win2D — integer value preserved for settings compatibility
 }
+
+public enum GlassyStylePreset
+{
+    PureCrystal = 0,
+    Balanced = 1,
+    Frosted = 2
+}

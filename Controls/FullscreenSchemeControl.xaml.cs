@@ -73,6 +73,9 @@ public sealed partial class FullscreenSchemeControl : UserControl
     {
         if (e.PropertyName is nameof(AppearanceSettingsViewModel.SelectedFullscreenControlsScheme)
             or nameof(AppearanceSettingsViewModel.SelectedFullscreenControlsSchemeIndex)
+            or nameof(AppearanceSettingsViewModel.SelectedGlassyPreset)
+            or nameof(AppearanceSettingsViewModel.SelectedGlassyPresetIndex)
+            or nameof(AppearanceSettingsViewModel.IsLiquidGlassParametersVisible)
             or nameof(AppearanceSettingsViewModel.SelectedAccentColor)
             or nameof(AppearanceSettingsViewModel.CurrentAccentColor))
         {
@@ -113,34 +116,37 @@ public sealed partial class FullscreenSchemeControl : UserControl
         }
     }
 
+    private void OnGlassyPresetButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        GlassyStylePreset next = tag switch
+        {
+            "Balanced" => GlassyStylePreset.Balanced,
+            "Frosted" => GlassyStylePreset.Frosted,
+            _ => GlassyStylePreset.PureCrystal
+        };
+
+        if (ViewModel.SelectedGlassyPreset != next)
+        {
+            ViewModel.SelectedGlassyPreset = next;
+        }
+        else
+        {
+            SyncSelectionVisuals();
+        }
+    }
+
     public void SyncSelectionVisuals()
     {
         var scheme = ViewModel?.SelectedFullscreenControlsScheme ?? FullscreenControlsScheme.Acrylic;
 
-        Brush accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-            ?? new SolidColorBrush(ThemeHelper.GetAccentPalette(
-                AppServices.Settings?.Current?.AccentColor ?? AccentColorOption.SystemDefault).Default);
-        Brush onAccentBrush = ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
-            ?? new SolidColorBrush(Colors.White);
-        Brush inactiveFg = ThemeResourceHelper.GetThemeBrush("TextFillColorSecondaryBrush")
-            ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(200, 220, 220, 226));
-        Brush transparentBrush = new SolidColorBrush(Colors.Transparent);
+        if (FullAcrylicButton != null) FullAcrylicButton.IsChecked = scheme == FullscreenControlsScheme.Acrylic;
+        if (FullTransparentButton != null) FullTransparentButton.IsChecked = scheme == FullscreenControlsScheme.Transparent;
+        if (FullGlassyButton != null) FullGlassyButton.IsChecked = scheme == FullscreenControlsScheme.Glassy;
 
-        void ApplySegment(Button? btn, TextBlock? label, FontIcon? icon, bool selected)
-        {
-            if (btn == null) return;
-            btn.Background = selected ? accentBrush : transparentBrush;
-            if (label != null) label.Foreground = selected ? onAccentBrush : inactiveFg;
-            if (icon != null) icon.Foreground = selected ? onAccentBrush : inactiveFg;
-        }
-
-        ApplySegment(FullAcrylicButton, FullAcrylicText, FullAcrylicIcon, scheme == FullscreenControlsScheme.Acrylic);
-        ApplySegment(FullTransparentButton, FullTransparentText, FullTransparentIcon, scheme == FullscreenControlsScheme.Transparent);
-        ApplySegment(FullGlassyButton, FullGlassyText, FullGlassyIcon, scheme == FullscreenControlsScheme.Glassy);
-
-        ApplySegment(CompactAcrylicButton, CompactAcrylicText, null, scheme == FullscreenControlsScheme.Acrylic);
-        ApplySegment(CompactTransparentButton, CompactTransparentText, null, scheme == FullscreenControlsScheme.Transparent);
-        ApplySegment(CompactGlassyButton, CompactGlassyText, null, scheme == FullscreenControlsScheme.Glassy);
+        if (CompactAcrylicButton != null) CompactAcrylicButton.IsChecked = scheme == FullscreenControlsScheme.Acrylic;
+        if (CompactTransparentButton != null) CompactTransparentButton.IsChecked = scheme == FullscreenControlsScheme.Transparent;
+        if (CompactGlassyButton != null) CompactGlassyButton.IsChecked = scheme == FullscreenControlsScheme.Glassy;
 
         if (CompactSchemeStatusText != null)
         {
@@ -152,9 +158,27 @@ public sealed partial class FullscreenSchemeControl : UserControl
             };
         }
 
-        if (CompactSlidersPanel != null)
+        var preset = ViewModel?.SelectedGlassyPreset ?? GlassyStylePreset.PureCrystal;
+        string presetDesc = ViewModel?.SelectedGlassyPresetDescription ?? "Zero-blur refracting crystal glass with smart adaptive legibility.";
+        bool showFullPreset = !CompactLayout && (ViewModel?.IsLiquidGlassParametersVisible == true);
+
+        if (FullGlassyPresetGrid != null)
         {
-            CompactSlidersPanel.Visibility = (CompactLayout && scheme == FullscreenControlsScheme.Glassy)
+            FullGlassyPresetGrid.Visibility = showFullPreset ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (FullPresetPureCrystalButton != null) FullPresetPureCrystalButton.IsChecked = preset == GlassyStylePreset.PureCrystal;
+        if (FullPresetBalancedButton != null) FullPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
+        if (FullPresetFrostedButton != null) FullPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
+        if (FullGlassyPresetDescriptionText != null) FullGlassyPresetDescriptionText.Text = presetDesc;
+
+        if (CompactPresetPureCrystalButton != null) CompactPresetPureCrystalButton.IsChecked = preset == GlassyStylePreset.PureCrystal;
+        if (CompactPresetBalancedButton != null) CompactPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
+        if (CompactPresetFrostedButton != null) CompactPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
+        if (CompactGlassyPresetDescriptionText != null) CompactGlassyPresetDescriptionText.Text = presetDesc;
+
+        if (CompactPresetPanel != null)
+        {
+            CompactPresetPanel.Visibility = (CompactLayout && scheme == FullscreenControlsScheme.Glassy)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }

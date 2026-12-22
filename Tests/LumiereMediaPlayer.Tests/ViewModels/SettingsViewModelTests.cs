@@ -321,23 +321,21 @@ public class SettingsViewModelTests
         Assert.IsTrue(changedProps.Contains(nameof(vm.LiquidGlassRefraction)));
         mockSettings.Verify(s => s.Save(), Times.AtLeastOnce);
 
-        // Blur & Refraction strength properties expose 0-100 scale, clamp, format, and map to optical ranges
-        Assert.AreEqual(30.0, vm.LiquidGlassBlurAmount, 0.01);
-        Assert.AreEqual(50.0, vm.LiquidGlassRefractionAmount, 0.01);
+        // Glassy style presets default to Pure Crystal, persist cleanly, and map to calibrated optical tuples
+        Assert.AreEqual(GlassyStylePreset.PureCrystal, vm.SelectedGlassyPreset);
+        Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
+        Assert.AreEqual((0.0, 85.0, 96.0, 35.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.PureCrystal));
+        Assert.AreEqual((22.0, 55.0, 78.0, 52.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Balanced));
+        Assert.AreEqual((55.0, 40.0, 42.0, 60.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Frosted));
 
-        vm.LiquidGlassBlurAmount = 75.0;
-        Assert.AreEqual(75.0, appSettings.LiquidGlassBlurAmount, 0.01);
-        Assert.AreEqual("75", vm.LiquidGlassBlurAmountText);
+        vm.SelectedGlassyPreset = GlassyStylePreset.Balanced;
+        Assert.AreEqual(GlassyStylePreset.Balanced, appSettings.GlassyPreset);
+        Assert.AreEqual(1, vm.SelectedGlassyPresetIndex);
+        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("frost", StringComparison.OrdinalIgnoreCase));
 
-        vm.LiquidGlassBlurAmount = 150.0;
-        Assert.AreEqual(100.0, vm.LiquidGlassBlurAmount, 0.01);
-
-        vm.LiquidGlassRefractionAmount = 88.0;
-        Assert.AreEqual(88.0, appSettings.LiquidGlassRefractionAmount, 0.01);
-        Assert.AreEqual("88", vm.LiquidGlassRefractionAmountText);
-
-        vm.LiquidGlassRefractionAmount = -5.0;
-        Assert.AreEqual(0.0, vm.LiquidGlassRefractionAmount, 0.01);
+        vm.SelectedGlassyPresetIndex = 2;
+        Assert.AreEqual(GlassyStylePreset.Frosted, appSettings.GlassyPreset);
+        Assert.AreEqual(GlassyStylePreset.Frosted, vm.SelectedGlassyPreset);
 
         Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(0.0), 0.001);
         Assert.AreEqual(24.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(100.0), 0.001);
@@ -348,37 +346,15 @@ public class SettingsViewModelTests
         Assert.IsFalse(appSettings.LiquidGlassRefraction);
         Assert.IsFalse(vm.LiquidGlassRefraction);
 
-        // External update (e.g. from TransportBar sliders) syncs cleanly without extra Save calls
+        // External update (e.g. from TransportBar Glassy style flyout) syncs cleanly without extra Save calls
         mockSettings.Invocations.Clear();
         appSettings.LiquidGlassRefraction = true;
-        appSettings.LiquidGlassBlurAmount = 92.0;
-        appSettings.LiquidGlassRefractionAmount = 84.0;
-        appSettings.LiquidGlassPassThroughAmount = 78.0;
-        appSettings.LiquidGlassSheenAmount = 66.0;
+        appSettings.GlassyPreset = GlassyStylePreset.PureCrystal;
         vm.Appearance.SyncLiquidGlassFromSettings();
         Assert.IsTrue(vm.LiquidGlassRefraction);
-        Assert.AreEqual(92.0, vm.LiquidGlassBlurAmount, 0.01);
-        Assert.AreEqual(84.0, vm.LiquidGlassRefractionAmount, 0.01);
-        Assert.AreEqual(78.0, vm.LiquidGlassPassThroughAmount, 0.01);
-        Assert.AreEqual(66.0, vm.LiquidGlassSheenAmount, 0.01);
-        Assert.AreEqual("92", vm.LiquidGlassBlurAmountText);
-        Assert.AreEqual("84", vm.LiquidGlassRefractionAmountText);
-        Assert.AreEqual("78", vm.LiquidGlassPassThroughAmountText);
-        Assert.AreEqual("66", vm.LiquidGlassSheenAmountText);
+        Assert.AreEqual(GlassyStylePreset.PureCrystal, vm.SelectedGlassyPreset);
+        Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
         mockSettings.Verify(s => s.Save(), Times.Never);
-
-        // Universal Pass-through & Sheen defaults, clamping, persistence, and formatted text
-        vm.LiquidGlassPassThroughAmount = 72.0;
-        Assert.AreEqual(72.0, appSettings.LiquidGlassPassThroughAmount, 0.01);
-        Assert.AreEqual("72", vm.LiquidGlassPassThroughAmountText);
-        vm.LiquidGlassPassThroughAmount = 140.0;
-        Assert.AreEqual(100.0, vm.LiquidGlassPassThroughAmount, 0.01);
-
-        vm.LiquidGlassSheenAmount = 81.0;
-        Assert.AreEqual(81.0, appSettings.LiquidGlassSheenAmount, 0.01);
-        Assert.AreEqual("81", vm.LiquidGlassSheenAmountText);
-        vm.LiquidGlassSheenAmount = -12.0;
-        Assert.AreEqual(0.0, vm.LiquidGlassSheenAmount, 0.01);
     }
 
     [TestMethod]

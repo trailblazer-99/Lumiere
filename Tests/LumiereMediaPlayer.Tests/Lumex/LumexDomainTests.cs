@@ -396,4 +396,72 @@ public class LumexDomainTests
         Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: null, requestedMediaId: mediaId));
         Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: shareId, requestedMediaId: null));
     }
+
+    [TestMethod]
+    public void AbrProfile_ExpandedLadder_MapsAllSevenTranscodeRungsAndKeepsLegacyIndices()
+    {
+        Assert.AreEqual(7, AbrProfile.StandardLadder.Count);
+        Assert.AreEqual("480p", AbrProfile.StandardLadder[0].Id);
+        Assert.AreEqual("720p", AbrProfile.StandardLadder[1].Id);
+        Assert.AreEqual("1080p_bal", AbrProfile.StandardLadder[2].Id);
+        Assert.AreEqual("1080p_high", AbrProfile.StandardLadder[3].Id);
+        Assert.AreEqual("1440p_bal", AbrProfile.StandardLadder[4].Id);
+        Assert.AreEqual("1440p_high", AbrProfile.StandardLadder[5].Id);
+        Assert.AreEqual("4k", AbrProfile.StandardLadder[6].Id);
+
+        Assert.AreEqual("1440p_bal", AbrProfile.FindByPreference(StreamQualityPreference.Locked1440pBalanced)?.Id);
+        Assert.AreEqual("1440p_high", AbrProfile.FindByPreference(StreamQualityPreference.Locked1440pHigh)?.Id);
+        Assert.AreEqual("4k", AbrProfile.FindByPreference(StreamQualityPreference.Locked4K)?.Id);
+        Assert.IsNull(AbrProfile.FindByPreference(StreamQualityPreference.Auto));
+        Assert.IsNull(AbrProfile.FindByPreference(StreamQualityPreference.FullQualityDirect));
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_StartupRamp_ClimbsFasterWithLowerMargin_ThenRevertsAfterWindow()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // During startup ramp (<= 30s), 720p -> 1080p Balanced (6 Mbps) needs 1.25x (7.5 Mbps) and 4s hold.
+        var start = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0,
+            IsInStartupRamp: true));
+        Assert.IsFalse(start.ShouldSwitch);
+
+        var ramped = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(4.5),
+            IsInStartupRamp: true));
+        Assert.IsTrue(ramped.ShouldSwitch);
+        Assert.AreEqual(AbrProfile.StandardLadder[2].Id, ramped.TargetVariableProfile?.Id);
+
+        // After startup ramp window ends, 8 Mbps (< 1.45x 6 Mbps = 8.7 Mbps) must NOT step up.
+        engine.Reset(8_000_000);
+        var midStart = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(35),
+            IsInStartupRamp: false));
+        Assert.IsFalse(midStart.ShouldSwitch);
+        var midLater = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(55),
+            IsInStartupRamp: false));
+        Assert.IsFalse(midLater.ShouldSwitch);
+
+        // Startup drop guard: drop at t+5s blocks ramp at t+11s (6s < 8s), allows ramp start after t+13s.
+        engine.Reset(8_000_000, lastStepDownUtc: t0.AddSeconds(5));
+        var guarded = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(11),
+            IsInStartupRamp: true));
+        Assert.IsFalse(guarded.ShouldSwitch);
+
+        // FullQualityDirect never switches even during startup ramp.
+        var direct = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.FullQualityDirect,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 3_000_000, 2.0, true, false, t0.AddSeconds(15),
+            IsInStartupRamp: true));
+        Assert.IsFalse(direct.ShouldSwitch);
+    }
 }

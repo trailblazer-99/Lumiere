@@ -83,16 +83,27 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             }
         }
     }
-    [ObservableProperty] public partial double LiquidGlassBlurAmount { get; set; }
-    [ObservableProperty] public partial double LiquidGlassRefractionAmount { get; set; }
-    [ObservableProperty] public partial double LiquidGlassPassThroughAmount { get; set; }
-    [ObservableProperty] public partial double LiquidGlassSheenAmount { get; set; }
+    [ObservableProperty] public partial GlassyStylePreset SelectedGlassyPreset { get; set; }
     [ObservableProperty] public partial CardOrientation SelectedCardOrientation { get; set; }
 
-    public string LiquidGlassBlurAmountText => $"{LiquidGlassBlurAmount:0.#}";
-    public string LiquidGlassRefractionAmountText => $"{(int)Math.Round(LiquidGlassRefractionAmount)}";
-    public string LiquidGlassPassThroughAmountText => $"{(int)Math.Round(LiquidGlassPassThroughAmount)}";
-    public string LiquidGlassSheenAmountText => $"{(int)Math.Round(LiquidGlassSheenAmount)}";
+    public int SelectedGlassyPresetIndex
+    {
+        get => (int)SelectedGlassyPreset;
+        set
+        {
+            if (value >= 0 && value <= 2 && (int)SelectedGlassyPreset != value)
+            {
+                SelectedGlassyPreset = (GlassyStylePreset)value;
+            }
+        }
+    }
+
+    public string SelectedGlassyPresetDescription => SelectedGlassyPreset switch
+    {
+        GlassyStylePreset.Balanced => "Light frost and meniscus sheen for everyday clarity.",
+        GlassyStylePreset.Frosted => "Softer diffusion and richer tint over busy backgrounds.",
+        _ => "Zero-blur refracting crystal glass with smart adaptive legibility."
+    };
 
     public int SelectedCardOrientationIndex
     {
@@ -247,15 +258,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         bool isGlassyScheme = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
         LiquidGlassRefraction = isGlassyScheme;
         c.LiquidGlassRefraction = isGlassyScheme;
-        LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
-        LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
-        LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
-        LiquidGlassSheenAmount = Math.Clamp(c.LiquidGlassSheenAmount, 0.0, 100.0);
+        SelectedGlassyPreset = c.GlassyPreset;
         SelectedCardOrientation = c.CardOrientation;
-        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
-        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
-        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
-        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
+        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
+        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
         OnPropertyChanged(nameof(SelectedCardOrientationIndex));
         IsBatterySaverActive = ThemeHelper.IsBatterySaverActive;
 
@@ -565,7 +571,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             mainWindow.ApplyBackdrop(value);
             if (wasLiquidGlass || value == AppThemeBackdrop.LiquidGlass)
             {
-                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo);
+                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
             }
         }
         OnPropertyChanged(nameof(SelectedBackdropIndex));
@@ -788,75 +794,26 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnLiquidGlassBlurAmountChanged(double value)
+    partial void OnSelectedGlassyPresetChanged(GlassyStylePreset value)
     {
-        double clamped = Math.Clamp(value, 0.0, 100.0);
-        if (Math.Abs(clamped - value) > 0.001)
-        {
-            LiquidGlassBlurAmount = clamped;
-            return;
-        }
-        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
+        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
+        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
         if (!_isSyncing)
         {
-            _settingsService.Current.LiquidGlassBlurAmount = clamped;
+            _settingsService.Current.GlassyPreset = value;
             ScheduleLiquidGlassSave();
             Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
-                Services.Display.LiquidGlassParameterChangeKind.Blur);
-        }
-    }
-
-    partial void OnLiquidGlassRefractionAmountChanged(double value)
-    {
-        double clamped = Math.Clamp(value, 0.0, 100.0);
-        if (Math.Abs(clamped - value) > 0.001)
-        {
-            LiquidGlassRefractionAmount = clamped;
-            return;
-        }
-        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
-        if (!_isSyncing)
-        {
-            _settingsService.Current.LiquidGlassRefractionAmount = clamped;
-            ScheduleLiquidGlassSave();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
-                Services.Display.LiquidGlassParameterChangeKind.Refraction);
-        }
-    }
-
-    partial void OnLiquidGlassPassThroughAmountChanged(double value)
-    {
-        double clamped = Math.Clamp(value, 0.0, 100.0);
-        if (Math.Abs(clamped - value) > 0.001)
-        {
-            LiquidGlassPassThroughAmount = clamped;
-            return;
-        }
-        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
-        if (!_isSyncing)
-        {
-            _settingsService.Current.LiquidGlassPassThroughAmount = clamped;
-            ScheduleLiquidGlassSave();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
-                Services.Display.LiquidGlassParameterChangeKind.PassThrough);
-        }
-    }
-
-    partial void OnLiquidGlassSheenAmountChanged(double value)
-    {
-        double clamped = Math.Clamp(value, 0.0, 100.0);
-        if (Math.Abs(clamped - value) > 0.001)
-        {
-            LiquidGlassSheenAmount = clamped;
-            return;
-        }
-        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
-        if (!_isSyncing)
-        {
-            _settingsService.Current.LiquidGlassSheenAmount = clamped;
-            ScheduleLiquidGlassSave();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
-                Services.Display.LiquidGlassParameterChangeKind.Sheen);
+                Services.Display.LiquidGlassParameterChangeKind.All);
+            try
+            {
+                if (SelectedBackdrop == AppThemeBackdrop.LiquidGlass && App.MainWindowInstance is MainWindow mw)
+                {
+                    ThemeHelper.ApplyBackdropTheme(AppThemeBackdrop.LiquidGlass, ThemeHelper.GetEffectiveElementTheme());
+                    mw.TransportBarElement?.RefreshTheme();
+                    mw.TvShowQueueOverlay?.UpdateTheming();
+                }
+            }
+            catch { }
         }
     }
 
@@ -869,20 +826,15 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
             bool isGlassy = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
             LiquidGlassRefraction = isGlassy;
-            LiquidGlassBlurAmount = Math.Clamp(c.LiquidGlassBlurAmount, 0.0, 100.0);
-            LiquidGlassRefractionAmount = Math.Clamp(c.LiquidGlassRefractionAmount, 0.0, 100.0);
-            LiquidGlassPassThroughAmount = Math.Clamp(c.LiquidGlassPassThroughAmount, 0.0, 100.0);
-            LiquidGlassSheenAmount = Math.Clamp(c.LiquidGlassSheenAmount, 0.0, 100.0);
+            SelectedGlassyPreset = c.GlassyPreset;
         }
         finally
         {
             _isSyncing = false;
         }
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
-        OnPropertyChanged(nameof(LiquidGlassBlurAmountText));
-        OnPropertyChanged(nameof(LiquidGlassRefractionAmountText));
-        OnPropertyChanged(nameof(LiquidGlassPassThroughAmountText));
-        OnPropertyChanged(nameof(LiquidGlassSheenAmountText));
+        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
+        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
         OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
     }
 

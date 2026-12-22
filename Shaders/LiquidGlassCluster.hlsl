@@ -44,6 +44,8 @@ cbuffer ClusterParams : register(b0)
     float  TintLift;            // optical lift strength [0..1]
     float  HdrWhiteScale;       // > 0.0 for FP16 scRGB HDR backdrop (SdrWhiteNits / 80.0); 0.0 = SDR
     float4 AccentTintColor;     // (r, g, b, tintOpacity) semantic primary CTA tint
+    float  ReadabilityLift;     // readability floor & adaptive dark/bright protection [0..1]
+    float3 ClusterPad;
 };
 
 void EvalRoundRectGrad(float2 delta, float2 halfSize, float radius, out float d, out float2 grad)
@@ -95,6 +97,7 @@ D2D_PS_ENTRY(main)
     float sd = 1e5f;
     float2 outNormal = float2(0.0f, -1.0f);
     float bestMinHalf = 20.0f;
+    float bestMaxHalf = 20.0f;
     float2 bestVec = float2(0.0f, 0.0f);
     float bestDist = 1e5f;
     float accumTint = 0.0f;
@@ -127,6 +130,7 @@ D2D_PS_ENTRY(main)
             bestDist = di;
             bestVec = delta;
             bestMinHalf = min(halfSize.x, halfSize.y);
+            bestMaxHalf = max(halfSize.x, halfSize.y);
         }
     }
 
@@ -143,15 +147,20 @@ D2D_PS_ENTRY(main)
     }
     float inward = max(0.0f, -sd);
 
-    // Meniscus refraction + compact marble magnification
+    // Meniscus refraction + compact marble magnification with wide-capsule anti-smear dampening
     float effRefract = max(RefractAmount, 0.0f) * matSmooth;
+    float aspect = bestMaxHalf / max(bestMinHalf, 1.0f);
+    float stripDampen = lerp(1.0f, 0.24f, saturate((aspect - 2.4f) / 4.0f));
+    float stripHeightDampen = lerp(0.55f, 1.0f, saturate((bestMinHalf - 12.0f) / 12.0f));
     float rimWidth = clamp(bestMinHalf * 0.42f, 3.0f, 14.0f);
     float t = saturate(inward / rimWidth);
     float oneMinusT = 1.0f - t;
 
     float rimCurve = oneMinusT * oneMinusT;
-    float maxOffsetDip = clamp(bestMinHalf * 0.36f, 2.5f, 13.5f) * effRefract;
-    float compactButton = saturate(1.0f - (bestMinHalf - 16.0f) / 36.0f);
+    float maxOffsetDipRaw = clamp(bestMinHalf * 0.36f, 2.5f, 13.5f) * effRefract * stripDampen * stripHeightDampen;
+    float isWidePill = step(2.2f, aspect);
+    float maxOffsetDip = lerp(maxOffsetDipRaw, min(maxOffsetDipRaw, 9.5f), isWidePill);
+    float compactButton = saturate(1.0f - (bestMinHalf - 16.0f) / 36.0f) * (1.0f - isWidePill * ((IsVideoBackdrop > 0.5f) ? 0.0f : 1.0f));
     float2 offsetDip = outNormal * (rimCurve * maxOffsetDip) - bestVec * (0.045f * compactButton * effRefract * t);
     float2 offsetPx = offsetDip * dipScale;
 
@@ -163,7 +172,7 @@ D2D_PS_ENTRY(main)
         smoothstep(-0.5f, 0.5f, samplePos.y - BackdropBounds.y) *
         smoothstep(-0.5f, 0.5f, BackdropBounds.w - samplePos.y);
 
-    float dispSpread = 0.045f * saturate(effRefract) * smoothstep(0.6f, 2.5f, inward);
+    float dispSpread = 0.045f * saturate(effRefract) * stripDampen * smoothstep(0.6f, 2.5f, inward);
     float4 sG = D2DSampleInputAtOffset(0, offsetPx);
 
     float bgAlpha = clamp(sG.a * inBounds, 0.0f, 1.0f);
@@ -182,10 +191,20 @@ D2D_PS_ENTRY(main)
     }
     if (HdrWhiteScale > 0.01f)
     {
-        float3 normHdr = straightBg / HdrWhiteScale;
-        float3 rolled = saturate((normHdr * (1.0f + 0.08f * normHdr)) / (1.0f + 0.35f * normHdr));
-        float3 safePow = pow(max(rolled, 1e-5f), 1.0f / 2.2f);
-        straightBg = (rolled > 1e-5f) ? safePow : 0.0f;
+        float3 normHdr = max(straightBg / HdrWhiteScale, 0.0f);
+        float safeLuma = max(dot(normHdr, float3(0.2126f, 0.7152f, 0.0722f)), 1e-6f);
+        float3 rrt = mul(float3x3(
+            0.856627f, 0.095121f, 0.048252f,
+            0.046885f, 0.918238f, 0.034877f,
+            0.021190f, 0.071319f, 0.907491f), normHdr);
+        float3 xSdr = rrt / 0.62f;
+        float3 curved = (xSdr * (2.51f * xSdr + 0.03f)) / (xSdr * (2.43f * xSdr + 0.59f) + 0.14f);
+        float desatSdr = saturate((safeLuma - 0.85f) / 1.5f) * 0.28f;
+        float yCurved = max(dot(curved, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+        float3 lin = saturate(lerp(curved, float3(yCurved, yCurved, yCurved), desatSdr));
+        float3 lo = lin * 12.92f;
+        float3 hi = 1.055f * pow(max(lin, 1e-6f), 1.0f / 2.4f) - 0.055f;
+        straightBg = lerp(lo, hi, step(0.0031308f, lin));
     }
     else
     {
@@ -195,26 +214,33 @@ D2D_PS_ENTRY(main)
     float luma = dot(straightBg, float3(0.299f, 0.587f, 0.114f));
     float3 vibrantBg = saturate(lerp(float3(luma, luma, luma), straightBg, 1.0f + 0.20f * saturate(effRefract)));
 
-    // Pass-through veil + optional semantic primary tint
+    // Pass-through veil + optional semantic primary tint + adaptive readability lift
     float veilDensity = pow(saturate(1.0f - PassThrough), 1.35f);
+    float smokedMode = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift);
     float3 baseVeilRgb = (IsLightUi > 0.5f)
         ? float3(0.97f, 0.985f, 1.0f)
-        : ((IsVideoBackdrop > 0.5f) ? float3(0.09f, 0.12f, 0.18f) : float3(0.12f, 0.15f, 0.22f));
+        : ((IsVideoBackdrop > 0.5f)
+            ? float3(0.09f, 0.12f, 0.18f)
+            : lerp(float3(0.12f, 0.15f, 0.22f), float3(0.055f, 0.075f, 0.115f), smokedMode));
     float tintWeight = saturate(semanticTint * AccentTintColor.a);
     float3 veilRgb = lerp(baseVeilRgb, AccentTintColor.rgb, tintWeight * 0.72f);
     float baseVeilAlpha = veilDensity * ((IsLightUi > 0.5f) ? 0.52f : ((IsVideoBackdrop > 0.5f) ? 0.40f : 0.46f));
     baseVeilAlpha = max(baseVeilAlpha, tintWeight * 0.34f);
 
     float coreZone = smoothstep(0.25f, 0.85f, t);
-    float lumDarkAdapt = 0.0f;
-    float lumBrightAdapt = (1.0f - IsLightUi) * saturate((luma - 0.56f) * 2.1f) * bgAlpha;
+    float lumBrightAdapt = (1.0f - IsLightUi) * saturate((luma - 0.34f) * 1.65f) * bgAlpha;
     float videoAdaptGain = (IsVideoBackdrop > 0.5f) ? (saturate((luma - 0.68f) * 2.6f) * coreZone * 0.14f) : 0.0f;
-    float lumaProtect = max(videoAdaptGain, (1.0f - IsVideoBackdrop) * (lumDarkAdapt + lumBrightAdapt) * 0.18f) * saturate(PassThrough + 0.35f);
+    float darkUiBrightGuard = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * lumBrightAdapt * 0.14f * saturate(PassThrough + 0.35f);
+    float smokedBase = smokedMode * 0.34f;
+    float lightTextFrost = IsLightUi * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift) * 0.28f;
+    float smokedBrightGuard = smokedMode * lumBrightAdapt * 0.28f;
+    baseVeilAlpha = max(baseVeilAlpha, max(smokedBase, lightTextFrost));
+    float lumaProtect = max(videoAdaptGain, max(smokedBrightGuard, darkUiBrightGuard));
     baseVeilAlpha = saturate(baseVeilAlpha + lumaProtect);
 
     float rimCaustic = saturate(TintLift) * rimCurve * 0.10f * saturate(effRefract);
 
-    // Bidirectional diagonal interior meniscus sheen + radiant container-wide cursor/press light (no hard outer specular rim border)
+    // Bidirectional diagonal interior meniscus sheen + whisper-thin micro Fresnel rim + radiant container-wide cursor/press light
     float sheenScale = saturate(Sheen) * matSmooth;
     float2 lightDir = float2(-0.70710678f, -0.70710678f);
     float rawDot = dot(outNormal, lightDir);
@@ -231,15 +257,22 @@ D2D_PS_ENTRY(main)
     float specAlpha = sheenScale * (
         innerMeniscusGlow * (0.04f + 0.12f * diagSpec + 0.12f * specBoost));
 
+    float microRimBand = smoothstep(1.4f / dipScale, 0.25f / dipScale, inward) * matSmooth;
+    float microTopLeftGlint = microRimBand * (0.05f + 0.10f * saturate(rawDot));
+    float microBottomRightShade = microRimBand * saturate(-rawDot - 0.12f) * ((IsLightUi > 0.5f) ? 0.12f : 0.22f);
+
     float ptrGlow = (HasPointer * sheenScale * saturate(1.0f - ptrDist2 / (58.0f * 58.0f)) * 0.16f) +
                     (interactivePulse * 0.12f);
 
-    float highlightAlpha = saturate(specAlpha + ptrGlow + rimCaustic);
+    float highlightAlpha = saturate(specAlpha + ptrGlow + rimCaustic + microTopLeftGlint);
     float overlayAlpha = saturate(baseVeilAlpha + highlightAlpha * (1.0f - baseVeilAlpha));
     float3 specTint = lerp(float3(1.0f, 1.0f, 1.0f), AccentTintColor.rgb, tintWeight * 0.30f);
     float3 overlayRgb = lerp(veilRgb, specTint, saturate(highlightAlpha / max(overlayAlpha, 1e-4f)));
 
     float outAlpha = overlayAlpha + bgAlpha * (1.0f - overlayAlpha);
     float3 premulRgb = overlayRgb * overlayAlpha + vibrantBg * bgAlpha * (1.0f - overlayAlpha);
+    float shadowAlpha = microBottomRightShade * (1.0f - outAlpha * 0.35f);
+    premulRgb = max(premulRgb - shadowAlpha * 0.28f, 0.0f);
+    outAlpha = saturate(outAlpha + shadowAlpha * 0.45f);
     return float4(premulRgb, outAlpha) * shapeAlpha;
 }

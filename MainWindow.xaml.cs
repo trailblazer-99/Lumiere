@@ -4127,10 +4127,13 @@ public sealed partial class MainWindow : Window
                 ? ThemeHelper.GetFullscreenControlsBorderThickness()
                 : new Thickness(1.0);
 
+            bool canUseGlassSurface =
+                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                Services.Theme.SystemAccentProvider.IsTransparencyEnabled;
             foreach (var (overlay, glassHost, isVisible) in seekOverlays)
             {
                 if (overlay == null) continue;
-                bool active = seekLensSupported && isVisible && overlay.Visibility == Visibility.Visible;
+                bool active = canUseGlassSurface && seekLensSupported && isVisible && overlay.Visibility == Visibility.Visible;
                 overlay.Background = active ? new SolidColorBrush(Colors.Transparent) : seekFallbackBg;
                 overlay.BorderBrush = seekBorderBrush;
                 overlay.BorderThickness = active ? new Thickness(1.0) : seekBorderThickness;
@@ -4147,17 +4150,43 @@ public sealed partial class MainWindow : Window
 
             if (SwitchingControlsBadge != null)
             {
-                bool badgeGlass = _isSwitchingControlsVisible &&
+                bool badgeGlass = canUseGlassSurface &&
+                    _isSwitchingControlsVisible &&
                     SwitchingControlsBadge.Visibility == Visibility.Visible &&
                     (fsVideoGlass || backdrop == AppThemeBackdrop.LiquidGlass);
+                bool badgeIsWindowed = badgeGlass && !IsFullscreenVideoActive;
+                bool badgeForceSmoked = !badgeIsWindowed;
+                double badgeLift = badgeIsWindowed ? 0.0 : 0.30;
+                double badgeMinBlur = 0.0;
+                ElementTheme badgeTheme = IsFullscreenVideoActive ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
+                if (badgeIsWindowed)
+                {
+                    if (!IsVideoPlaybackActive)
+                    {
+                        LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                    }
+                    ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                        SwitchingControlsBadge,
+                        null,
+                        out badgeTheme,
+                        out badgeForceSmoked,
+                        out badgeLift,
+                        out badgeMinBlur);
+                }
                 LiquidGlassVariant badgeVariant = useAcrylicVariant
                     ? LiquidGlassVariant.Acrylic
                     : (IsFullscreenVideoActive ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular);
                 SwitchingControlsBadge.Background = badgeGlass
-                    ? new SolidColorBrush(Colors.Transparent)
+                    ? (badgeIsWindowed
+                        ? Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                            badgeTheme == ElementTheme.Light,
+                            badgeForceSmoked || (badgeTheme == ElementTheme.Dark && badgeLift > 0.01))
+                        : new SolidColorBrush(Colors.Transparent))
                     : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xCC, 0x12, 0x14, 0x1A));
                 SwitchingControlsBadge.BorderBrush = badgeGlass
-                    ? ThemeHelper.GetFullscreenControlsBorderBrush()
+                    ? (badgeIsWindowed
+                        ? ThemeHelper.GetFlyoutBorderBrush(backdrop, badgeTheme)
+                        : ThemeHelper.GetFullscreenControlsBorderBrush())
                     : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0x38, byte.MaxValue, byte.MaxValue, byte.MaxValue));
                 ThemeHelper.UpdateHostLiquidGlassLens(
                     SwitchingControlsGlassHost,
@@ -4166,8 +4195,9 @@ public sealed partial class MainWindow : Window
                     explicitVariant: badgeVariant,
                     blurScale: 1.0,
                     refractionScale: useAcrylicVariant ? 0.0 : 1.0,
-                    forceDarkSmokedGlass: true,
-                    readabilityLift: 0.30);
+                    forceDarkSmokedGlass: badgeForceSmoked,
+                    readabilityLift: badgeLift,
+                    minimumBlurRadiusDip: badgeMinBlur);
             }
         }
         catch { }
@@ -4184,12 +4214,34 @@ public sealed partial class MainWindow : Window
             bool isLiquidGlass = overVideo
                 ? Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo
                 : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
-            bool active = isPipVisible && isLiquidGlass;
+            bool active = isPipVisible && isLiquidGlass &&
+                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                Services.Theme.SystemAccentProvider.IsTransparencyEnabled;
 
             LiquidGlassVariant variant = overVideo ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular;
-            bool forceSmoked = !overVideo;
-            double lift = !overVideo ? 0.25 : 0.0;
-            Brush glassBorder = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(72, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            ElementTheme pipTheme = overVideo ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
+            bool forceSmoked = false;
+            double lift = 0.0;
+            double minBlur = 0.0;
+            if (active && !overVideo)
+            {
+                LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    MiniPlayerGrid,
+                    null,
+                    out pipTheme,
+                    out forceSmoked,
+                    out lift,
+                    out minBlur);
+            }
+            Brush glassBorder = overVideo
+                ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(72, byte.MaxValue, byte.MaxValue, byte.MaxValue))
+                : ThemeHelper.GetFlyoutBorderBrush(AppThemeBackdrop.LiquidGlass, pipTheme);
+            Brush activeBg = overVideo
+                ? new SolidColorBrush(Colors.Transparent)
+                : Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                    pipTheme == ElementTheme.Light,
+                    forceSmoked || (pipTheme == ElementTheme.Dark && lift > 0.01));
 
             var iconButtons = new (Button? Btn, Border? Host, double Radius, Color RestoreBg)[]
             {
@@ -4202,7 +4254,7 @@ public sealed partial class MainWindow : Window
             foreach (var (btn, host, radius, restoreBg) in iconButtons)
             {
                 if (btn == null) continue;
-                btn.Background = active ? new SolidColorBrush(Colors.Transparent) : new SolidColorBrush(restoreBg);
+                btn.Background = active ? activeBg : new SolidColorBrush(restoreBg);
                 btn.BorderBrush = active ? glassBorder : null;
                 btn.BorderThickness = active ? new Thickness(1.0) : new Thickness(0.0);
                 ThemeHelper.UpdateHostLiquidGlassLens(
@@ -4211,7 +4263,8 @@ public sealed partial class MainWindow : Window
                     cornerRadius: radius,
                     explicitVariant: variant,
                     forceDarkSmokedGlass: forceSmoked,
-                    readabilityLift: lift);
+                    readabilityLift: lift,
+                    minimumBlurRadiusDip: minBlur);
             }
 
             if (MiniPlayPauseButton != null)
@@ -4259,7 +4312,8 @@ public sealed partial class MainWindow : Window
                     cornerRadius: 22.0,
                     explicitVariant: variant,
                     forceDarkSmokedGlass: forceSmoked,
-                    readabilityLift: lift);
+                    readabilityLift: lift,
+                    minimumBlurRadiusDip: minBlur);
             }
         }
         catch { }
@@ -4404,6 +4458,7 @@ public sealed partial class MainWindow : Window
         {
             FlyoutHelper.RefreshAllFlyouts();
             TransportBarElement?.ApplyVolumeFlyoutTheming();
+            TransportBarElement?.ApplyLiquidGlassTuneFlyoutTheming();
             if (StreamingCompactFlyout != null)
             {
                 ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
@@ -7044,10 +7099,13 @@ public sealed partial class MainWindow : Window
             var activeBackdrop = AppServices.Settings.Current.BackdropType;
             bool isStudioFrostedBar = activeBackdrop == AppThemeBackdrop.BackdropStudio
                 && AppServices.Settings.Current.StudioTransportBar == StudioTransportBarStyle.FrostedAcrylic;
+            bool isTextHeavyPage =
+                ContentFrame?.Content is SettingsPage or LumexSettingsPage or PlaylistsPage;
             bool overlapContentBehindBar =
                 activeBackdrop == AppThemeBackdrop.LiquidGlass &&
                 ActiveVideoStagePage == null &&
                 !(ContentFrame?.Content is VideoPage) &&
+                !isTextHeavyPage &&
                 barHeight > 0.0;
             // BackdropStudio FrostedAcrylic intentionally keeps RowSpan=1 (no card/poster bleed onto the scrubber).
             _ = isStudioFrostedBar;
@@ -7491,7 +7549,10 @@ public sealed partial class MainWindow : Window
                         {
                             _paneRoot.CornerRadius = new CornerRadius(0.0);
                         }
-                        Brush effectiveOverlayPaneBg = (enablePaneGlassLens && LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
+                        Brush effectiveOverlayPaneBg = (enablePaneGlassLens &&
+                            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                            Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                            LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
                             ? s_transparentNavBrush
                             : overlayPaneBrush;
                         if (!ReferenceEquals(_paneRoot.Background, effectiveOverlayPaneBg))
@@ -7557,8 +7618,12 @@ public sealed partial class MainWindow : Window
                         {
                             _paneRoot.CornerRadius = closedCorner;
                         }
+                        bool railLensCovers = enablePaneGlassLens &&
+                            !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive &&
+                            Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                            LiquidGlassUiBackdropService.Instance.HasUiSnapshot;
                         Brush? closedBg = (backdrop == AppThemeBackdrop.LiquidGlass && compactWidth > 0.0)
-                            ? overlayPaneBrush
+                            ? (railLensCovers ? s_transparentNavBrush : overlayPaneBrush)
                             : null;
                         if (!ReferenceEquals(_paneRoot.Background, closedBg))
                         {

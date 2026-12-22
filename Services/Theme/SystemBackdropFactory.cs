@@ -128,8 +128,11 @@ internal static class SystemBackdropFactory
 
         if (sheen <= 0.01)
         {
-            brush.GradientStops.Add(new GradientStop { Color = Colors.Transparent, Offset = 0.0 });
-            brush.GradientStops.Add(new GradientStop { Color = Colors.Transparent, Offset = 1.0 });
+            Color structuralHairline = isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0)
+                : Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+            brush.GradientStops.Add(new GradientStop { Color = structuralHairline, Offset = 0.0 });
+            brush.GradientStops.Add(new GradientStop { Color = structuralHairline, Offset = 1.0 });
             return brush;
         }
 
@@ -202,6 +205,18 @@ internal static class SystemBackdropFactory
 
     public static Brush GetPopupGlassUnderlayBrush(bool isLight, bool useSmokedCrystal)
     {
+        if (LiquidGlassVideoFrameService.IsHighContrastActive)
+        {
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 16, 16, 16));
+        }
+
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            return CreateLiquidGlassAcrylicBrush(isLight);
+        }
+
         if (LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
         {
             return s_transparentBrush;
@@ -222,7 +237,9 @@ internal static class SystemBackdropFactory
             AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             bool isFs = ThemeHelper.IsFullscreenPresentationActive;
             FullscreenControlsScheme fsScheme = ThemeHelper.GetEffectiveFullscreenScheme();
-            string key = $"{backdrop}_{isFs}_{fsScheme}_{bgScb.Color}_{bgScb.Opacity:F2}_{borderScb.Color}_{borderScb.Opacity:F2}_{borderThickness.Left:F1}_{effectiveTheme}";
+            bool isHighContrast = LiquidGlassVideoFrameService.IsHighContrastActive;
+            bool isTransparency = SystemAccentProvider.IsTransparencyEnabled;
+            string key = $"{backdrop}_{isFs}_{fsScheme}_{isHighContrast}_{isTransparency}_{bgScb.Color}_{bgScb.Opacity:F2}_{borderScb.Color}_{borderScb.Opacity:F2}_{borderThickness.Left:F1}_{effectiveTheme}";
             if (_cachedThemedMenuStyles.TryGetValue(key, out var cached))
             {
                 return cached;
@@ -248,7 +265,10 @@ internal static class SystemBackdropFactory
         Style style = new Style(typeof(MenuFlyoutPresenter));
         try
         {
-            string baseStyleKey = "LiquidGlassMenuFlyoutPresenterStyle";
+            AppThemeBackdrop activeBackdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+            string baseStyleKey = activeBackdrop == AppThemeBackdrop.LiquidGlass
+                ? "LiquidGlassMenuFlyoutPresenterStyle"
+                : "BaseThemedMenuFlyoutPresenterStyle";
             if (Application.Current?.Resources.TryGetValue(baseStyleKey, out var baseObj) == true && baseObj is Style baseStyle)
             {
                 style.BasedOn = baseStyle;

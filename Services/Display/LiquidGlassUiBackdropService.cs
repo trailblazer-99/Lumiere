@@ -170,6 +170,112 @@ public sealed class LiquidGlassUiBackdropService
         NotifySnapshotUpdated();
     }
 
+    internal enum GlassyPopupAdaptiveMode
+    {
+        ClearCrystal = 0,
+        TextFrost = 1,
+        SmokedObsidian = 2
+    }
+
+    internal readonly record struct GlassyPopupProbeResult(
+        GlassyPopupAdaptiveMode Mode,
+        double MeanLuma,
+        double AlphaCoverage,
+        double EdgeDensity);
+
+    internal static GlassyPopupProbeResult EvaluatePopupAdaptiveMode(ReadOnlySpan<byte> bgraPixels, int width, int height, bool isLightUi)
+    {
+        if (width <= 2 || height <= 2 || bgraPixels.Length < width * height * 4)
+        {
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, isLightUi ? 1.0 : 0.0, 0.0, 0.0);
+        }
+
+        int totalPixels = width * height;
+        int validCount = 0;
+        int darkCount = 0;
+        int brightCount = 0;
+        int colorfulCount = 0;
+        int edgeHits = 0;
+        int sampleCount = 0;
+        double lumaSum = 0.0;
+
+        for (int y = 0; y < height; y++)
+        {
+            int rowBase = y * width * 4;
+            int nextRowBase = Math.Min(height - 1, y + 1) * width * 4;
+            for (int x = 0; x < width; x++)
+            {
+                int i = rowBase + x * 4;
+                byte a = bgraPixels[i + 3];
+                sampleCount++;
+
+                if (x + 1 < width && y + 1 < height)
+                {
+                    int ir = i + 4;
+                    int id = nextRowBase + x * 4;
+                    double l0 = (0.299 * bgraPixels[i + 2] + 0.587 * bgraPixels[i + 1] + 0.114 * bgraPixels[i]) / 255.0;
+                    double lr = (0.299 * bgraPixels[ir + 2] + 0.587 * bgraPixels[ir + 1] + 0.114 * bgraPixels[ir]) / 255.0;
+                    double ld = (0.299 * bgraPixels[id + 2] + 0.587 * bgraPixels[id + 1] + 0.114 * bgraPixels[id]) / 255.0;
+                    double dAlpha = (Math.Abs(a - bgraPixels[ir + 3]) + Math.Abs(a - bgraPixels[id + 3])) / 255.0;
+                    double grad = Math.Abs(l0 - lr) + Math.Abs(l0 - ld) + dAlpha * 0.65;
+                    if (grad > 0.085)
+                    {
+                        edgeHits++;
+                    }
+                }
+
+                if (a <= 24)
+                {
+                    continue;
+                }
+
+                double invA = a < 255 ? 255.0 / a : 1.0;
+                double b = Math.Min(255.0, bgraPixels[i] * invA);
+                double g = Math.Min(255.0, bgraPixels[i + 1] * invA);
+                double r = Math.Min(255.0, bgraPixels[i + 2] * invA);
+
+                double luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                double chroma = (Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b))) / 255.0;
+
+                validCount++;
+                lumaSum += luma;
+                if (luma < 0.48) darkCount++;
+                if (luma > 0.56) brightCount++;
+                if (chroma > 0.12) colorfulCount++;
+            }
+        }
+
+        double alphaCoverage = (double)validCount / Math.Max(1, totalPixels);
+        double edgeDensity = (double)edgeHits / Math.Max(1, sampleCount);
+        double meanLuma = validCount > 0 ? lumaSum / validCount : (isLightUi ? 1.0 : 0.0);
+
+        if (isLightUi)
+        {
+            double darkFrac = validCount > 0 ? (double)darkCount / validCount : 0.0;
+            double colorfulFrac = validCount > 0 ? (double)colorfulCount / validCount : 0.0;
+            if (validCount > 0 && alphaCoverage >= 0.28 && (darkFrac >= 0.14 || meanLuma < 0.64 || (colorfulFrac >= 0.22 && meanLuma < 0.74)))
+            {
+                return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.SmokedObsidian, meanLuma, alphaCoverage, edgeDensity);
+            }
+            if (edgeDensity >= 0.045)
+            {
+                return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.TextFrost, meanLuma, alphaCoverage, edgeDensity);
+            }
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, meanLuma, alphaCoverage, edgeDensity);
+        }
+
+        double brightFrac = validCount > 0 ? (double)brightCount / validCount : 0.0;
+        if (validCount > 0 && (brightFrac >= 0.16 || meanLuma > 0.46))
+        {
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.SmokedObsidian, meanLuma, alphaCoverage, edgeDensity);
+        }
+        if (edgeDensity >= 0.045)
+        {
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.TextFrost, meanLuma, alphaCoverage, edgeDensity);
+        }
+        return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, meanLuma, alphaCoverage, edgeDensity);
+    }
+
     internal static bool EvaluateShouldUseSmokedGlass(ReadOnlySpan<byte> bgraPixels, bool isLightUi)
     {
         int validCount = 0;
@@ -218,13 +324,13 @@ public sealed class LiquidGlassUiBackdropService
         return brightFrac >= 0.16 || meanLuma > 0.46;
     }
 
-    public bool ShouldUseSmokedGlassForRect(Rect rectInRoot, bool isLightUi)
+    internal GlassyPopupProbeResult ProbePopupBackdropForRect(Rect rectInRoot, bool isLightUi)
     {
         if (!IsThemeActive || _rawSnapshot == null ||
             _capturedRectInRoot.Width <= 1 || _capturedRectInRoot.Height <= 1 ||
             rectInRoot.Width <= 1 || rectInRoot.Height <= 1)
         {
-            return false;
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, isLightUi ? 1.0 : 0.0, 0.0, 0.0);
         }
 
         try
@@ -236,7 +342,7 @@ public sealed class LiquidGlassUiBackdropService
             double interBottom = Math.Min(rectInRoot.Bottom, liveRect.Bottom);
             if (interRight <= interLeft + 2.0 || interBottom <= interTop + 2.0)
             {
-                return false;
+                return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, isLightUi ? 1.0 : 0.0, 0.0, 0.0);
             }
 
             double texW = _rawSnapshot.SizeInPixels.Width;
@@ -250,18 +356,21 @@ public sealed class LiquidGlassUiBackdropService
             double ry1 = Math.Clamp((interBottom - liveRect.Y) * sy, ry0 + 1.0, texH);
             if (rx1 <= rx0 + 1.0 || ry1 <= ry0 + 1.0)
             {
-                return false;
+                return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, isLightUi ? 1.0 : 0.0, 0.0, 0.0);
             }
 
+            const int probeSize = 32;
             CanvasDevice device = _rawSnapshot.Device;
             LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(device);
-            if (_lumaProbeTarget == null || !ReferenceEquals(_lumaProbeTarget.Device, device))
+            if (_lumaProbeTarget == null ||
+                _lumaProbeTarget.SizeInPixels.Width != probeSize ||
+                !ReferenceEquals(_lumaProbeTarget.Device, device))
             {
                 try { _lumaProbeTarget?.Dispose(); } catch { }
                 _lumaProbeTarget = new CanvasRenderTarget(
                     device,
-                    16f,
-                    16f,
+                    probeSize,
+                    probeSize,
                     96f,
                     DirectXPixelFormat.B8G8R8A8UIntNormalized,
                     CanvasAlphaMode.Premultiplied);
@@ -272,20 +381,23 @@ public sealed class LiquidGlassUiBackdropService
                 ds.Clear(Colors.Transparent);
                 ds.DrawImage(
                     _rawSnapshot,
-                    new Rect(0, 0, 16, 16),
+                    new Rect(0, 0, probeSize, probeSize),
                     new Rect(rx0, ry0, rx1 - rx0, ry1 - ry0),
                     1.0f,
                     CanvasImageInterpolation.Linear);
             }
 
             byte[] pixels = _lumaProbeTarget.GetPixelBytes();
-            return EvaluateShouldUseSmokedGlass(pixels, isLightUi);
+            return EvaluatePopupAdaptiveMode(pixels, probeSize, probeSize, isLightUi);
         }
         catch
         {
-            return false;
+            return new GlassyPopupProbeResult(GlassyPopupAdaptiveMode.ClearCrystal, isLightUi ? 1.0 : 0.0, 0.0, 0.0);
         }
     }
+
+    public bool ShouldUseSmokedGlassForRect(Rect rectInRoot, bool isLightUi) =>
+        ProbePopupBackdropForRect(rectInRoot, isLightUi).Mode == GlassyPopupAdaptiveMode.SmokedObsidian;
 
     private Rect GetLiveScrollAdjustedRect()
     {
@@ -317,7 +429,16 @@ public sealed class LiquidGlassUiBackdropService
         {
             return (null, default);
         }
-        return (_rawSnapshot, GetLiveScrollAdjustedRect());
+        Rect liveRect = GetLiveScrollAdjustedRect();
+        if (_excludedMaskRectInRoot.HasValue)
+        {
+            long rawVer = Volatile.Read(ref _rawVersion);
+            if (EnsureFrostedUiSnapshotRendered(_rawSnapshot.Device, rawVer, targetBlur: 0.0) && _frostedSnapshot != null)
+            {
+                return (_frostedSnapshot, liveRect);
+            }
+        }
+        return (_rawSnapshot, liveRect);
     }
 
     /// <summary>
