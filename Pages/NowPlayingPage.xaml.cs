@@ -189,8 +189,8 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         ApplyVideoPosterDimensions(isStackedNarrow || isCompact);
 
         double lowerCardHeight = isStackedNarrow
-            ? Math.Clamp(safeHeight - (ViewModel.IsVideo ? targetVideoHeight : targetArtSize) - 210.0, 140.0, 240.0)
-            : (ViewModel.IsVideo ? Math.Clamp(safeHeight - 330.0, 180.0, 300.0) : 240.0);
+            ? Math.Clamp(safeHeight - (ViewModel.IsVideo ? targetVideoHeight : targetArtSize) - 240.0, 140.0, 240.0)
+            : (ViewModel.IsVideo ? Math.Clamp(safeHeight - 360.0, 150.0, 300.0) : Math.Clamp(safeHeight - 360.0, 180.0, 240.0));
         if (LyricsCard != null)
         {
             LyricsCard.Height = lowerCardHeight;
@@ -202,7 +202,8 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
 
         if (ContentGrid != null)
         {
-            ContentGrid.Margin = isCompact ? new Thickness(16, 36, 16, 20) : new Thickness(32, 44, 32, 24);
+            // Reserve bottom clearance so cards and visualizer never clip behind the floating TransportBar.
+            ContentGrid.Margin = isCompact ? new Thickness(16, 40, 16, 92) : new Thickness(32, 48, 32, 96);
         }
 
         if (IsHostingVideoOnScreen)

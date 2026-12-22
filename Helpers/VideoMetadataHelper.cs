@@ -719,11 +719,18 @@ public static class VideoMetadataHelper
         return PickBestTmdbMatch(results, query, parsedYear);
     }
 
+    private static bool IsRemoteHttpUri(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+         value.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
     public static async Task<bool> PopulateTmdbDataAsync(MediaItem item, ITmdbService? tmdbService = null)
     {
         if (item == null || item.IsFolder) return false;
 
-        if (IsLikelyPersonalOrScreenRecording(item.Title, item.SourcePath))
+        string? lookupPath = item.IsLumexStream || IsRemoteHttpUri(item.SourcePath) ? null : item.SourcePath;
+
+        if (!item.IsLumexStream && IsLikelyPersonalOrScreenRecording(item.Title, lookupPath))
         {
             bool healed = false;
             string fallbackYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpperInvariant() : "VIDEO";
@@ -799,9 +806,9 @@ public static class VideoMetadataHelper
 
         string? year = null;
         var yearRegex = new Regex(@"\b((?:19|20)\d{2})\b");
-        if (!string.IsNullOrEmpty(item.SourcePath))
+        if (!string.IsNullOrEmpty(lookupPath))
         {
-            var match = yearRegex.Match(Path.GetFileName(item.SourcePath));
+            var match = yearRegex.Match(Path.GetFileName(lookupPath));
             if (match.Success) year = match.Groups[1].Value;
         }
         if (string.IsNullOrEmpty(year) && !string.IsNullOrEmpty(item.Title))
@@ -817,16 +824,16 @@ public static class VideoMetadataHelper
         bool needsDetailsRefresh = IsPlaceholderDirector(item.Director) ||
                                    string.IsNullOrWhiteSpace(item.OfficialTitle) ||
                                    string.IsNullOrWhiteSpace(item.Description);
+        string titleSource = !string.IsNullOrWhiteSpace(lookupPath) ? Path.GetFileNameWithoutExtension(lookupPath) : (item.Title ?? string.Empty);
         bool exactOfficialTitleMatch = !string.IsNullOrWhiteSpace(item.OfficialTitle) &&
                                        string.Equals(
-                                           LocalMediaMatcher.CleanTitleForComparison(CleanVideoTitle(Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title))),
+                                           LocalMediaMatcher.CleanTitleForComparison(CleanVideoTitle(titleSource)),
                                            LocalMediaMatcher.CleanTitleForComparison(item.OfficialTitle),
                                            StringComparison.OrdinalIgnoreCase);
 
         if (hasOnlineMetadata && !needsDetailsRefresh && episodeLookup == null)
         {
-            var fn = Path.GetFileNameWithoutExtension(item.SourcePath ?? item.Title);
-            var ct = CleanVideoTitle(fn);
+            var ct = CleanVideoTitle(titleSource);
             if (!string.IsNullOrEmpty(year) && !string.IsNullOrEmpty(item.ReleaseYear) && item.ReleaseYear.Length == 4 && item.ReleaseYear != year)
             {
                 // Bypassed early return to correct incorrect metadata match
@@ -848,8 +855,8 @@ public static class VideoMetadataHelper
             return false;
         }
 
-        // Default fallback to show file format
-        if (string.IsNullOrEmpty(item.ReleaseYear) || item.ReleaseYear.Length != 4)
+        // Default fallback to show file format (only when missing so existing years/labels aren't clobbered)
+        if (string.IsNullOrEmpty(item.ReleaseYear) || (item.ReleaseYear.Length != 4 && !string.Equals(item.ReleaseYear, "VIDEO", StringComparison.OrdinalIgnoreCase)))
         {
             item.ReleaseYear = !string.IsNullOrEmpty(item.FileExtension) ? item.FileExtension.TrimStart('.').ToUpper() : "VIDEO";
         }
@@ -872,11 +879,11 @@ public static class VideoMetadataHelper
                     markAsEpisode: true);
             }
 
-            string rawName = Path.GetFileNameWithoutExtension(!string.IsNullOrWhiteSpace(item.SourcePath) ? item.SourcePath : item.Title);
-            var cleanTitle = CleanVideoTitle(!string.IsNullOrWhiteSpace(item.SourcePath) ? item.SourcePath : item.Title);
+            string rawName = !string.IsNullOrWhiteSpace(lookupPath) ? Path.GetFileNameWithoutExtension(lookupPath) : (item.Title ?? string.Empty);
+            var cleanTitle = CleanVideoTitle(!string.IsNullOrWhiteSpace(lookupPath) ? lookupPath : (item.Title ?? string.Empty));
             if (string.IsNullOrWhiteSpace(cleanTitle)) return false;
 
-            var folderContext = TryInferSeriesFolderContext(item.SourcePath, rawName);
+            var folderContext = !string.IsNullOrWhiteSpace(lookupPath) ? TryInferSeriesFolderContext(lookupPath, rawName) : null;
             var tvSearchCache = new Dictionary<string, List<TmdbMedia>>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Inside a non-generic show/season folder without an explicit movie year, check Show + Episode Name first

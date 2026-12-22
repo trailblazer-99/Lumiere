@@ -312,6 +312,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             PlayerSidebarGrid.ColumnSpacing = 16;
             VideoListBorder.Visibility = Visibility.Visible;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Collapsed;
+            if (LumexPlayerHudBar != null) LumexPlayerHudBar.Margin = new Thickness(16, 16, 16, 0);
         }
         else
         {
@@ -319,6 +320,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             PlayerSidebarGrid.ColumnSpacing = 0;
             VideoListBorder.Visibility = Visibility.Collapsed;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Visible;
+            if (LumexPlayerHudBar != null) LumexPlayerHudBar.Margin = new Thickness(16, 16, 112, 0);
         }
         RefreshQueueToggleGlassyChrome();
     }

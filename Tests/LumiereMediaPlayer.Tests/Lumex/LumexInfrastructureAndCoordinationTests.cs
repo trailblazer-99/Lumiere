@@ -2966,6 +2966,108 @@ public class LumexInfrastructureAndCoordinationTests
         }
     }
 
+    [TestMethod]
+    public async Task LoopbackRangeHttpServer_SubtitleRoutes_PreserveExtensionAndUtf8Mime()
+    {
+        await using var bridge = new LoopbackRangeHttpServer();
+        var sid = Guid.NewGuid();
+        var subId = Guid.NewGuid();
+        var uri = bridge.RegisterSubtitle(sid, "tok123", subId, "vtt",
+            _ => Task.FromResult<ReadOnlyMemory<byte>>(Encoding.UTF8.GetBytes("WEBVTT\n\n00:00.000 --> 00:02.000\nHello")));
+
+        StringAssert.EndsWith(uri.AbsolutePath, ".vtt");
+        using var http = new HttpClient();
+        var resp = await http.GetAsync(uri);
+        Assert.IsTrue(resp.IsSuccessStatusCode);
+        Assert.AreEqual("text/vtt", resp.Content.Headers.ContentType?.MediaType);
+        StringAssert.Contains(await resp.Content.ReadAsStringAsync(), "Hello");
+    }
+
+    [TestMethod]
+    public async Task ViewerStreamCoordinator_AutoSwitchVariable_HonorsRequestedRungEvenWhenHostPreflightPicksLowerRung()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_stepup_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+        var shareGuard = new CanonicalShareGuard();
+        var hostId = new PeerId("dddd4444");
+        var viewerId = new PeerId("eeee5555");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "Ramp Movie", null, null, null,
+            30_000_000_000L, TimeSpan.FromMinutes(120), ".mkv", "hevc", "eac3",
+            24_000_000, 3840, 2160, 24.0, "HDR10", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = viewerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var openedProfiles = new List<string>();
+        var hostConn = new LoopbackPairConnection { RemotePeerId = viewerId };
+        var viewerConn = new LoopbackPairConnection { RemotePeerId = hostId };
+        hostConn.Partner = viewerConn;
+        viewerConn.Partner = hostConn;
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new ProfileRecordingTranscoder(openedProfiles), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        await using var httpBridge = new LoopbackRangeHttpServer();
+        await using var coordinator = new ViewerStreamCoordinator(httpBridge);
+
+        hostConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) _ = Task.Run(() => hostShare.HandleControlMessageAsync(viewerId, trust, hostConn, env, CancellationToken.None));
+        };
+        viewerConn.ControlMessageReceived += (_, bytes) =>
+        {
+            var env = WireControlEnvelope.Decode(bytes.Span);
+            if (env != null) coordinator.HandleControlMessage(env);
+        };
+        viewerConn.BulkFrameReceived += (_, bytes) =>
+        {
+            if (BulkFrameHeader.TryRead(bytes.Span, out var header))
+            {
+                coordinator.HandleBulkFrame(in header, bytes.Span.Slice(BulkFrameHeader.EncodedSize, header.PayloadLength));
+            }
+        };
+
+        try
+        {
+            _ = await coordinator.StartStreamAsync(viewerConn, "Host", vItem, new PeerCapabilities(), StreamQualityPreference.Auto);
+            // Host preflight for 21.39 Mbps picks 1080p_high (1.45x margin), while startup ramp explicitly requests 1440p_bal (1.25x margin).
+            await coordinator.AutoSwitchVariableAsync(AbrProfile.StandardLadder[4], ewmaBps: 21_390_453L, preserveStepDownCooldown: false);
+            lock (openedProfiles)
+            {
+                Assert.IsTrue(openedProfiles.Contains("1440p_bal"), $"Expected 1440p_bal, saw: {string.Join(",", openedProfiles)}");
+            }
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    private sealed class ProfileRecordingTranscoder(List<string> profiles) : IHardwareTranscoder
+    {
+        public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>
+            Task.FromResult(new HardwareEncoderCapabilities(true, "ProfileStub", false, true, Array.Empty<string>()));
+
+        public Task<ITranscodeSession> OpenSessionAsync(TranscodeRequest request, CancellationToken ct)
+        {
+            lock (profiles) profiles.Add(request.TargetProfile.Id);
+            return Task.FromResult<ITranscodeSession>(new ProfileStubSession(request));
+        }
+
+        private sealed class ProfileStubSession(TranscodeRequest req) : ITranscodeSession
+        {
+            public Guid SessionId => req.SessionId;
+            public string EncoderName => "ProfileStub";
+            public double SegmentDurationSeconds => req.SegmentDurationSeconds;
+            public string? CompatibilityWarning => null;
+            public Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct) => Task.FromResult(new ReadOnlyMemory<byte>([1, 2, 3, 4]));
+            public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) => Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class CountingTranscoder(int segmentCount) : IHardwareTranscoder
     {
         public int OpenCount;

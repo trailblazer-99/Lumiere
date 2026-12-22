@@ -464,4 +464,40 @@ public class LumexDomainTests
             IsInStartupRamp: true));
         Assert.IsFalse(direct.ShouldSwitch);
     }
+
+    [TestMethod]
+    public void AbrDecisionEngine_WarnsOnStarvedLockedProfile_AndOnAuto480pFloor()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Locked 4K on a 5 Mbps WAN link: brief dip doesn't flash, sustained >= 1.5s warns without switching.
+        var brief = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 5_000_000, 3.0, true, false, t0));
+        Assert.IsFalse(brief.ShowLowThroughputWarning);
+        Assert.IsFalse(brief.ShouldSwitch);
+
+        var sustained = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 5_000_000, 3.0, true, false, t0.AddSeconds(2.0)));
+        Assert.IsTrue(sustained.ShowLowThroughputWarning);
+        Assert.IsFalse(sustained.ShouldSwitch);
+
+        // Sustained recovered throughput lifts EWMA above 4K * 0.90 (31.5 Mbps) and clears the warning cleanly.
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 100_000_000, 20.0, true, false, t0.AddSeconds(4.0)));
+        var recovered = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 100_000_000, 20.0, true, false, t0.AddSeconds(6.0)));
+        Assert.IsFalse(recovered.ShowLowThroughputWarning);
+
+        // Auto on 480p floor with < 1.35 Mbps warns instead of staying silent.
+        engine.Reset(800_000);
+        var autoFloor = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[0], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 800_000, 6.0, true, false, t0.AddSeconds(10.0)));
+        Assert.IsTrue(autoFloor.ShowLowThroughputWarning);
+    }
 }

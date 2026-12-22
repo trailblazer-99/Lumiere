@@ -637,20 +637,48 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
 
         var sidecarSubs = new List<(Guid, string, string)>();
         var virtualSubs = new List<VirtualSubtitleTrack>();
+        var seenSubPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string? dir = fi.DirectoryName;
             if (!string.IsNullOrEmpty(dir))
             {
+                void AddSubtitleCandidate(string candidate)
+                {
+                    if (!seenSubPaths.Add(candidate)) return;
+                    string subExt = Path.GetExtension(candidate);
+                    if (!SupportedSubtitleExtensions.Contains(subExt)) return;
+
+                    Guid subId = CreateDeterministicGuid($"sub|{virtualId:N}|{candidate.ToLowerInvariant()}");
+                    string fmt = subExt.TrimStart('.').ToLowerInvariant();
+                    string subStem = Path.GetFileNameWithoutExtension(candidate);
+                    string lang = Playback.PlaybackChapterService.InferSubtitleLanguage(subStem, baseName);
+                    string label = string.IsNullOrWhiteSpace(lang) || string.Equals(lang, "und", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetFileName(candidate)
+                        : $"{Path.GetFileName(candidate)} ({lang.ToUpperInvariant()})";
+                    sidecarSubs.Add((subId, candidate, fmt));
+                    virtualSubs.Add(new VirtualSubtitleTrack(subId, lang, fmt, label));
+                }
+
                 foreach (string candidate in Directory.EnumerateFiles(dir, $"{baseName}*"))
                 {
-                    string subExt = Path.GetExtension(candidate);
-                    if (SupportedSubtitleExtensions.Contains(subExt))
+                    AddSubtitleCandidate(candidate);
+                }
+
+                foreach (string subFolderName in new[] { "Subs", "Subtitles" })
+                {
+                    string subDir = Path.Combine(dir, subFolderName);
+                    if (!Directory.Exists(subDir)) continue;
+
+                    // Single-movie folders commonly place "English.srt" inside Subs\; match exact stem first, or include all sidecars when the video folder holds only one video.
+                    var candidates = Directory.EnumerateFiles(subDir).Where(p => SupportedSubtitleExtensions.Contains(Path.GetExtension(p))).ToList();
+                    var matching = candidates.Where(p => Path.GetFileNameWithoutExtension(p).StartsWith(baseName, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var toAdd = matching.Count > 0
+                        ? matching
+                        : (Directory.EnumerateFiles(dir).Count(p => SupportedVideoExtensions.Contains(Path.GetExtension(p))) <= 1 ? candidates : new List<string>());
+                    foreach (string candidate in toAdd)
                     {
-                        Guid subId = CreateDeterministicGuid($"sub|{virtualId:N}|{candidate.ToLowerInvariant()}");
-                        string fmt = subExt.TrimStart('.').ToLowerInvariant();
-                        sidecarSubs.Add((subId, candidate, fmt));
-                        virtualSubs.Add(new VirtualSubtitleTrack(subId, "und", fmt, Path.GetFileName(candidate)));
+                        AddSubtitleCandidate(candidate);
                     }
                 }
             }

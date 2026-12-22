@@ -91,8 +91,10 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
         string format,
         Func<CancellationToken, Task<ReadOnlyMemory<byte>>> readSubtitleAsync)
     {
-        string path = $"/sub/{sessionId:N}/{subtitleId:N}";
-        _routes[path] = new SubtitleRoute(sessionId, sessionToken, format, readSubtitleAsync);
+        string ext = string.IsNullOrWhiteSpace(format) ? "srt" : format.Trim().TrimStart('.').ToLowerInvariant();
+        if (ext is not ("srt" or "vtt" or "ass" or "ssa")) ext = "srt";
+        string path = $"/sub/{sessionId:N}/{subtitleId:N}.{ext}";
+        _routes[path] = new SubtitleRoute(sessionId, sessionToken, ext, readSubtitleAsync);
         TrackSessionKey(sessionId, path);
         return new Uri($"http://127.0.0.1:{_port}{path}?token={Uri.EscapeDataString(sessionToken)}");
     }
@@ -234,7 +236,22 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
                     }
 
                     var subBytes = await sub.ReadSubtitleAsync(socketCts.Token).ConfigureAwait(false);
-                    string mime = sub.Format.Equals("vtt", StringComparison.OrdinalIgnoreCase) ? "text/vtt" : "application/x-subrip";
+                    if (subBytes.IsEmpty)
+                    {
+                        await WriteStatusAsync(stream, "404 Not Found", socketCts.Token).ConfigureAwait(false);
+                        return;
+                    }
+                    string mime = sub.Format.ToLowerInvariant() switch
+                    {
+                        "vtt" => "text/vtt; charset=utf-8",
+                        "ass" or "ssa" => "text/x-ssa; charset=utf-8",
+                        _ => "application/x-subrip; charset=utf-8"
+                    };
+                    if (string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await WriteBytesResponseAsync(stream, "200 OK", mime, ReadOnlyMemory<byte>.Empty, socketCts.Token).ConfigureAwait(false);
+                        return;
+                    }
                     await WriteBytesResponseAsync(stream, "200 OK", mime, subBytes, socketCts.Token).ConfigureAwait(false);
                     return;
                 }

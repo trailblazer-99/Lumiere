@@ -426,13 +426,24 @@
 
                 <Button
                     x:Name="LumexStreamButton"
-                    AutomationProperties.Name="Lumex peer stream quality and telemetry"
+                    AutomationProperties.Name="Lumex peer stream quality and health"
                     Style="{StaticResource TransportIconButtonStyle}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
-                    ToolTipService.ToolTip="Lumex Quality &amp; Telemetry"
+                    ToolTipService.ToolTip="Lumex Quality &amp; Stream Health"
                     Visibility="Collapsed">
-                    <FontIcon x:Name="LumexStreamIcon" FontSize="16" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                    <Grid Width="22" Height="22">
+                        <FontIcon x:Name="LumexStreamIcon" FontSize="16" Glyph="&#xE968;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Ellipse
+                            x:Name="LumexHealthBadgeDot"
+                            Width="7"
+                            Height="7"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                            Stroke="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                            StrokeThickness="1" />
+                    </Grid>
                     <Button.Flyout>
                         <Flyout x:Name="LumexFlyout" Placement="Top" Opening="OnLumexFlyoutOpening" helpers:FlyoutHelper.FollowBackdrop="True">
                             <Flyout.FlyoutPresenterStyle>

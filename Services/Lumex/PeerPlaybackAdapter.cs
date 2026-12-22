@@ -436,16 +436,22 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                     prepared.Media,
                     new[] { new PooledMediaSource(prepared.OwnerPeerId, prepared.PeerDisplayName, false, true, TransportLinkType.WanStunDirectP2P, prepared.Media) }));
 
+            var (cleanedMovieTitle, extractedYear, _) = VideoMetadataHelper.CleanTitleAndExtractYear(prepared.Media.Title, null);
             string displayTitle = epInfo != null
                 ? LumexLibraryConsolidator.FormatEpisodeDisplayTitle(epInfo)
-                : prepared.Media.Title;
+                : (!string.IsNullOrWhiteSpace(cleanedMovieTitle) ? cleanedMovieTitle : prepared.Media.Title);
+
+            string? resolvedYear = !string.IsNullOrWhiteSpace(prepared.Media.ReleaseYear) &&
+                                   prepared.Media.ReleaseYear.Length == 4
+                ? prepared.Media.ReleaseYear
+                : extractedYear?.ToString();
 
             string effectiveHdrFormat = prepared.InitialTier == ActivePlaybackTier.DirectByteRange || prepared.OutputPreservesHdr
                 ? prepared.Media.HdrFormat
                 : "SDR";
             string effectiveCodec = prepared.InitialTier == ActivePlaybackTier.VariableSegmented
                 ? "H.264"
-                : prepared.Media.VideoCodec;
+                : FormatCodecLabel(prepared.Media.VideoCodec);
 
             double? resumeOverride = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
                 ? (seekSeconds > 0 ? seekSeconds : (double?)null)
@@ -468,7 +474,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 posterUrl: resolvedPoster,
                 backdropUrl: resolvedBackdrop,
                 logoUrl: resolvedLogo,
-                releaseYear: prepared.Media.ReleaseYear,
+                releaseYear: resolvedYear,
                 lumexPeerId: !prepared.OwnerPeerId.IsEmpty ? prepared.OwnerPeerId.Value : null,
                 lumexVirtualMediaId: prepared.Media.VirtualMediaId,
                 seriesTitle: epInfo?.SeriesTitle,
@@ -477,6 +483,12 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 episodeTitle: epInfo?.EpisodeTitle,
                 resumePositionOverrideSeconds: resumeOverride,
                 streamStartOffsetSeconds: streamStartOffset);
+
+            var activeTrack = _playbackSession.CurrentTrack;
+            if (activeTrack != null && (string.IsNullOrWhiteSpace(activeTrack.PosterUrl) || string.IsNullOrWhiteSpace(activeTrack.BackdropUrl) || string.IsNullOrWhiteSpace(activeTrack.Description)))
+            {
+                _ = EnrichActivePeerTrackAsync(activeTrack, prepared.OwnerPeerId, prepared.Media.VirtualMediaId);
+            }
 
             if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)
             {
@@ -520,6 +532,75 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             MaxDecodeWidth = 3840,
             MaxDecodeHeight = 2160
         };
+    }
+
+    public static string FormatCodecLabel(string? rawCodec)
+    {
+        if (string.IsNullOrWhiteSpace(rawCodec)) return "Unknown";
+        string lower = rawCodec.Trim().ToLowerInvariant();
+        if (lower.Contains("hevc") || lower.Contains("h265") || lower.Contains("h.265") || lower.Contains("hev1") || lower.Contains("hvc1")) return "HEVC (H.265)";
+        if (lower.Contains("avc") || lower.Contains("h264") || lower.Contains("h.264")) return "H.264 (AVC)";
+        if (lower.Contains("av1") || lower.Contains("av01")) return "AV1";
+        if (lower.Contains("vp9")) return "VP9";
+        if (lower.Contains("vp8")) return "VP8";
+        return rawCodec.Trim();
+    }
+
+    private async Task EnrichActivePeerTrackAsync(MediaItem activeTrack, PeerId ownerPeerId, Guid virtualMediaId)
+    {
+        try
+        {
+            string cachedPoster = System.IO.Path.Combine(_localShares.PeerPostersCacheDirectory, $"{virtualMediaId:N}.jpg");
+            if (!System.IO.File.Exists(cachedPoster) && !ownerPeerId.IsEmpty)
+            {
+                byte[]? bytes = await _mesh.FetchPeerPosterAsync(ownerPeerId, virtualMediaId).ConfigureAwait(false);
+                if (bytes is { Length: > 0 and <= 512 * 1024 })
+                {
+                    System.IO.Directory.CreateDirectory(_localShares.PeerPostersCacheDirectory);
+                    await System.IO.File.WriteAllBytesAsync(cachedPoster, bytes).ConfigureAwait(false);
+                }
+            }
+
+            if (System.IO.File.Exists(cachedPoster))
+            {
+                _dispatcher.TryEnqueue(() =>
+                {
+                    if (string.IsNullOrWhiteSpace(activeTrack.PosterUrl)) activeTrack.PosterUrl = cachedPoster;
+                    if (string.IsNullOrWhiteSpace(activeTrack.BackdropUrl)) activeTrack.BackdropUrl = cachedPoster;
+                });
+            }
+
+            bool enriched = await VideoMetadataHelper.PopulateTmdbDataAsync(activeTrack).ConfigureAwait(false);
+            if (enriched || System.IO.File.Exists(cachedPoster))
+            {
+                BackfillHistoryItemFromTrack(activeTrack);
+                await AppServices.History.SaveHistoryAsync().ConfigureAwait(false);
+            }
+        }
+        catch { }
+    }
+
+    private void BackfillHistoryItemFromTrack(MediaItem track)
+    {
+        _dispatcher.TryEnqueue(() =>
+        {
+            foreach (var h in AppServices.History.RecentlyPlayed)
+            {
+                if (!h.IsLumexStream) continue;
+                bool match = (track.LumexVirtualMediaId.HasValue && h.LumexVirtualMediaId == track.LumexVirtualMediaId) ||
+                             (!string.IsNullOrEmpty(track.Id) && string.Equals(h.Id, track.Id, StringComparison.OrdinalIgnoreCase));
+                if (!match) continue;
+                if (!string.IsNullOrWhiteSpace(track.PosterUrl)) h.PosterUrl = track.PosterUrl;
+                if (!string.IsNullOrWhiteSpace(track.BackdropUrl)) h.BackdropUrl = track.BackdropUrl;
+                if (!string.IsNullOrWhiteSpace(track.LogoUrl)) h.LogoUrl = track.LogoUrl;
+                if (!string.IsNullOrWhiteSpace(track.ReleaseYear) && track.ReleaseYear.Length == 4) h.ReleaseYear = track.ReleaseYear;
+                if (!string.IsNullOrWhiteSpace(track.OfficialTitle)) h.OfficialTitle = track.OfficialTitle;
+                if (!string.IsNullOrWhiteSpace(track.Description)) h.Description = track.Description;
+                if (!string.IsNullOrWhiteSpace(track.Director)) h.Director = track.Director;
+                if (!string.IsNullOrWhiteSpace(track.Genre)) h.Genre = track.Genre;
+                if (!string.IsNullOrWhiteSpace(track.Codec)) h.Codec = track.Codec;
+            }
+        });
     }
 
     private string? ResolvePosterForPlayback(VirtualMediaItem media)

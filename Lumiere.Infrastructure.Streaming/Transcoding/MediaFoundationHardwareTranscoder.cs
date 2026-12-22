@@ -131,6 +131,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     private readonly string _hardwareEncoderName;
     private volatile string _activeEncoderName;
     private volatile bool _outputIsHdr;
+    private bool _attemptedSurroundAudio;
     private Task? _pumpTask;
     private string? _compatibilityWarning;
     private string _diagnosticStage = "Init";
@@ -190,9 +191,10 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
         try
         {
+            bool allowSurround = _request.VideoCopyOnly || _request.TargetProfile.TargetAudioBps >= 256_000;
             if (_request.VideoCopyOnly)
             {
-                if (RunTranscodeLoopWindows(videoCopyOnly: true) || _pumpCts.IsCancellationRequested)
+                if (RunTranscodeLoopWindows(videoCopyOnly: true, allowSurroundAudio: allowSurround) || _pumpCts.IsCancellationRequested)
                 {
                     return;
                 }
@@ -202,13 +204,29 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 _activeEncoderName = _hardwareEncoderName;
                 _outputIsHdr = false;
                 _boxSink.ResetBeforeRetry();
-                RunTranscodeLoopWindows(videoCopyOnly: false);
+                if (!RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround) &&
+                    !_pumpCts.IsCancellationRequested &&
+                    _attemptedSurroundAudio &&
+                    _samplesWritten == 0)
+                {
+                    _compatibilityWarning = null;
+                    _boxSink.ResetBeforeRetry();
+                    RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false);
+                }
             }
             else
             {
                 _activeEncoderName = _hardwareEncoderName;
                 _outputIsHdr = false;
-                RunTranscodeLoopWindows(videoCopyOnly: false);
+                if (!RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround) &&
+                    !_pumpCts.IsCancellationRequested &&
+                    _attemptedSurroundAudio &&
+                    _samplesWritten == 0)
+                {
+                    _compatibilityWarning = null;
+                    _boxSink.ResetBeforeRetry();
+                    RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false);
+                }
             }
         }
         finally
@@ -218,8 +236,9 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     }
 
     [SupportedOSPlatform("windows")]
-    private unsafe bool RunTranscodeLoopWindows(bool videoCopyOnly)
+    private unsafe bool RunTranscodeLoopWindows(bool videoCopyOnly, bool allowSurroundAudio)
     {
+        _attemptedSurroundAudio = false;
         IntPtr d3dDevice = IntPtr.Zero;
         IntPtr d3dCtx = IntPtr.Zero;
         IntPtr dxgiManager = IntPtr.Zero;
@@ -305,7 +324,14 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
 
             hasVideo = TryConfigureReaderVideo(sourceReader, _request.TargetProfile, videoCopyOnly, out uint videoNativeStreamIdx, out uint srcW, out uint srcH, out ulong frameRatePacked, out Guid videoInSubtype, out IntPtr sourceVideoType, out bool sourceIsHdr);
-            bool hasAudio = TryConfigureReaderAudio(sourceReader, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels);
+            bool hasAudio = TryConfigureReaderAudio(sourceReader, allowSurroundAudio, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels, out uint audioChannelMask);
+            _attemptedSurroundAudio = allowSurroundAudio && audioChannels > 2;
+            if (!videoCopyOnly)
+            {
+                _activeEncoderName = hasAudio
+                    ? $"{_hardwareEncoderName} ({(audioChannels > 2 ? "5.1 AAC" : "Stereo AAC")})"
+                    : _hardwareEncoderName;
+            }
             if (videoCopyOnly)
             {
                 _outputIsHdr = hasVideo && sourceIsHdr;
@@ -346,7 +372,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             }
             if (hasAudio)
             {
-                audioOutType = BuildTargetAudioType(_request.TargetProfile, audioRate, audioChannels);
+                audioOutType = BuildTargetAudioType(_request.TargetProfile, audioRate, audioChannels, audioChannelMask);
             }
 
             ThrowIfFailed(MFCreateFMPEG4MediaSink(mfByteStream, videoOutType, audioOutType, out mediaSink), "MFCreateFMPEG4MediaSink");
@@ -657,11 +683,12 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         }
     }
 
-    private static bool TryConfigureReaderAudio(IntPtr reader, out uint selectedStreamIdx, out uint sampleRate, out uint channels)
+    private static bool TryConfigureReaderAudio(IntPtr reader, bool allowSurroundAudio, out uint selectedStreamIdx, out uint sampleRate, out uint channels, out uint channelMask)
     {
         selectedStreamIdx = 1;
         sampleRate = 48000;
         channels = 2;
+        channelMask = 0;
 
         // Scan all audio streams in order so containers where Track 1 is undecodable TrueHD/DTS-HD
         // automatically fall back to a natively decodable secondary E-AC3/AC3/AAC audio track.
@@ -686,33 +713,45 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     candidateRate = sr == 44100u ? 44100u : 48000u;
                 }
 
-                uint candidateChannels = 2;
+                uint sourceChannels = 2;
                 if (AttrGetUINT32(nativeAudio, in MF_MT_AUDIO_NUM_CHANNELS, out uint ch) >= 0 && ch > 0)
                 {
-                    candidateChannels = Math.Min(ch, 2u);
+                    sourceChannels = ch;
                 }
 
-                if (MFCreateMediaType(out IntPtr pcmType) >= 0)
+                // Prefer 5.1 surround PCM on high quality tiers (>= 1080p High / Hybrid) when source has >= 6 channels,
+                // falling back seamlessly to 2ch stereo if the decoder does not expose 6ch PCM.
+                uint[] attempts = allowSurroundAudio && sourceChannels >= 6u ? [6u, 2u] : [Math.Min(sourceChannels, 2u)];
+                foreach (uint candidateChannels in attempts)
                 {
-                    try
+                    if (MFCreateMediaType(out IntPtr pcmType) >= 0)
                     {
-                        AttrSetGUID(pcmType, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
-                        AttrSetGUID(pcmType, in MF_MT_SUBTYPE, in MFAudioFormat_PCM);
-                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_SAMPLES_PER_SECOND, candidateRate);
-                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_NUM_CHANNELS, candidateChannels);
-                        AttrSetUINT32(pcmType, in MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-                        if (SourceReaderSetCurrentMediaType(reader, s, pcmType) >= 0)
+                        try
                         {
-                            SourceReaderSetStreamSelection(reader, s, true);
-                            selectedStreamIdx = s;
-                            sampleRate = candidateRate;
-                            channels = candidateChannels;
-                            return true;
+                            AttrSetGUID(pcmType, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
+                            AttrSetGUID(pcmType, in MF_MT_SUBTYPE, in MFAudioFormat_PCM);
+                            AttrSetUINT32(pcmType, in MF_MT_AUDIO_SAMPLES_PER_SECOND, candidateRate);
+                            AttrSetUINT32(pcmType, in MF_MT_AUDIO_NUM_CHANNELS, candidateChannels);
+                            AttrSetUINT32(pcmType, in MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                            if (candidateChannels == 6u)
+                            {
+                                AttrSetUINT32(pcmType, in MF_MT_AUDIO_CHANNEL_MASK, KSAUDIO_SPEAKER_5POINT1);
+                            }
+
+                            if (SourceReaderSetCurrentMediaType(reader, s, pcmType) >= 0)
+                            {
+                                SourceReaderSetStreamSelection(reader, s, true);
+                                selectedStreamIdx = s;
+                                sampleRate = candidateRate;
+                                channels = candidateChannels;
+                                channelMask = candidateChannels == 6u ? KSAUDIO_SPEAKER_5POINT1 : 0u;
+                                return true;
+                            }
                         }
-                    }
-                    finally
-                    {
-                        SafeRelease(ref pcmType);
+                        finally
+                        {
+                            SafeRelease(ref pcmType);
+                        }
                     }
                 }
             }
@@ -795,27 +834,41 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         }
     }
 
-    private static IntPtr BuildTargetAudioType(Domain.Streaming.Models.AbrProfile profile, uint sampleRate, uint channels)
+    private static IntPtr BuildTargetAudioType(Domain.Streaming.Models.AbrProfile profile, uint sampleRate, uint channels, uint channelMask)
     {
-        // Microsoft Inbox AAC Encoder MFT strictly accepts { 12000, 16000, 20000, 24000 } bytes/sec.
-        uint targetBps = (uint)(profile.TargetAudioBps / 8);
-        uint snappedBytesPerSec = targetBps switch
+        bool isSurround = channels == 6u;
+        uint snappedBytesPerSec;
+        if (isSurround)
         {
-            >= 24000 => 24000u,
-            >= 20000 => 20000u,
-            >= 16000 => 16000u,
-            _ => 12000u
-        };
+            // Microsoft Inbox AAC Encoder MFT for 6ch (5.1) accepts { 72000, 96000, 120000, 144000 } bytes/sec (6 x stereo base).
+            snappedBytesPerSec = profile.TargetAudioBps >= 320_000 ? 96000u : 72000u;
+        }
+        else
+        {
+            // Microsoft Inbox AAC Encoder MFT for stereo strictly accepts { 12000, 16000, 20000, 24000 } bytes/sec.
+            uint targetBps = (uint)(profile.TargetAudioBps / 8);
+            snappedBytesPerSec = targetBps switch
+            {
+                >= 24000 => 24000u,
+                >= 20000 => 20000u,
+                >= 16000 => 16000u,
+                _ => 12000u
+            };
+        }
 
         ThrowIfFailed(MFCreateMediaType(out IntPtr type), "MFCreateMediaType(audio)");
         AttrSetGUID(type, in MF_MT_MAJOR_TYPE, in MFMediaType_Audio);
         AttrSetGUID(type, in MF_MT_SUBTYPE, in MFAudioFormat_AAC);
         AttrSetUINT32(type, in MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate == 44100u ? 44100u : 48000u);
         AttrSetUINT32(type, in MF_MT_AUDIO_NUM_CHANNELS, channels);
+        if (isSurround && channelMask != 0)
+        {
+            AttrSetUINT32(type, in MF_MT_AUDIO_CHANNEL_MASK, channelMask);
+        }
         AttrSetUINT32(type, in MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
         AttrSetUINT32(type, in MF_MT_AUDIO_AVG_BYTES_PER_SECOND, snappedBytesPerSec);
         AttrSetUINT32(type, in MF_MT_AAC_PAYLOAD_TYPE, 0);
-        AttrSetUINT32(type, in MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
+        AttrSetUINT32(type, in MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, isSurround ? 0x2Au : 0x29u);
         return type;
     }
 

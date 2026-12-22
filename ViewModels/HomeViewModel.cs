@@ -148,15 +148,58 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                     continue;
                 }
 
-                // 2. If it's a video, use the unified VideoMetadataHelper (TMDB movie + TV episode matching)
+                // 2. If it's a video, heal Lumex cached posters + metadata first, then use VideoMetadataHelper (TMDB movie + TV matching)
                 if (item.Kind == MediaKind.Video)
                 {
+                    if (item.IsLumexStream)
+                    {
+                        string cachedPeerPoster = item.LumexVirtualMediaId.HasValue
+                            ? Path.Combine(
+                                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                "LumiereMediaPlayer", "Lumex", "posters",
+                                $"{item.LumexVirtualMediaId.Value:N}.jpg")
+                            : string.Empty;
+
+                        var (cleanTitle, extractedYear, _) = VideoMetadataHelper.CleanTitleAndExtractYear(item.Title, null);
+                        string formattedCodec = LumiereMediaPlayer.Services.Lumex.PeerPlaybackAdapter.FormatCodecLabel(item.Codec);
+                        bool localHealed = false;
+                        if (!string.IsNullOrWhiteSpace(cachedPeerPoster) && File.Exists(cachedPeerPoster) && string.IsNullOrEmpty(item.PosterUrl))
+                        {
+                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                            {
+                                item.PosterUrl = cachedPeerPoster;
+                                if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = cachedPeerPoster;
+                            });
+                            localHealed = true;
+                        }
+                        if (!string.IsNullOrWhiteSpace(cleanTitle) && item.Title != cleanTitle && !item.IsSeries && item.EpisodeNumber <= 0)
+                        {
+                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() => item.Title = cleanTitle);
+                            localHealed = true;
+                        }
+                        if (extractedYear.HasValue && (string.IsNullOrEmpty(item.ReleaseYear) || item.ReleaseYear.Length != 4))
+                        {
+                            string y = extractedYear.Value.ToString();
+                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() => item.ReleaseYear = y);
+                            localHealed = true;
+                        }
+                        if (!string.Equals(formattedCodec, item.Codec, StringComparison.Ordinal))
+                        {
+                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() => item.Codec = formattedCodec);
+                            localHealed = true;
+                        }
+                        if (localHealed) changed = true;
+                    }
+
                     bool populated = await VideoMetadataHelper.PopulateTmdbDataAsync(item, _tmdbService);
                     if (populated)
                     {
                         changed = true;
                     }
-                    else if (string.IsNullOrEmpty(item.PosterUrl) && !string.IsNullOrEmpty(item.SourcePath))
+                    else if (!item.IsLumexStream &&
+                             string.IsNullOrEmpty(item.PosterUrl) &&
+                             !string.IsNullOrEmpty(item.SourcePath) &&
+                             !item.SourcePath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
                         var thumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
                         if (!string.IsNullOrEmpty(thumb))

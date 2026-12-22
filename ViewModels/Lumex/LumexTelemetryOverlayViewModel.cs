@@ -38,6 +38,8 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     private readonly EventHandler<PreparedPeerPlayback> _reloadHandler;
     private LumexMeshCoordinator? _mesh;
     private Guid _currentMediaId;
+    private Guid _dismissedWarningMediaId;
+    private bool _warningDismissedForSession;
     private DateTimeOffset _lastUiUpdate = DateTimeOffset.MinValue;
     private bool _disposed;
 
@@ -55,6 +57,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial string BufferAndSpeedText { get; set; } = string.Empty;
     [ObservableProperty] public partial string RttText { get; set; } = "-- ms";
     [ObservableProperty] public partial string EncoderText { get; set; } = "Untouched Direct";
+    [ObservableProperty] public partial int HealthState { get; set; } // 0=Healthy, 1=Tight/Relayed, 2=Warning
+    [ObservableProperty] public partial string HealthLabelText { get; set; } = "Healthy";
+    [ObservableProperty] public partial string HealthSummaryText { get; set; } = string.Empty;
     [ObservableProperty] public partial string HdrBadgeText { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IsHdrBadgeVisible { get; set; }
     [ObservableProperty] public partial bool IsWarningBannerVisible { get; set; }
@@ -110,6 +115,11 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             }
         }
 
+        if (_currentMediaId != prepared.Media.VirtualMediaId)
+        {
+            _warningDismissedForSession = false;
+            _dismissedWarningMediaId = Guid.Empty;
+        }
         _currentMediaId = prepared.Media.VirtualMediaId;
 
         _dispatcher.TryEnqueue(() =>
@@ -157,8 +167,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
         BufferAndSpeedText = $"{SourceBitrateText} source";
         bool isVariable = prep.InitialTier == ActivePlaybackTier.VariableSegmented;
         CanSwitchToVariableQuality = !isVariable && SelectedPreference != StreamQualityPreference.Auto;
-        bool isActionableWarning = SelectedPreference == StreamQualityPreference.FullQualityDirect &&
-                                   prep.InitialTier == ActivePlaybackTier.DirectByteRange &&
+        bool isDismissedForThisVideo = _warningDismissedForSession && _dismissedWarningMediaId == _currentMediaId;
+        bool isActionableWarning = !isDismissedForThisVideo &&
+                                   !isVariable &&
                                    prep.LinkType == TransportLinkType.TurnRelayed &&
                                    !string.IsNullOrWhiteSpace(prep.WarningMessage);
         if (isActionableWarning)
@@ -167,11 +178,17 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             HasStatusNotice = false;
             IsWarningBannerVisible = true;
             WarningBannerText = prep.WarningMessage!;
+            HealthState = 1;
+            HealthLabelText = "Relayed";
+            HealthSummaryText = $"Relayed • {SourceBitrateText} source";
         }
         else
         {
             IsWarningBannerVisible = false;
             WarningBannerText = string.Empty;
+            HealthState = prep.LinkType == TransportLinkType.TurnRelayed ? 1 : 0;
+            HealthLabelText = prep.LinkType == TransportLinkType.TurnRelayed ? "Relayed" : "Healthy";
+            HealthSummaryText = $"{HealthLabelText} • {SourceBitrateText} source";
             if (!string.IsNullOrWhiteSpace(prep.WarningMessage))
             {
                 StatusNotice = prep.WarningMessage;
@@ -280,6 +297,8 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     public void NotifyStreamCleared()
     {
         _currentMediaId = Guid.Empty;
+        _dismissedWarningMediaId = Guid.Empty;
+        _warningDismissedForSession = false;
         _dispatcher.TryEnqueue(() =>
         {
             IsStreamingRemote = false;
@@ -292,6 +311,9 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             IsHdrBadgeVisible = false;
             BufferPercent = 0;
             BufferAndSpeedText = string.Empty;
+            HealthState = 0;
+            HealthLabelText = "Healthy";
+            HealthSummaryText = string.Empty;
             StatusNotice = string.Empty;
             HasStatusNotice = false;
             IsWarningBannerVisible = false;
@@ -300,6 +322,15 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             IsDirectOverrideHintVisible = false;
             PooledQueueItems.Clear();
         });
+    }
+
+    [RelayCommand]
+    public void DismissWarning()
+    {
+        _warningDismissedForSession = true;
+        _dismissedWarningMediaId = _currentMediaId;
+        IsWarningBannerVisible = false;
+        WarningBannerText = string.Empty;
     }
 
     [RelayCommand]
@@ -382,12 +413,43 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             RttText = $"{snapshot.RoundTripTimeMs} ms";
             EncoderText = snapshot.EncoderName;
             IsDirectOverrideHintVisible = snapshot.DirectQualityAvailableHint;
-            bool showWarning = SelectedPreference != StreamQualityPreference.Auto &&
+
+            bool isVariable = snapshot.ActiveTier == ActivePlaybackTier.VariableSegmented;
+            long targetBps = isVariable && AbrProfile.FindByPreference(SelectedPreference) is { } lp
+                ? lp.TotalBps
+                : snapshot.SourceBitrateBps;
+            bool lowBuffer = snapshot.BufferHealthSeconds > 0 && snapshot.BufferHealthSeconds < 4.0;
+            bool tightBuffer = snapshot.BufferHealthSeconds > 0 && snapshot.BufferHealthSeconds < 7.0;
+            bool tightThroughput = targetBps > 0 && snapshot.EwmaThroughputBps > 0 &&
+                                   snapshot.EwmaThroughputBps < (long)(targetBps * 1.15);
+
+            if (snapshot.IsLowThroughputWarningActive || lowBuffer)
+            {
+                HealthState = 2;
+                HealthLabelText = "Low bandwidth";
+            }
+            else if (snapshot.IsRelayWarningActive || (snapshot.LinkType == TransportLinkType.TurnRelayed && !isVariable) || tightBuffer || tightThroughput)
+            {
+                HealthState = 1;
+                HealthLabelText = snapshot.LinkType == TransportLinkType.TurnRelayed && !isVariable ? "Relayed" : "Tight headroom";
+            }
+            else
+            {
+                HealthState = 0;
+                HealthLabelText = "Healthy";
+            }
+            HealthSummaryText = $"{HealthLabelText} • {BufferAndSpeedText} • {RttText}";
+
+            bool isDismissedForThisVideo = _warningDismissedForSession && _dismissedWarningMediaId == _currentMediaId;
+            bool showWarning = !isDismissedForThisVideo &&
                                (snapshot.IsLowThroughputWarningActive || snapshot.IsRelayWarningActive);
-            CanSwitchToVariableQuality = snapshot.ActiveTier != ActivePlaybackTier.VariableSegmented &&
-                                         SelectedPreference != StreamQualityPreference.Auto;
+            CanSwitchToVariableQuality = !isVariable && SelectedPreference != StreamQualityPreference.Auto;
             IsWarningBannerVisible = showWarning;
-            WarningBannerText = showWarning ? (snapshot.WarningMessage ?? string.Empty) : string.Empty;
+            WarningBannerText = showWarning
+                ? (!string.IsNullOrWhiteSpace(snapshot.WarningMessage)
+                    ? snapshot.WarningMessage
+                    : "Network throughput may not keep up with the selected video quality.")
+                : string.Empty;
             if (HasStatusNotice)
             {
                 StatusNotice = string.Empty;

@@ -28,6 +28,29 @@
             </StackPanel>
         </Grid>
 
+        <!-- Always-Visible Live Stream Health Strip -->
+        <Border
+            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="{ThemeResource ControlCornerRadius}"
+            Padding="10,6">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse x:Name="HealthDot" Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center" Fill="{ThemeResource SystemFillColorSuccessBrush}" />
+                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.HealthLabelText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                <TextBlock Grid.Column="2" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center">
+                    <Run Text="{x:Bind ViewModel.BufferAndSpeedText, Mode=OneWay}" />
+                    <Run Text=" • " />
+                    <Run Text="{x:Bind ViewModel.RttText, Mode=OneWay}" />
+                </TextBlock>
+            </Grid>
+        </Border>
+
         <MenuFlyoutSeparator />
 
         <!-- Quality Selector -->
@@ -116,24 +139,41 @@
             </Grid>
         </Expander>
 
-        <!-- Low-Throughput / Relay Warning + One-Click Auto Fallback -->
+        <!-- Low-Throughput / Relay Warning + One-Click Auto Fallback & Session Dismiss -->
         <Border
             Visibility="{x:Bind ViewModel.IsWarningBannerVisible, Mode=OneWay}"
             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
             BorderThickness="1"
             CornerRadius="{ThemeResource OverlayCornerRadius}"
             Padding="10,8">
             <StackPanel Spacing="8">
                 <TextBlock Text="{x:Bind ViewModel.WarningBannerText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
-                <Button
-                    Style="{StaticResource AccentButtonStyle}"
-                    Content="Switch to Auto (Adaptive)"
-                    Visibility="{x:Bind ViewModel.CanSwitchToVariableQuality, Mode=OneWay}"
-                    Height="32"
-                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                    HorizontalAlignment="Stretch"
-                    Command="{x:Bind ViewModel.SwitchToVariableFallbackCommand}" />
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        Grid.Column="0"
+                        Style="{StaticResource AccentButtonStyle}"
+                        Content="Switch to Auto"
+                        Visibility="{x:Bind ViewModel.CanSwitchToVariableQuality, Mode=OneWay}"
+                        Height="32"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        HorizontalAlignment="Stretch"
+                        Command="{x:Bind ViewModel.SwitchToVariableFallbackCommand}" />
+                    <Button
+                        Grid.Column="1"
+                        Style="{StaticResource DefaultButtonStyle}"
+                        Content="Dismiss"
+                        Height="32"
+                        Padding="12,0"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        AutomationProperties.Name="Dismiss warning for this video"
+                        ToolTipService.ToolTip="Hide this warning for the rest of this video session"
+                        Command="{x:Bind ViewModel.DismissWarningCommand}" />
+                </Grid>
             </StackPanel>
         </Border>
     </StackPanel>

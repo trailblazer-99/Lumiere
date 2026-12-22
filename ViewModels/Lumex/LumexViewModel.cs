@@ -1920,9 +1920,33 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
                 try
                 {
-                    if (App.Services != null && AppServices.LumexTelemetryViewModel.IsStreamingRemote)
+                    if (App.Services != null)
                     {
-                        AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                        bool historyUpdated = false;
+                        foreach (var h in AppServices.History.RecentlyPlayed)
+                        {
+                            if (h.IsLumexStream && h.LumexVirtualMediaId == virtualMediaId)
+                            {
+                                if (string.IsNullOrWhiteSpace(h.PosterUrl))
+                                {
+                                    h.PosterUrl = filePath;
+                                    historyUpdated = true;
+                                }
+                                if (string.IsNullOrWhiteSpace(h.BackdropUrl))
+                                {
+                                    h.BackdropUrl = filePath;
+                                    historyUpdated = true;
+                                }
+                            }
+                        }
+                        if (historyUpdated)
+                        {
+                            _ = AppServices.History.SaveHistoryAsync();
+                        }
+                        if (AppServices.LumexTelemetryViewModel.IsStreamingRemote)
+                        {
+                            AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                        }
                     }
                 }
                 catch { }

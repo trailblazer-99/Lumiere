@@ -40,7 +40,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     private readonly ConcurrentDictionary<int, Task<byte[]>> _inFlightSegmentDownloads = new();
     private readonly ConcurrentDictionary<int, byte[]> _prefetchedSegments = new();
     private readonly ConcurrentQueue<int> _prefetchedOrder = new();
-    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<byte[]>> _pendingSubtitles = new();
+    private readonly ConcurrentDictionary<ulong, TaskCompletionSource<byte[]>> _pendingSubtitlesByRequestId = new();
+    private readonly ConcurrentDictionary<Guid, byte[]> _cachedSubtitleBytesById = new();
     private readonly ConcurrentDictionary<PeerId, (long EwmaBps, TransportLinkType LinkType, DateTimeOffset MeasuredAtUtc)> _lastMeasuredBpsByPeer = new();
     private const int VariablePrefetchAheadSegments = 2;
     private const int MaxPrefetchedSegmentCacheCount = 8;
@@ -209,10 +210,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             _activeProfile = preRes.InitialProfile;
             _lastWarningMessage = preRes.WarningMessage;
 
-            // Guarantee automatic Direct -> Variable step-down even when talking to an older host peer that ignores ProbedThroughputBps.
+            // Honor forced fallback or Auto step-up target even when host's own preflight margin picked a different variable rung.
             if (forcedFallbackTier == ActivePlaybackTier.VariableSegmented &&
                 _hostAllowsTranscode &&
-                _activeTier != ActivePlaybackTier.VariableSegmented)
+                (_activeTier != ActivePlaybackTier.VariableSegmented ||
+                 (forcedFallbackProfile != null && !string.Equals(_activeProfile?.Id, forcedFallbackProfile.Id, StringComparison.OrdinalIgnoreCase))))
             {
                 _activeTier = ActivePlaybackTier.VariableSegmented;
                 _activeProfile = forcedFallbackProfile ?? PlaybackTierSelector.PickBestVariableProfile(probedThroughputBps ?? 6_000_000L);
@@ -315,7 +317,10 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         }
     }
 
-    internal async Task AutoDowngradeToVariableAsync(AbrProfile? targetProfile, long ewmaBps, CancellationToken ct = default)
+    internal Task AutoDowngradeToVariableAsync(AbrProfile? targetProfile, long ewmaBps, CancellationToken ct = default)
+        => AutoSwitchVariableAsync(targetProfile, ewmaBps, preserveStepDownCooldown: true, ct);
+
+    internal async Task AutoSwitchVariableAsync(AbrProfile? targetProfile, long ewmaBps, bool preserveStepDownCooldown, CancellationToken ct = default)
     {
         var conn = _activeConnection;
         var media = _activeMedia;
@@ -344,7 +349,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             probedThroughputBps: probeBps,
             forcedFallbackTier: ActivePlaybackTier.VariableSegmented,
             forcedFallbackProfile: targetProfile,
-            preserveStepDownCooldown: true,
+            preserveStepDownCooldown: preserveStepDownCooldown,
             seedEwmaBps: ewmaBps,
             expectedCurrentSessionId: sourceSessionId,
             resetStartupRampTimer: false,
@@ -419,13 +424,7 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 break;
 
             case BulkFrameKind.SubtitlePayload:
-                var foundKey = default(Guid);
-                foreach (var kvp in _pendingSubtitles)
-                {
-                    foundKey = kvp.Key;
-                    break;
-                }
-                if (foundKey != default && _pendingSubtitles.TryRemove(foundKey, out var subTcs))
+                if (_pendingSubtitlesByRequestId.TryRemove(header.RequestId, out var subTcs))
                 {
                     subTcs.TrySetResult(payload.ToArray());
                 }
@@ -704,13 +703,35 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 sub.Format,
                 async subCt =>
                 {
-                    var tcs = _pendingSubtitles.GetOrAdd(localSubId, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
+                    if (_cachedSubtitleBytesById.TryGetValue(localSubId, out var cachedBytes))
+                    {
+                        return cachedBytes;
+                    }
+
                     ulong reqId = (ulong)Interlocked.Increment(ref _nextReqId);
-                    var req = WireControlEnvelope.Encode(
-                        ControlMessageTypes.SubtitleRequest,
-                        new SubtitleRequestMessage(_activeSessionId, localSubId, reqId));
-                    await connection.SendControlAsync(req, subCt).ConfigureAwait(false);
-                    return await tcs.Task.ConfigureAwait(false);
+                    var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _pendingSubtitlesByRequestId[reqId] = tcs;
+                    try
+                    {
+                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(subCt);
+                        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+                        using var reg = timeoutCts.Token.Register(() => tcs.TrySetCanceled(timeoutCts.Token));
+
+                        var req = WireControlEnvelope.Encode(
+                            ControlMessageTypes.SubtitleRequest,
+                            new SubtitleRequestMessage(_activeSessionId, localSubId, reqId));
+                        await connection.SendControlAsync(req, timeoutCts.Token).ConfigureAwait(false);
+                        byte[] bytes = await tcs.Task.ConfigureAwait(false);
+                        if (bytes.Length > 0)
+                        {
+                            _cachedSubtitleBytesById[localSubId] = bytes;
+                        }
+                        return bytes;
+                    }
+                    finally
+                    {
+                        _pendingSubtitlesByRequestId.TryRemove(reqId, out _);
+                    }
                 });
 
             result.Add((uri, sub.Language, sub.Title));
@@ -833,7 +854,11 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     {
                         var targetProfile = decision.TargetVariableProfile;
                         long ewma = decision.SmoothedEwmaThroughputBps;
-                        _ = Task.Run(() => AutoDowngradeToVariableAsync(targetProfile, ewma, CancellationToken.None));
+                        bool isStepUp = _activeTier == ActivePlaybackTier.VariableSegmented &&
+                                        targetProfile != null &&
+                                        _activeProfile != null &&
+                                        targetProfile.TotalBps > _activeProfile.TotalBps;
+                        _ = Task.Run(() => AutoSwitchVariableAsync(targetProfile, ewma, preserveStepDownCooldown: !isStepUp, CancellationToken.None));
                         break;
                     }
                 }
@@ -887,11 +912,12 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         Interlocked.Exchange(ref _variableLastDownloadTicks, 0);
         Volatile.Write(ref _variableLastDownloadSec, 0);
 
-        foreach (var kvp in _pendingSubtitles)
+        foreach (var kvp in _pendingSubtitlesByRequestId)
         {
             kvp.Value.TrySetCanceled();
         }
-        _pendingSubtitles.Clear();
+        _pendingSubtitlesByRequestId.Clear();
+        _cachedSubtitleBytesById.Clear();
 
         _activeSessionId = Guid.Empty;
         _activeMedia = null;

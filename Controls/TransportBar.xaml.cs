@@ -2567,7 +2567,9 @@ public sealed partial class TransportBar : UserControl
     private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote)
-            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText))
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.HealthState)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.HealthSummaryText))
         {
             DispatcherQueue?.TryEnqueue(() => SyncLumexQualityPillUi(AppServices.LumexTelemetryViewModel));
         }
@@ -2578,7 +2580,25 @@ public sealed partial class TransportBar : UserControl
         if (LumexStreamButton != null)
         {
             LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
-            ToolTipService.SetToolTip(LumexStreamButton, $"Lumex Quality & Telemetry ({lumexVm.CompactQualityPillText})");
+            string tip = string.IsNullOrWhiteSpace(lumexVm.HealthSummaryText)
+                ? $"Lumex Quality & Stream Health ({lumexVm.CompactQualityPillText})"
+                : $"Lumex ({lumexVm.CompactQualityPillText}) • {lumexVm.HealthSummaryText}";
+            ToolTipService.SetToolTip(LumexStreamButton, tip);
+        }
+
+        if (LumexHealthBadgeDot != null)
+        {
+            string brushKey = lumexVm.HealthState switch
+            {
+                2 => "SystemFillColorCriticalBrush",
+                1 => "SystemFillColorCautionBrush",
+                _ => "SystemFillColorSuccessBrush"
+            };
+            if (Application.Current?.Resources?.TryGetValue(brushKey, out object? val) == true &&
+                val is Microsoft.UI.Xaml.Media.Brush brush)
+            {
+                LumexHealthBadgeDot.Fill = brush;
+            }
         }
     }
 

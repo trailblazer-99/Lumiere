@@ -7,6 +7,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:helpers="using:LumiereMediaPlayer.Helpers"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
     mc:Ignorable="d"
     Loaded="OnPageLoaded">
 
@@ -69,6 +70,14 @@
             </Border.Background>
         </Border>
 
+        <ScrollViewer
+            x:Name="ContentScrollViewer"
+            HorizontalScrollMode="Disabled"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollMode="Auto"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch">
         <Grid Margin="{StaticResource PageContentMargin}" x:Name="ContentGrid" MaxWidth="1180" HorizontalAlignment="Center" Opacity="1" ColumnSpacing="36">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftStageColumnDef" Width="Auto" />
@@ -191,16 +200,10 @@
                         </Grid>
                     </Border>
 
-                    <!-- Technical Pills + Video Stage Actions -->
-                    <Grid x:Name="NowPlayingVideoActionRow" ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
+                    <!-- Technical Pills + Video Stage Actions (wraps cleanly on narrow stages) -->
+                    <controls:WrapPanel x:Name="NowPlayingVideoActionRow" HorizontalSpacing="12" VerticalSpacing="8">
                         <!-- Technical Stream Pills -->
                         <StackPanel
-                            Grid.Column="0"
                             Orientation="Horizontal"
                             Spacing="8"
                             VerticalAlignment="Center">
@@ -253,7 +256,6 @@
 
                         <!-- Stage Controls -->
                         <StackPanel
-                            Grid.Column="1"
                             Orientation="Horizontal"
                             Spacing="8"
                             VerticalAlignment="Center">
@@ -287,7 +289,7 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-                    </Grid>
+                    </controls:WrapPanel>
                 </StackPanel>
 
                 <!-- Shared Metadata Overlay (Audio streaming services OR Video TMDB/streaming lookup) -->
@@ -446,6 +448,9 @@
                                     <TextBlock
                                         Text="{x:Bind ViewModel.LocationRep, Mode=OneWay}"
                                         FontSize="12"
+                                        MaxWidth="168"
+                                        MaxLines="1"
+                                        TextTrimming="CharacterEllipsis"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         VerticalAlignment="Center" />
                                 </StackPanel>
@@ -685,6 +690,7 @@
                 </Border>
             </StackPanel>
         </Grid>
+        </ScrollViewer>
 
         <!-- Idle empty state when nothing is playing -->
         <StackPanel x:Name="IdleEmptyState" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Padding="24">

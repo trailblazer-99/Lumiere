@@ -106,15 +106,41 @@ public sealed class AbrDecisionEngine
         {
             bool switchProfile = input.CurrentTier != ActivePlaybackTier.VariableSegmented ||
                                  input.CurrentVariableProfile?.Id != lockedProfile.Id;
+            bool warnLow = false;
+            string? reason = switchProfile ? $"Locked quality to {lockedProfile.Label}." : null;
+
+            if (!switchProfile && !input.IsTransferIdle)
+            {
+                bool lockedStarved = input.BufferHealthSeconds < VariableStepDownBufferSeconds ||
+                                     (_ewmaBps > 0 && _ewmaBps < (long)(lockedProfile.TotalBps * VariableStepDownMargin));
+                if (lockedStarved)
+                {
+                    _lowConditionStartedUtc ??= input.NowUtc;
+                    if (input.NowUtc - _lowConditionStartedUtc.Value >= VariableStepDownDurationRequired)
+                    {
+                        warnLow = true;
+                        reason = $"Network ({_ewmaBps / 1_000_000.0:F1} Mbps) can't keep up with {lockedProfile.Label}.";
+                    }
+                }
+                else
+                {
+                    _lowConditionStartedUtc = null;
+                }
+            }
+            else
+            {
+                _lowConditionStartedUtc = null;
+            }
+
             return new AbrDecision(
                 ActivePlaybackTier.VariableSegmented,
                 lockedProfile,
                 _ewmaBps,
                 ShouldSwitch: switchProfile && input.HostAllowsLiveTranscoding,
-                ShowLowThroughputWarning: false,
+                ShowLowThroughputWarning: warnLow,
                 ShowRelayWarning: false,
                 DirectQualityAvailableHint: false,
-                StatusReason: switchProfile ? $"Locked quality to {lockedProfile.Label}." : null);
+                StatusReason: reason);
         }
 
         // Auto mode evaluation
@@ -219,15 +245,21 @@ public sealed class AbrDecisionEngine
                     StatusReason: $"Stepped down to {target.Label} to protect playback buffer.");
             }
 
+            bool floorStruggling = currentIndex == 0 &&
+                                   !input.IsTransferIdle &&
+                                   (input.BufferHealthSeconds < 3.0 ||
+                                    (_ewmaBps > 0 && _ewmaBps < (long)(currentProfile.TotalBps * VariableStepDownMargin)));
             return new AbrDecision(
                 ActivePlaybackTier.VariableSegmented,
                 currentProfile,
                 _ewmaBps,
                 ShouldSwitch: false,
-                ShowLowThroughputWarning: currentIndex == 0 && input.BufferHealthSeconds < 3.0,
+                ShowLowThroughputWarning: floorStruggling,
                 ShowRelayWarning: false,
                 DirectQualityAvailableHint: false,
-                StatusReason: null);
+                StatusReason: floorStruggling
+                    ? $"Network ({_ewmaBps / 1_000_000.0:F1} Mbps) is struggling even at {currentProfile.Label}."
+                    : null);
         }
 
         _lowConditionStartedUtc = null;

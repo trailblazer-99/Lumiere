@@ -990,17 +990,22 @@ public sealed class HostShareManager : IAsyncDisposable
     {
         if (!IsSharingEnabled || trust.IsRevoked || !trust.Permissions.HasFlag(SharePermissions.BrowseCatalog))
         {
+            await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
             return;
         }
 
         if (!_shareResolver.TryResolveSubtitle(req.SubtitleVirtualId, fromPeerId, out var canonicalPath, out _))
         {
+            LogDiagnostic($"Host Subtitle MISSING: id={req.SubtitleVirtualId}");
+            await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
             return;
         }
 
         long length = await _fileReader.GetFileSizeAsync(canonicalPath, ct).ConfigureAwait(false);
         if (length <= 0 || length > 8 * 1024 * 1024)
         {
+            LogDiagnostic($"Host Subtitle INVALID_SIZE: id={req.SubtitleVirtualId}, bytes={length}");
+            await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
             return;
         }
 
@@ -1008,20 +1013,18 @@ public sealed class HostShareManager : IAsyncDisposable
         try
         {
             int read = await _fileReader.ReadAsync(canonicalPath, 0, buffer.AsMemory(0, (int)length), ct).ConfigureAwait(false);
-            if (read > 0)
-            {
-                await _bandwidthLimiter.WaitForBudgetAsync(read, ct).ConfigureAwait(false);
-                await SendBinaryFrameAsync(
-                    connection,
-                    BulkFrameKind.SubtitlePayload,
-                    req.SessionId,
-                    req.RequestId,
-                    0,
-                    0,
-                    read,
-                    buffer.AsMemory(0, read),
-                    ct).ConfigureAwait(false);
-            }
+            LogDiagnostic($"Host Subtitle OK: id={req.SubtitleVirtualId}, bytes={read}");
+            await _bandwidthLimiter.WaitForBudgetAsync(Math.Max(0, read), ct).ConfigureAwait(false);
+            await SendBinaryFrameAsync(
+                connection,
+                BulkFrameKind.SubtitlePayload,
+                req.SessionId,
+                req.RequestId,
+                0,
+                0,
+                Math.Max(0, read),
+                read > 0 ? buffer.AsMemory(0, read) : ReadOnlyMemory<byte>.Empty,
+                ct).ConfigureAwait(false);
         }
         finally
         {

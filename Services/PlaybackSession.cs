@@ -2036,24 +2036,37 @@ public sealed class PlaybackSession : IPlaybackSession
             }
             if (_peerSubtitlesByUri.TryGetValue(uri.ToString(), out var peerSubs))
             {
+                int attachedCount = 0;
                 foreach (var (subUri, lang, title) in peerSubs)
                 {
                     try
                     {
-                        var timedText = TimedTextSource.CreateFromUri(subUri);
+                        var timedText = !string.IsNullOrWhiteSpace(lang)
+                            ? TimedTextSource.CreateFromUri(subUri, lang)
+                            : TimedTextSource.CreateFromUri(subUri);
                         timedText.Resolved += (_, resolvedArgs) =>
                         {
+                            if (resolvedArgs.Error != null)
+                            {
+                                Log($"Peer subtitle resolve error ({title}): {resolvedArgs.Error.ErrorCode}");
+                                return;
+                            }
                             foreach (var t in resolvedArgs.Tracks)
                             {
                                 if (!string.IsNullOrWhiteSpace(title)) t.Label = title;
                             }
                         };
                         mediaSource.ExternalTimedTextSources.Add(timedText);
+                        attachedCount++;
                     }
                     catch (Exception subEx)
                     {
                         Log($"Attach peer subtitle failed: {subEx.Message}");
                     }
+                }
+                if (attachedCount > 0)
+                {
+                    Log($"Attached {attachedCount} Lumex peer subtitle source(s).");
                 }
             }
         }
