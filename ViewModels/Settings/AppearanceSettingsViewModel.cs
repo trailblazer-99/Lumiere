@@ -100,9 +100,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 
     public string SelectedGlassyPresetDescription => SelectedGlassyPreset switch
     {
-        GlassyStylePreset.Balanced => "Light frost and meniscus sheen for everyday clarity.",
-        GlassyStylePreset.Frosted => "Softer diffusion and richer tint over busy backgrounds.",
-        _ => "Zero-blur refracting crystal glass with smart adaptive legibility."
+        GlassyStylePreset.Balanced => "Crystal-clear refraction with smart adaptive legibility.",
+        GlassyStylePreset.Frosted => "Soft frosted diffusion and rich tint across glass surfaces.",
+        _ => "Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen."
     };
 
     public int SelectedCardOrientationIndex

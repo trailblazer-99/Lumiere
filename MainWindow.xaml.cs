@@ -8100,11 +8100,22 @@ public sealed partial class MainWindow : Window
                 _navPaneGlassHost.Visibility = Visibility.Visible;
                 if (!IsVideoPlaybackActive)
                 {
+                    var captureTarget = LiquidGlassCaptureHost ?? ContentFrameHost;
                     LiquidGlassUiBackdropService.Instance.SetDefaultHost(ContentFrameHost);
-                    LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(ContentFrameHost);
+                    LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(captureTarget);
+                    DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (_navPaneGlassHost?.Child is Controls.LiquidGlassRefractionLens deferredLens && !IsVideoPlaybackActive)
+                        {
+                            deferredLens.InvalidateOriginCache();
+                            LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost ?? ContentFrameHost, maxAgeMs: 0);
+                            deferredLens.Invalidate();
+                        }
+                    });
                 }
                 if (_navPaneGlassHost.Child is Controls.LiquidGlassRefractionLens activeLens)
                 {
+                    activeLens.InvalidateOriginCache();
                     activeLens.SetActive(true);
                 }
             }

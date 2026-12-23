@@ -123,7 +123,7 @@ public sealed partial class FullscreenSchemeControl : UserControl
         {
             "Balanced" => GlassyStylePreset.Balanced,
             "Frosted" => GlassyStylePreset.Frosted,
-            _ => GlassyStylePreset.PureCrystal
+            _ => GlassyStylePreset.Crystal
         };
 
         if (ViewModel.SelectedGlassyPreset != next)
@@ -158,20 +158,20 @@ public sealed partial class FullscreenSchemeControl : UserControl
             };
         }
 
-        var preset = ViewModel?.SelectedGlassyPreset ?? GlassyStylePreset.PureCrystal;
-        string presetDesc = ViewModel?.SelectedGlassyPresetDescription ?? "Zero-blur refracting crystal glass with smart adaptive legibility.";
+        var preset = ViewModel?.SelectedGlassyPreset ?? GlassyStylePreset.Crystal;
+        string presetDesc = ViewModel?.SelectedGlassyPresetDescription ?? "Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen.";
         bool showFullPreset = !CompactLayout && (ViewModel?.IsLiquidGlassParametersVisible == true);
 
         if (FullGlassyPresetGrid != null)
         {
             FullGlassyPresetGrid.Visibility = showFullPreset ? Visibility.Visible : Visibility.Collapsed;
         }
-        if (FullPresetPureCrystalButton != null) FullPresetPureCrystalButton.IsChecked = preset == GlassyStylePreset.PureCrystal;
+        if (FullPresetCrystalButton != null) FullPresetCrystalButton.IsChecked = preset == GlassyStylePreset.Crystal;
         if (FullPresetBalancedButton != null) FullPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
         if (FullPresetFrostedButton != null) FullPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
         if (FullGlassyPresetDescriptionText != null) FullGlassyPresetDescriptionText.Text = presetDesc;
 
-        if (CompactPresetPureCrystalButton != null) CompactPresetPureCrystalButton.IsChecked = preset == GlassyStylePreset.PureCrystal;
+        if (CompactPresetCrystalButton != null) CompactPresetCrystalButton.IsChecked = preset == GlassyStylePreset.Crystal;
         if (CompactPresetBalancedButton != null) CompactPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
         if (CompactPresetFrostedButton != null) CompactPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
         if (CompactGlassyPresetDescriptionText != null) CompactGlassyPresetDescriptionText.Text = presetDesc;

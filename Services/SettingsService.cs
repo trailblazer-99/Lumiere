@@ -229,7 +229,7 @@ public sealed class SettingsService : ISettingsService
             AlwaysShowTransportBar = ReadBool(settingsValues, AlwaysShowTransportBarKey, false),
             FullscreenControlsScheme = loadedScheme,
             LiquidGlassRefraction = loadedScheme == FullscreenControlsScheme.Glassy,
-            GlassyPreset = ParseEnum(settingsValues, GlassyPresetKey, GlassyStylePreset.PureCrystal),
+            GlassyPreset = ParseGlassyPreset(settingsValues, GlassyPresetKey, GlassyStylePreset.Crystal),
             AutoHideTransportBarInStreaming = ReadBool(settingsValues, AutoHideTransportBarInStreamingKey, true),
             CardOrientation = ParseEnum(settingsValues, CardOrientationKey, CardOrientation.Vertical),
 
@@ -1004,6 +1004,30 @@ public sealed class SettingsService : ISettingsService
     {
         if (s.TryGetValue(key, out var v) && v is string str && Enum.TryParse<T>(str, out var result))
             return result;
+        return defaultValue;
+    }
+
+    private static GlassyStylePreset ParseGlassyPreset(
+        System.Collections.Generic.IDictionary<string, object> s,
+        string key,
+        GlassyStylePreset defaultValue) =>
+        ParseGlassyPresetValue(s.TryGetValue(key, out var v) ? v : null, defaultValue);
+
+    internal static GlassyStylePreset ParseGlassyPresetValue(
+        object? v,
+        GlassyStylePreset defaultValue)
+    {
+        if (v is string str)
+        {
+            if (string.Equals(str, "PureCrystal", StringComparison.OrdinalIgnoreCase))
+            {
+                return GlassyStylePreset.Crystal;
+            }
+            if (Enum.TryParse<GlassyStylePreset>(str, ignoreCase: true, out var result))
+            {
+                return result;
+            }
+        }
         return defaultValue;
     }
 

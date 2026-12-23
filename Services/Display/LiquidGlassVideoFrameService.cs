@@ -116,9 +116,9 @@ public sealed class LiquidGlassVideoFrameService
     public static (double Blur, double Refraction, double PassThrough, double Sheen) GetPresetParameters(Models.GlassyStylePreset preset) =>
         preset switch
         {
-            Models.GlassyStylePreset.Balanced => (22.0, 55.0, 78.0, 52.0),
-            Models.GlassyStylePreset.Frosted => (55.0, 40.0, 42.0, 60.0),
-            _ => (0.0, 85.0, 96.0, 35.0)
+            Models.GlassyStylePreset.Balanced => (0.0, 85.0, 96.0, 35.0),
+            Models.GlassyStylePreset.Frosted => (65.0, 35.0, 32.0, 55.0),
+            _ => (0.0, 100.0, 98.0, 85.0)
         };
 
     private readonly object _frostedLock = new();
@@ -1022,7 +1022,7 @@ public sealed class LiquidGlassVideoFrameService
     public bool IsEnabled => IsLiquidGlassEnabledForVideo || IsVideoFrameServerNeededForVideo;
     internal bool HasReadyUiFrame => _uiFront != null || (_hasNewMid && _sharedMid != null);
     internal bool HasReadyPresenterFrame => _presenterFront != null || _sharedMid != null || _uiFront != null;
-    public Models.GlassyStylePreset ActiveGlassyPreset => TryGetAppSettings()?.GlassyPreset ?? Models.GlassyStylePreset.PureCrystal;
+    public Models.GlassyStylePreset ActiveGlassyPreset => TryGetAppSettings()?.GlassyPreset ?? Models.GlassyStylePreset.Crystal;
     public double ActiveBlurAmount => GetPresetParameters(ActiveGlassyPreset).Blur;
     public double ActiveRefractionAmount => GetPresetParameters(ActiveGlassyPreset).Refraction;
     public double ActivePassThroughAmount => GetPresetParameters(ActiveGlassyPreset).PassThrough;

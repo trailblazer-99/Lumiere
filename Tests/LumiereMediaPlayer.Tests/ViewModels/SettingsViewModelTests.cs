@@ -321,21 +321,24 @@ public class SettingsViewModelTests
         Assert.IsTrue(changedProps.Contains(nameof(vm.LiquidGlassRefraction)));
         mockSettings.Verify(s => s.Save(), Times.AtLeastOnce);
 
-        // Glassy style presets default to Pure Crystal, persist cleanly, and map to calibrated optical tuples
-        Assert.AreEqual(GlassyStylePreset.PureCrystal, vm.SelectedGlassyPreset);
+        // Glassy style presets default to Crystal, persist cleanly, migrate legacy PureCrystal, and map to calibrated optical tuples
+        Assert.AreEqual(GlassyStylePreset.Crystal, vm.SelectedGlassyPreset);
         Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
-        Assert.AreEqual((0.0, 85.0, 96.0, 35.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.PureCrystal));
-        Assert.AreEqual((22.0, 55.0, 78.0, 52.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Balanced));
-        Assert.AreEqual((55.0, 40.0, 42.0, 60.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Frosted));
+        Assert.AreEqual((0.0, 100.0, 98.0, 85.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Crystal));
+        Assert.AreEqual((0.0, 85.0, 96.0, 35.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Balanced));
+        Assert.AreEqual((65.0, 35.0, 32.0, 55.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Frosted));
+        Assert.AreEqual(GlassyStylePreset.Crystal, LumiereMediaPlayer.Services.SettingsService.ParseGlassyPresetValue("PureCrystal", GlassyStylePreset.Frosted));
+        Assert.AreEqual(GlassyStylePreset.Balanced, LumiereMediaPlayer.Services.SettingsService.ParseGlassyPresetValue("Balanced", GlassyStylePreset.Crystal));
 
         vm.SelectedGlassyPreset = GlassyStylePreset.Balanced;
         Assert.AreEqual(GlassyStylePreset.Balanced, appSettings.GlassyPreset);
         Assert.AreEqual(1, vm.SelectedGlassyPresetIndex);
-        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("frost", StringComparison.OrdinalIgnoreCase));
+        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("legibility", StringComparison.OrdinalIgnoreCase));
 
         vm.SelectedGlassyPresetIndex = 2;
         Assert.AreEqual(GlassyStylePreset.Frosted, appSettings.GlassyPreset);
         Assert.AreEqual(GlassyStylePreset.Frosted, vm.SelectedGlassyPreset);
+        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("frosted", StringComparison.OrdinalIgnoreCase));
 
         Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(0.0), 0.001);
         Assert.AreEqual(24.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(100.0), 0.001);
@@ -349,10 +352,10 @@ public class SettingsViewModelTests
         // External update (e.g. from TransportBar Glassy style flyout) syncs cleanly without extra Save calls
         mockSettings.Invocations.Clear();
         appSettings.LiquidGlassRefraction = true;
-        appSettings.GlassyPreset = GlassyStylePreset.PureCrystal;
+        appSettings.GlassyPreset = GlassyStylePreset.Crystal;
         vm.Appearance.SyncLiquidGlassFromSettings();
         Assert.IsTrue(vm.LiquidGlassRefraction);
-        Assert.AreEqual(GlassyStylePreset.PureCrystal, vm.SelectedGlassyPreset);
+        Assert.AreEqual(GlassyStylePreset.Crystal, vm.SelectedGlassyPreset);
         Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
         mockSettings.Verify(s => s.Save(), Times.Never);
     }

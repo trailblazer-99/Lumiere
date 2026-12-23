@@ -742,13 +742,13 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <ToggleButton
-                                            x:Name="TunePureCrystalButton"
+                                            x:Name="TuneCrystalButton"
                                             Grid.Column="0"
-                                            Tag="PureCrystal"
+                                            Tag="Crystal"
                                             Style="{StaticResource TuneSegmentToggleStyle}"
                                             Click="OnGlassyPresetTuneClick"
-                                            AutomationProperties.Name="Pure Crystal Glassy style">
-                                            <TextBlock Text="Pure Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            AutomationProperties.Name="Crystal Glassy style">
+                                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </ToggleButton>
                                         <ToggleButton
                                             x:Name="TuneBalancedButton"
@@ -772,7 +772,7 @@
                                 </Border>
                                 <TextBlock
                                     x:Name="LiquidGlassPresetDescText"
-                                    Text="Zero-blur refracting crystal glass with smart adaptive legibility."
+                                    Text="Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen."
                                     FontSize="12"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

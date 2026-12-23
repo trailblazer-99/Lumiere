@@ -257,15 +257,15 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ToggleButton
-                            x:Name="FullPresetPureCrystalButton"
+                            x:Name="FullPresetCrystalButton"
                             Grid.Column="0"
-                            Tag="PureCrystal"
+                            Tag="Crystal"
                             Style="{StaticResource SchemeSegmentToggleStyle}"
                             Click="OnGlassyPresetButtonClick"
-                            MinWidth="104"
-                            AutomationProperties.Name="Pure Crystal Glassy style"
-                            ToolTipService.ToolTip="Crystal-clear refraction with smart adaptive legibility">
-                            <TextBlock Text="Pure Crystal" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            MinWidth="84"
+                            AutomationProperties.Name="Crystal Glassy style"
+                            ToolTipService.ToolTip="Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen">
+                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </ToggleButton>
                         <ToggleButton
                             x:Name="FullPresetBalancedButton"
@@ -275,7 +275,7 @@
                             Click="OnGlassyPresetButtonClick"
                             MinWidth="84"
                             AutomationProperties.Name="Balanced Glassy style"
-                            ToolTipService.ToolTip="Light frost and meniscus sheen for everyday clarity">
+                            ToolTipService.ToolTip="Crystal-clear refraction with smart adaptive legibility">
                             <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </ToggleButton>
                         <ToggleButton
@@ -286,7 +286,7 @@
                             Click="OnGlassyPresetButtonClick"
                             MinWidth="76"
                             AutomationProperties.Name="Frosted Glassy style"
-                            ToolTipService.ToolTip="Softer diffusion and richer tint over busy backgrounds">
+                            ToolTipService.ToolTip="Soft frosted diffusion and rich tint across glass surfaces">
                             <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </ToggleButton>
                     </Grid>
@@ -378,15 +378,15 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <ToggleButton
-                            x:Name="CompactPresetPureCrystalButton"
+                            x:Name="CompactPresetCrystalButton"
                             Grid.Column="0"
-                            Tag="PureCrystal"
+                            Tag="Crystal"
                             Style="{StaticResource SchemeSegmentToggleStyle}"
                             Click="OnGlassyPresetButtonClick"
                             HorizontalAlignment="Stretch"
                             Padding="4,0"
-                            AutomationProperties.Name="Pure Crystal Glassy style">
-                            <TextBlock Text="Pure Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            AutomationProperties.Name="Crystal Glassy style">
+                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </ToggleButton>
                         <ToggleButton
                             x:Name="CompactPresetBalancedButton"

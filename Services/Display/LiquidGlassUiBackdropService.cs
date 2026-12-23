@@ -10,6 +10,7 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Graphics.DirectX;
@@ -30,6 +31,7 @@ public sealed class LiquidGlassUiBackdropService
     private const double MaxCaptureWidth = 960.0;
     private const long MinCaptureIntervalMs = 20;
     private const long LiveScrollCaptureIntervalMs = 45;
+    private static SolidColorBrush? s_rtbBoundsAnchorBrush;
 
     private RenderTargetBitmap? _rtb;
     private CanvasBitmap? _rawSnapshot;
@@ -898,7 +900,27 @@ public sealed class LiquidGlassUiBackdropService
             int targetH = Math.Max(4, (int)Math.Round(actualH * scale));
 
             _rtb ??= new RenderTargetBitmap();
-            await _rtb.RenderAsync(host, targetW, targetH);
+            Panel? anchorPanel = host as Panel;
+            Brush? savedAnchorBg = null;
+            bool injectedAnchorBg = false;
+            if (anchorPanel != null && anchorPanel.Background == null)
+            {
+                savedAnchorBg = anchorPanel.Background;
+                s_rtbBoundsAnchorBrush ??= new SolidColorBrush(Windows.UI.Color.FromArgb(1, 0, 0, 0));
+                anchorPanel.Background = s_rtbBoundsAnchorBrush;
+                injectedAnchorBg = true;
+            }
+            try
+            {
+                await _rtb.RenderAsync(host, targetW, targetH);
+            }
+            finally
+            {
+                if (injectedAnchorBg && anchorPanel != null)
+                {
+                    anchorPanel.Background = savedAnchorBg;
+                }
+            }
 
             if (captureEpoch != Interlocked.Read(ref _captureEpoch) || !IsThemeActive)
             {

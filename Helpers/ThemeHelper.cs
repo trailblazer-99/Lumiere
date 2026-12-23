@@ -3479,6 +3479,23 @@ public static class ThemeHelper
         }
 
         bool appIsLight = GetEffectiveElementTheme() == ElementTheme.Light;
+        var preset = Services.Display.LiquidGlassVideoFrameService.Instance.ActiveGlassyPreset;
+        if (preset == GlassyStylePreset.Crystal)
+        {
+            effectiveTheme = GetEffectiveElementTheme();
+            forceDarkSmokedGlass = false;
+            readabilityLift = 0.0;
+            minBlurRadiusDip = 0.0;
+            return false;
+        }
+        if (preset == GlassyStylePreset.Frosted)
+        {
+            effectiveTheme = GetEffectiveElementTheme();
+            forceDarkSmokedGlass = false;
+            readabilityLift = appIsLight ? 0.55 : 0.45;
+            minBlurRadiusDip = 16.0;
+            return false;
+        }
         var probeMode = Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.ClearCrystal;
         var uiSvc = Services.Display.LiquidGlassUiBackdropService.Instance;
         if (uiSvc.HasUiSnapshot)
@@ -3628,6 +3645,7 @@ public static class ThemeHelper
                     lens.MinimumBlurRadiusDip = targetMinBlur;
                 }
                 refractionHost.Visibility = Visibility.Visible;
+                lens.InvalidateOriginCache();
                 lens.SetActive(true);
             }
             else

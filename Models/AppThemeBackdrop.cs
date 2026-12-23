@@ -41,7 +41,7 @@ public enum FullscreenControlsScheme
 
 public enum GlassyStylePreset
 {
-    PureCrystal = 0,
+    Crystal = 0,
     Balanced = 1,
     Frosted = 2
 }

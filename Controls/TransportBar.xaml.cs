@@ -1739,8 +1739,10 @@ public sealed partial class TransportBar : UserControl
         LiquidGlassVariant activeVariant = IsActiveFullscreenVideo
             ? LiquidGlassVariant.Clear
             : LiquidGlassVariant.Regular;
-        double capsuleReadabilityLift = 0.0;
-        double capsuleMinBlurDip = 0.0;
+        var activePreset = Services.Display.LiquidGlassVideoFrameService.Instance.ActiveGlassyPreset;
+        bool isWindowedFrosted = !IsActiveFullscreenVideo && activePreset == GlassyStylePreset.Frosted;
+        double capsuleReadabilityLift = isWindowedFrosted ? 0.45 : 0.0;
+        double capsuleMinBlurDip = isWindowedFrosted ? 12.0 : 0.0;
 
         SetCapsuleGlassHostActive(
             ProgressCapsuleGlassHost,

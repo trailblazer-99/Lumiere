@@ -2067,7 +2067,7 @@ public class RemediationRegressionTests
                       !queueOverlayCs.Contains("ThemeHelper.GetFlyoutPresenterBackground(backdrop, drawerTheme, hasSystemBackdrop: false);\r\n            DrawerContainer.BorderBrush"),
             "Windowed TvEpisodeQueueOverlay in Glassy mode must resolve smoked/readability lift and avoid opaque fallback brushes behind DrawerTintOverlay.");
 
-        Assert.IsTrue(shaderHlsl.Contains("float smokedMode = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift);") &&
+        Assert.IsTrue(shaderHlsl.Contains("float smokedMode = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift) * (1.0f - isCrystal);") &&
                       shaderHlsl.Contains("float lumBrightAdapt = (1.0f - IsLightUi)") &&
                       stylesXaml.Contains("<ResourceDictionary x:Key=\"Dark\">"),
             "Shader and ResourceDictionary must maintain dedicated Dark-mode obsidian optical calibration.");
@@ -2152,7 +2152,7 @@ public class RemediationRegressionTests
     }
 
     [TestMethod]
-    public void Wave10PureCrystalSmartLegibility_BehaviorAndInvariants_Verified()
+    public void Wave10CrystalBalancedFrostedPresets_BehaviorAndInvariants_Verified()
     {
         const int size = 32;
         byte[] emptyMica = new byte[size * size * 4];
@@ -2207,14 +2207,20 @@ public class RemediationRegressionTests
         Assert.IsTrue(lensHlsl.Contains("microTopLeftGlint") &&
                       lensHlsl.Contains("microBottomRightShade") &&
                       lensHlsl.Contains("allowCenterBend") &&
+                      lensHlsl.Contains("float CrystalMode;") &&
+                      lensHlsl.Contains("float FrostedMode;") &&
+                      lensHlsl.Contains("float frostedBackerAlpha = isFrosted * (1.0f - IsVideoBackdrop)") &&
                       !lensHlsl.Contains("uiBackerAlpha") &&
                       !lensHlsl.Contains("uiShellRgb"),
-            "LiquidGlass.hlsl must implement micro Fresnel contour and dual-zone clamping without opaque uiBackerAlpha.");
+            "LiquidGlass.hlsl must support CrystalMode (unclamped optical bend), Balanced (micro Fresnel + dual-zone clamp), and FrostedMode-only backing.");
         Assert.IsTrue(clusterHlsl.Contains("microTopLeftGlint") &&
                       clusterHlsl.Contains("microBottomRightShade") &&
                       clusterHlsl.Contains("isWidePill") &&
+                      clusterHlsl.Contains("float  CrystalMode;") &&
+                      clusterHlsl.Contains("float  FrostedMode;") &&
+                      clusterHlsl.Contains("float frostedBackerAlpha = isFrosted * (1.0f - IsVideoBackdrop)") &&
                       !clusterHlsl.Contains("uiBackerAlpha"),
-            "LiquidGlassCluster.hlsl must implement micro Fresnel contour and wide-pill clamping without opaque uiBackerAlpha.");
+            "LiquidGlassCluster.hlsl must support CrystalMode, Balanced wide-pill clamping, and FrostedMode-only backing.");
         Assert.IsTrue(mainCs.Contains("ContentFrame?.Content is SettingsPage or LumexSettingsPage or PlaylistsPage"),
             "MainWindow must keep text-heavy pages clear behind the floating Glassy TransportBar.");
         Assert.IsTrue(transportCs.Contains("ApplyGlyphMicroShadow") && transportCs.Contains("GetAlphaMask()"),

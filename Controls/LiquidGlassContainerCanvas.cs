@@ -74,6 +74,8 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
     private float _lastTintLift;
     private float _lastHdrWhiteScale = -1f;
     private float _lastReadabilityLift = -1f;
+    private float _lastCrystalMode = -1f;
+    private float _lastFrostedMode = -1f;
     private int _lastMaxSamplerOffset = -1;
 
     private Point _cachedOriginInMainRoot;
@@ -703,6 +705,9 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         try
         {
             var videoService = LiquidGlassVideoFrameService.Instance;
+            var activePreset = videoService.ActiveGlassyPreset;
+            bool isCrystalPreset = activePreset == Models.GlassyStylePreset.Crystal;
+            bool isFrostedPreset = activePreset == Models.GlassyStylePreset.Frosted;
             var eff = videoService.ResolveEffectiveParameters(Variant, RefractionScale);
             if (eff.Variant == LiquidGlassVariant.Identity)
             {
@@ -712,7 +717,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
             float w = (float)sender.ActualWidth;
             float h = (float)sender.ActualHeight;
 
-            bool sampleRaw = !SystemAccentProvider.IsTransparencyEnabled;
+            bool sampleRaw = isCrystalPreset || !SystemAccentProvider.IsTransparencyEnabled;
             Point? cachedOrigin = _originCacheValid ? _cachedOriginInMainRoot : null;
             LiquidGlassRefractionLens.AcquireBackdropForControl(
                 this,
@@ -755,8 +760,10 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
 
             float dipScale = MathF.Max(0.5f, sender.Dpi / 96f);
             float refractNorm = hasRealBackdrop ? eff.RefractAmount : 0f;
+            float crystalModeF = (isCrystalPreset && eff.RefractAmount > 0.001f) ? 1f : 0f;
+            float frostedModeF = (isFrostedPreset && SystemAccentProvider.IsTransparencyEnabled && !LiquidGlassVideoFrameService.IsHighContrastActive) ? 1f : 0f;
             int samplerCap = videoService.ActiveGpuProfile.MaxSamplerOffsetCap;
-            int maxSamplerPx = Math.Clamp((int)MathF.Ceiling(14.5f * refractNorm * dipScale * 1.15f) + 6, 8, samplerCap);
+            int maxSamplerPx = Math.Clamp((int)MathF.Ceiling((isCrystalPreset ? 18.5f : 14.5f) * refractNorm * dipScale * 1.15f) + 6, 8, samplerCap);
             float hdrWhiteScale = (hasRealBackdrop && !isUiBackdrop)
                 ? LiquidGlassVideoFrameService.ActiveHdrWhiteScaleForBitmap(sourceBitmap)
                 : 0f;
@@ -769,8 +776,8 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
             }
 
             ICanvasImage glassInput = _transformEffect!;
-            float baseBlur = eff.BlurRadius;
-            double minBlurFloor = (hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
+            float baseBlur = isCrystalPreset ? 0f : eff.BlurRadius;
+            double minBlurFloor = (!isCrystalPreset && hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
                 ? MinimumBlurRadiusDip
                 : 0.0;
             float effectiveTargetBlur = (float)Math.Clamp(
@@ -969,8 +976,10 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 SemanticAccentTint.B / 255f,
                 eff.Variant == LiquidGlassVariant.Identity ? 0f : SemanticAccentTint.A / 255f);
             if (forceWrite || accentTintVec != _lastAccentTintColor) { props["AccentTintColor"] = accentTintVec; _lastAccentTintColor = accentTintVec; }
-            float readabilityLiftF = (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
+            float readabilityLiftF = isCrystalPreset ? 0f : (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
             if (forceWrite || readabilityLiftF != _lastReadabilityLift) { props["ReadabilityLift"] = readabilityLiftF; _lastReadabilityLift = readabilityLiftF; }
+            if (forceWrite || crystalModeF != _lastCrystalMode) { props["CrystalMode"] = crystalModeF; _lastCrystalMode = crystalModeF; }
+            if (forceWrite || frostedModeF != _lastFrostedMode) { props["FrostedMode"] = frostedModeF; _lastFrostedMode = frostedModeF; }
 
             args.DrawingSession.DrawImage(shader, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
         }

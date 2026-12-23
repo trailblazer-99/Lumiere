@@ -83,8 +83,8 @@ public sealed class AppSettings
     public FullscreenControlsScheme FullscreenControlsScheme { get; set; } = FullscreenControlsScheme.Acrylic;
     /// <summary>Enables Glassy Frame-Server Liquid Glass optical refraction inside fullscreen menus and transport controls (disables direct HDR overlay passthrough while active).</summary>
     public bool LiquidGlassRefraction { get; set; } = false;
-    /// <summary>Selected Glassy optical preset (Pure Crystal, Balanced, or Frosted).</summary>
-    public GlassyStylePreset GlassyPreset { get; set; } = GlassyStylePreset.PureCrystal;
+    /// <summary>Selected Glassy optical preset (Crystal, Balanced, or Frosted).</summary>
+    public GlassyStylePreset GlassyPreset { get; set; } = GlassyStylePreset.Crystal;
     public bool AutoHideTransportBarInStreaming { get; set; } = true;
     /// <summary>Display orientation and aspect ratio for media cards (Vertical 2:3 or Horizontal 16:9).</summary>
     public CardOrientation CardOrientation { get; set; } = CardOrientation.Vertical;

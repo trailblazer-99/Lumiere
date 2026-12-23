@@ -123,12 +123,12 @@ public class AccessibilityAndTransportBarTests
         Assert.IsTrue(xaml.Contains("x:Name=\"BarGrid\"") && xaml.Contains("Background=\"Transparent\""),
             "TransportBar BarGrid must declare transparent background in XAML to avoid opaque black flash on load");
         Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneButton\"") &&
-                      xaml.Contains("x:Name=\"TunePureCrystalButton\"") &&
+                      xaml.Contains("x:Name=\"TuneCrystalButton\"") &&
                       xaml.Contains("x:Name=\"TuneBalancedButton\"") &&
                       xaml.Contains("x:Name=\"TuneFrostedButton\""),
-            "TransportBar must host conditional LiquidGlassTuneButton with Pure Crystal, Balanced, and Frosted preset buttons");
+            "TransportBar must host conditional LiquidGlassTuneButton with Crystal, Balanced, and Frosted preset buttons");
         Assert.IsFalse(xaml.Contains("LiquidGlassBlurSlider") || xaml.Contains("LiquidGlassRefractionSlider"),
-            "TransportBar must replace legacy Glassy sliders with Pure Crystal, Balanced, and Frosted presets");
+            "TransportBar must replace legacy Glassy sliders with Crystal, Balanced, and Frosted presets");
         Assert.IsTrue(xaml.Contains("x:Name=\"LiquidGlassTuneIcon\"") && xaml.Contains("Glyph=\"&#xE81E;\"") && !xaml.Contains("Glyph=\"&#xE7B3;\""),
             "LiquidGlassTuneIcon must use the layer glass glyph (&#xE81E;) instead of the eye glyph");
         Assert.IsTrue(xaml.Contains("x:Name=\"PlayPauseGlassHost\"") && xaml.Contains("x:Name=\"HoverButtonGlassHost\""),
@@ -258,14 +258,14 @@ public class AccessibilityAndTransportBarTests
                       !themeHelperCs.Contains("FromArgb(64, 0, 0, 0)") &&
                       backdropMgrCs.Contains("ThemeHelper.CreateLiquidGlassFresnelRimBrush"),
             "ThemeHelper and WindowBackdropManager must unify Acrylic pass-through and Light/Dark Fresnel rims");
-        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"TunePureCrystalButton\"") &&
+        Assert.IsTrue(transportBarXaml.Contains("x:Name=\"TuneCrystalButton\"") &&
                       transportBarXaml.Contains("x:Name=\"TuneBalancedButton\"") &&
                       transportBarXaml.Contains("x:Name=\"TuneFrostedButton\"") &&
                       transportBarXaml.Contains("x:Name=\"PreviousGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"NextGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"ProgressCapsuleGlassHost\"") &&
                       transportBarXaml.Contains("x:Name=\"RightControlsCapsuleGlassHost\""),
-            "TransportBar must expose Pure Crystal/Balanced/Frosted preset toggles and floating droplet/capsule glass hosts");
+            "TransportBar must expose Crystal/Balanced/Frosted preset toggles and floating droplet/capsule glass hosts");
         Assert.IsTrue(lensCs.Contains("PixelShaderEffect") &&
                       lensCs.Contains("SamplerCoordinateMapping.Offset") &&
                       lensCs.Contains("MaxSamplerOffset") &&
@@ -404,13 +404,13 @@ public class AccessibilityAndTransportBarTests
                       schemeControlXaml.Contains("x:Name=\"CompactGlassyButton\""),
             "FullscreenSchemeControl must declare both Settings full layout and compact switcher layout for all 3 schemes");
         Assert.IsTrue(schemeControlXaml.Contains("x:Name=\"FullGlassyPresetGrid\"") &&
-                      schemeControlXaml.Contains("x:Name=\"FullPresetPureCrystalButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"FullPresetCrystalButton\"") &&
                       schemeControlXaml.Contains("x:Name=\"FullPresetBalancedButton\"") &&
                       schemeControlXaml.Contains("x:Name=\"FullPresetFrostedButton\"") &&
-                      schemeControlXaml.Contains("x:Name=\"CompactPresetPureCrystalButton\"") &&
+                      schemeControlXaml.Contains("x:Name=\"CompactPresetCrystalButton\"") &&
                       schemeControlXaml.Contains("x:Name=\"CompactPresetBalancedButton\"") &&
                       schemeControlXaml.Contains("x:Name=\"CompactPresetFrostedButton\""),
-            "FullscreenSchemeControl must expose Pure Crystal, Balanced, and Frosted Glassy presets in both Settings and compact layouts");
+            "FullscreenSchemeControl must expose Crystal, Balanced, and Frosted Glassy presets in both Settings and compact layouts");
         Assert.IsFalse(content.Contains("LiquidGlassBlurAmount") ||
                        content.Contains("LiquidGlassRefractionAmount") ||
                        content.Contains("LiquidGlassPassThroughAmount") ||

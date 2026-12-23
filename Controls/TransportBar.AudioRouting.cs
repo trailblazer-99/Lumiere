@@ -351,17 +351,17 @@ public sealed partial class TransportBar : UserControl
 
     private void SyncLiquidGlassPresetsUi()
     {
-        var preset = AppServices.Settings?.Current?.GlassyPreset ?? GlassyStylePreset.PureCrystal;
-        if (TunePureCrystalButton != null) TunePureCrystalButton.IsChecked = preset == GlassyStylePreset.PureCrystal;
+        var preset = AppServices.Settings?.Current?.GlassyPreset ?? GlassyStylePreset.Crystal;
+        if (TuneCrystalButton != null) TuneCrystalButton.IsChecked = preset == GlassyStylePreset.Crystal;
         if (TuneBalancedButton != null) TuneBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
         if (TuneFrostedButton != null) TuneFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
         if (LiquidGlassPresetDescText != null)
         {
             LiquidGlassPresetDescText.Text = preset switch
             {
-                GlassyStylePreset.Balanced => "Light frost and meniscus sheen for everyday clarity.",
-                GlassyStylePreset.Frosted => "Softer diffusion and richer tint over busy backgrounds.",
-                _ => "Zero-blur refracting crystal glass with smart adaptive legibility."
+                GlassyStylePreset.Balanced => "Crystal-clear refraction with smart adaptive legibility.",
+                GlassyStylePreset.Frosted => "Soft frosted diffusion and rich tint across glass surfaces.",
+                _ => "Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen."
             };
         }
     }
@@ -409,6 +409,15 @@ public sealed partial class TransportBar : UserControl
     {
         ApplyStyledFlyoutPresenterTheming(LiquidGlassTuneFlyout, new Thickness(14, 12, 14, 12), 104.0);
         ThemeHelper.ProcessFullscreenPopups();
+        var dq = DispatcherQueue ?? Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        dq?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (LiquidGlassTuneFlyout?.IsOpen == true)
+            {
+                ApplyStyledFlyoutPresenterTheming(LiquidGlassTuneFlyout, new Thickness(14, 12, 14, 12), 104.0);
+                ThemeHelper.ProcessFullscreenPopups();
+            }
+        });
     }
 
     private void OnGlassyPresetTuneClick(object sender, RoutedEventArgs e)
@@ -422,7 +431,7 @@ public sealed partial class TransportBar : UserControl
         {
             "Balanced" => GlassyStylePreset.Balanced,
             "Frosted" => GlassyStylePreset.Frosted,
-            _ => GlassyStylePreset.PureCrystal
+            _ => GlassyStylePreset.Crystal
         };
 
         if (AppServices.Settings?.Current != null)

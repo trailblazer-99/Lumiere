@@ -96,6 +96,8 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     private float _lastInteractivePulse = -1f;
     private float _lastHdrWhiteScale = -1f;
     private float _lastReadabilityLift = -1f;
+    private float _lastCrystalMode = -1f;
+    private float _lastFrostedMode = -1f;
     private int _lastMaxSamplerOffset = -1;
 
     private bool _isActive;
@@ -114,6 +116,9 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     private float _pressPulse;
     private long _lastAnimTickMs;
     private DispatcherQueueTimer? _effectAnimTimer;
+    private Microsoft.UI.Windowing.AppWindow? _trackedPopupAppWindow;
+    private DispatcherQueueTimer? _popupOriginRetryTimer;
+    private int _popupOriginRetryCount;
 
     public double LensCornerRadius { get; set; } = 8.0;
     public CornerRadius? CustomCornerRadius { get; set; }
@@ -408,6 +413,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             _canvas.Draw += OnCanvasDraw;
         }
         SyncAutoActivationState();
+        TryAttachPopupWindowTracking();
         UpdateSubscription();
         HookParentPointerTracking(attach: _isActive);
         LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
@@ -420,6 +426,8 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         try { _effectAnimTimer?.Stop(); } catch { }
+        try { _popupOriginRetryTimer?.Stop(); } catch { }
+        DetachPopupWindowTracking();
         _originCacheValid = false;
         HookParentPointerTracking(attach: false);
         if (_isRegisteredFrostedConsumer)
@@ -517,12 +525,95 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     /// Windowed flyouts/menus live in separate popup island XamlRoots when ShouldConstrainToRootBounds is false,
     /// so we translate via OS screen pixel coordinates when XamlRoots differ.
     /// </summary>
+    private void TryAttachPopupWindowTracking()
+    {
+        if (!_autoActivateFullscreen) return;
+        try
+        {
+            var mainHost = LiquidGlassUiBackdropService.Instance.ResolveHost();
+            if (mainHost == null || XamlRoot == null || mainHost.XamlRoot == null || ReferenceEquals(XamlRoot, mainHost.XamlRoot))
+            {
+                return;
+            }
+            var popupEnv = XamlRoot.ContentIslandEnvironment;
+            if (popupEnv == null) return;
+            var popupWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(popupEnv.AppWindowId);
+            if (popupWindow == null || ReferenceEquals(_trackedPopupAppWindow, popupWindow)) return;
+            DetachPopupWindowTracking();
+            _trackedPopupAppWindow = popupWindow;
+            _trackedPopupAppWindow.Changed += OnTrackedPopupAppWindowChanged;
+        }
+        catch { }
+    }
+
+    private void DetachPopupWindowTracking()
+    {
+        if (_trackedPopupAppWindow != null)
+        {
+            try { _trackedPopupAppWindow.Changed -= OnTrackedPopupAppWindowChanged; } catch { }
+            _trackedPopupAppWindow = null;
+        }
+    }
+
+    private void OnTrackedPopupAppWindowChanged(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
+    {
+        if (!args.DidPositionChange && !args.DidSizeChange) return;
+        _originCacheValid = false;
+        if (_isActive && IsLoaded)
+        {
+            LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+            _canvas?.Invalidate();
+        }
+    }
+
+    private void SchedulePopupOriginRetryIfZero(Point resolvedOrigin)
+    {
+        if (!_autoActivateFullscreen || Math.Abs(resolvedOrigin.X) >= 4.0 || Math.Abs(resolvedOrigin.Y) >= 4.0)
+        {
+            _popupOriginRetryCount = 0;
+            try { _popupOriginRetryTimer?.Stop(); } catch { }
+            return;
+        }
+
+        if (_popupOriginRetryCount >= 8)
+        {
+            return;
+        }
+
+        var dq = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+        if (dq == null) return;
+        if (_popupOriginRetryTimer == null)
+        {
+            _popupOriginRetryTimer = dq.CreateTimer();
+            _popupOriginRetryTimer.Interval = TimeSpan.FromMilliseconds(40);
+            _popupOriginRetryTimer.IsRepeating = false;
+            _popupOriginRetryTimer.Tick += (_, _) =>
+            {
+                if (!_isActive || !IsLoaded) return;
+                _popupOriginRetryCount++;
+                _originCacheValid = false;
+                TryAttachPopupWindowTracking();
+                _canvas?.Invalidate();
+            };
+        }
+        if (!_popupOriginRetryTimer.IsRunning)
+        {
+            _popupOriginRetryTimer.Start();
+        }
+    }
+
     private Point ResolveLensOriginInMainRoot(FrameworkElement? mainHost) =>
         ResolveOriginInMainRoot(this, mainHost);
 
     internal static Point ResolveOriginInMainRoot(FrameworkElement element, FrameworkElement? mainHost)
     {
-        Point localOrigin = element.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        UIElement? rootVisual = (mainHost != null &&
+                                 element.XamlRoot != null &&
+                                 mainHost.XamlRoot != null &&
+                                 ReferenceEquals(element.XamlRoot, mainHost.XamlRoot))
+            ? (App.MainWindowContent ?? mainHost.XamlRoot.Content)
+            : null;
+        Point localOrigin = element.TransformToVisual(rootVisual).TransformPoint(new Point(0, 0));
         if (mainHost == null || element.XamlRoot == null || mainHost.XamlRoot == null || ReferenceEquals(element.XamlRoot, mainHost.XamlRoot))
         {
             return localOrigin;
@@ -736,6 +827,9 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         try
         {
             var videoService = LiquidGlassVideoFrameService.Instance;
+            var activePreset = videoService.ActiveGlassyPreset;
+            bool isCrystalPreset = activePreset == Models.GlassyStylePreset.Crystal;
+            bool isFrostedPreset = activePreset == Models.GlassyStylePreset.Frosted;
             var eff = videoService.ResolveEffectiveParameters(Variant, RefractionScale, IsNestedInGlassSurface);
             if (eff.Variant == LiquidGlassVariant.Identity)
             {
@@ -758,19 +852,31 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 return;
             }
 
-            bool sampleRaw = !UseSharedFrostedBackdrop || BlurScale < 0.95 || !SystemAccentProvider.IsTransparencyEnabled;
+            bool sampleRaw = isCrystalPreset || !UseSharedFrostedBackdrop || BlurScale < 0.95 || !SystemAccentProvider.IsTransparencyEnabled;
             // Never reuse a potentially pre-placement cached origin for transient popup/flyout lenses
             // (AutoActivateFullscreen == true), since WinUI opens Flyouts at (0,0) before final placement.
             Point? cachedOrigin = (!_autoActivateFullscreen && _originCacheValid) ? _cachedOriginInMainRoot : null;
             AcquireBackdropForControl(this, w, h, sender, sampleRaw, useAcrylicBlur: false, out var sourceBitmap, out var sourceRectInRoot, out bool isUiBackdrop, out Point resolvedOrigin, cachedOrigin);
+            if (_autoActivateFullscreen &&
+                Math.Abs(resolvedOrigin.X) < 4.0 && Math.Abs(resolvedOrigin.Y) < 4.0 &&
+                _originCacheValid &&
+                (Math.Abs(_cachedOriginInMainRoot.X) >= 4.0 || Math.Abs(_cachedOriginInMainRoot.Y) >= 4.0))
+            {
+                resolvedOrigin = _cachedOriginInMainRoot;
+            }
             if (!_originCacheValid || (_autoActivateFullscreen && resolvedOrigin != _cachedOriginInMainRoot))
             {
                 _cachedOriginInMainRoot = resolvedOrigin;
                 _originCacheValid = true;
             }
+            if (_autoActivateFullscreen)
+            {
+                TryAttachPopupWindowTracking();
+                SchedulePopupOriginRetryIfZero(resolvedOrigin);
+            }
 
             bool isLightUi = isUiBackdrop &&
-                !ForceDarkSmokedGlass &&
+                (isCrystalPreset || !ForceDarkSmokedGlass) &&
                 !ThemeHelper.IsFullscreenPresentationActive &&
                 ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
 
@@ -799,8 +905,8 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             }
 
             ICanvasImage glassInput = _transformEffect!;
-            float baseBlur = eff.BlurRadius;
-            double minBlurFloor = (hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
+            float baseBlur = isCrystalPreset ? 0f : eff.BlurRadius;
+            double minBlurFloor = (!isCrystalPreset && hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
                 ? MinimumBlurRadiusDip
                 : 0.0;
             float effectiveTargetBlur = (float)Math.Clamp(
@@ -842,11 +948,13 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             float minHalfDip = MathF.Min(w, h) * 0.5f;
             float dipScale = MathF.Max(0.5f, sender.Dpi / 96f);
             float refractNorm = hasRealBackdrop ? eff.RefractAmount : 0f;
-            float maxExpectedDip = Math.Clamp(minHalfDip * 0.38f, 2.5f, 14.5f) * refractNorm;
+            float crystalModeF = (isCrystalPreset && eff.RefractAmount > 0.001f && !IsTopEdgeStrip) ? 1f : 0f;
+            float frostedModeF = (isFrostedPreset && SystemAccentProvider.IsTransparencyEnabled && !LiquidGlassVideoFrameService.IsHighContrastActive && !IsTopEdgeStrip) ? 1f : 0f;
+            float maxExpectedDip = Math.Clamp(minHalfDip * (isCrystalPreset ? 0.42f : 0.38f), 2.5f, isCrystalPreset ? 18.5f : 14.5f) * refractNorm;
             int samplerCap = videoService.ActiveGpuProfile.MaxSamplerOffsetCap;
             int maxSamplerPx = Math.Clamp((int)MathF.Ceiling(maxExpectedDip * dipScale * 1.15f) + 6, 8, samplerCap);
             float liftStrength = IsTopEdgeStrip ? 0.18f : (float)Math.Clamp(OpticalLiftStrength, 0.0, 1.0);
-            float readabilityLift = IsTopEdgeStrip ? 0f : (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
+            float readabilityLift = (IsTopEdgeStrip || isCrystalPreset) ? 0f : (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
             float hdrWhiteScale = (hasRealBackdrop && !isUiBackdrop)
                 ? LiquidGlassVideoFrameService.ActiveHdrWhiteScaleForBitmap(sourceBitmap)
                 : 0f;
@@ -904,6 +1012,8 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             if (forceWrite || _pressPulse != _lastInteractivePulse) { props["InteractivePulse"] = _pressPulse; _lastInteractivePulse = _pressPulse; }
             if (forceWrite || hdrWhiteScale != _lastHdrWhiteScale) { props["HdrWhiteScale"] = hdrWhiteScale; _lastHdrWhiteScale = hdrWhiteScale; }
             if (forceWrite || readabilityLift != _lastReadabilityLift) { props["ReadabilityLift"] = readabilityLift; _lastReadabilityLift = readabilityLift; }
+            if (forceWrite || crystalModeF != _lastCrystalMode) { props["CrystalMode"] = crystalModeF; _lastCrystalMode = crystalModeF; }
+            if (forceWrite || frostedModeF != _lastFrostedMode) { props["FrostedMode"] = frostedModeF; _lastFrostedMode = frostedModeF; }
 
             ds.DrawImage(shader, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
         }
