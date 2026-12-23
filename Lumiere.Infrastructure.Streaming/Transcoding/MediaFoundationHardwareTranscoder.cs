@@ -207,11 +207,14 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         try
         {
             bool allowSurround = _request.VideoCopyOnly || _request.TargetProfile.TargetAudioBps >= 256_000;
-            // MFCreateFMPEG4MediaSink unconditionally rejects MFVideoFormat_HEVC with 0xC00D36B4 (accepts hvc1/hev1 only,
-            // while HW MFTs emit 'HEVC'). Additionally, AMDh265Encoder on Ryzen iGPUs rejects P010/Main10 (8-bit NV12 only)
-            // and NVIDIA HEVC MFT returns 0x8000FFFF under Optimus iGPU context. Go straight to tone-mapped H.264 BT.709 SDR
-            // instead of throwing 0xC00D36B4 and stalling stream open until a manual hvc1 IMFTransform bridge is enabled.
-            bool wantHdr10 = false;
+            // Enable true 10-bit HEVC Main10 HDR10/HLG transcoding from 1080p High onwards when viewer permits HDR
+            // and a direct hardware Main10 backend (NVENC v13+ -> hvc1 fMP4) is available. Always falls back cleanly
+            // to tone-mapped H.264 BT.709 SDR with zero exceptions on SDR sources, < 1080p High, or unsupported GPUs.
+            bool wantHdr10 = !(_request.VideoCopyOnly) &&
+                             _request.AllowHdr10Output &&
+                             _request.TargetProfile.MaxHeight >= 1080 &&
+                             _request.TargetProfile.TargetAudioBps >= 256_000 &&
+                             NvEncHevcMain10Encoder.IsAvailable();
 
             if (_request.VideoCopyOnly)
             {
@@ -243,24 +246,31 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     [SupportedOSPlatform("windows")]
     private void RunTranscodeWithFallbacks(bool allowSurround, bool allowHdr10)
     {
-        if (RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround, allowHdr10Output: allowHdr10) ||
-            _pumpCts.IsCancellationRequested)
+        if (allowHdr10)
         {
-            return;
-        }
-
-        // If HEVC Main10 HDR10 failed before producing any samples, fall back cleanly to H.264 BT.709 SDR.
-        if (_attemptedHdr10Encode && _samplesWritten == 0)
-        {
-            _compatibilityWarning = null;
-            _activeEncoderName = _hardwareEncoderName;
-            _outputIsHdr = false;
-            _boxSink.ResetBeforeRetry();
-            if (RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround, allowHdr10Output: false) ||
-                _pumpCts.IsCancellationRequested)
+            _attemptedHdr10Encode = true;
+            if (RunNvEncHdr10LoopWindows(allowSurroundAudio: allowSurround) || _pumpCts.IsCancellationRequested)
             {
                 return;
             }
+
+            if (_samplesWritten == 0)
+            {
+                _compatibilityWarning = null;
+                _activeEncoderName = _hardwareEncoderName;
+                _outputIsHdr = false;
+                _boxSink.ResetBeforeRetry();
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        if (RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: allowSurround, allowHdr10Output: false) ||
+            _pumpCts.IsCancellationRequested)
+        {
+            return;
         }
 
         if (_attemptedSurroundAudio && _samplesWritten == 0)
@@ -270,6 +280,464 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             _outputIsHdr = false;
             _boxSink.ResetBeforeRetry();
             RunTranscodeLoopWindows(videoCopyOnly: false, allowSurroundAudio: false, allowHdr10Output: false);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private unsafe bool RunNvEncHdr10LoopWindows(bool allowSurroundAudio)
+    {
+        NvEncHevcMain10Encoder? nvEnc = null;
+        IntPtr dxgiManager = IntPtr.Zero;
+        IntPtr readerAttrs = IntPtr.Zero;
+        IntPtr sourceReader = IntPtr.Zero;
+        IntPtr iStreamPtr = IntPtr.Zero;
+        IntPtr mfByteStream = IntPtr.Zero;
+        IntPtr videoOutType = IntPtr.Zero;
+        IntPtr audioOutType = IntPtr.Zero;
+        IntPtr mediaSink = IntPtr.Zero;
+        IntPtr sinkAttrs = IntPtr.Zero;
+        IntPtr sinkWriter = IntPtr.Zero;
+        var preSinkAudioSamples = new List<(IntPtr Sample, long Ts)>();
+        bool wroteAnySample = false;
+        int videoSamplesWritten = 0;
+
+        try
+        {
+            MFStartup(MF_VERSION, MFSTARTUP_LITE);
+
+            // 1. Lightweight source probe (check HDR colorimetry, dimensions, fps before touching the dGPU).
+            uint srcW = 1920, srcH = 1080;
+            ulong frameRatePacked = PackSizeOrRate(24000, 1001);
+            bool sourceIsHdr = false;
+            bool isHlg = false;
+            {
+                ThrowIfFailed(MFCreateAttributes(out IntPtr probeAttrs, 2), "MFCreateAttributes(hdr-probe)");
+                try
+                {
+                    AttrSetUINT32(probeAttrs, in MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+                    if (MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, probeAttrs, out IntPtr probeReader) < 0 || probeReader == IntPtr.Zero)
+                    {
+                        return false;
+                    }
+                    try
+                    {
+                        for (uint s = 0; s < 16; s++)
+                        {
+                            if (SourceReaderGetCurrentMediaType(probeReader, s, out IntPtr nat) < 0 || nat == IntPtr.Zero) continue;
+                            try
+                            {
+                                if (AttrGetGUID(nat, in MF_MT_MAJOR_TYPE, out Guid major) >= 0 && major == MFMediaType_Video)
+                                {
+                                    if (AttrGetUINT64(nat, in MF_MT_FRAME_SIZE, out ulong sz) >= 0)
+                                    {
+                                        srcW = (uint)(sz >> 32);
+                                        srcH = (uint)(sz & 0xFFFFFFFF);
+                                    }
+                                    if (AttrGetUINT64(nat, in MF_MT_FRAME_RATE, out ulong fr) >= 0 && fr != 0)
+                                    {
+                                        frameRatePacked = fr;
+                                    }
+                                    bool hasHdrPrim = AttrGetUINT32(nat, in MF_MT_VIDEO_PRIMARIES, out uint natPrim) >= 0 && natPrim == MFVideoPrimaries_BT2020;
+                                    bool hasPq = AttrGetUINT32(nat, in MF_MT_TRANSFER_FUNCTION, out uint natTf) >= 0 && natTf == MFVideoTransFunc_2084;
+                                    bool hasHlg = natTf == MFVideoTransFunc_HLG;
+                                    sourceIsHdr = hasHdrPrim || hasPq || hasHlg;
+                                    isHlg = hasHlg && !hasPq;
+                                    break;
+                                }
+                            }
+                            finally
+                            {
+                                SafeRelease(ref nat);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        SafeRelease(ref probeReader);
+                    }
+                }
+                finally
+                {
+                    SafeRelease(ref probeAttrs);
+                }
+            }
+
+            if (!sourceIsHdr)
+            {
+                return false;
+            }
+
+            ComputeScaledDimensions(srcW, srcH, (uint)_request.TargetProfile.MaxWidth, (uint)_request.TargetProfile.MaxHeight, out uint outW, out uint outH);
+            uint fpsNum = (uint)(frameRatePacked >> 32);
+            uint fpsDen = (uint)(frameRatePacked & 0xFFFFFFFF);
+            if (fpsNum == 0 || fpsDen == 0) { fpsNum = 24000; fpsDen = 1001; }
+            uint gopFrames = Math.Max(15u, (uint)Math.Round(((double)fpsNum / fpsDen) * _request.SegmentDurationSeconds));
+
+            // 2. Open direct NVENC HEVC Main10 session on the NVIDIA DXGI adapter.
+            if (!NvEncHevcMain10Encoder.TryCreate(
+                    outW, outH, fpsNum, fpsDen,
+                    (uint)_request.TargetProfile.TargetVideoBps,
+                    gopFrames,
+                    isHlg,
+                    out nvEnc,
+                    out string nvErr) || nvEnc == null)
+            {
+                _diagnosticLog += $"NVENC_SKIP({nvErr});";
+                return false;
+            }
+
+            if (MFCreateDXGIDeviceManager(out uint resetToken, out dxgiManager) < 0 || dxgiManager == IntPtr.Zero)
+            {
+                return false;
+            }
+            ThrowIfFailed(DxgiManagerResetDevice(dxgiManager, nvEnc.D3dDevice, resetToken), "DxgiManagerResetDevice(NV)");
+
+            // 3. Open SourceReader bound to the NVIDIA D3D11 device outputting 10-bit P010 BT.2020 PQ/HLG.
+            ThrowIfFailed(MFCreateAttributes(out readerAttrs, 4), "MFCreateAttributes(nv-reader)");
+            AttrSetUINT32(readerAttrs, in MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+            AttrSetUnknown(readerAttrs, in MF_SOURCE_READER_D3D_MANAGER, dxgiManager);
+            AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
+            if (MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, readerAttrs, out sourceReader) < 0 || sourceReader == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            SourceReaderSetStreamSelection(sourceReader, MF_SOURCE_READER_ALL_STREAMS, false);
+
+            uint videoNativeStreamIdx = 0;
+            bool hasVideo = false;
+            for (uint s = 0; s < 16; s++)
+            {
+                if (SourceReaderGetCurrentMediaType(sourceReader, s, out IntPtr nat) < 0 || nat == IntPtr.Zero) continue;
+                try
+                {
+                    if (AttrGetGUID(nat, in MF_MT_MAJOR_TYPE, out Guid major) >= 0 && major == MFMediaType_Video)
+                    {
+                        videoNativeStreamIdx = s;
+                        hasVideo = true;
+                        break;
+                    }
+                }
+                finally
+                {
+                    SafeRelease(ref nat);
+                }
+            }
+
+            if (!hasVideo)
+            {
+                return false;
+            }
+
+            SourceReaderSetStreamSelection(sourceReader, videoNativeStreamIdx, true);
+            if (!TrySetDecodedVideoFormat(sourceReader, videoNativeStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: true, isHlg: isHlg) &&
+                !TrySetDecodedVideoFormat(sourceReader, videoNativeStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: false, isHlg: isHlg))
+            {
+                return false;
+            }
+
+            bool hasAudio = TryConfigureReaderAudio(sourceReader, allowSurroundAudio, out uint audioNativeStreamIdx, out uint audioRate, out uint audioChannels, out uint audioChannelMask);
+            _attemptedSurroundAudio = allowSurroundAudio && audioChannels > 2;
+
+            if (_request.StartPositionSeconds > 0.25)
+            {
+                SourceReaderSetCurrentPosition(sourceReader, (long)(_request.StartPositionSeconds * 10_000_000.0));
+            }
+
+            // 4. Decode and encode the first real video frame so genuine VPS/SPS/PPS build our hvcC + colr nclx init box.
+            long baseTimestamp = -1;
+            HevcAnnexBToHvc1Converter.ConvertedHevcSample? firstEncoded = null;
+            long firstVideoTs = 0;
+            long firstVideoDur = Math.Max(100_000L, (long)(10_000_000.0 * fpsDen / fpsNum));
+            bool videoEnded = false;
+            bool audioEnded = !hasAudio;
+
+            while (!_pumpCts.IsCancellationRequested && firstEncoded == null && !videoEnded)
+            {
+                int readHr = SourceReaderReadSample(sourceReader, MF_SOURCE_READER_ALL_STREAMS, 0, out uint actualIdx, out uint flags, out long ts, out IntPtr sample);
+                if (readHr < 0 || (flags & MF_SOURCE_READERF_ERROR) != 0)
+                {
+                    SafeRelease(ref sample);
+                    return false;
+                }
+                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                {
+                    SafeRelease(ref sample);
+                    if (actualIdx == videoNativeStreamIdx) videoEnded = true;
+                    else if (hasAudio && actualIdx == audioNativeStreamIdx) audioEnded = true;
+                    continue;
+                }
+                if (sample == IntPtr.Zero) continue;
+
+                if (actualIdx == videoNativeStreamIdx)
+                {
+                    try
+                    {
+                        if (baseTimestamp < 0 && ts >= 0) baseTimestamp = ts;
+                        long relTs = (baseTimestamp > 0 && ts >= baseTimestamp) ? (ts - baseTimestamp) : Math.Max(0, ts);
+                        long dur = firstVideoDur;
+                        if (SampleGetDuration(sample, out long sd) >= 0 && sd > 0) dur = sd;
+
+                        if (!nvEnc.TryCopyAndEncodeSample(sample, relTs, dur, forceKeyFrame: true, out byte[] annexB, out _, srcW, srcH))
+                        {
+                            return false;
+                        }
+
+                        var conv = HevcAnnexBToHvc1Converter.ConvertSample(annexB);
+                        if (conv.Vps == null || conv.Sps == null || conv.Pps == null || conv.LengthPrefixedData.Length == 0)
+                        {
+                            return false;
+                        }
+
+                        firstEncoded = conv;
+                        firstVideoTs = relTs;
+                        firstVideoDur = dur;
+                    }
+                    finally
+                    {
+                        SafeRelease(ref sample);
+                    }
+                }
+                else if (hasAudio && actualIdx == audioNativeStreamIdx && preSinkAudioSamples.Count < 64)
+                {
+                    if (baseTimestamp < 0 && ts >= 0) baseTimestamp = ts;
+                    preSinkAudioSamples.Add((sample, ts)); // ownership transferred to list
+                }
+                else
+                {
+                    SafeRelease(ref sample);
+                }
+            }
+
+            if (firstEncoded == null)
+            {
+                return false;
+            }
+
+            // 5. Build hvc1 fMP4 output sink with hvcC + colr nclx (BT.2020 PQ=16 / HLG=18).
+            var first = firstEncoded.Value;
+            byte[] hvcC = HevcAnnexBToHvc1Converter.BuildHvcC(first.Vps!, first.Sps!, first.Pps!, is10Bit: true);
+            ushort colrTransfer = isHlg ? (ushort)18 : (ushort)16;
+            byte[] sampleEntry = HevcAnnexBToHvc1Converter.BuildHvc1SampleEntry(
+                (ushort)outW, (ushort)outH, hvcC,
+                colorPrimaries: 9, transferCharacteristics: colrTransfer, matrixCoefficients: 9, fullRange: false);
+
+            IntPtr unkStream = Marshal.GetIUnknownForObject(_boxSink);
+            try { ThrowIfFailed(Marshal.QueryInterface(unkStream, in IID_IStream, out iStreamPtr), "QI IStream(NV)"); }
+            finally { Marshal.Release(unkStream); }
+            ThrowIfFailed(MFCreateMFByteStreamOnStream(iStreamPtr, out mfByteStream), "MFCreateMFByteStreamOnStream(NV)");
+
+            ThrowIfFailed(MFCreateMediaType(out videoOutType), "MFCreateMediaType(hvc1)");
+            AttrSetGUID(videoOutType, in MF_MT_MAJOR_TYPE, in MFMediaType_Video);
+            AttrSetGUID(videoOutType, in MF_MT_SUBTYPE, in MFVideoFormat_hvc1);
+            AttrSetUINT64(videoOutType, in MF_MT_FRAME_SIZE, PackSizeOrRate(outW, outH));
+            AttrSetUINT64(videoOutType, in MF_MT_FRAME_RATE, PackSizeOrRate(fpsNum, fpsDen));
+            AttrSetUINT64(videoOutType, in MF_MT_PIXEL_ASPECT_RATIO, PackSizeOrRate(1, 1));
+            AttrSetUINT32(videoOutType, in MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+            AttrSetUINT32(videoOutType, in MF_MT_AVG_BITRATE, (uint)_request.TargetProfile.TargetVideoBps);
+            AttrSetUINT32(videoOutType, in MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_10);
+            AttrSetUINT32(videoOutType, in MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020);
+            AttrSetUINT32(videoOutType, in MF_MT_TRANSFER_FUNCTION, isHlg ? MFVideoTransFunc_HLG : MFVideoTransFunc_2084);
+            AttrSetUINT32(videoOutType, in MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10);
+            AttrSetUINT32(videoOutType, in MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+            AttrSetBlob(videoOutType, in MF_MT_MPEG4_SAMPLE_DESCRIPTION, sampleEntry);
+            AttrSetBlob(videoOutType, in MF_MT_USER_DATA, hvcC);
+            AttrSetBlob(videoOutType, in MF_MT_MPEG_SEQUENCE_HEADER, hvcC);
+            AttrSetUINT32(videoOutType, in MF_MT_MPEG4_CURRENT_SAMPLE_ENTRY, 0);
+
+            if (hasAudio)
+            {
+                audioOutType = BuildTargetAudioType(_request.TargetProfile, audioRate, audioChannels, audioChannelMask);
+            }
+
+            ThrowIfFailed(MFCreateFMPEG4MediaSink(mfByteStream, videoOutType, audioOutType, out mediaSink), "MFCreateFMPEG4MediaSink(hvc1)");
+            if (Marshal.QueryInterface(mediaSink, in IID_IMFAttributes, out IntPtr msAttrs) >= 0 && msAttrs != IntPtr.Zero)
+            {
+                try
+                {
+                    long minFrag100Ns = Math.Max(10_000_000L, (long)(_request.SegmentDurationSeconds * 10_000_000.0) - 250_000L);
+                    AttrSetUINT64(msAttrs, in MF_MPEG4SINK_MIN_FRAGMENT_DURATION, (ulong)minFrag100Ns);
+                }
+                finally { Marshal.Release(msAttrs); }
+            }
+
+            ThrowIfFailed(MFCreateAttributes(out sinkAttrs, 2), "MFCreateAttributes(nv-sink)");
+            AttrSetUINT32(sinkAttrs, in MF_SINK_WRITER_DISABLE_THROTTLING, 1);
+            ThrowIfFailed(MFCreateSinkWriterFromMediaSink(mediaSink, sinkAttrs, out sinkWriter), "MFCreateSinkWriterFromMediaSink(hvc1)");
+            ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, 0, videoOutType), "SinkWriterSetInputMediaType(hvc1)");
+
+            if (hasAudio)
+            {
+                IntPtr audIn = IntPtr.Zero;
+                try
+                {
+                    if (SourceReaderGetCurrentMediaType(sourceReader, audioNativeStreamIdx, out audIn) >= 0)
+                    {
+                        ThrowIfFailed(SinkWriterSetInputMediaType(sinkWriter, 1, audIn), "SinkWriterSetInputMediaType(nv-audio)");
+                    }
+                }
+                finally { SafeRelease(ref audIn); }
+            }
+
+            ThrowIfFailed(SinkWriterBeginWriting(sinkWriter), "SinkWriter.BeginWriting(hvc1)");
+
+            string hdrLabel = isHlg ? "HLG" : "HDR10";
+            string audioLabel = audioChannels > 2 ? "5.1 AAC" : "Stereo AAC";
+            _activeEncoderName = hasAudio
+                ? $"NVENC HEVC Main10 ({hdrLabel}, {audioLabel})"
+                : $"NVENC HEVC Main10 ({hdrLabel})";
+            _outputIsHdr = true;
+            _diagnosticStage = "NvEncHdr10Loop";
+
+            // Write encoded frame 0 and any queued initial audio samples.
+            WriteHvc1Sample(sinkWriter, first.LengthPrefixedData, firstVideoTs, firstVideoDur, isKeyFrame: true);
+            videoSamplesWritten++;
+            _samplesWritten++;
+            wroteAnySample = true;
+
+            foreach (var (audSmp, audTs) in preSinkAudioSamples)
+            {
+                IntPtr local = audSmp;
+                try
+                {
+                    if (baseTimestamp > 0 && audTs >= baseTimestamp) SampleSetTime(local, audTs - baseTimestamp);
+                    if (SinkWriterWriteSample(sinkWriter, 1, local) >= 0) _samplesWritten++;
+                }
+                finally { SafeRelease(ref local); }
+            }
+            preSinkAudioSamples.Clear();
+
+            // 6. Stream remaining frames on the dGPU -> hvc1 fMP4.
+            long framesSinceIdr = 1;
+            while (!_pumpCts.IsCancellationRequested && !(videoEnded && audioEnded))
+            {
+                _boxSink.WaitForConsumerBudget(_pumpCts.Token);
+                if (_pumpCts.IsCancellationRequested) break;
+
+                int readHr = SourceReaderReadSample(sourceReader, MF_SOURCE_READER_ALL_STREAMS, 0, out uint actualIdx, out uint flags, out long ts, out IntPtr sample);
+                if (readHr < 0 || (flags & MF_SOURCE_READERF_ERROR) != 0)
+                {
+                    SafeRelease(ref sample);
+                    break;
+                }
+                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                {
+                    SafeRelease(ref sample);
+                    if (actualIdx == videoNativeStreamIdx) videoEnded = true;
+                    else if (hasAudio && actualIdx == audioNativeStreamIdx) audioEnded = true;
+                    else { videoEnded = true; audioEnded = true; }
+                    continue;
+                }
+                if (sample == IntPtr.Zero) continue;
+
+                try
+                {
+                    if (baseTimestamp < 0 && ts >= 0) baseTimestamp = ts;
+                    long relTs = (baseTimestamp > 0 && ts >= baseTimestamp) ? (ts - baseTimestamp) : Math.Max(0, ts);
+
+                    if (actualIdx == videoNativeStreamIdx)
+                    {
+                        long dur = firstVideoDur;
+                        if (SampleGetDuration(sample, out long sd) >= 0 && sd > 0) dur = sd;
+                        bool forceIdr = framesSinceIdr >= gopFrames;
+                        if (!nvEnc.TryCopyAndEncodeSample(sample, relTs, dur, forceIdr, out byte[] annexB, out bool isKey, srcW, srcH))
+                        {
+                            _diagnosticStage = "NvEncFrameFailed";
+                            break;
+                        }
+
+                        var conv = HevcAnnexBToHvc1Converter.ConvertSample(annexB);
+                        if (conv.LengthPrefixedData.Length > 0)
+                        {
+                            bool clean = isKey || conv.ContainsIdrOrCra;
+                            WriteHvc1Sample(sinkWriter, conv.LengthPrefixedData, relTs, dur, clean);
+                            framesSinceIdr = clean ? 1 : framesSinceIdr + 1;
+                            videoSamplesWritten++;
+                            _samplesWritten++;
+                            _lastSampleTimestamp = ts;
+                        }
+                    }
+                    else if (hasAudio && actualIdx == audioNativeStreamIdx)
+                    {
+                        if (baseTimestamp > 0 && ts >= baseTimestamp) SampleSetTime(sample, relTs);
+                        int wHr = SinkWriterWriteSample(sinkWriter, 1, sample);
+                        if (wHr < 0) Marshal.ThrowExceptionForHR(wHr);
+                        _samplesWritten++;
+                    }
+                }
+                finally
+                {
+                    SafeRelease(ref sample);
+                }
+            }
+
+            if (!_pumpCts.IsCancellationRequested && videoSamplesWritten > 0)
+            {
+                _diagnosticStage = "Finalizing(hvc1)";
+                SinkWriterFinalize(sinkWriter);
+                _diagnosticStage = "Done(hvc1)";
+            }
+
+            return videoSamplesWritten > 0;
+        }
+        catch (Exception ex)
+        {
+            _diagnosticLog += $"NVENC_ERR({ex.Message});";
+            return wroteAnySample && videoSamplesWritten > 0;
+        }
+        finally
+        {
+            foreach (var (audSmp, _) in preSinkAudioSamples)
+            {
+                IntPtr local = audSmp;
+                SafeRelease(ref local);
+            }
+            preSinkAudioSamples.Clear();
+            SafeRelease(ref sinkWriter);
+            SafeRelease(ref sinkAttrs);
+            SafeRelease(ref mediaSink);
+            SafeRelease(ref audioOutType);
+            SafeRelease(ref videoOutType);
+            SafeRelease(ref mfByteStream);
+            SafeRelease(ref iStreamPtr);
+            SafeRelease(ref sourceReader);
+            SafeRelease(ref readerAttrs);
+            SafeRelease(ref dxgiManager);
+            nvEnc?.Dispose();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void WriteHvc1Sample(IntPtr sinkWriter, byte[] lengthPrefixedData, long ts100Ns, long dur100Ns, bool isKeyFrame)
+    {
+        ThrowIfFailed(MFCreateSample(out IntPtr smp), "MFCreateSample(hvc1)");
+        IntPtr mb = IntPtr.Zero;
+        try
+        {
+            ThrowIfFailed(MFCreateMemoryBuffer((uint)lengthPrefixedData.Length, out mb), "MFCreateMemoryBuffer(hvc1)");
+            ThrowIfFailed(BufferLock(mb, out IntPtr dst, out _, out _), "BufferLock(hvc1)");
+            try
+            {
+                Marshal.Copy(lengthPrefixedData, 0, dst, lengthPrefixedData.Length);
+            }
+            finally
+            {
+                BufferUnlock(mb);
+            }
+            ThrowIfFailed(BufferSetCurrentLength(mb, (uint)lengthPrefixedData.Length), "BufferSetCurrentLength(hvc1)");
+            ThrowIfFailed(SampleAddBuffer(smp, mb), "SampleAddBuffer(hvc1)");
+            SampleSetTime(smp, ts100Ns);
+            SampleSetDuration(smp, dur100Ns);
+            if (isKeyFrame)
+            {
+                AttrSetUINT32(smp, in MFSampleExtension_CleanPoint, 1);
+            }
+            ThrowIfFailed(SinkWriterWriteSample(sinkWriter, 0, smp), "SinkWriterWriteSample(hvc1)");
+        }
+        finally
+        {
+            SafeRelease(ref mb);
+            SafeRelease(ref smp);
         }
     }
 
@@ -823,7 +1291,8 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         uint streamIdx,
         in Guid subtype,
         bool applyHdr10,
-        bool includeChromaSiting)
+        bool includeChromaSiting,
+        bool isHlg = false)
     {
         if (MFCreateMediaType(out IntPtr decodedType) < 0 || decodedType == IntPtr.Zero)
         {
@@ -836,7 +1305,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             AttrSetGUID(decodedType, in MF_MT_SUBTYPE, in subtype);
             if (applyHdr10)
             {
-                ApplyBt2020PqColorAttributes(decodedType, includeChromaSiting);
+                ApplyBt2020HdrColorAttributes(decodedType, includeChromaSiting, isHlg);
             }
             else
             {
@@ -885,7 +1354,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         AttrSetUINT32(type, in MF_MT_MPEG2_PROFILE, encodeHdr10 ? eAVEncH265VProfile_Main_420_10 : eAVEncH264VProfile_High);
         if (encodeHdr10)
         {
-            ApplyBt2020PqColorAttributes(type, includeChromaSiting: true);
+            ApplyBt2020HdrColorAttributes(type, includeChromaSiting: true, isHlg: false);
         }
         else
         {
@@ -894,10 +1363,10 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         return type;
     }
 
-    private static void ApplyBt2020PqColorAttributes(IntPtr mediaType, bool includeChromaSiting)
+    private static void ApplyBt2020HdrColorAttributes(IntPtr mediaType, bool includeChromaSiting, bool isHlg)
     {
         AttrSetUINT32(mediaType, in MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020);
-        AttrSetUINT32(mediaType, in MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084);
+        AttrSetUINT32(mediaType, in MF_MT_TRANSFER_FUNCTION, isHlg ? MFVideoTransFunc_HLG : MFVideoTransFunc_2084);
         AttrSetUINT32(mediaType, in MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10);
         AttrSetUINT32(mediaType, in MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
         if (includeChromaSiting)

@@ -16,13 +16,15 @@ namespace Lumiere.Application.Streaming.Viewer;
 public sealed class SeekAwareBufferController : IAsyncDisposable
 {
     public const int ChunkSizeBytes = 512 * 1024;                               // 512 KiB low-latency chunks
-    public const int DefaultLookAheadChunks = 20;                              // 10 MiB active read-ahead pipeline
-    public const int MaxWindowChunks = 96;                                     // 48 MiB sliding RAM window
+    public const int DefaultLookAheadChunks = 24;                              // 12 MiB default read-ahead pipeline
+    public const int MaxLookAheadChunks = 64;                                  // 32 MiB ceiling (~10s @ 25 Mbps 4K HDR)
+    public const int MaxWindowChunks = 128;                                    // 64 MiB sliding RAM window
     public const int MaxPinnedMetadataChunks = 24;                             // 12 MiB pinned head/tail LRU
 
     private readonly Guid _sessionId;
     private readonly Guid _virtualMediaId;
     private readonly long _totalFileSizeBytes;
+    private readonly long _averageBitrateBps;
     private readonly IPeerConnection _connection;
 
     private readonly ConcurrentDictionary<long, byte[]> _pinnedMetadataCache = new();
@@ -47,12 +49,28 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
         Guid sessionId,
         Guid virtualMediaId,
         long totalFileSizeBytes,
-        IPeerConnection connection)
+        IPeerConnection connection,
+        long averageBitrateBps = 0)
     {
         _sessionId = sessionId;
         _virtualMediaId = virtualMediaId;
         _totalFileSizeBytes = totalFileSizeBytes;
+        _averageBitrateBps = Math.Max(0, averageBitrateBps);
         _connection = connection;
+    }
+
+    public static int ComputeTargetLookAheadChunks(long averageFileBitrateBps)
+    {
+        if (averageFileBitrateBps <= 0)
+        {
+            return DefaultLookAheadChunks;
+        }
+
+        // Target >= 10 seconds of read-ahead so high-bitrate 4K HDR Direct streams stay well above
+        // AbrDecisionEngine.DirectLowBufferThresholdSeconds (4.0s) instead of falsely stepping down to SDR.
+        double bytesFor10s = (averageFileBitrateBps / 8.0) * 10.0;
+        int chunks = (int)Math.Ceiling(bytesFor10s / ChunkSizeBytes);
+        return Math.Clamp(chunks, DefaultLookAheadChunks, MaxLookAheadChunks);
     }
 
     public uint CurrentSeekEpoch
@@ -142,8 +160,9 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
 
         if (!isTailProbe)
         {
+            int targetLookAhead = ComputeTargetLookAheadChunks(_averageBitrateBps);
             long prevCursor = Interlocked.Exchange(ref _lastRequestedOffset, offset);
-            long jumpThreshold = Math.Max(16 * 1024 * 1024L, (long)DefaultLookAheadChunks * ChunkSizeBytes);
+            long jumpThreshold = Math.Max(16 * 1024 * 1024L, (long)targetLookAhead * ChunkSizeBytes);
             bool isJumpSeek = prevCursor >= 0 && Math.Abs(offset - prevCursor) > jumpThreshold;
 
             if (isJumpSeek && !IsRangeFullyCached(offset, clampedLength))
@@ -152,7 +171,7 @@ public sealed class SeekAwareBufferController : IAsyncDisposable
             }
 
             // Always keep read-ahead pipeline warm during sequential playback (starting from chunk 0).
-            _ = PrefetchAheadAsync(lastChunk + 1, DefaultLookAheadChunks);
+            _ = PrefetchAheadAsync(lastChunk + 1, targetLookAhead);
         }
 
         if (firstChunk == lastChunk)

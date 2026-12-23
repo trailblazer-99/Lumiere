@@ -158,6 +158,156 @@ public sealed class PlaybackSession : IPlaybackSession
 
     private bool _hasManualSubtitleOverride;
 
+    private MediaPlaybackItem? _userSelectedAudioTrackItem;
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MediaPlaybackItem, AudioFallbackState> _audioFallbackStates = new();
+
+    private sealed class AudioFallbackState
+    {
+        public bool Verified;
+    }
+
+    internal readonly record struct AudioTrackDescriptor(int Index, string Subtype, Windows.Media.Core.MediaDecoderStatus DecoderStatus);
+
+    /// <summary>
+    /// Selects a natively decodable audio track when the current track is unsupported or prone to silent playback
+    /// (TrueHD/MLP or DTS without a paid decoder extension) and another decodable track (e.g. Dolby Digital Plus E-AC-3,
+    /// Dolby Digital AC-3, AAC, FLAC, PCM) exists. Returns -1 when no switch is needed.
+    /// </summary>
+    internal static int SelectPreferredDecodableAudioTrack(
+        IReadOnlyList<AudioTrackDescriptor> tracks,
+        int currentIndex,
+        bool isLumexDirect)
+    {
+        if (tracks == null || tracks.Count <= 1 || currentIndex < 0 || currentIndex >= tracks.Count)
+        {
+            return -1;
+        }
+
+        static bool IsHardUnsupported(AudioTrackDescriptor t) =>
+            t.DecoderStatus is Windows.Media.Core.MediaDecoderStatus.UnsupportedSubtype
+                or Windows.Media.Core.MediaDecoderStatus.UnsupportedEncoderProperties ||
+            t.Subtype.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) ||
+            t.Subtype.Contains("MLP", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsDts(AudioTrackDescriptor t) =>
+            t.Subtype.Contains("DTS", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsPreferredNative(AudioTrackDescriptor t) =>
+            t.DecoderStatus is Windows.Media.Core.MediaDecoderStatus.FullySupported or Windows.Media.Core.MediaDecoderStatus.Degraded &&
+            !IsHardUnsupported(t) &&
+            !IsDts(t);
+
+        var current = tracks[currentIndex];
+        bool currentIsDts = IsDts(current);
+        bool currentShouldSwitch = IsHardUnsupported(current) ||
+                                   (currentIsDts && (current.DecoderStatus != Windows.Media.Core.MediaDecoderStatus.FullySupported || isLumexDirect));
+        if (!currentShouldSwitch)
+        {
+            return -1;
+        }
+
+        // First pass: prefer FullySupported non-DTS/TrueHD/MLP tracks (preserves Dolby E-AC-3 / AC-3 / AAC / FLAC / PCM).
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            if (i == currentIndex) continue;
+            var candidate = tracks[i];
+            if (candidate.DecoderStatus == Windows.Media.Core.MediaDecoderStatus.FullySupported && IsPreferredNative(candidate))
+            {
+                return i;
+            }
+        }
+
+        // Second pass: accept Degraded non-DTS/TrueHD/MLP tracks.
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            if (i == currentIndex) continue;
+            var candidate = tracks[i];
+            if (IsPreferredNative(candidate))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    internal void MarkUserSelectedAudioTrack(MediaPlaybackItem? item)
+    {
+        _userSelectedAudioTrackItem = item;
+    }
+
+    private void TryAutoSelectDecodableAudioTrack(MediaPlaybackItem item, bool isMediaOpened, string trigger)
+    {
+        if (item == null || ReferenceEquals(item, _userSelectedAudioTrackItem))
+        {
+            return;
+        }
+
+        var state = _audioFallbackStates.GetOrCreateValue(item);
+        if (state.Verified || item.AudioTracks.Count <= 1)
+        {
+            return;
+        }
+
+        try
+        {
+            int currentIdx = item.AudioTracks.SelectedIndex >= 0 ? item.AudioTracks.SelectedIndex : 0;
+            if (currentIdx >= item.AudioTracks.Count)
+            {
+                return;
+            }
+
+            var descriptors = new List<AudioTrackDescriptor>(item.AudioTracks.Count);
+            for (int i = 0; i < item.AudioTracks.Count; i++)
+            {
+                var track = item.AudioTracks[i];
+                string sub = track.GetEncodingProperties()?.Subtype ?? string.Empty;
+                var status = track.SupportInfo?.DecoderStatus ?? Windows.Media.Core.MediaDecoderStatus.FullySupported;
+                descriptors.Add(new AudioTrackDescriptor(i, sub, status));
+            }
+
+            bool isLumexDirect = CurrentTrack is { IsLumexStream: true } && !IsActiveVariableLumexTrack;
+            int chosenIndex = SelectPreferredDecodableAudioTrack(descriptors, currentIdx, isLumexDirect);
+            if (chosenIndex >= 0 && chosenIndex < item.AudioTracks.Count)
+            {
+                state.Verified = true;
+                var oldTrack = descriptors[currentIdx];
+                var newTrack = descriptors[chosenIndex];
+                var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                void Apply()
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(item, _userSelectedAudioTrackItem) && chosenIndex < item.AudioTracks.Count)
+                        {
+                            item.AudioTracks.SelectedIndex = chosenIndex;
+                            Log($"AudioFallback({trigger}): auto-selected track {chosenIndex} ({newTrack.Subtype}, {newTrack.DecoderStatus}) over track {currentIdx} ({oldTrack.Subtype}, {oldTrack.DecoderStatus}, lumexDirect={isLumexDirect})");
+                        }
+                    }
+                    catch { }
+                }
+
+                if (dispatcher != null && !dispatcher.HasThreadAccess)
+                {
+                    dispatcher.TryEnqueue(Apply);
+                }
+                else
+                {
+                    Apply();
+                }
+            }
+            else if (isMediaOpened)
+            {
+                // Only latch as verified once MediaOpened has settled track SupportInfo; early AudioTracksChanged firings can be incomplete.
+                state.Verified = true;
+                var kept = descriptors[currentIdx];
+                Log($"AudioFallback({trigger}): kept track {currentIdx} ({kept.Subtype}, {kept.DecoderStatus}, count={descriptors.Count}, lumexDirect={isLumexDirect})");
+            }
+        }
+        catch { }
+    }
+
     private string? _pendingResumeTrackId;
 
     private double _pendingResumePositionSeconds;
@@ -1635,6 +1785,11 @@ public sealed class PlaybackSession : IPlaybackSession
 
                         else if (sender.Source is MediaPlaybackList mpl) item = mpl.CurrentItem;
 
+                        if (item != null)
+                        {
+                            TryAutoSelectDecodableAudioTrack(item, isMediaOpened: true, trigger: "MediaOpened");
+                        }
+
                         AppServices.HdrPipeline.ConfigurePipeline(sender, item);
 
                     }
@@ -2215,60 +2370,9 @@ public sealed class PlaybackSession : IPlaybackSession
                 }
             };
 
-            bool audioFallbackApplied = false;
             playbackItem.AudioTracksChanged += (sender, args) =>
             {
-                if (audioFallbackApplied || sender.AudioTracks.Count <= 1) return;
-                try
-                {
-                    int currentIdx = sender.AudioTracks.SelectedIndex >= 0 ? sender.AudioTracks.SelectedIndex : 0;
-                    if (currentIdx >= sender.AudioTracks.Count) return;
-
-                    var current = sender.AudioTracks[currentIdx];
-                    string sub = current.GetEncodingProperties()?.Subtype ?? string.Empty;
-                    var decStatus = current.SupportInfo?.DecoderStatus ?? Windows.Media.Core.MediaDecoderStatus.FullySupported;
-                    bool currentUnsupported =
-                        decStatus == Windows.Media.Core.MediaDecoderStatus.UnsupportedSubtype ||
-                        decStatus == Windows.Media.Core.MediaDecoderStatus.UnsupportedEncoderProperties ||
-                        sub.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) ||
-                        sub.Contains("MLP", StringComparison.OrdinalIgnoreCase);
-
-                    if (!currentUnsupported)
-                    {
-                        audioFallbackApplied = true;
-                        return;
-                    }
-
-                    for (int i = 0; i < sender.AudioTracks.Count; i++)
-                    {
-                        if (i == currentIdx) continue;
-                        var candidate = sender.AudioTracks[i];
-                        var cStatus = candidate.SupportInfo?.DecoderStatus ?? Windows.Media.Core.MediaDecoderStatus.Degraded;
-                        string cSub = candidate.GetEncodingProperties()?.Subtype ?? string.Empty;
-                        if (cStatus is Windows.Media.Core.MediaDecoderStatus.FullySupported or Windows.Media.Core.MediaDecoderStatus.Degraded &&
-                            !cSub.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) &&
-                            !cSub.Contains("MLP", StringComparison.OrdinalIgnoreCase))
-                        {
-                            audioFallbackApplied = true;
-                            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-                            int chosenIndex = i;
-                            dispatcher?.TryEnqueue(() =>
-                            {
-                                try
-                                {
-                                    if (chosenIndex < sender.AudioTracks.Count)
-                                    {
-                                        sender.AudioTracks.SelectedIndex = chosenIndex;
-                                        Log($"AudioTracksChanged: auto-selected decodable track {chosenIndex} ({cSub}) over unsupported track {currentIdx} ({sub})");
-                                    }
-                                }
-                                catch { }
-                            });
-                            break;
-                        }
-                    }
-                }
-                catch { }
+                TryAutoSelectDecodableAudioTrack(sender, isMediaOpened: false, trigger: "AudioTracksChanged");
             };
             return playbackItem;
         }

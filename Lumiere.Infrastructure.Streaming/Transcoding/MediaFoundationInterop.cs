@@ -24,6 +24,11 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid IID_IMFAttributes = new("2cd2d921-c447-44a7-a13c-4adabfc247e3");
     internal static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
     internal static readonly Guid IID_ICodecAPI = new("901db4c7-31ce-41a2-85dc-8fa0bf41b8da");
+    internal static readonly Guid IID_IDXGIFactory1 = new("770AAE78-F26F-4DBA-A829-253C83D1B387");
+    internal static readonly Guid IID_IMFDXGIBuffer = new("e7174cfa-1c9e-48b1-8866-626226bfc258");
+    internal static readonly Guid IID_ID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+    internal static readonly Guid IID_ID3D11VideoDevice = new("10EC4D5B-975A-4689-B9E4-D0AAC30FE333");
+    internal static readonly Guid IID_ID3D11VideoContext = new("61F21C45-3C0E-4a74-9CEA-67100D9AD5E4");
     internal static readonly Guid MFT_CATEGORY_VIDEO_ENCODER = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
     internal static readonly Guid MFT_FRIENDLY_NAME_Attribute = new("314ffbae-5b41-4c95-9c19-4e7d586face3");
 
@@ -36,6 +41,7 @@ internal static unsafe class MediaFoundationInterop
     internal static readonly Guid MFMediaType_Audio = new("73647561-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_H264 = new("34363248-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_HEVC = new("43564548-0000-0010-8000-00AA00389B71");
+    internal static readonly Guid MFVideoFormat_hvc1 = new("31637668-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_NV12 = new("3231564E-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFVideoFormat_P010 = new("30313050-0000-0010-8000-00AA00389B71");
     internal static readonly Guid MFAudioFormat_AAC = new("00001610-0000-0010-8000-00AA00389B71");
@@ -58,6 +64,11 @@ internal static unsafe class MediaFoundationInterop
     internal const uint KSAUDIO_SPEAKER_5POINT1 = 0x3F;
     internal static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     internal static readonly Guid MF_MT_MPEG2_PROFILE = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
+    internal static readonly Guid MF_MT_MPEG_SEQUENCE_HEADER = new("3c036de7-3ad0-4c9e-9216-ee6d6ac21cb3");
+    internal static readonly Guid MF_MT_USER_DATA = new("b6bc765f-4c3b-40a4-bd51-2535b66fe09d");
+    internal static readonly Guid MF_MT_MPEG4_SAMPLE_DESCRIPTION = new("261e9d83-9529-4b8f-a111-8b9c950a81a9");
+    internal static readonly Guid MF_MT_MPEG4_CURRENT_SAMPLE_ENTRY = new("9aa7e155-b64a-4c1d-a500-455d600b6560");
+    internal static readonly Guid MFSampleExtension_CleanPoint = new("9cdf01d8-a0f0-43ba-b077-eaa06cbd728a");
     internal static readonly Guid MF_MT_VIDEO_PRIMARIES = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
     internal static readonly Guid MF_MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
     internal static readonly Guid MF_MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
@@ -68,6 +79,7 @@ internal static unsafe class MediaFoundationInterop
     internal const uint MFVideoPrimaries_BT2020 = 9;
     internal const uint MFVideoTransFunc_709 = 5;
     internal const uint MFVideoTransFunc_2084 = 15;
+    internal const uint MFVideoTransFunc_HLG = 16;
     internal const uint MFVideoTransferMatrix_BT709 = 1;
     internal const uint MFVideoTransferMatrix_BT2020_10 = 4;
     internal const uint MFVideoChromaSubsampling_MPEG2 = 5;
@@ -119,6 +131,15 @@ internal static unsafe class MediaFoundationInterop
 
     [DllImport("mfplat.dll")]
     internal static extern int MFCreateMFByteStreamOnStream(IntPtr pStream, out IntPtr ppByteStream);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateSample(out IntPtr ppIMFSample);
+
+    [DllImport("mfplat.dll")]
+    internal static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IntPtr ppBuffer);
+
+    [DllImport("dxgi.dll")]
+    internal static extern int CreateDXGIFactory1(in Guid riid, out IntPtr ppFactory);
 
     [DllImport("mfplat.dll")]
     internal static extern int MFTEnumEx(
@@ -257,12 +278,94 @@ internal static unsafe class MediaFoundationInterop
             return fn(attr, pKey, punk);
     }
 
-    // IMFSample verified slot 36 = SetSampleTime (mfobjects.h line 1215)
+    internal static int AttrSetBlob(IntPtr attr, in Guid key, ReadOnlySpan<byte> data)
+    {
+        IntPtr* vtbl = *(IntPtr**)attr;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, byte*, uint, int>)vtbl[26];
+        fixed (Guid* pKey = &key)
+        fixed (byte* pData = data)
+            return fn(attr, pKey, pData, (uint)data.Length);
+    }
+
+    // IMFSample verified slots (mfobjects.h)
     internal static int SampleSetTime(IntPtr sample, long timestamp100Ns)
     {
         IntPtr* vtbl = *(IntPtr**)sample;
         var fn = (delegate* unmanaged[Stdcall]<IntPtr, long, int>)vtbl[36];
         return fn(sample, timestamp100Ns);
+    }
+
+    internal static int SampleGetDuration(IntPtr sample, out long duration100Ns)
+    {
+        IntPtr* vtbl = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, long*, int>)vtbl[37];
+        fixed (long* pDur = &duration100Ns)
+            return fn(sample, pDur);
+    }
+
+    internal static int SampleSetDuration(IntPtr sample, long duration100Ns)
+    {
+        IntPtr* vtbl = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, long, int>)vtbl[38];
+        return fn(sample, duration100Ns);
+    }
+
+    internal static int SampleGetBufferByIndex(IntPtr sample, uint index, out IntPtr buffer)
+    {
+        IntPtr* vtbl = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtbl[41];
+        fixed (IntPtr* pBuf = &buffer)
+            return fn(sample, index, pBuf);
+    }
+
+    internal static int SampleAddBuffer(IntPtr sample, IntPtr buffer)
+    {
+        IntPtr* vtbl = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)vtbl[42];
+        return fn(sample, buffer);
+    }
+
+    // IMFMediaBuffer verified slots (mfobjects.h)
+    internal static int BufferLock(IntPtr buffer, out IntPtr data, out uint maxLen, out uint curLen)
+    {
+        IntPtr* vtbl = *(IntPtr**)buffer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, uint*, uint*, int>)vtbl[3];
+        fixed (IntPtr* pData = &data)
+        fixed (uint* pMax = &maxLen)
+        fixed (uint* pCur = &curLen)
+            return fn(buffer, pData, pMax, pCur);
+    }
+
+    internal static int BufferUnlock(IntPtr buffer)
+    {
+        IntPtr* vtbl = *(IntPtr**)buffer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, int>)vtbl[4];
+        return fn(buffer);
+    }
+
+    internal static int BufferSetCurrentLength(IntPtr buffer, uint currentLength)
+    {
+        IntPtr* vtbl = *(IntPtr**)buffer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, int>)vtbl[6];
+        return fn(buffer, currentLength);
+    }
+
+    // IMFDXGIBuffer verified slot 3 = GetResource, slot 4 = GetSubresourceIndex
+    internal static int DxgiBufferGetResource(IntPtr dxgiBuffer, in Guid riid, out IntPtr resource)
+    {
+        IntPtr* vtbl = *(IntPtr**)dxgiBuffer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, int>)vtbl[3];
+        fixed (Guid* pRiid = &riid)
+        fixed (IntPtr* pRes = &resource)
+            return fn(dxgiBuffer, pRiid, pRes);
+    }
+
+    internal static int DxgiBufferGetSubresourceIndex(IntPtr dxgiBuffer, out uint subresourceIndex)
+    {
+        IntPtr* vtbl = *(IntPtr**)dxgiBuffer;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint*, int>)vtbl[4];
+        fixed (uint* pIdx = &subresourceIndex)
+            return fn(dxgiBuffer, pIdx);
     }
 
     // IMFDXGIDeviceManager slot 7 = ResetDevice (verified mfobjects.h line 6659)

@@ -108,6 +108,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Active Mode" Style="{StaticResource CaptionTextStyle}" />
@@ -136,6 +137,9 @@
 
                 <TextBlock Grid.Row="5" Grid.Column="0" Text="Encoder" Style="{StaticResource CaptionTextStyle}" />
                 <TextBlock Grid.Row="5" Grid.Column="1" Text="{x:Bind ViewModel.EncoderText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxWidth="160" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind ViewModel.EncoderText, Mode=OneWay}" />
+
+                <TextBlock Grid.Row="6" Grid.Column="0" Text="Dynamic Range" Style="{StaticResource CaptionTextStyle}" />
+                <TextBlock Grid.Row="6" Grid.Column="1" Text="{x:Bind ViewModel.DynamicRangeText, Mode=OneWay}" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxWidth="160" TextTrimming="CharacterEllipsis" MaxLines="1" ToolTipService.ToolTip="{x:Bind ViewModel.DynamicRangeText, Mode=OneWay}" />
             </Grid>
         </Expander>
 

@@ -49,6 +49,7 @@ public sealed class HostShareManager : IAsyncDisposable
     private readonly IHostPowerGuard _powerGuard;
     private readonly IMediaPosterProvider? _posterProvider;
     private readonly IAdaptiveSegmentCache? _adaptiveCache;
+    private readonly IEmbeddedSubtitleExtractor? _embeddedSubtitleExtractor;
 
     private readonly ConcurrentDictionary<Guid, ActiveHostStream> _activeStreams = new();
     private readonly ConcurrentDictionary<PeerId, PeerRuntimeState> _connectedPeers = new();
@@ -190,7 +191,8 @@ public sealed class HostShareManager : IAsyncDisposable
         IBandwidthLimiter bandwidthLimiter,
         IHostPowerGuard powerGuard,
         IMediaPosterProvider? posterProvider = null,
-        IAdaptiveSegmentCache? adaptiveCache = null)
+        IAdaptiveSegmentCache? adaptiveCache = null,
+        IEmbeddedSubtitleExtractor? embeddedSubtitleExtractor = null)
     {
         _fileReader = fileReader;
         _shareResolver = shareResolver;
@@ -199,6 +201,7 @@ public sealed class HostShareManager : IAsyncDisposable
         _powerGuard = powerGuard;
         _posterProvider = posterProvider;
         _adaptiveCache = adaptiveCache;
+        _embeddedSubtitleExtractor = embeddedSubtitleExtractor;
     }
 
     public IAdaptiveSegmentCache? AdaptiveCache => _adaptiveCache;
@@ -633,7 +636,11 @@ public sealed class HostShareManager : IAsyncDisposable
         var profile = AbrProfile.StandardLadder.FirstOrDefault(p => string.Equals(p.Id, req.ProfileId, StringComparison.OrdinalIgnoreCase))
                       ?? AbrProfile.StandardLadder[2];
         bool viewerSupportsHdr10 = _connectedPeers.TryGetValue(fromPeerId, out var runtimePeer) && runtimePeer.SupportsHdr10;
-        bool allowHdr10Output = !req.VideoCopyOnly && viewerSupportsHdr10 && profile.MaxHeight >= 1080;
+        // Enable HDR10 from 1080p High onwards (TargetAudioBps >= 256 kbps matches 1080p_high, 1440p_bal, 1440p_high, 4k).
+        bool allowHdr10Output = !req.VideoCopyOnly &&
+                                viewerSupportsHdr10 &&
+                                profile.MaxHeight >= 1080 &&
+                                profile.TargetAudioBps >= 256_000;
 
         // 1. Serve pre-optimized adaptive copy directly from disk cache when available (bypasses GPU slots completely).
         if (!req.VideoCopyOnly &&
@@ -1034,15 +1041,46 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
-        if (!_shareResolver.TryResolveSubtitle(req.SubtitleVirtualId, fromPeerId, out var canonicalPath, out _))
+        string canonicalPath;
+        bool isEmbedded = false;
+        if (!_shareResolver.TryResolveSubtitle(req.SubtitleVirtualId, fromPeerId, out canonicalPath, out _))
         {
-            LogDiagnostic($"Host Subtitle MISSING: id={req.SubtitleVirtualId}");
-            await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
-            return;
+            if (_embeddedSubtitleExtractor != null &&
+                _shareResolver.TryResolveEmbeddedSubtitle(req.SubtitleVirtualId, fromPeerId, out var embedded))
+            {
+                var sw = Stopwatch.StartNew();
+                string? extracted = await _embeddedSubtitleExtractor.GetOrExtractSubtitlePathAsync(
+                    embedded.VirtualMediaId,
+                    embedded.CanonicalMediaPath,
+                    embedded.TrackNumber,
+                    embedded.Format,
+                    embedded.FileSizeBytes,
+                    embedded.LastModifiedUtc,
+                    ct).ConfigureAwait(false);
+                sw.Stop();
+
+                if (string.IsNullOrEmpty(extracted))
+                {
+                    LogDiagnostic($"Host Subtitle (Embedded) EMPTY: id={req.SubtitleVirtualId}, track={embedded.TrackNumber}, ms={sw.ElapsedMilliseconds}");
+                    await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
+                    return;
+                }
+
+                canonicalPath = extracted;
+                isEmbedded = true;
+                LogDiagnostic($"Host Subtitle (Embedded) OK: id={req.SubtitleVirtualId}, track={embedded.TrackNumber}, fmt={embedded.Format}, ms={sw.ElapsedMilliseconds}");
+            }
+            else
+            {
+                LogDiagnostic($"Host Subtitle MISSING: id={req.SubtitleVirtualId}");
+                await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
+                return;
+            }
         }
 
         long length = await _fileReader.GetFileSizeAsync(canonicalPath, ct).ConfigureAwait(false);
-        if (length <= 0 || length > 8 * 1024 * 1024)
+        int maxAllowed = isEmbedded ? 16 * 1024 * 1024 : 8 * 1024 * 1024;
+        if (length <= 0 || length > maxAllowed)
         {
             LogDiagnostic($"Host Subtitle INVALID_SIZE: id={req.SubtitleVirtualId}, bytes={length}");
             await SendBinaryFrameAsync(connection, BulkFrameKind.SubtitlePayload, req.SessionId, req.RequestId, 0, 0, 0, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);

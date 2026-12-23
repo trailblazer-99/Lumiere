@@ -3137,34 +3137,35 @@ public class LumexInfrastructureAndCoordinationTests
         {
             await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
                 WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.PreflightRequest,
-                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = true }, StreamQualityPreference.Locked1080pBalanced, false)))!,
+                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = true }, StreamQualityPreference.Locked1080pHigh, false)))!,
                 CancellationToken.None);
             await hostShare.HandleControlMessageAsync(sdrPeerId, sdrTrust, sdrConn,
                 WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.PreflightRequest,
-                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = false }, StreamQualityPreference.Locked1080pBalanced, false)))!,
+                    new PreflightRequestMessage(mediaId, new PeerCapabilities { SupportsHdr10 = false }, StreamQualityPreference.Locked1080pHigh, false)))!,
                 CancellationToken.None);
 
-            // 1. HDR viewer @ 1080p_bal -> AllowHdr10Output = true
+            // 1. HDR viewer @ 1080p_high -> AllowHdr10Output = true (HDR enabled from 1080p High onwards)
             await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
                 WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
-                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_bal", false)))!,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_high", false)))!,
                 CancellationToken.None);
-            // 2. SDR viewer @ 1080p_bal -> AllowHdr10Output = false (separate fan-out session, never shares HDR session!)
+            // 2. SDR viewer @ 1080p_high -> AllowHdr10Output = false (separate fan-out session, never shares HDR session!)
             await hostShare.HandleControlMessageAsync(sdrPeerId, sdrTrust, sdrConn,
                 WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
-                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_bal", false)))!,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_high", false)))!,
                 CancellationToken.None);
-            // 3. HDR viewer @ 720p -> AllowHdr10Output = false (only >= 1080p enables HDR10)
+            // 3. HDR viewer @ 1080p_bal -> AllowHdr10Output = false (below 1080p High)
             await hostShare.HandleControlMessageAsync(hdrPeerId, hdrTrust, hdrConn,
                 WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
-                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "720p", false)))!,
+                    new TranscodeOpenRequestMessage(Guid.NewGuid(), mediaId, 0, "1080p_bal", false)))!,
                 CancellationToken.None);
 
             Assert.AreEqual(3, recorded.Count, $"Expected 3 distinct sessions, got {recorded.Count}");
-            Assert.AreEqual(("1080p_bal", true), recorded[0]);
-            Assert.AreEqual(("1080p_bal", false), recorded[1]);
-            Assert.AreEqual(("720p", false), recorded[2]);
+            Assert.AreEqual(("1080p_high", true), recorded[0]);
+            Assert.AreEqual(("1080p_high", false), recorded[1]);
+            Assert.AreEqual(("1080p_bal", false), recorded[2]);
             Assert.IsTrue(ViewerStreamCoordinator.VariablePostOpenGracePeriod >= TimeSpan.FromSeconds(5));
+            Assert.IsTrue(ViewerStreamCoordinator.DirectPostOpenGracePeriod >= TimeSpan.FromSeconds(5));
         }
         finally
         {
@@ -3278,5 +3279,222 @@ public class LumexInfrastructureAndCoordinationTests
             public Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct) => Task.FromResult(new ReadOnlyMemory<byte>([5, 6, 7, 8]));
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
+    }
+
+    [TestMethod]
+    public void SeekAwareBufferController_ComputeTargetLookAheadChunks_CoversHighBitrate4kAbove4Seconds()
+    {
+        // The Odyssey: 23.77 Mbps -> 10s read-ahead needs ~29.7 MB -> 57-58 x 512 KiB chunks (> 4.0s ABR threshold!).
+        int odysseyChunks = SeekAwareBufferController.ComputeTargetLookAheadChunks(23_770_000L);
+        double odysseyBufferSec = (odysseyChunks * (double)SeekAwareBufferController.ChunkSizeBytes * 8.0) / 23_770_000.0;
+        Assert.IsTrue(odysseyChunks >= 57, $"Expected >= 57 chunks for 23.77 Mbps, got {odysseyChunks}");
+        Assert.IsTrue(odysseyBufferSec >= 9.9, $"Expected >= 9.9s read-ahead, got {odysseyBufferSec:F2}s");
+        Assert.IsTrue(odysseyChunks <= SeekAwareBufferController.MaxLookAheadChunks);
+
+        // Zero / unknown bitrate falls back to DefaultLookAheadChunks.
+        Assert.AreEqual(SeekAwareBufferController.DefaultLookAheadChunks, SeekAwareBufferController.ComputeTargetLookAheadChunks(0));
+    }
+
+    [TestMethod]
+    public async Task MatroskaSubtitleExtractor_ParsesUtf8AndAssBlocks_AndSkipsVideoPayloads()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_mkvsub_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string mkvPath = Path.Combine(tempDir, "sample.mkv");
+        string srtPath = Path.Combine(tempDir, "out.srt");
+        string assPath = Path.Combine(tempDir, "out.ass");
+        try
+        {
+            byte[] mkv = BuildSyntheticSubtitleMkv();
+            await File.WriteAllBytesAsync(mkvPath, mkv);
+
+            var headers = MatroskaSubtitleExtractor.EnumerateTextSubtitleTracks(mkvPath);
+            Assert.AreEqual(2, headers.Count, "Expected S_TEXT/UTF8 and S_TEXT/ASS only (S_HDMV/PGS excluded).");
+            Assert.AreEqual("srt", headers[0].OutputFormat);
+            Assert.AreEqual("eng", headers[0].Language);
+            Assert.AreEqual("ass", headers[1].OutputFormat);
+
+            bool srtOk = await MatroskaSubtitleExtractor.ExtractTrackToFileAsync(mkvPath, 2, "srt", srtPath);
+            Assert.IsTrue(srtOk);
+            string srt = await File.ReadAllTextAsync(srtPath);
+            StringAssert.Contains(srt, "00:00:01,000 --> 00:00:03,500");
+            StringAssert.Contains(srt, "Hello HDR World!");
+
+            bool assOk = await MatroskaSubtitleExtractor.ExtractTrackToFileAsync(mkvPath, 3, "ass", assPath);
+            Assert.IsTrue(assOk);
+            string ass = await File.ReadAllTextAsync(assPath);
+            StringAssert.Contains(ass, "[Script Info]");
+            StringAssert.Contains(ass, "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Styled ASS line");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public async Task HostShareManager_HandleSubtitleRequest_ExtractsAndCachesEmbeddedTrack()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"lumex_embhost_{Guid.NewGuid():N}");
+        string cacheDir = Path.Combine(tempDir, "cache");
+        Directory.CreateDirectory(tempDir);
+        string mkvPath = Path.Combine(tempDir, "movie.mkv");
+        try
+        {
+            await File.WriteAllBytesAsync(mkvPath, BuildSyntheticSubtitleMkv());
+            var fi = new FileInfo(mkvPath);
+
+            var shareGuard = new CanonicalShareGuard();
+            var peerId = new PeerId("dddd4444");
+            var shareId = Guid.NewGuid();
+            var mediaId = Guid.NewGuid();
+            var embSubId = Guid.NewGuid();
+            var vItem = new VirtualMediaItem(
+                mediaId, shareId, "Embedded Sub Movie", null, null, null,
+                fi.Length, TimeSpan.FromMinutes(1), ".mkv", "hevc", "eac3",
+                12_000_000, 1920, 1080, 24.0, "HDR10", null,
+                [new VirtualSubtitleTrack(embSubId, "eng", "srt", "English (Embedded SRT)")],
+                [], new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero));
+            var trust = new TrustedPeerRecord { Id = peerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+            shareGuard.UpdatePeerAcls([trust]);
+            shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), tempDir, [(vItem, mkvPath, Array.Empty<(Guid, string, string)>())])]);
+            shareGuard.UpdateEmbeddedSubtitles([(embSubId, shareId, mediaId, tempDir, mkvPath, 2, "srt", fi.Length, vItem.LastModifiedUtc)]);
+
+            var extractor = new MatroskaSubtitleExtractor(cacheDir);
+            var receivedPayloads = new List<byte[]>();
+            var conn = new PayloadCapturingConnection(peerId, receivedPayloads);
+            await using var hostShare = new HostShareManager(
+                new RandomAccess64FileReader(), shareGuard, new CountingTranscoder(1), new TokenBucketRateLimiter(), new NoopPowerGuard(), embeddedSubtitleExtractor: extractor);
+            hostShare.RegisterPeerConnection(trust, conn);
+
+            var req = WireControlEnvelope.Decode(WireControlEnvelope.Encode(
+                ControlMessageTypes.SubtitleRequest,
+                new SubtitleRequestMessage(Guid.NewGuid(), embSubId, 77)))!;
+
+            // First call extracts & caches; second call serves directly from cache.
+            await hostShare.HandleControlMessageAsync(peerId, trust, conn, req, CancellationToken.None);
+            await hostShare.HandleControlMessageAsync(peerId, trust, conn, req, CancellationToken.None);
+
+            Assert.AreEqual(2, receivedPayloads.Count);
+            string text1 = System.Text.Encoding.UTF8.GetString(receivedPayloads[0]);
+            string text2 = System.Text.Encoding.UTF8.GetString(receivedPayloads[1]);
+            StringAssert.Contains(text1, "Hello HDR World!");
+            Assert.AreEqual(text1, text2);
+            Assert.AreEqual(1, Directory.GetFiles(cacheDir, "*.srt").Length);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestMethod]
+    public void HevcAnnexBToHvc1Converter_ExtractsVpsSpsPpsBuildsHvcCAndLengthPrefixesSlices()
+    {
+        byte[] vps = [0x40, 0x01, 0x0C, 0x01, 0xFF, 0xFF, 0x02];
+        byte[] sps = [0x42, 0x01, 0x01, 0x02, 0x20, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x78];
+        byte[] pps = [0x44, 0x01, 0xC0, 0xF3];
+        byte[] idr = [0x26, 0x01, 0xAA, 0xBB, 0xCC, 0xDD];
+
+        var ms = new MemoryStream();
+        byte[] sc4 = [0, 0, 0, 1];
+        byte[] sc3 = [0, 0, 1];
+        ms.Write(sc4); ms.Write(vps);
+        ms.Write(sc4); ms.Write(sps);
+        ms.Write(sc3); ms.Write(pps);
+        ms.Write(sc4); ms.Write(idr);
+
+        var converted = HevcAnnexBToHvc1Converter.ConvertSample(ms.ToArray());
+        Assert.IsTrue(converted.ContainsIdrOrCra);
+        Assert.IsNotNull(converted.Vps);
+        Assert.IsNotNull(converted.Sps);
+        Assert.IsNotNull(converted.Pps);
+        Assert.AreEqual(4 + idr.Length, converted.LengthPrefixedData.Length);
+        Assert.AreEqual((uint)idr.Length, System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(converted.LengthPrefixedData.AsSpan(0, 4)));
+
+        byte[] hvcC = HevcAnnexBToHvc1Converter.BuildHvcC(converted.Vps!, converted.Sps!, converted.Pps!, is10Bit: true);
+        Assert.AreEqual(1, hvcC[0]);       // configurationVersion
+        Assert.AreEqual(0x02, hvcC[1]);    // Main10 profile_idc = 2
+        Assert.AreEqual(120, hvcC[12]);    // level 4.0 (0x78) after emulation-prevention removal!
+        Assert.AreEqual(0xFA, hvcC[17]);   // bitDepthLumaMinus8 = 2 (10-bit)
+        Assert.AreEqual(3, hvcC[22]);      // 3 parameter-set arrays
+
+        byte[] sampleEntry = HevcAnnexBToHvc1Converter.BuildHvc1SampleEntry(1920, 1080, hvcC, 9, 16, 9, false);
+        Assert.AreEqual("hvc1", System.Text.Encoding.ASCII.GetString(sampleEntry, 4, 4));
+        Assert.IsTrue(System.Text.Encoding.ASCII.GetString(sampleEntry).Contains("hvcC"));
+        Assert.IsTrue(System.Text.Encoding.ASCII.GetString(sampleEntry).Contains("colr"));
+    }
+
+    private sealed class PayloadCapturingConnection(PeerId remotePeerId, List<byte[]> payloads) : IPeerConnection
+    {
+        public PeerId RemotePeerId => remotePeerId;
+        public TransportLinkType LinkType => TransportLinkType.LanDirect;
+        public int CurrentRttMs => 2;
+        public bool IsConnected => true;
+        public event EventHandler? Connected { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived { add { } remove { } }
+        public event EventHandler<string>? Disconnected { add { } remove { } }
+        public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct) => Task.CompletedTask;
+        public Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
+        {
+            if (frameBytes.Length > BulkFrameHeader.EncodedSize)
+            {
+                payloads.Add(frameBytes[BulkFrameHeader.EncodedSize..].ToArray());
+            }
+            return Task.CompletedTask;
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static byte[] BuildSyntheticSubtitleMkv()
+    {
+        static byte[] Elem(uint id, byte[] payload)
+        {
+            var ms = new MemoryStream();
+            if (id > 0xFFFFFF) ms.Write([(byte)(id >> 24), (byte)(id >> 16), (byte)(id >> 8), (byte)id]);
+            else if (id > 0xFFFF) ms.Write([(byte)(id >> 16), (byte)(id >> 8), (byte)id]);
+            else if (id > 0xFF) ms.Write([(byte)(id >> 8), (byte)id]);
+            else ms.WriteByte((byte)id);
+            int len = payload.Length;
+            if (len < 0x7F) ms.WriteByte((byte)(0x80 | len));
+            else if (len < 0x3FFF) ms.Write([(byte)(0x40 | (len >> 8)), (byte)(len & 0xFF)]);
+            else ms.Write([(byte)(0x20 | (len >> 16)), (byte)((len >> 8) & 0xFF), (byte)(len & 0xFF)]);
+            ms.Write(payload);
+            return ms.ToArray();
+        }
+        static byte[] Concat(params byte[][] parts)
+        {
+            var ms = new MemoryStream();
+            foreach (var p in parts) ms.Write(p);
+            return ms.ToArray();
+        }
+        static byte[] MakeBlock(byte trackNum, short relMs, byte[] body)
+        {
+            var ms = new MemoryStream();
+            ms.WriteByte((byte)(0x80 | trackNum));
+            ms.WriteByte((byte)(relMs >> 8));
+            ms.WriteByte((byte)(relMs & 0xFF));
+            ms.WriteByte(0x80); // keyframe, no lacing
+            ms.Write(body);
+            return ms.ToArray();
+        }
+
+        byte[] ebml = Elem(0x1A45DFA3, Elem(0x4282, System.Text.Encoding.ASCII.GetBytes("matroska")));
+        byte[] info = Elem(0x1549A966, Elem(0x2AD7B1, [0x0F, 0x42, 0x40])); // 1_000_000 ns
+        byte[] videoTrack = Elem(0xAE, Concat(Elem(0xD7, [1]), Elem(0x83, [1]), Elem(0x86, System.Text.Encoding.ASCII.GetBytes("V_MPEGH/ISO/HEVC"))));
+        byte[] srtTrack = Elem(0xAE, Concat(Elem(0xD7, [2]), Elem(0x83, [0x11]), Elem(0x86, System.Text.Encoding.ASCII.GetBytes("S_TEXT/UTF8")), Elem(0x22B59C, System.Text.Encoding.ASCII.GetBytes("eng"))));
+        byte[] assHeader = System.Text.Encoding.UTF8.GetBytes("[Script Info]\nScriptType: v4.00+\n");
+        byte[] assTrack = Elem(0xAE, Concat(Elem(0xD7, [3]), Elem(0x83, [0x11]), Elem(0x86, System.Text.Encoding.ASCII.GetBytes("S_TEXT/ASS")), Elem(0x63A2, assHeader)));
+        byte[] pgsTrack = Elem(0xAE, Concat(Elem(0xD7, [4]), Elem(0x83, [0x11]), Elem(0x86, System.Text.Encoding.ASCII.GetBytes("S_HDMV/PGS"))));
+        byte[] tracks = Elem(0x1654AE6B, Concat(videoTrack, srtTrack, assTrack, pgsTrack));
+
+        byte[] cluster = Elem(0x1F43B675, Concat(
+            Elem(0xE7, [0x00]), // cluster timestamp 0 ms
+            Elem(0xA3, MakeBlock(1, 0, new byte[4096])), // video payload skipped by seek
+            Elem(0xA0, Concat(Elem(0xA1, MakeBlock(2, 1000, System.Text.Encoding.UTF8.GetBytes("Hello HDR World!"))), Elem(0x9B, [0x09, 0xC4]))), // 2500 ms
+            Elem(0xA0, Concat(Elem(0xA1, MakeBlock(3, 2000, System.Text.Encoding.UTF8.GetBytes("1,0,Default,,0,0,0,,Styled ASS line"))), Elem(0x9B, [0x07, 0xD0]))))); // 2000 ms
+
+        return Concat(ebml, Elem(0x18538067, Concat(info, tracks, cluster)));
     }
 }

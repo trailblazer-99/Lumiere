@@ -124,6 +124,29 @@ public interface IChunkFileReader
     Task<int> ReadAsync(string canonicalPath, long offset, Memory<byte> destination, CancellationToken ct);
 }
 
+public sealed record EmbeddedSubtitleDescriptor(
+    Guid VirtualMediaId,
+    string CanonicalMediaPath,
+    int TrackNumber,
+    string Format,
+    long FileSizeBytes,
+    DateTimeOffset LastModifiedUtc);
+
+/// <summary>
+/// Lazily extracts embedded text subtitle tracks (e.g. MKV S_TEXT/UTF8, ASS, SSA) to disk cache on demand.
+/// </summary>
+public interface IEmbeddedSubtitleExtractor
+{
+    Task<string?> GetOrExtractSubtitlePathAsync(
+        Guid virtualMediaId,
+        string canonicalMediaPath,
+        int trackNumber,
+        string format,
+        long fileSize,
+        DateTimeOffset lastModifiedUtc,
+        CancellationToken ct);
+}
+
 /// <summary>
 /// Resolves opaque virtual media IDs to canonical paths while blocking directory traversal and symlink escapes.
 /// </summary>
@@ -132,6 +155,11 @@ public interface ICanonicalShareResolver
     void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers);
     bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved);
     bool TryResolveSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out string canonicalPath, out string format);
+    bool TryResolveEmbeddedSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out EmbeddedSubtitleDescriptor descriptor)
+    {
+        descriptor = null!;
+        return false;
+    }
 }
 
 public interface IMediaPosterProvider

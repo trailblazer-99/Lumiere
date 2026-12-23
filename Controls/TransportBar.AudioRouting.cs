@@ -1089,6 +1089,10 @@ public sealed partial class TransportBar : UserControl
                 {
                     try
                     {
+                        if (playback is LumiereMediaPlayer.Services.PlaybackSession ps)
+                        {
+                            ps.MarkUserSelectedAudioTrack(playbackItem);
+                        }
                         await playback.SetExternalAudioTrackAsync(null);
                         tracks.SelectedIndex = index;
                     }

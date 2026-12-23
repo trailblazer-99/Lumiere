@@ -57,6 +57,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial string BufferAndSpeedText { get; set; } = string.Empty;
     [ObservableProperty] public partial string RttText { get; set; } = "-- ms";
     [ObservableProperty] public partial string EncoderText { get; set; } = "Untouched Direct";
+    [ObservableProperty] public partial string DynamicRangeText { get; set; } = "SDR";
     [ObservableProperty] public partial int HealthState { get; set; } // 0=Healthy, 1=Tight/Relayed, 2=Warning
     [ObservableProperty] public partial string HealthLabelText { get; set; } = "Healthy";
     [ObservableProperty] public partial string HealthSummaryText { get; set; } = string.Empty;
@@ -166,6 +167,16 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
                             !string.IsNullOrEmpty(hdr) &&
                             !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
         HdrBadgeText = IsHdrBadgeVisible ? hdr.ToUpperInvariant() : string.Empty;
+        bool isSourceHdr = !string.IsNullOrEmpty(hdr) && !string.Equals(hdr, "SDR", StringComparison.OrdinalIgnoreCase);
+        DynamicRangeText = !isSourceHdr
+            ? "SDR"
+            : prep.InitialTier == ActivePlaybackTier.DirectByteRange
+                ? $"{hdr} (Direct)"
+                : prep.OutputPreservesHdr
+                    ? (hdr.Contains("Dolby", StringComparison.OrdinalIgnoreCase)
+                        ? "Dolby Vision (Direct)"
+                        : $"{hdr} (HEVC Main10)")
+                    : "SDR (tone-mapped)";
         BufferAndSpeedText = $"{SourceBitrateText} source";
         bool isVariable = prep.InitialTier == ActivePlaybackTier.VariableSegmented;
         CanSwitchToVariableQuality = !isVariable && SelectedPreference != StreamQualityPreference.Auto;
@@ -311,6 +322,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
             CompactQualityPillText = "Auto";
             HdrBadgeText = string.Empty;
             IsHdrBadgeVisible = false;
+            DynamicRangeText = "SDR";
             BufferPercent = 0;
             BufferAndSpeedText = string.Empty;
             HealthState = 0;
