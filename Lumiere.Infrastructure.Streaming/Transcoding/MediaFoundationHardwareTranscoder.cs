@@ -207,10 +207,11 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
         try
         {
             bool allowSurround = _request.VideoCopyOnly || _request.TargetProfile.TargetAudioBps >= 256_000;
-            bool wantHdr10 = !string.IsNullOrWhiteSpace(_request.SourceCanonicalPath) &&
-                             _request.AllowHdr10Output &&
-                             _request.TargetProfile.MaxHeight >= 1080 &&
-                             _supportsHevcEncode;
+            // MFCreateFMPEG4MediaSink unconditionally rejects MFVideoFormat_HEVC with 0xC00D36B4 (accepts hvc1/hev1 only,
+            // while HW MFTs emit 'HEVC'). Additionally, AMDh265Encoder on Ryzen iGPUs rejects P010/Main10 (8-bit NV12 only)
+            // and NVIDIA HEVC MFT returns 0x8000FFFF under Optimus iGPU context. Go straight to tone-mapped H.264 BT.709 SDR
+            // instead of throwing 0xC00D36B4 and stalling stream open until a manual hvc1 IMFTransform bridge is enabled.
+            bool wantHdr10 = false;
 
             if (_request.VideoCopyOnly)
             {

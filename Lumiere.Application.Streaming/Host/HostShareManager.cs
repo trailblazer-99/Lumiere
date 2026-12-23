@@ -930,6 +930,8 @@ public sealed class HostShareManager : IAsyncDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, epochToken);
 
         ReadOnlyMemory<byte> segBytes;
+        var swSeg = Stopwatch.StartNew();
+        long encWaitMs = 0;
         if (stream.CachedProfileId != null && _adaptiveCache != null)
         {
             int diskSeq = stream.CachedStartSegmentOffset + req.SequenceNumber;
@@ -940,6 +942,7 @@ public sealed class HostShareManager : IAsyncDisposable
                 stream.CachedFileSizeBytes,
                 stream.CachedSourceLastModifiedUtc,
                 out segBytes);
+            encWaitMs = swSeg.ElapsedMilliseconds;
         }
         else if (stream.TranscodeSession != null)
         {
@@ -955,6 +958,7 @@ public sealed class HostShareManager : IAsyncDisposable
             }
 
             segBytes = await stream.TranscodeSession.GetMediaSegmentAsync(req.SequenceNumber, linked.Token).ConfigureAwait(false);
+            encWaitMs = swSeg.ElapsedMilliseconds;
         }
         else
         {
@@ -977,6 +981,25 @@ public sealed class HostShareManager : IAsyncDisposable
             return;
         }
 
+        // Signal the viewer right before bytes hit the wire so ABR measures actual transfer time
+        // instead of host encode + prefetch queue wait time.
+        try
+        {
+            var transferStartMsg = WireControlEnvelope.Encode(
+                ControlMessageTypes.SegmentTransferStart,
+                new SegmentTransferStartMessage(req.SessionId, req.RequestId, req.SequenceNumber));
+            await connection.SendControlAsync(transferStartMsg, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linked.Token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Best-effort timing marker; never block segment delivery on control-channel hiccups.
+        }
+
+        var swSend = Stopwatch.StartNew();
         await _bandwidthLimiter.WaitForBudgetAsync(segBytes.Length, linked.Token).ConfigureAwait(false);
         await SendBinaryFrameAsync(
             connection,
@@ -988,6 +1011,12 @@ public sealed class HostShareManager : IAsyncDisposable
             segBytes.Length,
             segBytes,
             linked.Token).ConfigureAwait(false);
+        long sendMs = swSend.ElapsedMilliseconds;
+
+        if (req.SequenceNumber <= 2 || encWaitMs >= 1000 || sendMs >= 500)
+        {
+            LogDiagnostic($"Host Segment: seq={req.SequenceNumber}, profile={stream.ProfileLabel}, bytes={segBytes.Length}, encWaitMs={encWaitMs}, sendMs={sendMs}, link={connection.LinkType}");
+        }
 
         stream.AddBytesServed(segBytes.Length);
     }

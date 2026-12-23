@@ -3172,6 +3172,90 @@ public class LumexInfrastructureAndCoordinationTests
         }
     }
 
+    [TestMethod]
+    public async Task HostShareManager_EmitsSegmentTransferStart_BeforeVariableMediaSegment()
+    {
+        string tmpFile = Path.Combine(Path.GetTempPath(), $"lumex_timing_{Guid.NewGuid():N}.mkv");
+        await File.WriteAllBytesAsync(tmpFile, new byte[4096]);
+        var shareGuard = new CanonicalShareGuard();
+        var peerId = new PeerId("11223344");
+        var shareId = Guid.NewGuid();
+        var mediaId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var vItem = new VirtualMediaItem(
+            mediaId, shareId, "Timing Movie", null, null, null,
+            10_000_000L, TimeSpan.FromMinutes(10), ".mkv", "h264", "aac",
+            6_000_000, 1920, 1080, 24.0, "SDR", null, [], [], DateTimeOffset.UtcNow);
+        var trust = new TrustedPeerRecord { Id = peerId, DisplayName = "Viewer", PublicKeyBase64 = "AA==", AllowedShareIds = [shareId] };
+        shareGuard.UpdatePeerAcls([trust]);
+        shareGuard.RebuildIndex([(new VirtualShareRoot(shareId, "Test", ShareKind.FolderLibrary, 1, DateTimeOffset.UtcNow), Path.GetTempPath(), [(vItem, tmpFile, Array.Empty<(Guid, string, string)>())])]);
+
+        var eventOrder = new List<string>();
+        var recordingConn = new OrderRecordingConnection(peerId, eventOrder);
+
+        await using var hostShare = new HostShareManager(new RandomAccess64FileReader(), shareGuard, new CountingTranscoder(3), new TokenBucketRateLimiter(), new NoopPowerGuard());
+        hostShare.RegisterPeerConnection(trust, recordingConn);
+
+        try
+        {
+            await hostShare.HandleControlMessageAsync(peerId, trust, recordingConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.TranscodeOpenRequest,
+                    new TranscodeOpenRequestMessage(sessionId, mediaId, 0, "1080p_high", false)))!,
+                CancellationToken.None);
+
+            await hostShare.HandleControlMessageAsync(peerId, trust, recordingConn,
+                WireControlEnvelope.Decode(WireControlEnvelope.Encode(ControlMessageTypes.SegmentRequest,
+                    new SegmentRequestMessage(sessionId, 42, 0, 1)))!,
+                CancellationToken.None);
+
+            lock (eventOrder)
+            {
+                CollectionAssert.AreEqual(new[] { "start", "bulk" }, eventOrder,
+                    $"Expected SegmentTransferStart before VariableMediaSegment, got: [{string.Join(",", eventOrder)}]");
+            }
+        }
+        finally
+        {
+            File.Delete(tmpFile);
+        }
+    }
+
+    private sealed class OrderRecordingConnection(PeerId remotePeerId, List<string> order) : IPeerConnection
+    {
+        public PeerId RemotePeerId { get; } = remotePeerId;
+        public TransportLinkType LinkType => TransportLinkType.LanDirect;
+        public int CurrentRttMs => 2;
+        public bool IsConnected => true;
+        public event EventHandler? Connected { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? ControlMessageReceived { add { } remove { } }
+        public event EventHandler<ReadOnlyMemory<byte>>? BulkFrameReceived { add { } remove { } }
+        public event EventHandler<string>? Disconnected { add { } remove { } }
+
+        public Task SendControlAsync(ReadOnlyMemory<byte> utf8Payload, CancellationToken ct)
+        {
+            var env = WireControlEnvelope.Decode(utf8Payload.Span);
+            if (env?.Type == ControlMessageTypes.SegmentTransferStart)
+            {
+                var payload = env.DeserializePayload<SegmentTransferStartMessage>();
+                if (payload?.SequenceNumber == 1) lock (order) order.Add("start");
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task SendBulkFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct)
+        {
+            if (BulkFrameHeader.TryRead(frameBytes.Span, out var header) &&
+                header.Kind == BulkFrameKind.VariableMediaSegment &&
+                header.OffsetOrSequence == 1)
+            {
+                lock (order) order.Add("bulk");
+            }
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private sealed class HdrRecordingTranscoder(List<(string ProfileId, bool AllowHdr10)> recorded) : IHardwareTranscoder
     {
         public Task<HardwareEncoderCapabilities> ProbeCapabilitiesAsync(CancellationToken ct) =>

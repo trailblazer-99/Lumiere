@@ -37,6 +37,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<byte[]>> _pendingSegments = new();
+    private readonly ConcurrentDictionary<int, long> _segmentTransferStartedTicks = new();
+    private readonly ConcurrentDictionary<int, double> _segmentTransferElapsedSec = new();
     private readonly ConcurrentDictionary<int, Task<byte[]>> _inFlightSegmentDownloads = new();
     private readonly ConcurrentDictionary<int, byte[]> _prefetchedSegments = new();
     private readonly ConcurrentQueue<int> _prefetchedOrder = new();
@@ -405,6 +407,16 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                     _pendingTranscodeOpen?.TrySetResult(trans);
                 }
                 break;
+
+            case ControlMessageTypes.SegmentTransferStart:
+                var startMsg = envelope.DeserializePayload<SegmentTransferStartMessage>();
+                if (startMsg != null &&
+                    startMsg.SessionId == _activeSessionId &&
+                    _pendingSegments.ContainsKey(startMsg.SequenceNumber))
+                {
+                    _segmentTransferStartedTicks[startMsg.SequenceNumber] = Stopwatch.GetTimestamp();
+                }
+                break;
         }
     }
 
@@ -426,7 +438,13 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
                 break;
 
             case BulkFrameKind.VariableMediaSegment:
-                if (_pendingSegments.TryRemove((int)header.OffsetOrSequence, out var segTcs))
+                int arrivedSeq = (int)header.OffsetOrSequence;
+                if (_segmentTransferStartedTicks.TryRemove(arrivedSeq, out long transferStartTicks) && transferStartTicks > 0)
+                {
+                    double wireSec = (Stopwatch.GetTimestamp() - transferStartTicks) / (double)Stopwatch.Frequency;
+                    _segmentTransferElapsedSec[arrivedSeq] = Math.Max(0.015, wireSec);
+                }
+                if (_pendingSegments.TryRemove(arrivedSeq, out var segTcs))
                 {
                     segTcs.TrySetResult(payload.ToArray());
                 }
@@ -593,7 +611,6 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
     {
         var tcs = _pendingSegments.GetOrAdd(sequenceNumber, _ => new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously));
         ulong reqId = (ulong)Interlocked.Increment(ref _nextReqId);
-        var sw = Stopwatch.StartNew();
         try
         {
             var msg = WireControlEnvelope.Encode(
@@ -605,21 +622,20 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             using var reg = timeout.Token.Register(() => tcs.TrySetCanceled(timeout.Token));
             byte[] bytes = await tcs.Task.ConfigureAwait(false);
-            sw.Stop();
 
             if (sessionId == _activeSessionId && bytes.Length > 0)
             {
-                double elapsedSec = Math.Max(0.02, sw.Elapsed.TotalSeconds);
                 Interlocked.Add(ref _variableTotalBytesReceived, bytes.Length);
                 Interlocked.Exchange(ref _variableLastDownloadTicks, Stopwatch.GetTimestamp());
-                // Exclude cold seq == 0 (which includes host seek + hardware encoder warm-up) from pacing/EWMA
-                // so a new variable rung doesn't trigger a false downgrade cascade on startup.
-                if (sequenceNumber > 0)
+                // Only feed true wire-transfer duration (measured from host SegmentTransferStart -> full frame arrival)
+                // into ABR pacing and EWMA. Excluding cold seq == 0 and host encWaitMs/queue wait prevents fast LANs
+                // from collapsing 1080p High -> 720p -> 480p when prefetch requests queue behind the live encoder.
+                if (sequenceNumber > 0 && _segmentTransferElapsedSec.TryRemove(sequenceNumber, out double wireSec))
                 {
-                    Volatile.Write(ref _variableLastDownloadSec, elapsedSec);
+                    Volatile.Write(ref _variableLastDownloadSec, wireSec);
                     if (bytes.Length >= 16 * 1024)
                     {
-                        long instantBps = (long)((bytes.Length * 8.0) / elapsedSec);
+                        long instantBps = Math.Min(1_000_000_000L, (long)((bytes.Length * 8.0) / wireSec));
                         Interlocked.Exchange(ref _variableInstantBps, instantBps);
                     }
                 }
@@ -629,6 +645,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
         }
         finally
         {
+            _segmentTransferStartedTicks.TryRemove(sequenceNumber, out _);
+            _segmentTransferElapsedSec.TryRemove(sequenceNumber, out _);
             _pendingSegments.TryRemove(new KeyValuePair<int, TaskCompletionSource<byte[]>>(sequenceNumber, tcs));
             _inFlightSegmentDownloads.TryRemove(sequenceNumber, out _);
         }
@@ -968,6 +986,8 @@ public sealed class ViewerStreamCoordinator : IAsyncDisposable
             kvp.Value.TrySetCanceled();
         }
         _pendingSegments.Clear();
+        _segmentTransferStartedTicks.Clear();
+        _segmentTransferElapsedSec.Clear();
         _inFlightSegmentDownloads.Clear();
         _prefetchedSegments.Clear();
         while (_prefetchedOrder.TryDequeue(out _)) { }

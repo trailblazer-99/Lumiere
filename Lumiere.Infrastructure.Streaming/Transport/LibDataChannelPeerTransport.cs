@@ -103,10 +103,10 @@ public sealed class LibDataChannelPeerTransport : IPeerTransport
                 InitialCongestionWindow = 64,
                 MaxBurst = 0,
                 CongestionControlModule = 1, // HSTCP for high-BDP Wi-Fi streams
-                DelayedSackTimeMs = 10,
-                MinRetransmitTimeoutMs = 50,
-                MaxRetransmitTimeoutMs = 1500,
-                InitialRetransmitTimeoutMs = 200,
+                DelayedSackTimeMs = 25,
+                MinRetransmitTimeoutMs = 200,
+                MaxRetransmitTimeoutMs = 2000,
+                InitialRetransmitTimeoutMs = 400,
                 MaxRetransmitAttempts = 8,
                 HeartbeatIntervalMs = 5000
             };
