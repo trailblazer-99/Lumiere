@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -233,7 +234,7 @@ namespace LumiereMediaPlayer.Services.Streaming
             {
                 if (tempFile != null && File.Exists(tempFile))
                 {
-                    try { File.Delete(tempFile); } catch { }
+                    try { File.Delete(tempFile); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
             }
         }

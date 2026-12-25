@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Numerics;
 using Microsoft.UI.Composition;
@@ -79,7 +80,7 @@ public sealed partial class MainWindow
                 BottomToastHost.BorderBrush = Helpers.ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush");
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void StopToastTimers()

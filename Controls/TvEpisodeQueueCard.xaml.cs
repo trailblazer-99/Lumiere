@@ -129,7 +129,7 @@ public sealed partial class TvEpisodeQueueCard : UserControl
             _thumbnailCts?.Cancel();
             _thumbnailCts?.Dispose();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _thumbnailCts = null;
     }
 
@@ -155,7 +155,7 @@ public sealed partial class TvEpisodeQueueCard : UserControl
                 FallbackIcon.Visibility = Visibility.Collapsed;
                 return;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (_item.Track.Artwork != null)
@@ -236,7 +236,7 @@ public sealed partial class TvEpisodeQueueCard : UserControl
             }
         }
         catch (OperationCanceledException) { }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         finally
         {
             _episodeThumbnailGate.Release();
@@ -351,7 +351,7 @@ public sealed partial class TvEpisodeQueueCard : UserControl
                         await Windows.System.Launcher.LaunchFolderAsync(folder, options);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             };
             flyout.Items.Add(openFolder);
         }

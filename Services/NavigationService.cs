@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using Microsoft.UI.Xaml;
@@ -125,7 +126,7 @@ public class NavigationService : INavigationService
                             AppServices.PlaybackViewModel.Stop();
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 _frame.Navigate(pageType, parameter, transitionInfo);

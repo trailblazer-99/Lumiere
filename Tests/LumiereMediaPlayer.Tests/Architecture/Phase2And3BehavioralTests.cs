@@ -637,4 +637,32 @@ public class Phase2And3BehavioralTests
         Assert.AreEqual(1, saved.Count);
         Assert.AreEqual("Injected Song", saved[0].Title);
     }
+
+    // ── ViewportScalePolicy ─────────────────────────────────────────────────
+
+    [TestMethod]
+    [DataRow(0.0, 1.0)]
+    [DataRow(-2.0, 1.0)]
+    [DataRow(double.NaN, 1.0)]
+    [DataRow(1.5, 1.5)]
+    public void ViewportScalePolicy_NormalizeScale_GuardsInvalidValues(double input, double expected)
+    {
+        Assert.AreEqual(expected, ViewportScalePolicy.NormalizeScale(input), 1e-6);
+    }
+
+    [TestMethod]
+    public void ViewportScalePolicy_ResolveScaledViewport_UsesDisplayBoundsThenActualThenDefaults()
+    {
+        var scaled = ViewportScalePolicy.ResolveScaledViewport(2560, 1440, 1280, 720, 1.25);
+        Assert.AreEqual(2048.0, scaled.Width, 1e-6);
+        Assert.AreEqual(1152.0, scaled.Height, 1e-6);
+
+        var actualFallback = ViewportScalePolicy.ResolveScaledViewport(0, 0, 1024, 768, 2.0);
+        Assert.AreEqual(1024.0, actualFallback.Width, 1e-6);
+        Assert.AreEqual(768.0, actualFallback.Height, 1e-6);
+
+        var defaults = ViewportScalePolicy.ResolveScaledViewport(0, 0, 0, 0, 0.0, 1920, 1080);
+        Assert.AreEqual(1920.0, defaults.Width, 1e-6);
+        Assert.AreEqual(1080.0, defaults.Height, 1e-6);
+    }
 }

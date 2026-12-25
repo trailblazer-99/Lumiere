@@ -176,7 +176,7 @@ public sealed partial class MainWindow
             {
                 GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         ResetFloatingVideoContainerToCollapsed();
@@ -252,9 +252,7 @@ public sealed partial class MainWindow
                 _isCursorHidden = true;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void NotifyActivityInFullscreen()
@@ -511,9 +509,7 @@ public sealed partial class MainWindow
                 {
                     Bindings.Update();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (e.PropertyName == "CurrentTrack")
             {
@@ -633,9 +629,7 @@ public sealed partial class MainWindow
                         _lastPositionSaveTime = utcNow;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (currentTrack.IsVideo && (IsFullscreenVideoActive || TransportControls?.IsFullscreenPresentation == true))
             {
@@ -763,9 +757,7 @@ public sealed partial class MainWindow
             {
                 GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -804,9 +796,7 @@ public sealed partial class MainWindow
                         {
                             GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     if (FloatingVideoContainer != null)
                     {
@@ -1359,23 +1349,17 @@ public sealed partial class MainWindow
                             }
                             RefreshFullscreenOverlayGlassActivity();
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
                     try
                     {
                         batch.Dispose();
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -1487,13 +1471,13 @@ public sealed partial class MainWindow
                         }
                         RefreshFullscreenOverlayGlassActivity();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 });
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         };
         batch.End();

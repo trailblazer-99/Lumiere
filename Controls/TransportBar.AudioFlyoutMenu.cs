@@ -24,7 +24,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (IsActiveFullscreenVideo)
         {
@@ -52,7 +52,7 @@ public sealed partial class TransportBar
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (MenuSleepTimerSubItem != null) MenuSleepTimerSubItem.IsEnabled = hasMedia;
         if (MenuCastItem != null) MenuCastItem.IsEnabled = hasMedia;
@@ -90,7 +90,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         var targetMf = sender as MenuFlyout ?? MoreButton?.Flyout as MenuFlyout ?? MoreMenuFlyout;
         if (IsActiveFullscreenVideo)
@@ -182,7 +182,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (SubtitlesMenuFlyout == null) return;
 
@@ -265,7 +265,7 @@ public sealed partial class TransportBar
                                 lang,
                                 playback.SetSubtitleTrack);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     };
                     SubtitlesMenuFlyout.Items.Add(extItem);
                 }
@@ -444,7 +444,7 @@ public sealed partial class TransportBar
             Sleep60Item.IsChecked = settings.SleepTimerMinutes == 60;
             SleepEndItem.IsChecked = settings.SleepAtEndOfTrack;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnSleepTimerItemClick(object sender, RoutedEventArgs e)

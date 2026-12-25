@@ -36,7 +36,7 @@ public static class MediaLibraryService
                 _scanCts?.Dispose();
                 _scanCts = null;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -211,7 +211,7 @@ public static class MediaLibraryService
             }
             _ = AppServices.History.SaveHistoryAsync();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         RequestDebouncedSave();
         InvalidatePropertyCaches();
@@ -561,7 +561,7 @@ public static class MediaLibraryService
                         watcher.EnableRaisingEvents = false;
                         watcher.Dispose();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     _activeWatchers.Remove(key);
                 }
             }
@@ -749,7 +749,7 @@ public static class MediaLibraryService
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else if (!string.IsNullOrEmpty(track.SourcePath))
                 {
@@ -819,7 +819,7 @@ public static class MediaLibraryService
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // Include unique parent directories of existing tracks to detect newly added files
             foreach (var track in snapshot)
@@ -979,7 +979,7 @@ public static class MediaLibraryService
                                     }
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
 
                         lock (_lock)
@@ -998,7 +998,7 @@ public static class MediaLibraryService
                         }
                         wasModified = true;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
         }
@@ -1159,7 +1159,7 @@ public static class MediaLibraryService
                         UpdateLocationRepresentations();
                     }
                     InvalidatePropertyCaches();
-                    try { NotifyLibraryChanged(); } catch { }
+                    try { NotifyLibraryChanged(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     if (wasModified)
                     {
@@ -1247,7 +1247,7 @@ public static class MediaLibraryService
                 return dir;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return "Local";
     }
 
@@ -1282,7 +1282,7 @@ public static class MediaLibraryService
                 return dir;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return "Local";
     }
 
@@ -1323,7 +1323,7 @@ public static class MediaLibraryService
                     kvp.Value.EnableRaisingEvents = false;
                     kvp.Value.Dispose();
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             _activeWatchers.Clear();
         }
@@ -1366,7 +1366,7 @@ public static class MediaLibraryService
                 StartWatchingDirectory(d);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnDirectoryChanged(object sender, FileSystemEventArgs e)

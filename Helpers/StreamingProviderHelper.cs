@@ -407,7 +407,7 @@ namespace LumiereMediaPlayer.Helpers
                     return region.CurrencySymbol;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return "$";
         }
 
@@ -475,7 +475,7 @@ namespace LumiereMediaPlayer.Helpers
                     domain = uri.Host.ToLowerInvariant();
                     if (domain.StartsWith("www.")) domain = domain.Substring(4);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (string.IsNullOrEmpty(domain))

@@ -179,7 +179,7 @@ public sealed partial class TransportBar : UserControl
                 UpdateSeekPreview(totalSeconds * percent, isDragging: false, pointerX: pt.Position.X);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnProgressSliderPointerExited(object sender, PointerRoutedEventArgs e)
@@ -284,7 +284,7 @@ public sealed partial class TransportBar : UserControl
             double hoverSeconds = totalSeconds * percent;
             UpdateSeekPreview(hoverSeconds, isDragging: false, pointerX: pt.Position.X);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void RepositionHoverPreview(double seconds, double pointerX = -1, bool isDragging = false, bool? isThumbnailMode = null)
@@ -340,7 +340,7 @@ public sealed partial class TransportBar : UserControl
                         visual.Opacity = 1.0f;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             bool styleChanged = _hoverPopupStyleDirty ||

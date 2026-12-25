@@ -148,7 +148,7 @@ public sealed partial class MusicLibraryPage : Page
         {
             AiSearchToggle.IsChecked = AppServices.Settings.Current.AiSemanticSearchEnabled;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (!string.IsNullOrWhiteSpace(_initialSearchQuery))
         {

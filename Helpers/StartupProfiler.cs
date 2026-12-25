@@ -217,9 +217,7 @@ internal static class StartupProfiler
                     $"[{timestamp}] {line}\n",
                     MaxStartupLogBytes);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 }

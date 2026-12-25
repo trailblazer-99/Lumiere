@@ -648,7 +648,7 @@ public static class WindowBackdropManager
             if (Application.Current != null && ReferenceEquals(dict, Application.Current.Resources))
                 return true;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -666,9 +666,7 @@ public static class WindowBackdropManager
                 ApplyToDictionary(App.MainWindowContent.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
@@ -676,9 +674,7 @@ public static class WindowBackdropManager
                 ApplyToDictionary(frameworkElement.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         void ApplyToDictionary(ResourceDictionary dict)
         {
@@ -688,9 +684,7 @@ public static class WindowBackdropManager
             {
                 SetOrCreateBrush(dict, key, color);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -731,9 +725,7 @@ public static class WindowBackdropManager
                 ApplyToDictionary(App.MainWindowContent.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
@@ -741,9 +733,7 @@ public static class WindowBackdropManager
                 ApplyToDictionary(frameworkElement.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         void ApplyToDictionary(ResourceDictionary dict)
         {
@@ -753,9 +743,7 @@ public static class WindowBackdropManager
             {
                 SetValue(dict);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         void SetValue(ResourceDictionary target)
@@ -767,9 +755,7 @@ public static class WindowBackdropManager
                 object obj5 = resourceFactory();
                 target[key] = obj5;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1438,7 +1424,7 @@ public static class WindowBackdropManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyMicaVariantSurfaceStyling(
@@ -1728,7 +1714,7 @@ public static class WindowBackdropManager
                     fe.SetValue(fgProp, fgBrush);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1743,7 +1729,7 @@ public static class WindowBackdropManager
         {
             Walk(root);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         void Walk(DependencyObject node)
         {
@@ -1803,7 +1789,7 @@ public static class WindowBackdropManager
                 return style;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 

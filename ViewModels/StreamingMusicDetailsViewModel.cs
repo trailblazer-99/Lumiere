@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -63,7 +64,7 @@ namespace LumiereMediaPlayer.ViewModels
 
         private static IMusicApiService ResolveDefaultMusicApiService()
         {
-            try { if (App.Services?.GetService(typeof(IMusicApiService)) is IMusicApiService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(IMusicApiService)) is IMusicApiService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new MusicApiService();
         }
 
@@ -228,9 +229,9 @@ namespace LumiereMediaPlayer.ViewModels
             UpdateLibraryStatus();
             try
             {
-                AppServices.StreamingMusicViewModel?.RefreshLibraryTracks();
+                (App.Services?.GetService(typeof(StreamingMusicViewModel)) as StreamingMusicViewModel)?.RefreshLibraryTracks();
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         public void RemoveFromLibrary()
@@ -249,9 +250,9 @@ namespace LumiereMediaPlayer.ViewModels
             UpdateLibraryStatus();
             try
             {
-                AppServices.StreamingMusicViewModel?.RefreshLibraryTracks();
+                (App.Services?.GetService(typeof(StreamingMusicViewModel)) as StreamingMusicViewModel)?.RefreshLibraryTracks();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void CancelCtsOnly()
@@ -261,7 +262,7 @@ namespace LumiereMediaPlayer.ViewModels
                 _loadCts?.Cancel();
                 _loadCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _loadCts = null;
         }
 

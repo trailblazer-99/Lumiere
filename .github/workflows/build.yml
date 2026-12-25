@@ -53,6 +53,7 @@ jobs:
     - name: Code Format Check
       run: |
         dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+        dotnet format Lumiere.Core.Playback\Lumiere.Core.Playback.csproj --verify-no-changes
         dotnet format Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes
@@ -182,6 +183,7 @@ jobs:
     - name: Code Format Check (Release Gate)
       run: |
         dotnet format LumiereMediaPlayer.csproj --verify-no-changes
+        dotnet format Lumiere.Core.Playback\Lumiere.Core.Playback.csproj --verify-no-changes
         dotnet format Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes

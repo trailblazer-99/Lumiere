@@ -143,7 +143,7 @@ namespace LumiereMediaPlayer.Helpers
                     if (_isDisposed || !ReferenceEquals(_webView, webView))
                     {
                         _webViewContainer.Children.Remove(webView);
-                        try { webView.Close(); } catch { }
+                        try { webView.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         return;
                     }
 
@@ -151,7 +151,7 @@ namespace LumiereMediaPlayer.Helpers
                     if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
                     {
                         _webViewContainer.Children.Remove(webView);
-                        try { webView.Close(); } catch { }
+                        try { webView.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         return;
                     }
 
@@ -162,7 +162,7 @@ namespace LumiereMediaPlayer.Helpers
                         if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
                         {
                             _webViewContainer.Children.Remove(webView);
-                            try { webView.Close(); } catch { }
+                            try { webView.Close(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             return;
                         }
                     }
@@ -191,8 +191,8 @@ namespace LumiereMediaPlayer.Helpers
                 {
                     var partial = _webView;
                     _webView = null;
-                    try { _webViewContainer.Children.Remove(partial); } catch { }
-                    try { partial.Close(); } catch { }
+                    try { _webViewContainer.Children.Remove(partial); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
+                    try { partial.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
                 if (!_isDisposed)
                 {
@@ -256,7 +256,7 @@ namespace LumiereMediaPlayer.Helpers
             if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
                 string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
-                try { sender.Navigate(uri.ToString()); } catch { }
+                try { sender.Navigate(uri.ToString()); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
         }
 
@@ -472,8 +472,7 @@ namespace LumiereMediaPlayer.Helpers
                             };
                             try {
                                 navigator.mediaCapabilities.decodingInfo = decodingInfoShim;
-                            } catch {
-                            }
+                            } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
 
                         if (typeof navigator.requestMediaKeySystemAccess === 'function') {
@@ -525,8 +524,7 @@ namespace LumiereMediaPlayer.Helpers
                                 writable: true
                             });
                         }
-                    } catch {
-                    }
+                    } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 })();
                 """;
         }
@@ -605,9 +603,7 @@ namespace LumiereMediaPlayer.Helpers
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return false;
         }
@@ -641,9 +637,7 @@ namespace LumiereMediaPlayer.Helpers
                 };
                 File.WriteAllText(cachePath, System.Text.Json.JsonSerializer.Serialize(payload));
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         internal static (bool PlayReadyAvailable, bool PlayReadySl3000Supported) ParsePlayReadyProbeResult(string? json)
@@ -818,18 +812,14 @@ namespace LumiereMediaPlayer.Helpers
                     {
                         coreWebView.ClearVirtualHostNameToFolderMapping(NetflixProbeVirtualHost);
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
 
                 try
                 {
                     controller?.Close();
                 }
-                catch
-                {
-                }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
                 if (hwnd != IntPtr.Zero)
                 {
@@ -857,14 +847,10 @@ namespace LumiereMediaPlayer.Helpers
                             Directory.Delete(dir, recursive: true);
                         }
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private static void TryDeleteDirectory(string path)
@@ -876,9 +862,7 @@ namespace LumiereMediaPlayer.Helpers
                     Directory.Delete(path, recursive: true);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -937,9 +921,7 @@ namespace LumiereMediaPlayer.Helpers
                 coreWebView.Settings.AreDevToolsEnabled = false;
 #endif
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         public static async Task ConfigureNetflixCoreWebView2Async(CoreWebView2 coreWebView)
@@ -948,9 +930,7 @@ namespace LumiereMediaPlayer.Helpers
             {
                 coreWebView.Profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.None;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool useWidevineFallback = !System.Threading.Volatile.Read(ref s_netflixPlayReadyAvailable);
             if (useWidevineFallback)
@@ -963,9 +943,7 @@ namespace LumiereMediaPlayer.Helpers
                         coreWebView.Settings.UserAgent = chromeUserAgent;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             coreWebView.PermissionRequested += OnNetflixPermissionRequested;

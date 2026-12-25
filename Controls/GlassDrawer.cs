@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -78,7 +79,7 @@ public class GlassDrawer : ContentControl
                     _lastVerticalOffset = _trackedScrollViewer.VerticalOffset;
                     _lastScrollTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
     }
@@ -127,7 +128,7 @@ public class GlassDrawer : ContentControl
                 if (sub != null) return sub;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 }

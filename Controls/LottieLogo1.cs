@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Numerics;
 using Microsoft.UI.Composition;
@@ -51,7 +52,7 @@ public sealed class LottieLogo1Visual : IAnimatedVisual
                 strokeColor = Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _ringShape.StrokeBrush = compositor.CreateColorBrush(strokeColor);
         _ringShape.StrokeThickness = 1.2f;
         _ringShape.CenterPoint = new Vector2(22, 22);

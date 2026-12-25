@@ -121,7 +121,7 @@ internal sealed class FrameServerModeSwitchCoordinator
                 _host.SetSwitchingControlsIndicatorVisible(true);
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     internal async Task ApplyLiquidGlassRefractionPreferenceAsync(bool enabled, bool refreshUiTheming = true)
@@ -389,7 +389,7 @@ internal sealed class FrameServerModeSwitchCoordinator
             }
 
             bool wasPlaying = false;
-            try { wasPlaying = session.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch { }
+            try { wasPlaying = session.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var sourceToCommit = preparedSource;
             preparedSource = null;

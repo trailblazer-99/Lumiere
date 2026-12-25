@@ -29,13 +29,13 @@ namespace LumiereMediaPlayer.ViewModels
 
         private static IWatchmodeService ResolveDefaultWatchmodeService()
         {
-            try { if (App.Services?.GetService(typeof(IWatchmodeService)) is IWatchmodeService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(IWatchmodeService)) is IWatchmodeService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new WatchmodeService();
         }
 
         private static ITmdbService ResolveDefaultTmdbService()
         {
-            try { if (App.Services?.GetService(typeof(ITmdbService)) is ITmdbService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(ITmdbService)) is ITmdbService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new TmdbService();
         }
 
@@ -147,11 +147,15 @@ namespace LumiereMediaPlayer.ViewModels
             {
                 if (_initialized)
                 {
-                    LumiereMediaPlayer.AppServices.Settings.Current.PreferredStreamingRegion = value;
-                    LumiereMediaPlayer.AppServices.Settings.Save();
+                    var settings = App.Services?.GetService(typeof(ISettingsService)) as ISettingsService;
+                    if (settings != null)
+                    {
+                        settings.Current.PreferredStreamingRegion = value;
+                        settings.Save();
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (_initialized)
             {
@@ -568,7 +572,7 @@ namespace LumiereMediaPlayer.ViewModels
 
             ApplyRegionPreferences(SelectedRegion);
 
-            if (AppServices.Settings?.Current?.UseLocationForRegion == true)
+            if ((App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.UseLocationForRegion == true)
             {
                 await LocationRegionService.Instance.StartMonitoringAsync();
             }
@@ -592,7 +596,7 @@ namespace LumiereMediaPlayer.ViewModels
         protected void OnLocationRegionChanged(string newRegion)
         {
             if (string.IsNullOrEmpty(newRegion) ||
-                AppServices.Settings?.Current?.UseLocationForRegion != true)
+                (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.UseLocationForRegion != true)
             {
                 return;
             }
@@ -631,7 +635,7 @@ namespace LumiereMediaPlayer.ViewModels
                 _feedCts?.Cancel();
                 _feedCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _feedCts = null;
             IsLoading = false;
         }
@@ -884,7 +888,7 @@ namespace LumiereMediaPlayer.ViewModels
                         });
                     }
                     catch (OperationCanceledException) { }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     finally
                     {
                         throttler.Release();
@@ -1353,7 +1357,7 @@ namespace LumiereMediaPlayer.ViewModels
                         .ToList()!;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new List<string>();
         }
     }

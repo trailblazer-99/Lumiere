@@ -174,7 +174,7 @@ public partial class App : Application
             ctsToDispose?.Cancel();
             ctsToDispose?.Dispose();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ClearWindowReferences()
@@ -209,31 +209,31 @@ public partial class App : Application
                     await AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(350)).ConfigureAwait(false);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             try
             {
                 Lumiere.Infrastructure.Streaming.Transport.LibDataChannelPeerTransport.ShutdownNativeRuntime();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             try
             {
                 await Task.Delay(150).ConfigureAwait(false);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             try
             {
                 await RollingFileLogger.FlushAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             try
             {
                 Environment.Exit(0);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -260,7 +260,7 @@ public partial class App : Application
                 RollingFileLogger.FlushAsync(TimeSpan.FromMilliseconds(150)).GetAwaiter().GetResult();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -348,7 +348,7 @@ public partial class App : Application
                             HardwareDetectionService.ApplyGpuPreferenceToWindows(prefGpu);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // Non-critical network sync deferred slightly to prevent network/socket contention
                     await Task.Delay(1500);

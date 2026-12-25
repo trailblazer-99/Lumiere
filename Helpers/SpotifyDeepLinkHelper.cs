@@ -184,7 +184,7 @@ namespace LumiereMediaPlayer.Helpers
                     return uri.GetLeftPart(UriPartial.Path);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return url;
         }
 
@@ -642,9 +642,7 @@ namespace LumiereMediaPlayer.Helpers
                     }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return (null, string.Empty);
         }

@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     {
         if (IsFullscreenVideoActive)
         {
-            try { SetFullScreenMode(false); } catch { }
+            try { SetFullScreenMode(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         AppWindow appWindow = AppWindow;
         if ((object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
@@ -56,7 +56,7 @@ public sealed partial class MainWindow
             if (AppLockUnlockButton != null)
             {
                 AppLockUnlockButton.IsEnabled = true;
-                try { AppLockUnlockButton.Focus(FocusState.Programmatic); } catch { }
+                try { AppLockUnlockButton.Focus(FocusState.Programmatic); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         if (autoPrompt)
@@ -238,7 +238,7 @@ public sealed partial class MainWindow
                 AppLockCardBorder.BorderBrush = Helpers.ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush");
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnAppLockUnlockClicked(object sender, RoutedEventArgs e)

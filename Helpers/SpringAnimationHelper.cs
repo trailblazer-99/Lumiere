@@ -246,7 +246,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void AnimateElementAndCompanion(
@@ -281,7 +281,7 @@ public static class SpringAnimationHelper
             visual.StopAnimation("Scale");
             visual.Scale = Vector3.One;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnElementPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -326,7 +326,7 @@ public static class SpringAnimationHelper
                 var pt = e.GetCurrentPoint(element).Position;
                 isInside = pt.X >= 0 && pt.X <= element.ActualWidth && pt.Y >= 0 && pt.Y <= element.ActualHeight;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             float targetScale = isInside ? ResolveHoverPopScale(element, (float)GetHoverScale(element)) : 1.0f;
             float damping = isInside ? (float)GetDampingRatio(element) : MathF.Max((float)GetDampingRatio(element), 0.70f);
@@ -424,7 +424,7 @@ public static class SpringAnimationHelper
                         var pt = e.GetCurrentPoint(fe).Position;
                         isInside = pt.X >= 0 && pt.X <= fe.ActualWidth && pt.Y >= 0 && pt.Y <= fe.ActualHeight;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 float hoverScale = ResolveHoverPopScale(icon, (float)GetHoverScale(parent));
@@ -497,7 +497,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -539,7 +539,7 @@ public static class SpringAnimationHelper
 
             visual.StartAnimation("Scale", springAnimation);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void AttachInverseScaleExpression(UIElement target, UIElement source)
@@ -557,7 +557,7 @@ public static class SpringAnimationHelper
 
             targetVisual.StartAnimation("Scale", expressionAnim);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -657,7 +657,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static Brush GetAiCheckedIconBrush()

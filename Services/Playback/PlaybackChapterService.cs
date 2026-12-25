@@ -107,7 +107,7 @@ internal static class PlaybackChapterService
                             }
                         };
 
-                        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                        var dispatcher = App.MainDispatcher;
                         dispatcher?.TryEnqueue(() =>
                         {
                             try

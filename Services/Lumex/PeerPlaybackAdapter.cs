@@ -398,8 +398,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
         CancellationTokenSource nextCts = new();
         CancellationTokenSource? prevCts = Interlocked.Exchange(ref _variableSeekCts, nextCts);
-        try { prevCts?.Cancel(); } catch { }
-        try { prevCts?.Dispose(); } catch { }
+        try { prevCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { prevCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         _ = Task.Run(async () =>
         {
@@ -596,7 +596,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 await AppServices.History.SaveHistoryAsync().ConfigureAwait(false);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void BackfillHistoryItemFromTrack(MediaItem track)
@@ -694,8 +694,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         if (_disposed) return;
         _disposed = true;
-        try { _variableSeekCts?.Cancel(); } catch { }
-        try { _variableSeekCts?.Dispose(); } catch { }
+        try { _variableSeekCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _variableSeekCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _mesh.DiagnosticLogged -= OnMeshDiagnosticLogged;
         _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
         _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;

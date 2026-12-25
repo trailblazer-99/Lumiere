@@ -124,7 +124,7 @@ namespace LumiereMediaPlayer.ViewModels
             CancellationTokenSource cts = new();
             lock (_ctsLock)
             {
-                try { _loadCts?.Cancel(); _loadCts?.Dispose(); } catch { }
+                try { _loadCts?.Cancel(); _loadCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _loadCts = cts;
             }
             var token = cts.Token;
@@ -278,7 +278,7 @@ namespace LumiereMediaPlayer.ViewModels
             CancellationTokenSource debounceCts = new();
             lock (_ctsLock)
             {
-                try { _searchDebounceCts?.Cancel(); _searchDebounceCts?.Dispose(); } catch { }
+                try { _searchDebounceCts?.Cancel(); _searchDebounceCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _searchDebounceCts = debounceCts;
             }
 
@@ -426,7 +426,7 @@ namespace LumiereMediaPlayer.ViewModels
                     _loadCts?.Cancel();
                     _loadCts?.Dispose();
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 _loadCts = null;
             }
             IsLoading = false;
@@ -437,7 +437,7 @@ namespace LumiereMediaPlayer.ViewModels
             CancelLoading();
             lock (_ctsLock)
             {
-                try { _searchDebounceCts?.Cancel(); _searchDebounceCts?.Dispose(); } catch { }
+                try { _searchDebounceCts?.Cancel(); _searchDebounceCts?.Dispose(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 _searchDebounceCts = null;
             }
             GC.SuppressFinalize(this);

@@ -471,7 +471,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                     localSettings.Values.Remove("LastPlayedTrackId");
                     localSettings.Values.Remove("LastPlayedTrackFallback");
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
     }
@@ -694,11 +694,11 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             {
                 try
                 {
-                    var session = AppServices.PlaybackViewModel?.Session;
+                    var session = (App.Services?.GetService(typeof(PlaybackViewModel)) as PlaybackViewModel)?.Session;
                     (session as Services.PlaybackSession)?.ClearManualSubtitleOverride();
                     AccessibilityHelper.ApplyCaptionsPreference(session?.MediaPlayer);
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
         }
     }
@@ -937,7 +937,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         {
             _installCts?.Cancel();
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     internal void ApplyInstallResult(UpdateInstallResult result)
@@ -1026,9 +1026,10 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         try
         {
-            if (AppServices.HistoryService != null)
+            var historySvc = App.Services?.GetService(typeof(IHistoryService)) as IHistoryService;
+            if (historySvc != null)
             {
-                await AppServices.HistoryService.ClearHistoryAsync();
+                await historySvc.ClearHistoryAsync();
             }
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SettingsViewModel.ClearHistory] {ex.Message}"); }
@@ -1066,6 +1067,6 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         {
             await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:signinoptions"));
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 }

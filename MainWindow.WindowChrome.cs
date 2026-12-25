@@ -384,9 +384,7 @@ public sealed partial class MainWindow
                 DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref pvAttribute, 4u);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void SetExtendedTitleBarEnabled(bool enabled)
@@ -397,9 +395,7 @@ public sealed partial class MainWindow
             {
                 SetTitleBar(null);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         try
@@ -409,9 +405,7 @@ public sealed partial class MainWindow
                 AppWindow.TitleBar.ExtendsContentIntoTitleBar = enabled;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -420,9 +414,7 @@ public sealed partial class MainWindow
                 ExtendsContentIntoTitleBar = enabled;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void PrepareExtendedTitleBarForFullscreenEntry()
@@ -489,9 +481,7 @@ public sealed partial class MainWindow
                 return false;
             }, IntPtr.Zero);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ApplyFullscreenDwmAttributesOnly(bool isFullscreen)
@@ -544,9 +534,7 @@ public sealed partial class MainWindow
                 DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, 4u);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ApplyFullscreenWindowChromeState(bool isFullscreen, bool forceRefresh = false, bool isPipTarget = false)
@@ -620,9 +608,7 @@ public sealed partial class MainWindow
 
             SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void BeginMaximizedExitOverlappedLock()
@@ -709,9 +695,7 @@ public sealed partial class MainWindow
                 SetWindowPlacement(hwnd, ref saved);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private bool SafeSetPresenter(AppWindowPresenterKind kind)
@@ -781,9 +765,7 @@ public sealed partial class MainWindow
                     Marshal.StructureToPtr(wp, lParam, fDeleteOld: false);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (_isPresenterSwitching)
         {
@@ -803,9 +785,7 @@ public sealed partial class MainWindow
                                 RemoveWindowSubclass(hWnd, _subclassProc, uIdSubclass);
                             }
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         _subclassHwnd = IntPtr.Zero;
                         return result;
                     }
@@ -859,9 +839,7 @@ public sealed partial class MainWindow
                         {
                             num7 = ((AppWindow?.TitleBar != null) ? AppWindow.TitleBar.RightInset : 0);
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         if (num7 <= 0)
                         {
                             num7 = (int)Math.Round(140.0 * (double)num5);
@@ -943,9 +921,7 @@ public sealed partial class MainWindow
                             overlappedPresenter.Minimize();
                             return 0;
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         finally
                         {
                             _isMinimizing = false;
@@ -965,9 +941,7 @@ public sealed partial class MainWindow
                             overlappedPresenter3.Minimize();
                             return 0;
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         finally
                         {
                             _isMinimizing = false;
@@ -1015,9 +989,7 @@ public sealed partial class MainWindow
                                 }
                                 Marshal.StructureToPtr(structure, lParam, fDeleteOld: false);
                             }
-                            catch
-                            {
-                            }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                         return result2;
                     }
@@ -1030,7 +1002,7 @@ public sealed partial class MainWindow
                         {
                             (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                     break;
                 case 126u: // WM_DISPLAYCHANGE
@@ -1040,7 +1012,7 @@ public sealed partial class MainWindow
                         {
                             (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                     break;
                 case 536u: // WM_POWERBROADCAST
@@ -1052,7 +1024,7 @@ public sealed partial class MainWindow
                             {
                                 (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         });
                     }
                     break;
@@ -1089,9 +1061,7 @@ public sealed partial class MainWindow
                                 {
                                     AppServices.HdrPipeline.SetSuspended(isSuspended: true);
                                 }
-                                catch
-                                {
-                                }
+                                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                 goto end_IL_001a;
                             case 2L:
                                 _wasMaximized = true;
@@ -1100,9 +1070,7 @@ public sealed partial class MainWindow
                                 {
                                     AppServices.HdrPipeline.SetSuspended(isSuspended: false);
                                 }
-                                catch
-                                {
-                                }
+                                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                 goto end_IL_001a;
                             case 0L:
                                 if (_wasMaximized && !_isRestoringBounds && !_isClosingAnimated && !_isFullscreenTransitioning && !_isPresenterSwitching)
@@ -1113,9 +1081,7 @@ public sealed partial class MainWindow
                                     {
                                         AppServices.HdrPipeline.SetSuspended(isSuspended: false);
                                     }
-                                    catch
-                                    {
-                                    }
+                                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                     if (Environment.OSVersion.Version.Build >= 22000)
                                     {
                                         uint pvAttribute = IsFullscreenPresenterOrExpected ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT;
@@ -1138,9 +1104,7 @@ public sealed partial class MainWindow
                             {
                                 AppServices.HdrPipeline.SetSuspended(isSuspended: false);
                             }
-                            catch
-                            {
-                            }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             if (IsFullscreenPresenterOrExpected)
                             {
                                 SnapFullscreenDesktopChildSiteBridgeToOrigin(hWnd);
@@ -1178,16 +1142,12 @@ public sealed partial class MainWindow
         {
             AppIconHelper.RefreshTaskbarIcon(this);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppleTvLifecycleService.Instance.CheckAndCleanupIfClosed();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         if (AppServices.Settings.Current.AccentColor == AccentColorOption.SystemDefault)
         {
             ThemeHelper.AccentPalette accentPalette = ThemeHelper.GetAccentPalette(AccentColorOption.SystemDefault);
@@ -1243,9 +1203,7 @@ public sealed partial class MainWindow
             ElementSoundPlayer.State = ((!AppServices.Settings.Current.EnableSoundEffects) ? ElementSoundPlayerState.Off : ElementSoundPlayerState.On);
             ElementSoundPlayer.SpatialAudioMode = ElementSpatialAudioMode.Auto;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             nint windowHandle = WindowNative.GetWindowHandle(this);
@@ -1261,9 +1219,7 @@ public sealed partial class MainWindow
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         InitializeSubclassing();
         StartupProfiler.Mark("Cfg.Subclass");
         Activated += OnWindowActivated;
@@ -1279,9 +1235,7 @@ public sealed partial class MainWindow
             }
             AppIconHelper.UpdateAppIcon(this);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         StartupProfiler.Mark("Cfg.AppIcon");
         if (AppWindow?.Presenter is OverlappedPresenter overlappedPresenter)
         {
@@ -1309,9 +1263,7 @@ public sealed partial class MainWindow
             {
                 AppServices.HdrPipeline.SetSuspended(flag);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             if ((flag || (args.DidVisibilityChange && !sender.IsVisible)) &&
                 !_isCloseFinalized && !_isClosingAnimated && !_isCleanedUp)
             {
@@ -1358,15 +1310,13 @@ public sealed partial class MainWindow
                     {
                         (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: false);
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 try
                 {
                     UpdateTitleBarInsets();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 if (!_isRestoringBounds && !_isClosingAnimated)
                 {
                     if (_saveBoundsTimer == null)
@@ -1397,9 +1347,7 @@ public sealed partial class MainWindow
             {
                 UpdateTitleBarInsets();
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _lastPresenterChangeTime = DateTime.UtcNow;
             bool isPip = (object)sender != null && sender.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay;
             if (!_isPipTransitioning && !_isFullscreenTransitioning && isPip != _wasInPipMode)
@@ -1433,18 +1381,14 @@ public sealed partial class MainWindow
             {
                 AppServices.HdrPipeline.SetFullscreenState(flag2);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             if (!flag2)
             {
                 try
                 {
                     SetCursorVisibility(visible: true);
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (isPip)
             {
@@ -1474,9 +1418,7 @@ public sealed partial class MainWindow
                     {
                         await EnterFullscreenAnimatedAsync();
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }, "OnAppWindowChanged", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1575);
             }
             else if (_expectedPresenterKind == AppWindowPresenterKind.FullScreen)
@@ -1488,9 +1430,7 @@ public sealed partial class MainWindow
                     {
                         await ExitFullscreenAnimatedAsync();
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }, "OnAppWindowChanged", "V:\\Projects\\Lumiere\\MainWindow.xaml.cs", 1583);
             }
             else
@@ -1615,7 +1555,7 @@ public sealed partial class MainWindow
             _accessibleSoundCueStoryboard = sb;
             sb.Begin();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private async System.Threading.Tasks.Task DismissAccessibleVisualSoundCueAfterDelayAsync(
@@ -1634,6 +1574,6 @@ public sealed partial class MainWindow
         catch (OperationCanceledException)
         {
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

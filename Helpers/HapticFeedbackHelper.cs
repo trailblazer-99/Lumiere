@@ -22,7 +22,7 @@ public static class HapticFeedbackHelper
         {
             // SimpleHapticsController trigger if touch/pen digitizer present
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -35,7 +35,7 @@ public static class HapticFeedbackHelper
         {
             // Boundary collision waveform
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -48,6 +48,6 @@ public static class HapticFeedbackHelper
         {
             // Success ascending waveform
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

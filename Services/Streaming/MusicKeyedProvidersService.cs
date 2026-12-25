@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -445,9 +446,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return null;
         }
@@ -905,9 +904,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     RecoveredIsrc = bestIsrc
                 };
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return new TidalResolutionResult();
         }

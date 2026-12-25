@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Runtime.InteropServices;
 using LumiereMediaPlayer.Services;
@@ -144,7 +145,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
                 return status.ACLineStatus == 0;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -234,7 +235,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
 
             if (_displayInfo != null)
             {
-                try { _displayInfo.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged; } catch { }
+                try { _displayInfo.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             _displayInfo = DisplayInformation.CreateForWindowId(windowId);
@@ -263,7 +264,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
                 UpdateColorInfo();
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnAdvancedColorInfoChanged(DisplayInformation sender, object args)
@@ -658,7 +659,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         finally
         {
             if (pFactory != IntPtr.Zero)

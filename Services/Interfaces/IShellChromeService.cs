@@ -16,6 +16,7 @@ public interface IShellChromeService
     bool IsFullscreenTransitioning { get; }
     bool IsVideoPlaybackActive { get; }
     bool IsFullscreenPresenter { get; }
+    bool IsAppLocked { get; }
     PresentationMode CurrentPresentationMode { get; }
 
     void UpdateTheme();

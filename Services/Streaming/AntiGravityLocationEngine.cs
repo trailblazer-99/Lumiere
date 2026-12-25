@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Net.Http;
 using System.Text;
@@ -67,7 +68,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return osRegion;
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             return "US"; // Fallback
         }

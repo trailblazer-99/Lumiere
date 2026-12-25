@@ -126,19 +126,19 @@ public sealed class PlaybackSession : IPlaybackSession
             {
                 foreach (var stream in streams)
                 {
-                    try { stream.Dispose(); } catch { }
+                    try { stream.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 streams.Clear();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
             ms.Reset();
             ms.Dispose();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
 
@@ -184,52 +184,22 @@ public sealed class PlaybackSession : IPlaybackSession
             return -1;
         }
 
-        static bool IsHardUnsupported(AudioTrackDescriptor t) =>
-            t.DecoderStatus is Windows.Media.Core.MediaDecoderStatus.UnsupportedSubtype
-                or Windows.Media.Core.MediaDecoderStatus.UnsupportedEncoderProperties ||
-            t.Subtype.Contains("TRUEHD", StringComparison.OrdinalIgnoreCase) ||
-            t.Subtype.Contains("MLP", StringComparison.OrdinalIgnoreCase);
-
-        static bool IsDts(AudioTrackDescriptor t) =>
-            t.Subtype.Contains("DTS", StringComparison.OrdinalIgnoreCase);
-
-        static bool IsPreferredNative(AudioTrackDescriptor t) =>
-            t.DecoderStatus is Windows.Media.Core.MediaDecoderStatus.FullySupported or Windows.Media.Core.MediaDecoderStatus.Degraded &&
-            !IsHardUnsupported(t) &&
-            !IsDts(t);
-
-        var current = tracks[currentIndex];
-        bool currentIsDts = IsDts(current);
-        bool currentShouldSwitch = IsHardUnsupported(current) ||
-                                   (currentIsDts && (current.DecoderStatus != Windows.Media.Core.MediaDecoderStatus.FullySupported || isLumexDirect));
-        if (!currentShouldSwitch)
-        {
-            return -1;
-        }
-
-        // First pass: prefer FullySupported non-DTS/TrueHD/MLP tracks (preserves Dolby E-AC-3 / AC-3 / AAC / FLAC / PCM).
+        var candidates = new Lumiere.Core.Playback.AudioTrackCandidate[tracks.Count];
         for (int i = 0; i < tracks.Count; i++)
         {
-            if (i == currentIndex) continue;
-            var candidate = tracks[i];
-            if (candidate.DecoderStatus == Windows.Media.Core.MediaDecoderStatus.FullySupported && IsPreferredNative(candidate))
+            var t = tracks[i];
+            var support = t.DecoderStatus switch
             {
-                return i;
-            }
+                Windows.Media.Core.MediaDecoderStatus.FullySupported => Lumiere.Core.Playback.AudioDecoderSupport.FullySupported,
+                Windows.Media.Core.MediaDecoderStatus.Degraded => Lumiere.Core.Playback.AudioDecoderSupport.Degraded,
+                Windows.Media.Core.MediaDecoderStatus.UnsupportedSubtype => Lumiere.Core.Playback.AudioDecoderSupport.UnsupportedSubtype,
+                Windows.Media.Core.MediaDecoderStatus.UnsupportedEncoderProperties => Lumiere.Core.Playback.AudioDecoderSupport.UnsupportedEncoderProperties,
+                _ => Lumiere.Core.Playback.AudioDecoderSupport.Unknown
+            };
+            candidates[i] = new Lumiere.Core.Playback.AudioTrackCandidate(t.Index, t.Subtype, support);
         }
 
-        // Second pass: accept Degraded non-DTS/TrueHD/MLP tracks.
-        for (int i = 0; i < tracks.Count; i++)
-        {
-            if (i == currentIndex) continue;
-            var candidate = tracks[i];
-            if (IsPreferredNative(candidate))
-            {
-                return i;
-            }
-        }
-
-        return -1;
+        return Lumiere.Core.Playback.AudioTrackSelectionPolicy.SelectPreferredDecodableAudioTrack(candidates, currentIndex, isLumexDirect);
     }
 
     internal void MarkUserSelectedAudioTrack(MediaPlaybackItem? item)
@@ -274,7 +244,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 state.Verified = true;
                 var oldTrack = descriptors[currentIdx];
                 var newTrack = descriptors[chosenIndex];
-                var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                var dispatcher = App.MainDispatcher;
                 void Apply()
                 {
                     try
@@ -285,7 +255,7 @@ public sealed class PlaybackSession : IPlaybackSession
                             Log($"AudioFallback({trigger}): auto-selected track {chosenIndex} ({newTrack.Subtype}, {newTrack.DecoderStatus}) over track {currentIdx} ({oldTrack.Subtype}, {oldTrack.DecoderStatus}, lumexDirect={isLumexDirect})");
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (dispatcher != null && !dispatcher.HasThreadAccess)
@@ -305,7 +275,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 Log($"AudioFallback({trigger}): kept track {currentIdx} ({kept.Subtype}, {kept.DecoderStatus}, count={descriptors.Count}, lumexDirect={isLumexDirect})");
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private string? _pendingResumeTrackId;
@@ -692,7 +662,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 IsMuted ? "Audio muted" : "Audio unmuted",
                 IsMuted ? SoundCueKind.Muted : SoundCueKind.Info);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -869,7 +839,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     rate = _mediaPlayer.PlaybackSession.PlaybackRate;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             _ = _dspEngine.SwitchDeviceAsync(device, pos, rate, playing);
         }
@@ -971,7 +941,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     player.Source = null;
                     player.Dispose();
                 }
-                catch { }
+                catch (Exception innerEx) { ExceptionTelemetry.LogSwallowed(innerEx); }
             }
             Log($"SetExternalAudioTrackAsync error: {ex.Message}");
         }
@@ -987,7 +957,7 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             player.MediaFailed -= OnExternalAudioMediaFailed;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -1076,7 +1046,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 _dspEngine.SyncDriftIfNeeded(mainSession.Position, mainSession.PlaybackState == MediaPlaybackState.Playing);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (_externalAudioPlayer == null) return;
         long nowTicks = Environment.TickCount64;
@@ -1205,17 +1175,7 @@ public sealed class PlaybackSession : IPlaybackSession
         long DurationTicks);
 
     internal static double ResolveEffectiveResumePosition(double savedPositionSeconds, double durationSeconds)
-    {
-        if (!double.IsFinite(savedPositionSeconds) || savedPositionSeconds <= 0)
-        {
-            return 0;
-        }
-        if (durationSeconds > 0 && savedPositionSeconds >= Math.Max(0.5, durationSeconds - 5.0))
-        {
-            return 0;
-        }
-        return savedPositionSeconds;
-    }
+        => Lumiere.Core.Playback.ResumePositionPolicy.ResolveEffectiveResumePosition(savedPositionSeconds, durationSeconds);
 
     private static void SaveLastPlayedTrack(MediaItem track)
     {
@@ -1254,7 +1214,7 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             Windows.Storage.ApplicationData.Current.LocalSettings.Values.Remove("TrackPos_" + trackId);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static double GetResumePositionSeconds(MediaItem track)
@@ -1464,7 +1424,7 @@ public sealed class PlaybackSession : IPlaybackSession
             _pendingResumeTrackId = targetPos > 0 ? track.Id : null;
             _pendingResumePositionSeconds = targetPos > 0 ? targetPos : 0;
 
-            try { _mediaPlayer.Source = null; } catch { }
+            try { _mediaPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             CleanupPlaybackSource(ref _currentPlaybackSource);
             _currentPlaybackSource = source;
             _mediaPlayer.Source = source;
@@ -1577,7 +1537,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
             _isChangingSource = false;
 
-            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+            App.MainDispatcher?.TryEnqueue(() =>
 
             {
 
@@ -1837,7 +1797,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         _isChangingSource = false;
 
-        try { AccessibilityHelper.NotifySoundCue("Playback error", SoundCueKind.Error); } catch { }
+        try { AccessibilityHelper.NotifySoundCue("Playback error", SoundCueKind.Error); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -1918,7 +1878,7 @@ public sealed class PlaybackSession : IPlaybackSession
             Log($"Checking near-end position failed: {ex.Message}");
         }
 
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+        var dispatcher = App.MainDispatcher;
         dispatcher?.TryEnqueue(() =>
         {
             if (_isChangingSource || !IsCurrentPlaybackRequest(endedVersion) || CurrentTrack?.Id != endedTrack.Id)
@@ -2079,7 +2039,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 }
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
             dispatcher?.TryEnqueue(() =>
             {
                 try
@@ -2108,31 +2068,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
 
     private static string GetMediaContentType(string path)
-    {
-        var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-        return ext switch
-        {
-            ".mkv" => "video/x-matroska",
-            ".mp4" => "video/mp4",
-            ".m4v" => "video/mp4",
-            ".avi" => "video/avi",
-            ".mov" => "video/quicktime",
-            ".wmv" => "video/x-ms-wmv",
-            ".webm" => "video/webm",
-            ".ts" => "video/mp2t",
-            ".m3u8" => "application/vnd.apple.mpegurl",
-            ".mp3" => "audio/mpeg",
-            ".flac" => "audio/flac",
-            ".wav" => "audio/wav",
-            ".wma" => "audio/x-ms-wma",
-            ".aac" => "audio/aac",
-            ".m4a" => "audio/mp4",
-            ".alac" => "audio/mp4",
-            ".ogg" => "audio/ogg",
-            ".opus" => "audio/opus",
-            _ => "video/mp4"
-        };
-    }
+        => Lumiere.Core.Playback.MediaContentTypeResolver.Resolve(path);
 
     private async System.Threading.Tasks.Task<IMediaPlaybackSource?> CreatePlaybackSourceAsync(MediaItem track)
 
@@ -2307,7 +2243,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     _ = System.Threading.Tasks.Task.Run(() =>
                     {
                         try { Helpers.MediaTrackFormatHelper.GetContainerTracks(trackPathForWarm); }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
 
                     // Scan metadata in background
@@ -2356,7 +2292,7 @@ public sealed class PlaybackSession : IPlaybackSession
             {
                 if (args.CollectionChange == Windows.Foundation.Collections.CollectionChange.ItemInserted)
                 {
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = App.MainDispatcher;
                     dispatcher?.TryEnqueue(() =>
                     {
                         try
@@ -2474,10 +2410,10 @@ public sealed class PlaybackSession : IPlaybackSession
 
                 if (_crossfadeCheckTimer != null && !_crossfadeCheckTimer.IsRunning)
                 {
-                    try { _crossfadeCheckTimer.Start(); } catch { }
+                    try { _crossfadeCheckTimer.Start(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
-                try { UpdateDisplayRequestState(); } catch { }
-                try { AccessibilityHelper.NotifySoundCue("Playback resumed", SoundCueKind.Playback); } catch { }
+                try { UpdateDisplayRequestState(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { AccessibilityHelper.NotifySoundCue("Playback resumed", SoundCueKind.Playback); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         catch (Exception ex)
@@ -2519,9 +2455,9 @@ public sealed class PlaybackSession : IPlaybackSession
                         Log($"_externalAudioPlayer.Pause() error: {exExt.Message}");
                     }
                 }
-                try { SaveCurrentResumePosition(); } catch { }
-                try { UpdateDisplayRequestState(); } catch { }
-                try { AccessibilityHelper.NotifySoundCue("Playback paused", SoundCueKind.Info); } catch { }
+                try { SaveCurrentResumePosition(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { UpdateDisplayRequestState(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { AccessibilityHelper.NotifySoundCue("Playback paused", SoundCueKind.Info); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         catch (Exception ex)
@@ -3175,7 +3111,7 @@ public sealed class PlaybackSession : IPlaybackSession
             {
                 double relativeTarget = clampedSeconds - _streamStartOffsetSeconds;
                 double relativeNow = 0.0;
-                try { relativeNow = session.Position.TotalSeconds; } catch { }
+                try { relativeNow = session.Position.TotalSeconds; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (VariableSeekRequested != null &&
                     (!session.CanSeek || relativeTarget < 0.0 || Math.Abs(relativeTarget - relativeNow) > 20.0))
@@ -3243,7 +3179,7 @@ public sealed class PlaybackSession : IPlaybackSession
                         double nat = _mediaPlayer?.PlaybackSession?.NaturalDuration.TotalSeconds ?? 0;
                         if (nat > 0) dur = nat;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (dur > 1.0 && PositionSeconds >= Math.Max(0.5, dur - 5.0))
@@ -3336,7 +3272,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         committedResumePos = PositionSeconds;
 
-        try { _mediaPlayer.Source = null; } catch { }
+        try { _mediaPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         CleanupPlaybackSource(ref _currentPlaybackSource);
 
         try
@@ -3418,7 +3354,7 @@ public sealed class PlaybackSession : IPlaybackSession
             // Inline activation emits live VideoFrameAvailable callbacks only while actively playing.
             MediaPlaybackState state = MediaPlaybackState.None;
             try { state = _mediaPlayer.PlaybackSession?.PlaybackState ?? MediaPlaybackState.None; }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (state != MediaPlaybackState.Playing)
             {
@@ -3502,7 +3438,7 @@ public sealed class PlaybackSession : IPlaybackSession
         }
 
         bool isPlaying = false;
-        try { isPlaying = _mediaPlayer.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch { }
+        try { isPlaying = _mediaPlayer.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         CommitPreparedFrameServerSwitch(preparedSource, requestVersion, enabled, isPlaying, out _);
     }
 
@@ -3643,7 +3579,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
             if (track == null &&
                 AppServices.Settings.Current.AutoplayOnLaunch &&
-                (App.MainWindowInstance?.IsAppLocked != true))
+                ((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsAppLocked != true))
             {
                 track = MediaLibraryService.AudioTracks.FirstOrDefault();
             }
@@ -3667,7 +3603,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 CurrentTrack = track;
 
                 bool autoPlay = AppServices.Settings.Current.AutoplayOnLaunch &&
-                                (App.MainWindowInstance?.IsAppLocked != true);
+                                ((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsAppLocked != true);
                 var requestVersion = BeginPlaybackRequest();
                 await LoadCurrentTrackSourceAsync(requestVersion, startPlayback: autoPlay, saveLastPlayed: false);
             }
@@ -3716,7 +3652,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
             _mediaPlayer.PlaybackSession.SeekCompleted -= OnMediaPlayerSeekCompleted;
             Display.LiquidGlassVideoFrameService.Instance.DetachMediaPlayer(_mediaPlayer);
-            try { _mediaPlayer.Pause(); _mediaPlayer.Source = null; } catch { }
+            try { _mediaPlayer.Pause(); _mediaPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         catch (Exception ex)
         {
@@ -3837,7 +3773,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     activeAudioTrackIndex = mpi.AudioTracks.SelectedIndex;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool wantDspGraph = profile.HasActiveDsp &&
                                 CurrentTrack != null &&
@@ -3892,7 +3828,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool activated = await _dspEngine.ActivateSourceAsync(
                 track.SourcePath,
@@ -3936,7 +3872,7 @@ public sealed class PlaybackSession : IPlaybackSession
                                 }
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
                 else
@@ -4011,7 +3947,7 @@ public sealed class PlaybackSession : IPlaybackSession
             {
                 _runtimeAiMatchedPreset = matchedPreset;
                 Log($"AI Equalizer Matcher: Runtime preset '{matchedPreset}' active for track '{track.Title}'");
-                var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                var dispatcher = App.MainDispatcher;
                 dispatcher?.TryEnqueue(() =>
                 {
                     if (CurrentTrack == track && AppServices.Settings.Current.AiEqualizerMatcherEnabled)
@@ -4034,8 +3970,7 @@ public sealed class PlaybackSession : IPlaybackSession
     {
         lock (_queueLock)
         {
-            if (_queue.Count == 0) return -1;
-            return (_currentIndex + 1) % _queue.Count;
+            return Lumiere.Core.Playback.PlaybackQueuePolicy.GetNextWrapIndex(_currentIndex, _queue.Count);
         }
     }
 
@@ -4077,7 +4012,7 @@ public sealed class PlaybackSession : IPlaybackSession
                     transPlayer.Source = null;
                     transPlayer.Dispose();
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
 
@@ -4491,7 +4426,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 Log("Sleep Timer expired. Stopping playback.");
                 _sleepExpireTime = null;
                 StartSleepTimer(0, false);
-                try { AccessibilityHelper.NotifySoundCue("Sleep timer stopping playback", SoundCueKind.SleepTimer); } catch { }
+                try { AccessibilityHelper.NotifySoundCue("Sleep timer stopping playback", SoundCueKind.SleepTimer); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _ = FadeOutAndStopAsync();
             }
         }
@@ -4609,7 +4544,7 @@ public sealed class PlaybackSession : IPlaybackSession
         {
             Helpers.MediaFoundationThumbnailExtractor.CleanupActiveReader();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void CancelThumbnailPrefetch()
@@ -4676,7 +4611,7 @@ public sealed class PlaybackSession : IPlaybackSession
                 var thumb = await file.GetThumbnailAsync(Windows.Storage.FileProperties.ThumbnailMode.VideosView, 160);
                 if (thumb != null && !token.IsCancellationRequested)
                 {
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = App.MainDispatcher;
                     dispatcher?.SafeEnqueueAsync(async () =>
                     {
                         try

@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -333,7 +334,7 @@ public static class HardwareDetectionService
                         }
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
                 PopulateEnvironmentFromDxgi(env, wmiDrivers);
 
@@ -454,7 +455,7 @@ public static class HardwareDetectionService
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         finally
         {
             if (pFactory != IntPtr.Zero)
@@ -594,7 +595,7 @@ public static class HardwareDetectionService
                 }
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         return GpuPreference.Auto;
     }

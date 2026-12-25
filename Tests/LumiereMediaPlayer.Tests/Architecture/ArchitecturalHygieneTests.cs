@@ -511,13 +511,13 @@ public class ArchitecturalHygieneTests
     public void ArchitectureDebtRatchet_NeverRegresses()
     {
         var root = GetProjectRoot();
-        // Baseline ratcheted down after Wave C — only ever ratchet these DOWN.
+        // Baseline ratcheted down after Wave E — only ever ratchet these DOWN.
         const int MaxMainWindowInViewModels = 0;
-        const int MaxMainWindowInServices = 32;
-        const int MaxAppServicesInViewModels = 43;
+        const int MaxMainWindowInServices = 22;
+        const int MaxAppServicesInViewModels = 13;
         const int MaxWinUiInViewModels = 11;
         const int MaxWinUiInServices = 98;
-        const int MaxEmptyCatchesInProd = 478;
+        const int MaxEmptyCatchesInProd = 85;
         const int MaxNewHttpClientsInProd = 4;
 
         AssertRegexCountAtMost(root, "ViewModels", @"App\.MainWindowInstance", MaxMainWindowInViewModels, "Use shell interfaces / IUiDispatcherQueue instead of App.MainWindowInstance in ViewModels.");

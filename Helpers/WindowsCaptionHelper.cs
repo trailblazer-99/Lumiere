@@ -102,7 +102,7 @@ namespace LumiereMediaPlayer.Helpers
                     }
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             return StandardThemes[0].Id;
         }
@@ -225,7 +225,7 @@ namespace LumiereMediaPlayer.Helpers
                     }
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         public static async Task OpenWindowsCaptionSettings()

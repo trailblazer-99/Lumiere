@@ -387,9 +387,7 @@ public sealed partial class MainWindow
                 current = VisualTreeHelper.GetParent(current);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -774,7 +772,7 @@ public sealed partial class MainWindow
             {
                 StreamingCompactFlyout.ShowAt(StreamingNavItem, showOptions);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         catch (Exception) when (!ReferenceEquals(placementTarget, StreamingNavItem))
         {
@@ -782,7 +780,7 @@ public sealed partial class MainWindow
             {
                 StreamingCompactFlyout.ShowAt(StreamingNavItem, showOptions);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -811,9 +809,7 @@ public sealed partial class MainWindow
                     ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
                     UpdateStreamingFlyoutSelection();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
         // Hover animations removed per user request: buttons keep static Fluent pointer-over visuals only.
@@ -1246,7 +1242,7 @@ public sealed partial class MainWindow
                     indicator.Opacity = 1.0;
                     if (visual != null)
                     {
-                        try { visual.StopAnimation("Opacity"); } catch { }
+                        try { visual.StopAnimation("Opacity"); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         visual.Opacity = 1.0f;
                     }
                 }
@@ -1254,16 +1250,14 @@ public sealed partial class MainWindow
                 {
                     if (visual != null)
                     {
-                        try { visual.StopAnimation("Opacity"); } catch { }
+                        try { visual.StopAnimation("Opacity"); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         visual.Opacity = 0.0f;
                     }
                     indicator.Opacity = 0.0;
                     indicator.Visibility = Visibility.Collapsed;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1626,9 +1620,7 @@ public sealed partial class MainWindow
             {
                 AppServices.HdrPipeline.SetVideoPageActive(isActive: false);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (Services.NavigationService.IsStreamingSection(e.SourcePageType))
         {
@@ -1816,9 +1808,7 @@ public sealed partial class MainWindow
             {
                 AppServices.HdrPipeline.SetVideoPageActive(videoPageActive);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             bool isVideo = ContentFrame.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
             bool flag = ContentFrame.Content is IStreamingWebViewPage || ContentFrame.Content is StreamingDetailsPage;
             if (isVideo | flag)
@@ -1904,9 +1894,7 @@ public sealed partial class MainWindow
                             }
                             UpdateTransportBarHeightSpacing();
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         if (Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
                         {
                             Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 24);

@@ -746,7 +746,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                     hasMdlMin = vTrack.MasteringMaxLuminanceNits >= 100f;
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         _sourceMasteringMaxNits = maxMdl >= 100f ? maxMdl : 1000f;
@@ -981,7 +981,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         if (_monitoredItem != null && _videoTracksChangedHandler != null)
         {
             try { _monitoredItem.VideoTracksChanged -= _videoTracksChangedHandler; }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _monitoredItem = null;
             _videoTracksChangedHandler = null;
         }
@@ -1110,7 +1110,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             string toneSummary = $"{displayProfile}|{peakNits:F0}|{sdrWhiteNits:F0}|{mode}|{toneMapOperatorIndex}|{isHdrActive}|{contentFormat}|{isFrameServer8BitFallback}";
@@ -1138,7 +1138,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             }
             properties[guid] = value;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private static bool SafeTryGetProperty(Windows.Media.MediaProperties.MediaPropertySet? properties, Guid guid, out object? value)
@@ -1149,7 +1149,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         {
             return properties.TryGetValue(guid, out value);
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return false;
     }
 
@@ -1300,7 +1300,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             {
                 isPaused = AppServices.PlaybackViewModel.Session.MediaPlayer.PlaybackSession?.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             bool isMediaActive = isPlaying || isPaused;
 
             var dm = AppServices.DisplayManager;

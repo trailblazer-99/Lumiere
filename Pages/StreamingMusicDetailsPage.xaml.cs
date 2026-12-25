@@ -772,7 +772,7 @@ namespace LumiereMediaPlayer.Pages
                 pkg.SetText(LyricsBodyText.Text);
                 Clipboard.SetContent(pkg);
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private async void OnOpenGeniusClick(object sender, RoutedEventArgs e)

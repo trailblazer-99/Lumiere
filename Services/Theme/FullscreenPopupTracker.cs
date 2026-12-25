@@ -108,7 +108,7 @@ internal static class FullscreenPopupTracker
                 target.LayoutUpdated += OnTrackedPopupRootLayoutUpdated;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ClearTrackedPopupRoots()
@@ -123,7 +123,7 @@ internal static class FullscreenPopupTracker
             {
                 popupRoot.LayoutUpdated -= OnTrackedPopupRootLayoutUpdated;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         HookedPopupRoots.Clear();
     }
@@ -148,7 +148,7 @@ internal static class FullscreenPopupTracker
                 _fullscreenPopupWatcherTimer.Start();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void StopWatcherTimerOnly()
@@ -317,7 +317,7 @@ internal static class FullscreenPopupTracker
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static bool AreAllActivePresentersSettled()

@@ -118,7 +118,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         bool isFullscreenVideo = ThemeHelper.IsFullscreenPresentationActive;
         if (VolumeValueText != null)
@@ -377,7 +377,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         bool isFullscreenVideo = ThemeHelper.IsFullscreenPresentationActive;
         Brush? whiteBrush = isFullscreenVideo ? ThemeHelper.GetFullscreenWhiteBrush() : null;
@@ -531,7 +531,7 @@ public sealed partial class TransportBar : UserControl
             if (VolumeButton != null) ToolTipService.SetToolTip(VolumeButton, toolTipText);
             if (FlyoutVolumeButton != null) ToolTipService.SetToolTip(FlyoutVolumeButton, isSilenced ? "Unmute" : "Mute");
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
@@ -544,7 +544,7 @@ public sealed partial class TransportBar : UserControl
                 AppServices.Playback.MediaPlayer.PlaybackRate = speed;
                 radioItem.IsChecked = true;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else if (sender is MenuFlyoutItem item && item.Tag is string speedStr2 &&
             double.TryParse(speedStr2, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double speed2))
@@ -553,7 +553,7 @@ public sealed partial class TransportBar : UserControl
             {
                 AppServices.Playback.MediaPlayer.PlaybackRate = speed2;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -742,7 +742,7 @@ public sealed partial class TransportBar : UserControl
                 {
                     await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             catch (Exception ex)
             {
@@ -773,7 +773,7 @@ public sealed partial class TransportBar : UserControl
                 picker.Show(new Windows.Foundation.Rect(100, 100, 10, 10));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
 
@@ -811,13 +811,11 @@ public sealed partial class TransportBar : UserControl
                                 ApplyDarkThemeToMenuItem(AudioDevicesSubItem);
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
                 _isRefreshingAudioDevices = false;
@@ -869,7 +867,7 @@ public sealed partial class TransportBar : UserControl
             {
                 defaultDeviceId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             DeviceInformation? defaultDevice = null;
             if (!string.IsNullOrEmpty(defaultDeviceId))
@@ -1043,7 +1041,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (AudioMenuFlyout == null) return;
 

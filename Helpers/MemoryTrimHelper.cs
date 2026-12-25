@@ -29,28 +29,28 @@ public static class MemoryTrimHelper
                     AppServices.Playback?.TrimThumbnailCache(deep ? 0 : 20);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // 3. Invalidate consolidated TV show view cache
             try
             {
                 TvShowHelper.InvalidateConsolidatedCache();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // 4. Clean stale downloaded update packages
             try
             {
                 Services.UpdateService.CleanStaleUpdatePackages();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // 5. Clean inactive unmanaged icon handles
             try
             {
                 AppIconHelper.ClearIconHandles(keepActive: true);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (deep)
             {
@@ -60,7 +60,7 @@ public static class MemoryTrimHelper
                 {
                     EmptyWorkingSet(Process.GetCurrentProcess().Handle);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             else
             {
@@ -68,7 +68,7 @@ public static class MemoryTrimHelper
                 GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void TrimWorkingSetAsync(int delayMs = 350, bool deep = false)

@@ -149,7 +149,7 @@ public static class SliderHelper
                     ApplyThumbVisibility(thumb, isVisible, animate);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (slider.DispatcherQueue != null && !slider.DispatcherQueue.HasThreadAccess)
@@ -261,7 +261,7 @@ public static class SliderHelper
                 thumb.Opacity = isVisible ? 1.0 : 0.0;
                 thumb.IsHitTestVisible = isVisible;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -337,7 +337,7 @@ public static class SliderHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (slider.DispatcherQueue != null)
@@ -364,7 +364,7 @@ public static class SliderHelper
                 if (sub != null) return sub;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 
@@ -382,7 +382,7 @@ public static class SliderHelper
                 list.AddRange(FindChildren<T>(child));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 }

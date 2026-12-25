@@ -82,6 +82,8 @@ public sealed class MainWindowShellAdapter :
 
     public bool IsFullscreenPresenter => GetWindow()?.AppWindow?.Presenter?.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
 
+    public bool IsAppLocked => GetWindow()?.IsAppLocked == true;
+
     public PresentationMode CurrentPresentationMode => GetWindow()?.CurrentPresentationMode ?? PresentationMode.Windowed;
 
     public void UpdateTheme() => GetWindow()?.UpdateTheme();

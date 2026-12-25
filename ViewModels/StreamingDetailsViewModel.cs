@@ -105,7 +105,7 @@ namespace LumiereMediaPlayer.ViewModels
                     return svc;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new WatchmodeService();
         }
 
@@ -118,7 +118,7 @@ namespace LumiereMediaPlayer.ViewModels
                     return svc;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new TmdbService();
         }
 

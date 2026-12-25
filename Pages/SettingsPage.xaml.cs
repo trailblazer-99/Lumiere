@@ -330,7 +330,7 @@ public sealed partial class SettingsPage : Page
         {
             await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:signinoptions"));
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private System.Threading.CancellationTokenSource? _highlightCts;
@@ -348,7 +348,7 @@ public sealed partial class SettingsPage : Page
             _highlightedCard.BorderThickness = _highlightedCardOriginalThickness;
             _highlightedCard.Background = _highlightedCardOriginalBackground;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         _highlightedCard = null;
         _highlightedCardOriginalBorder = null;
         _highlightedCardOriginalBackground = null;
@@ -1279,7 +1279,7 @@ public sealed partial class SettingsPage : Page
                 if (found != null) return found;
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return null;
     }
 
@@ -1466,7 +1466,7 @@ public sealed partial class SettingsPage : Page
                         return System.IO.File.ReadAllText(path);
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 return "Lumière Media Player License — see https://github.com/trailblazer-99/Lumiere/blob/main/LICENSE";
             });
 

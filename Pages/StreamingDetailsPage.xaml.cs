@@ -775,7 +775,7 @@ namespace LumiereMediaPlayer.Pages
                     {
                         await LaunchProviderAsync(s);
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 };
 
                 panel.Children.Add(btn);
@@ -1189,7 +1189,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 _protectedCursorProp?.SetValue(element, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand));
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private void OnPersonCardLoaded(object sender, RoutedEventArgs e)
@@ -1524,7 +1524,7 @@ namespace LumiereMediaPlayer.Pages
                                 }
                                 ThemeHelper.ApplyThemeToContentDialog(dialog);
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         });
                     }
                     catch (Exception ex)
@@ -1599,7 +1599,7 @@ namespace LumiereMediaPlayer.Pages
                 {
                     MemoryTrimHelper.TrimWorkingSetAsync(350);
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
             catch (Exception ex)
             {

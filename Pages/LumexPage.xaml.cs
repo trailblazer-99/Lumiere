@@ -80,7 +80,7 @@ public sealed partial class LumexPage : Page
         StopHostTelemetryTimer();
         _isPerfFlyoutOpen = false;
         DetachRepeaters();
-        try { App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview(); } catch { }
+        try { App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         if (_subscribed)
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -109,7 +109,7 @@ public sealed partial class LumexPage : Page
                 ActiveViewersRepeater.ItemsSource = _isPerfFlyoutOpen ? ViewModel.ActiveViewers : null;
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void DetachRepeaters()
@@ -120,7 +120,7 @@ public sealed partial class LumexPage : Page
             if (TrustedPeersRepeater != null) TrustedPeersRepeater.ItemsSource = null;
             if (ActiveViewersRepeater != null) ActiveViewersRepeater.ItemsSource = null;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnPooledItemElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -180,7 +180,7 @@ public sealed partial class LumexPage : Page
                 ActiveViewersRepeater.ItemsSource = ViewModel.ActiveViewers;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         ViewModel.RefreshHostTelemetry();
         SyncHostTelemetryTimerState();
     }
@@ -195,7 +195,7 @@ public sealed partial class LumexPage : Page
                 ActiveViewersRepeater.ItemsSource = null;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         SyncHostTelemetryTimerState();
     }
 
@@ -666,7 +666,7 @@ public sealed partial class LumexPage : Page
                     await System.Threading.Tasks.Task.Delay(1500);
                     copyBtn.Content = new FontIcon { Glyph = "\uE8C8", FontSize = 14, Foreground = primaryFg };
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             };
 
             var codeRow = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };

@@ -594,7 +594,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         var folder = await picker.PickSingleFolderAsync();
         if (folder != null)
         {
-            AppServices.Settings.AddLibraryFolder(folder.Path);
+            _settings.AddLibraryFolder(folder.Path);
             MediaLibraryService.StartWatchingDirectory(folder.Path);
             await MediaLibraryService.ScanFolderAsync(folder);
         }
@@ -703,7 +703,11 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(video);
+            var lumexPlayback = App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter)) as LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter;
+            if (lumexPlayback != null)
+            {
+                await lumexPlayback.TryPlayHistoryItemAsync(video);
+            }
         }
         catch (Exception ex)
         {
@@ -808,9 +812,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         void UpdateState()
         {
             IsHdrActive = e.IsHdrActive;
-            HdrContentLabel = AppServices.HdrPipeline.ContentFormatLabel;
-            DisplayCapabilityLabel = AppServices.HdrPipeline.DisplayCapabilityLabel;
-            ShowHdrBadge = AppServices.Settings.Current.ShowHdrBadge;
+            HdrContentLabel = _hdrPipeline.ContentFormatLabel;
+            DisplayCapabilityLabel = _hdrPipeline.DisplayCapabilityLabel;
+            ShowHdrBadge = _settings.Current.ShowHdrBadge;
             OnPropertyChanged(nameof(HdrBadgeVisibility));
         }
 

@@ -199,9 +199,7 @@ public sealed partial class MainWindow
                 MiniPlayerGrid.IsHitTestVisible = flag;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void TogglePipMode()
@@ -369,24 +367,18 @@ public sealed partial class MainWindow
                     AppWindow.TitleBar.PreferredHeightOption = ((!isPip) ? TitleBarHeightOption.Tall : TitleBarHeightOption.Standard);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 VideoHoverPreview?.ClosePreview();
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _isSwiping = false;
             try
             {
                 RootGrid?.ReleasePointerCaptures();
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             if (isPip)
             {
                 _wasInPipMode = true;
@@ -477,9 +469,7 @@ public sealed partial class MainWindow
             {
                 MiniPositionSlider?.ReleasePointerCaptures();
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 if (AppWindowTitleBar.IsCustomizationSupported() && AppWindow?.TitleBar != null)
@@ -494,9 +484,7 @@ public sealed partial class MainWindow
                     titleBar.ButtonPressedBackgroundColor = null;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             AppWindow appWindow2 = AppWindow;
             if ((object)appWindow2 != null && appWindow2.Presenter?.Kind == AppWindowPresenterKind.CompactOverlay)
             {
@@ -518,9 +506,7 @@ public sealed partial class MainWindow
                     elementVisual.Opacity = 1f;
                     elementVisual.StopAnimation("Opacity");
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 RootNavigationView.IsPaneVisible = true;
                 if (IsStreamingSection)
                 {
@@ -565,17 +551,13 @@ public sealed partial class MainWindow
                     elementVisual2.Opacity = 1f;
                     elementVisual2.StopAnimation("Opacity");
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 AppTitleBar.Background = null;
                 try
                 {
                     AppTitleBar.UpdateLayout();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 ApplyTitleBarDragRegion();
             }
             UpdateTitleBarLayout();
@@ -595,9 +577,7 @@ public sealed partial class MainWindow
                 {
                     Activate();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             int settleSeq = _pipTransitionCounter;
             DispatcherQueue.SafeEnqueueAsync(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, async () =>
@@ -679,8 +659,6 @@ public sealed partial class MainWindow
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

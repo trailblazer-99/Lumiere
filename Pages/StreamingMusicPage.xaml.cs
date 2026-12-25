@@ -153,9 +153,9 @@ namespace LumiereMediaPlayer.Pages
             ViewModel.Tracks.CollectionChanged -= OnTracksCollectionChanged;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.OnSurpriseMeRequested -= OnSurpriseMePicked;
-            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _searchSuggestCts = null;
-            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); } catch { }
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _navigationCts = null;
 
             if (_heroTimer != null)
@@ -175,9 +175,9 @@ namespace LumiereMediaPlayer.Pages
             base.OnNavigatedFrom(e);
             ViewModel.IsActiveView = false;
             _heroTimer?.Stop();
-            try { ViewModel.CancelLoading(); } catch { }
-            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch { }
-            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); _searchSuggestCts = null; } catch { }
+            try { ViewModel.CancelLoading(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); _searchSuggestCts = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         protected override async void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -234,7 +234,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
                 {
-                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     string query = sender.Text ?? string.Empty;
                     ViewModel.SearchQuery = query;
                     if (string.IsNullOrWhiteSpace(query))
@@ -416,7 +416,7 @@ namespace LumiereMediaPlayer.Pages
                     TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex + 1) % ViewModel.HeroTrendingTracks.Count;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void OnCarouselPrevClick(object sender, RoutedEventArgs e)
@@ -548,7 +548,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = accentBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -615,7 +615,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = defaultBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -968,7 +968,7 @@ namespace LumiereMediaPlayer.Pages
                             container.Children.Remove(holder.ShadowVisual);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     holder.ShadowVisual.Dispose();
                     holder.Shadow.Dispose();
                     border.Tag = null;

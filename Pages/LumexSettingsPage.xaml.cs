@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.ComponentModel;
 using LumiereMediaPlayer.ViewModels.Lumex;
@@ -75,7 +76,7 @@ public sealed partial class LumexSettingsPage : Page
                 SettingsActiveViewersRepeater.ItemsSource = ViewModel.ActiveViewers;
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void DetachRepeaters()
@@ -86,7 +87,7 @@ public sealed partial class LumexSettingsPage : Page
             if (SettingsTrustedPeersRepeater != null) SettingsTrustedPeersRepeater.ItemsSource = null;
             if (SettingsActiveViewersRepeater != null) SettingsActiveViewersRepeater.ItemsSource = null;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnBackToLumexClick(object sender, RoutedEventArgs e)

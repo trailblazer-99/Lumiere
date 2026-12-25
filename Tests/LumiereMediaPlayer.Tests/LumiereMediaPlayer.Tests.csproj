@@ -34,6 +34,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Lumiere.Core.Playback\Lumiere.Core.Playback.csproj" />
     <ProjectReference Include="..\..\Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj" />
     <ProjectReference Include="..\..\Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj" />
     <ProjectReference Include="..\..\Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj" />

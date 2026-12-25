@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -52,7 +53,7 @@ public sealed class UiDispatcherQueue : IUiDispatcherQueue
         catch (Exception ex) when (ex is not OutOfMemoryException && ex is not AccessViolationException)
         {
             System.Diagnostics.Debug.WriteLine($"[UiDispatcherQueue] Unhandled callback error: {ex}");
-            try { App.LogCrash("UiDispatcherQueue", ex.Message, ex.ToString()); } catch { }
+            try { App.LogCrash("UiDispatcherQueue", ex.Message, ex.ToString()); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 

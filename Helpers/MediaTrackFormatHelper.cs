@@ -176,7 +176,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return list;
     }
@@ -229,7 +229,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return list;
     }
@@ -333,7 +333,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // Check for commentary or description
         bool isCommentary = (cTrack?.IsCommentary ?? false) || label.Contains("Commentary", StringComparison.OrdinalIgnoreCase);
@@ -625,7 +625,7 @@ public static class MediaTrackFormatHelper
                 System.Buffers.ArrayPool<byte>.Shared.Return(buf);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -1071,7 +1071,7 @@ public static class MediaTrackFormatHelper
                 System.Buffers.ArrayPool<byte>.Shared.Return(buf);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -1315,7 +1315,7 @@ public static class MediaTrackFormatHelper
                 return culture.EnglishName;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return clean.Length <= 3 ? clean.ToUpperInvariant() : clean;
     }
@@ -1450,7 +1450,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ParseHevcSps(byte[] buf, int offset, int length, ContainerTrackInfo t)
@@ -1599,7 +1599,7 @@ public static class MediaTrackFormatHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // Resilient fallback pattern scan in RBSP
             for (int i = 0; i <= rbsp.Length - 3; i++)
@@ -1616,7 +1616,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyHdrColorMetadata(ContainerTrackInfo t, int primaries, int transfer, int matrix)

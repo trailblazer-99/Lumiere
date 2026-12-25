@@ -124,7 +124,7 @@ public sealed partial class TransportBar : UserControl
                 lumexVm.PropertyChanged += OnLumexTelemetryPropertyChanged;
                 SyncLumexQualityPillUi(lumexVm);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             UpdateAcrylicBackground();
             SyncVolumeUi();
             SyncLiquidGlassPresetsUi();
@@ -161,7 +161,7 @@ public sealed partial class TransportBar : UserControl
                         Player.Source = new LottieLogo1();
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
             RefreshAudioDevicesCacheInBackground();
         };
@@ -219,7 +219,7 @@ public sealed partial class TransportBar : UserControl
             AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
             _settingsChangedHandler = null;
         }
-        try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch { }
+        try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         FlushLiquidGlassSettingsSave();
         UpdateLiquidGlassBarHost(false);
         UnregisterProgressSliderPointerHandlers();
@@ -1414,7 +1414,7 @@ public sealed partial class TransportBar : UserControl
             BarGrid.CornerRadius = new CornerRadius(0);
             BarGrid.BorderThickness = new Thickness(0, 1, 0, 0);
             BarGrid.Translation = System.Numerics.Vector3.Zero;
-            try { BarGrid.Shadow = null; } catch { }
+            try { BarGrid.Shadow = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var backdrop = AppServices.Settings.Current.BackdropType;
             bool isWindowedLiquidGlass = backdrop == AppThemeBackdrop.LiquidGlass;
@@ -1860,7 +1860,7 @@ public sealed partial class TransportBar : UserControl
 
             ElementCompositionPreview.SetElementChildVisual(shadowHost, sprite);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void UpdatePrimaryCircularDropletButton(Button? button, Border? glassHost, bool activate)
@@ -2199,7 +2199,7 @@ public sealed partial class TransportBar : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void SyncMicaTransportButtonStates(bool enable)
@@ -2219,7 +2219,7 @@ public sealed partial class TransportBar : UserControl
             {
                 RestoreTransportIconButtonChrome(btn);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -2497,7 +2497,7 @@ public sealed partial class TransportBar : UserControl
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var items = FindVisualChildren<MenuFlyoutItemBase>(presenter);
             foreach (var item in items)
@@ -2544,7 +2544,7 @@ public sealed partial class TransportBar : UserControl
                         return true;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         return false;
@@ -2878,7 +2878,7 @@ public sealed partial class TransportBar : UserControl
                 if (rootBorder.CornerRadius.TopLeft != 8) rootBorder.CornerRadius = new CornerRadius(8);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         bool enableLiquidGlass = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
         if (enableLiquidGlass && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
@@ -2945,7 +2945,7 @@ public sealed partial class TransportBar : UserControl
                 {
                     await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(new Uri("microsoft-clipchamp://"), "https://clipchamp.com/");
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             catch (Exception ex)
             {
@@ -2998,7 +2998,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (IsActiveFullscreenVideo)
         {

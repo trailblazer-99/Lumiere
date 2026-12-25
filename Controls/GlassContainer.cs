@@ -267,8 +267,8 @@ public class GlassContainer : ContentControl, IDisposable
     {
         if (target?.Clip is CompositionGeometricClip clip)
         {
-            try { clip.Geometry?.Dispose(); } catch { }
-            try { clip.Dispose(); } catch { }
+            try { clip.Geometry?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { clip.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             target.Clip = null;
         }
     }
@@ -390,7 +390,7 @@ public class GlassContainer : ContentControl, IDisposable
             float dynamicBlur = (float)Math.Clamp(BlurRadius + Math.Abs(velocityDelta) * 0.15f, BlurRadius, maxBlur);
             _effectBrush.Properties.InsertScalar("BlurEffect.BlurAmount", dynamicBlur);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void RegisterWindowFocusWatcher()
@@ -455,7 +455,7 @@ public class GlassContainer : ContentControl, IDisposable
                 anim.Duration = TimeSpan.FromMilliseconds(200);
                 _specularLight.StartAnimation("Intensity", anim);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -475,7 +475,7 @@ public class GlassContainer : ContentControl, IDisposable
                 anim.Duration = TimeSpan.FromMilliseconds(400);
                 _specularLight.StartAnimation("Intensity", anim);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -487,7 +487,7 @@ public class GlassContainer : ContentControl, IDisposable
             {
                 gc._effectBrush.Properties.InsertScalar("BlurEffect.BlurAmount", (float)(double)e.NewValue);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -543,9 +543,9 @@ public class GlassContainer : ContentControl, IDisposable
 
             if (_specularLight != null)
             {
-                try { _specularLight.StopAnimation("Offset"); } catch { }
-                try { _specularLight.StopAnimation("Intensity"); } catch { }
-                try { _specularLight.Targets.RemoveAll(); } catch { }
+                try { _specularLight.StopAnimation("Offset"); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _specularLight.StopAnimation("Intensity"); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _specularLight.Targets.RemoveAll(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _specularLight.Dispose();
                 _specularLight = null;
             }

@@ -258,7 +258,7 @@ public static class MediaFoundationThumbnailExtractor
                 {
                     AppDomain.CurrentDomain.ProcessExit += (_, _) =>
                     {
-                        try { CleanupActiveReader(); MFShutdown(); } catch { }
+                        try { CleanupActiveReader(); MFShutdown(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     };
                 }
             }
@@ -479,7 +479,7 @@ public static class MediaFoundationThumbnailExtractor
                         }
                         finally
                         {
-                            try { Marshal.ReleaseComObject(firstBuf); } catch { }
+                            try { Marshal.ReleaseComObject(firstBuf); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
 
@@ -529,12 +529,12 @@ public static class MediaFoundationThumbnailExtractor
                     }
                     finally
                     {
-                        try { Marshal.ReleaseComObject(buffer); } catch { }
+                        try { Marshal.ReleaseComObject(buffer); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
                 finally
                 {
-                    try { Marshal.ReleaseComObject(sample); } catch { }
+                    try { Marshal.ReleaseComObject(sample); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             catch (Exception ex)
@@ -635,7 +635,7 @@ public static class MediaFoundationThumbnailExtractor
                         }
                         finally
                         {
-                            try { Marshal.ReleaseComObject(firstBuf); } catch { }
+                            try { Marshal.ReleaseComObject(firstBuf); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
 
@@ -688,12 +688,12 @@ public static class MediaFoundationThumbnailExtractor
                     }
                     finally
                     {
-                        try { Marshal.ReleaseComObject(buffer); } catch { }
+                        try { Marshal.ReleaseComObject(buffer); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
                 finally
                 {
-                    try { Marshal.ReleaseComObject(sample); } catch { }
+                    try { Marshal.ReleaseComObject(sample); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             catch (Exception ex)
@@ -776,11 +776,11 @@ public static class MediaFoundationThumbnailExtractor
                 }
                 finally
                 {
-                    try { Marshal.ReleaseComObject(curMt); } catch { }
+                    try { Marshal.ReleaseComObject(curMt); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void CloseActiveReaderLocked()
@@ -791,14 +791,14 @@ public static class MediaFoundationThumbnailExtractor
             _idleTimer?.Dispose();
             _idleTimer = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         var reader = _activeReader;
         _activeReader = null;
         _activeFilePath = null;
         if (reader != null)
         {
-            try { Marshal.FinalReleaseComObject(reader); } catch { }
+            try { Marshal.FinalReleaseComObject(reader); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -815,6 +815,6 @@ public static class MediaFoundationThumbnailExtractor
                 _idleTimer.Change(TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

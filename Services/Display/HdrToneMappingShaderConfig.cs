@@ -56,7 +56,7 @@ internal static class HdrToneMappingCoordinator
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }

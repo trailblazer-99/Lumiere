@@ -91,8 +91,8 @@ public partial class HomeViewModel : ObservableObject, IDisposable
         }
         if (track.IsVideo)
         {
-            AppServices.VideoViewModel.PlayVideo(track);
-            AppServices.Navigation.NavigateTo(PageKeys.Videos);
+            (App.Services?.GetService(typeof(VideoViewModel)) as VideoViewModel)?.PlayVideo(track);
+            (App.Services?.GetService(typeof(INavigationService)) as INavigationService)?.NavigateTo(PageKeys.Videos);
         }
         else
         {
@@ -104,7 +104,11 @@ public partial class HomeViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(track).ConfigureAwait(false);
+            var lumexPlayback = App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter)) as LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter;
+            if (lumexPlayback != null)
+            {
+                await lumexPlayback.TryPlayHistoryItemAsync(track).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {

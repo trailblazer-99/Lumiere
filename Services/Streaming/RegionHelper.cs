@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -48,7 +49,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return _cachedRegion;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (!string.IsNullOrEmpty(_cachedRegion))
                 return _cachedRegion;
@@ -62,7 +63,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return _cachedRegion;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return "US";
         }
@@ -110,7 +111,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return _cachedRegion;
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             if (!string.IsNullOrEmpty(_cachedRegion) && _cachedRegion != "US")
                 return _cachedRegion;
@@ -167,7 +168,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                 {
                     displayName = new RegionInfo(active).EnglishName;
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 regions.Insert(0, new RegionItem { Code = active, Name = displayName });
             }
 

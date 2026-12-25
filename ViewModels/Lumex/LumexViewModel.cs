@@ -870,7 +870,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             {
                 break;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 
@@ -1082,7 +1082,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CancelPreOptimize()
     {
-        try { _preOptimizeCts?.Cancel(); } catch { }
+        try { _preOptimizeCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public async Task DeleteOptimizedCopyAsync(PooledItemCardModel card)
@@ -1812,10 +1812,10 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
             foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - maxFiles + 1))
             {
-                try { old.Delete(); } catch { }
+                try { old.Delete(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private string? ResolveReleaseYear(PooledMediaEntry entry, PooledMediaSource? localSource)
@@ -1923,33 +1923,38 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     if (App.Services != null)
                     {
                         bool historyUpdated = false;
-                        foreach (var h in AppServices.History.RecentlyPlayed)
+                        var historyService = App.Services?.GetService(typeof(IHistoryService)) as IHistoryService;
+                        if (historyService != null)
                         {
-                            if (h.IsLumexStream && h.LumexVirtualMediaId == virtualMediaId)
+                            foreach (var h in historyService.RecentlyPlayed)
                             {
-                                if (string.IsNullOrWhiteSpace(h.PosterUrl))
+                                if (h.IsLumexStream && h.LumexVirtualMediaId == virtualMediaId)
                                 {
-                                    h.PosterUrl = filePath;
-                                    historyUpdated = true;
-                                }
-                                if (string.IsNullOrWhiteSpace(h.BackdropUrl))
-                                {
-                                    h.BackdropUrl = filePath;
-                                    historyUpdated = true;
+                                    if (string.IsNullOrWhiteSpace(h.PosterUrl))
+                                    {
+                                        h.PosterUrl = filePath;
+                                        historyUpdated = true;
+                                    }
+                                    if (string.IsNullOrWhiteSpace(h.BackdropUrl))
+                                    {
+                                        h.BackdropUrl = filePath;
+                                        historyUpdated = true;
+                                    }
                                 }
                             }
+                            if (historyUpdated)
+                            {
+                                _ = historyService.SaveHistoryAsync();
+                            }
                         }
-                        if (historyUpdated)
+                        var telemetryVm = App.Services?.GetService(typeof(LumexTelemetryOverlayViewModel)) as LumexTelemetryOverlayViewModel;
+                        if (telemetryVm?.IsStreamingRemote == true)
                         {
-                            _ = AppServices.History.SaveHistoryAsync();
-                        }
-                        if (AppServices.LumexTelemetryViewModel.IsStreamingRemote)
-                        {
-                            AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                            telemetryVm.RefreshPooledQueue();
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }).ConfigureAwait(false);
         }
         catch
@@ -1999,9 +2004,9 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         _mesh.MeshStateChanged -= _meshChangedHandler;
         _localShares.SharesUpdated -= _sharesChangedHandler;
         _mesh.Host.ActiveViewersChanged -= _viewersChangedHandler;
-        try { _pairPollCts?.Cancel(); } catch { }
+        try { _pairPollCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pairPollCts?.Dispose();
-        try { _preOptimizeCts?.Cancel(); } catch { }
+        try { _preOptimizeCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _preOptimizeCts?.Dispose();
     }
 }

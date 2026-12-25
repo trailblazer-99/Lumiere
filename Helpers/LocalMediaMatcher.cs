@@ -112,7 +112,7 @@ namespace LumiereMediaPlayer.Helpers
                     dir = parent;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return false;
         }
@@ -154,7 +154,7 @@ namespace LumiereMediaPlayer.Helpers
             try
             {
                 IEnumerable<string>? files = null;
-                try { files = Directory.EnumerateFiles(currentDir); } catch { }
+                try { files = Directory.EnumerateFiles(currentDir); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 if (files != null)
                 {
                     foreach (var file in files)
@@ -168,7 +168,7 @@ namespace LumiereMediaPlayer.Helpers
                 }
 
                 IEnumerable<string>? subDirs = null;
-                try { subDirs = Directory.EnumerateDirectories(currentDir); } catch { }
+                try { subDirs = Directory.EnumerateDirectories(currentDir); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 if (subDirs != null)
                 {
                     foreach (var subDir in subDirs)
@@ -177,7 +177,7 @@ namespace LumiereMediaPlayer.Helpers
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         public static async Task<MediaItem?> FindMatchingMediaAsync(
@@ -205,7 +205,7 @@ namespace LumiereMediaPlayer.Helpers
                         if (AppServices.VideoViewModel?.RawVideos != null)
                             items.AddRange(AppServices.VideoViewModel.RawVideos);
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     try
                     {
@@ -216,7 +216,7 @@ namespace LumiereMediaPlayer.Helpers
                         if (MediaLibraryService.AudioTracks != null)
                             items.AddRange(MediaLibraryService.AudioTracks);
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     allLocalItems = items.Distinct();
                 }
@@ -236,9 +236,9 @@ namespace LumiereMediaPlayer.Helpers
                 try
                 {
                     var foldersToCheck = new List<string>();
-                    try { foldersToCheck.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)); } catch { }
-                    try { foldersToCheck.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")); } catch { }
-                    try { foldersToCheck.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos")); } catch { }
+                    try { foldersToCheck.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { foldersToCheck.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { foldersToCheck.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Videos")); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     if (extraFolders != null)
                     {
@@ -261,7 +261,7 @@ namespace LumiereMediaPlayer.Helpers
                                 }
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
 
                     foreach (var folder in foldersToCheck)
@@ -294,7 +294,7 @@ namespace LumiereMediaPlayer.Helpers
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 return null;
             });

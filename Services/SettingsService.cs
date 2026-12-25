@@ -1,3 +1,5 @@
+using LumiereMediaPlayer.Helpers;
+using System;
 using LumiereMediaPlayer.Models;
 using System.IO;
 using System.Threading.Tasks;
@@ -887,8 +889,8 @@ public sealed class SettingsService : ISettingsService
         }
 
         Services.Search.SearchHistoryService.ClearHistory();
-        try { if (AppServices.HistoryService != null) _ = AppServices.HistoryService.ClearHistoryAsync(); } catch { }
-        try { Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear(); } catch { }
+        try { if (AppServices.HistoryService != null) _ = AppServices.HistoryService.ClearHistoryAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         Helpers.SecureStorageHelper.DeleteSecret("GeminiApiKey");
         _lastSavedGeminiKey = string.Empty;
@@ -899,7 +901,7 @@ public sealed class SettingsService : ISettingsService
         {
             if (File.Exists(FallbackSettingsPath))
             {
-                try { File.Delete(FallbackSettingsPath); } catch { }
+                try { File.Delete(FallbackSettingsPath); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -917,15 +919,15 @@ public sealed class SettingsService : ISettingsService
             var files = await tempFolder.GetFilesAsync();
             foreach (var file in files)
             {
-                try { await file.DeleteAsync(); } catch { }
+                try { await file.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             var folders = await tempFolder.GetFoldersAsync();
             foreach (var folder in folders)
             {
-                try { await folder.DeleteAsync(); } catch { }
+                try { await folder.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -933,15 +935,15 @@ public sealed class SettingsService : ISettingsService
             var files = await cacheFolder.GetFilesAsync();
             foreach (var file in files)
             {
-                try { await file.DeleteAsync(); } catch { }
+                try { await file.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             var folders = await cacheFolder.GetFoldersAsync();
             foreach (var folder in folders)
             {
-                try { await folder.DeleteAsync(); } catch { }
+                try { await folder.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -961,7 +963,7 @@ public sealed class SettingsService : ISettingsService
                 localSettings.Values.Remove(key);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -970,13 +972,13 @@ public sealed class SettingsService : ISettingsService
                 await AppServices.HistoryService.ClearHistoryAsync();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
             Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         SettingsChanged?.Invoke(this, EventArgs.Empty);
     }

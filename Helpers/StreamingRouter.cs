@@ -30,7 +30,7 @@ namespace LumiereMediaPlayer.Helpers
                         return officialUrl;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (!string.IsNullOrWhiteSpace(fallbackQuery))
@@ -690,7 +690,7 @@ namespace LumiereMediaPlayer.Helpers
                         return;
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
 
             bool launched = false;

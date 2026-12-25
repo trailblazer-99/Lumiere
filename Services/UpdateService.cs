@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -191,9 +192,7 @@ public static class UpdateService
                 return BetaChannelName;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -204,9 +203,7 @@ public static class UpdateService
                 return BetaChannelName;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
 #if LUMIERE_BETA_BUILD
         return BetaChannelName;
@@ -664,7 +661,7 @@ public static class UpdateService
                 return new DateTimeOffset(fileTicks, TimeSpan.Zero);
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         return null;
     }
@@ -684,7 +681,7 @@ public static class UpdateService
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "last_auto_check_utc.txt"), ticks.ToString());
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static async Task<UpdatePipelineHealthReport> RunPipelineHealthCheckAsync()
@@ -884,11 +881,11 @@ public static class UpdateService
                             File.Delete(file);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void DeleteFileQuietly(string? path)
@@ -901,7 +898,7 @@ public static class UpdateService
                 File.Delete(path);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static bool IsSafeUpdateUri(string? rawUri, out Uri? parsedUri)
@@ -1615,12 +1612,12 @@ public static class UpdateService
                 {
                     await InvokeOnUiThreadAsync(() =>
                     {
-                        try { AppServices.Playback?.SaveCurrentResumePosition(); } catch { }
+                        try { AppServices.Playback?.SaveCurrentResumePosition(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         return Task.FromResult(true);
                     }).ConfigureAwait(false);
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             var packageManager = new Windows.Management.Deployment.PackageManager();
             var deploymentOp = packageManager.AddPackageAsync(

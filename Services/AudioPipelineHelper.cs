@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -42,11 +43,11 @@ public static class AudioPipelineHelper
                         {
                             File.Delete(file);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -99,7 +100,7 @@ public static class AudioPipelineHelper
                     {
                         var oldPath = _transcodedCache[oldestKey];
                         _transcodedCache.Remove(oldestKey);
-                        try { if (File.Exists(oldPath)) File.Delete(oldPath); } catch { }
+                        try { if (File.Exists(oldPath)) File.Delete(oldPath); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
             }
@@ -144,7 +145,7 @@ public static class AudioPipelineHelper
                         File.Delete(tempPath);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         catch (Exception ex)

@@ -261,7 +261,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             _persistedShares.Remove(removed);
             if (!string.IsNullOrEmpty(removed.FalToken))
             {
-                try { StorageApplicationPermissions.FutureAccessList.Remove(removed.FalToken); } catch { }
+                try { StorageApplicationPermissions.FutureAccessList.Remove(removed.FalToken); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             await SaveSharesLockedAsync(ct).ConfigureAwait(false);
@@ -340,7 +340,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         _persistedShares.RemoveAt(idx);
                         if (!string.IsNullOrEmpty(share.FalToken))
                         {
-                            try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch { }
+                            try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
                     else
@@ -485,7 +485,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -629,7 +629,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         var virtualAudios = audTracks.Select(a => new VirtualAudioTrack(
@@ -692,7 +692,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // Also expose embedded Matroska text subtitles (S_TEXT/UTF8, S_TEXT/ASS, S_TEXT/SSA) so transcoded
         // fMP4 tiers (480p-4K) carry subtitles even when no sidecar .srt/.vtt file exists on disk.
@@ -714,7 +714,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     virtualSubs.Add(new VirtualSubtitleTrack(subId, lang, st.OutputFormat, label, st.IsDefault, st.IsForced, IsEmbedded: true));
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         long estimatedBitrate = 25_000_000;
@@ -884,7 +884,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                             resolvedH = (int)vp.Height;
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 string? httpPosterUrl = item.PosterUrl;
@@ -998,7 +998,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (anyChanged)
@@ -1104,7 +1104,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         episodeStillUrl = !string.IsNullOrWhiteSpace(tmdbEp.StillPath) ? $"https://image.tmdb.org/t/p/w300{tmdbEp.StillPath}" : null;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 return new TmdbResolvedShareMetadata(
                     posterUrl,
@@ -1139,7 +1139,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 : year;
             return new TmdbResolvedShareMetadata(mPoster, mBackdrop, movieLogo, mYear);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return new TmdbResolvedShareMetadata(null, null, null, null);
     }
@@ -1216,7 +1216,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }

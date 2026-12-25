@@ -74,7 +74,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 ViewModel.CancelLoading();
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -181,7 +181,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private async void OnMatchCardTapped(object sender, TappedRoutedEventArgs e)

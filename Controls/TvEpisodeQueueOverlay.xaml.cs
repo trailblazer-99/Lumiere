@@ -411,7 +411,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 UpdateTheming();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void AnimateEntrance()
@@ -442,7 +442,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     w = (float)DrawerContainer.DesiredSize.Width;
                     h = (float)DrawerContainer.DesiredSize.Height;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (w <= 0) w = 800f;
             if (h <= 0) h = 300f;
@@ -537,7 +537,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                             if (sv != null) sv.Opacity = 1.0f;
                         }
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
                 _isHiding = false;
             }
@@ -692,7 +692,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var item = new TvEpisodeQueueItem
             {
@@ -911,7 +911,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (activeIdx >= 0)
         {
@@ -921,7 +921,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             {
                 CardsScrollViewer.ChangeView(targetOffset, null, null);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 

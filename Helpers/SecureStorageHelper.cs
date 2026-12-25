@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Windows.Security.Credentials;
 
 namespace LumiereMediaPlayer.Helpers;
@@ -32,7 +32,7 @@ public static class SecureStorageHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // Save new secret if non-empty
             if (!string.IsNullOrEmpty(secret))
@@ -124,15 +124,11 @@ public static class SecureStorageHelper
                         cred.RetrievePassword();
                         results[cred.UserName] = cred.Password ?? string.Empty;
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return results;
     }
@@ -154,6 +150,6 @@ public static class SecureStorageHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

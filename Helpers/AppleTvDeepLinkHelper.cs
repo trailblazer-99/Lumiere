@@ -111,7 +111,7 @@ namespace LumiereMediaPlayer.Helpers
                 string osRegion = RegionInfo.CurrentRegion.TwoLetterISORegionName.ToLowerInvariant();
                 if (!string.IsNullOrEmpty(osRegion)) return osRegion;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return "us";
         }
 

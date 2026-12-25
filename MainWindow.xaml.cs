@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -632,9 +632,7 @@ public sealed partial class MainWindow : Window
                 args.DrawingSession.DrawImage(snapshot, destRect);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void AttachTransitionFreezeToHost(Panel? targetPanel)
@@ -710,9 +708,7 @@ public sealed partial class MainWindow : Window
                     oldPanel.Children.Remove(_transitionFreezeCanvas);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         var oldBitmap = _transitionFreezeBitmap;
@@ -775,9 +771,7 @@ public sealed partial class MainWindow : Window
                     }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (_isCleanedUp || gen != Volatile.Read(ref _transitionFreezeGeneration))
@@ -935,9 +929,7 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(24);
             }
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         if (_isCleanedUp || bridgeGen != Volatile.Read(ref _transitionFreezeGeneration))
         {
@@ -957,9 +949,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         if (!_isCleanedUp && bridgeGen == Volatile.Read(ref _transitionFreezeGeneration))
         {
@@ -985,9 +975,7 @@ public sealed partial class MainWindow : Window
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             return false;
         }
     }
@@ -1054,9 +1042,7 @@ public sealed partial class MainWindow : Window
         {
             AppServices.Fullscreen.IsStreamingFullScreen = value;
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void BeginPresentationTransition(PresentationMode transitionalMode)
@@ -1091,9 +1077,7 @@ public sealed partial class MainWindow : Window
                 fullscreenManager.NotifyStateChanged(steadyMode == PresentationMode.Fullscreen);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         RefreshFullscreenStateCaches();
     }
 
@@ -1112,9 +1096,7 @@ public sealed partial class MainWindow : Window
                 return (int)Math.Clamp(doubleClickTime, 250u, 750u);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return 300;
     }
 
@@ -1224,33 +1206,25 @@ public sealed partial class MainWindow : Window
         {
             AppServices.DisplayManager.InitializeForWindow(this);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         StartupProfiler.Mark("MainWin.DisplayMgr");
         try
         {
             AppServices.DisplayManager.AdvancedColorInfoChanged += OnAdvancedColorInfoChanged;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppServices.HdrPipeline.Initialize(this);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         StartupProfiler.Mark("MainWin.HdrInit");
         try
         {
             GlobalVideoPlayer.SetMediaPlayer(AppServices.PlaybackViewModel.Session.MediaPlayer);
             AppServices.PlaybackViewModel.Session.MediaPlayer.MediaOpened += OnFullscreenMediaOpened;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         StartupProfiler.Mark("MainWin.MediaPlayer");
         RootGrid.PreviewKeyDown += OnMainWindowKeyDown;
         _videoControlsTimer = new DispatcherTimer
@@ -1330,9 +1304,7 @@ public sealed partial class MainWindow : Window
             {
                 UpdateLayoutForPip(isPip: true);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         StartupProfiler.Mark("MainWin.Backdrop");
         ((FrameworkElement)Content).Loaded += OnFirstFrameLoaded;
@@ -1453,9 +1425,7 @@ public sealed partial class MainWindow : Window
         {
             AppServices.Navigation.Initialize(RootNavigationView, ContentFrame);
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         if (PlaybackInfoBadge != null)
         {
             PlaybackInfoBadge.Visibility = ((!_playback.IsPlaying) ? Visibility.Collapsed : Visibility.Visible);
@@ -2017,9 +1987,7 @@ public sealed partial class MainWindow : Window
                 RootGrid.Focus(FocusState.Programmatic);
             }
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         if (AppSearchBox != null && RootNavigationView != null)
         {
             AppSearchBox.Visibility = ((!RootNavigationView.IsPaneOpen) ? Visibility.Collapsed : Visibility.Visible);
@@ -2049,9 +2017,7 @@ public sealed partial class MainWindow : Window
                 VideoHoverPreview.DismissPreview();
             }
         }
-        catch
-        {
-        }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
 
@@ -2199,9 +2165,7 @@ public sealed partial class MainWindow : Window
                     return;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
         // Cancel synchronous AppWindow destruction inside WM_CLOSE/AppWindow.Closing so
         // Microsoft.UI.Windowing.Core unwinds cleanly before DispatcherQueue shutdown runs
@@ -2221,24 +2185,18 @@ public sealed partial class MainWindow : Window
         {
             AppServices.Settings?.SaveImmediate();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppServices.HdrPipeline.ResetContentState();
             AppServices.HdrPipeline.WaitForPendingBrightnessRestore(TimeSpan.FromMilliseconds(800L));
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             VideoHoverPreviewControl?.ClosePreview();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             App.CancelBackgroundTasks();
@@ -2248,9 +2206,7 @@ public sealed partial class MainWindow : Window
             AppServices.LumexMesh.MeshStateChanged -= OnLumexMeshBadgeChanged;
             AppServices.LumexMesh.ShutdownAsync(TimeSpan.FromMilliseconds(350)).GetAwaiter().GetResult();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             Task.Run(() =>
@@ -2258,9 +2214,7 @@ public sealed partial class MainWindow : Window
                 AppleTvLifecycleService.Instance.FlushLifecycleOnExit();
             });
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         RestoreRowDefinitions();
         SetCursorVisibility(visible: true);
         _positionTimer.Stop();
@@ -2292,16 +2246,12 @@ public sealed partial class MainWindow : Window
         {
             AppServices.DisplayManager.AdvancedColorInfoChanged -= OnAdvancedColorInfoChanged;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppServices.PlaybackViewModel.Session.MediaPlayer.MediaOpened -= OnFullscreenMediaOpened;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             Activated -= OnWindowActivated;
@@ -2312,9 +2262,7 @@ public sealed partial class MainWindow : Window
                 _subclassHwnd = IntPtr.Zero;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppWindow.Closing -= OnWindowClosing;
@@ -2338,9 +2286,7 @@ public sealed partial class MainWindow : Window
                 _menuItemsLayoutHooked = false;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             if (GlobalVideoPlayer != null)
@@ -2365,9 +2311,7 @@ public sealed partial class MainWindow : Window
             }
             LiquidGlassVideoFrameService.Instance.DisposeUiFrameOnUiThread();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _targetOpacities.Clear();
         AppServices.Playback.Dispose();
         App.ClearWindowReferences();
@@ -2396,9 +2340,7 @@ public sealed partial class MainWindow : Window
             }
             AppWindow?.Hide();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         LumiereDiagnosticsLogger.Log("[MainWindow] Deferred clean shutdown scheduled.");
         if (DispatcherQueue != null)
         {
@@ -2429,9 +2371,7 @@ public sealed partial class MainWindow : Window
         {
             AppIconHelper.ClearIconHandles(keepActive: false);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         ScheduleSwiftProcessExit();
     }
 
@@ -2713,9 +2653,7 @@ public sealed partial class MainWindow : Window
                 AnimateIconSpinAndBounce(renderTransform, fullSpin: true);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static bool IsInsideChildNavItem(DependencyObject? source, NavigationViewItem parentItem)
@@ -2732,9 +2670,7 @@ public sealed partial class MainWindow : Window
                 dependencyObject = VisualTreeHelper.GetParent(dependencyObject);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -2755,9 +2691,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void AnimateIconSpinAndBounce(CompositeTransform transform, bool fullSpin)
@@ -2912,9 +2846,7 @@ public sealed partial class MainWindow : Window
             };
             storyboard.Begin();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
 
@@ -2938,9 +2870,7 @@ public sealed partial class MainWindow : Window
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         DependencyObject? curr = source;
@@ -3252,9 +3182,7 @@ public sealed partial class MainWindow : Window
                             {
                                 GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                             }
-                            catch
-                            {
-                            }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
                 }
@@ -3619,9 +3547,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnMiniPlayerDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -3698,9 +3624,7 @@ public sealed partial class MainWindow : Window
         {
             (sender as UIElement)?.ReleasePointerCaptures();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         MediaItem currentTrack = _playback.CurrentTrack;
         if ((object)currentTrack != null && !currentTrack.IsVideo && _playback.PreviousCommand.CanExecute(null))
         {
@@ -3719,9 +3643,7 @@ public sealed partial class MainWindow : Window
         {
             (sender as UIElement)?.ReleasePointerCaptures();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         MediaItem currentTrack = _playback.CurrentTrack;
         if ((object)currentTrack != null && !currentTrack.IsVideo && _playback.NextCommand.CanExecute(null))
         {
@@ -3756,9 +3678,7 @@ public sealed partial class MainWindow : Window
         {
             (sender as UIElement)?.ReleasePointerCaptures();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         if (_subclassHwnd != IntPtr.Zero)
         {
             ShowWindow(_subclassHwnd, 6);
@@ -3771,9 +3691,7 @@ public sealed partial class MainWindow : Window
         {
             (sender as UIElement)?.ReleasePointerCaptures();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         DispatcherQueue.SafeEnqueue(() =>
         {
             TogglePipMode();
@@ -3786,9 +3704,7 @@ public sealed partial class MainWindow : Window
         {
             (sender as UIElement)?.ReleasePointerCaptures();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         AnimateWindowExitAndClose();
     }
 
@@ -3843,9 +3759,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnMiniSliderPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -4487,9 +4401,7 @@ public sealed partial class MainWindow : Window
                 SystemBackdrop = new MicaBackdrop();
                 UpdateRootGridBackground();
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 
@@ -4855,9 +4767,7 @@ public sealed partial class MainWindow : Window
                     totalSeconds = timeSpan.Value.TotalSeconds;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
         double seconds2 = ((totalSeconds > 0.0) ? Math.Clamp(positionSeconds + seconds, 0.0, totalSeconds) : Math.Max(0.0, positionSeconds + seconds));
         _playback.Seek(seconds2);
@@ -5180,9 +5090,7 @@ public sealed partial class MainWindow : Window
                     }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return 1.7777777777777777;
     }
 
@@ -5269,9 +5177,7 @@ public sealed partial class MainWindow : Window
                 Rect rect3 = CalculateUniformVideoRect(rect2.Width, rect2.Height, activeVideoAspectRatio2);
                 return new Rect((float)(rect2.X + rect3.X), (float)(rect2.Y + rect3.Y), (float)rect3.Width, (float)rect3.Height);
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
         return new Rect(0f, 0f, (float)actualWidth, (float)actualHeight);
     }
@@ -5448,19 +5354,13 @@ public sealed partial class MainWindow : Window
     private Size ResolveFullscreenTargetViewportSize()
     {
         DisplayArea? displayArea = AppWindow != null ? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary) : null;
-        double scale = RootGrid?.XamlRoot?.RasterizationScale ?? 1.0;
-        if (scale <= 0.0 || !double.IsFinite(scale))
-        {
-            scale = 1.0;
-        }
-
-        double w = (displayArea != null && displayArea.OuterBounds.Width > 0)
-            ? displayArea.OuterBounds.Width / scale
-            : ((RootGrid != null && RootGrid.ActualWidth > 0.0) ? RootGrid.ActualWidth : 1920.0);
-        double h = (displayArea != null && displayArea.OuterBounds.Height > 0)
-            ? displayArea.OuterBounds.Height / scale
-            : ((RootGrid != null && RootGrid.ActualHeight > 0.0) ? RootGrid.ActualHeight : 1080.0);
-        return new Size(Math.Max(1.0, w), Math.Max(1.0, h));
+        var (w, h) = ViewportScalePolicy.ResolveScaledViewport(
+            displayBoundsWidthPx: displayArea?.OuterBounds.Width ?? 0.0,
+            displayBoundsHeightPx: displayArea?.OuterBounds.Height ?? 0.0,
+            fallbackActualWidth: RootGrid?.ActualWidth ?? 0.0,
+            fallbackActualHeight: RootGrid?.ActualHeight ?? 0.0,
+            rasterizationScale: RootGrid?.XamlRoot?.RasterizationScale ?? 1.0);
+        return new Size(w, h);
     }
 
     private (Rect DockRect, float CornerRadius, bool IsVideoPageTarget) ResolveWindowedDockBounds()
@@ -6667,9 +6567,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 
@@ -10128,9 +10026,7 @@ public sealed partial class MainWindow : Window
                     {
                         GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 FloatingVideoContainer.CornerRadius = new CornerRadius(0.0);
                 FloatingVideoContainer.Margin = new Thickness(0.0);
@@ -10177,9 +10073,7 @@ public sealed partial class MainWindow : Window
                     {
                         GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 if (stagePage.GetVideoHostPanel() is Panel panel2)
                 {
@@ -10222,9 +10116,7 @@ public sealed partial class MainWindow : Window
                 {
                     GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             GlobalVideoPlayer.Visibility = Visibility.Visible;
             GlobalVideoPlayer.IsHitTestVisible = true;
@@ -10245,9 +10137,7 @@ public sealed partial class MainWindow : Window
                                 // Flush MiniAlbumArt's 16:9 width adjustment before TransformToVisual measures dock coordinates.
                                 TransportControls?.UpdateLayout();
                             }
-                            catch
-                            {
-                            }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                         try
                         {

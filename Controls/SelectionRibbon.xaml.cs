@@ -82,7 +82,7 @@ public sealed partial class SelectionRibbon : UserControl
 
         foreach (var ribbon in snapshot)
         {
-            try { ribbon.RefreshBackdropTheming(); } catch { }
+            try { ribbon.RefreshBackdropTheming(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -141,7 +141,7 @@ public sealed partial class SelectionRibbon : UserControl
                 RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void UpdateSelection(IEnumerable<MediaItem> items)

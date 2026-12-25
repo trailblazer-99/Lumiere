@@ -38,7 +38,7 @@ public static class VisualDiagnosticsHelper
                 ElementCompositionPreview.SetIsTranslationEnabled(element, true);
                 s_translationEnabledElements.AddOrUpdate(element, new object());
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return;
         }
 
@@ -49,7 +49,7 @@ public static class VisualDiagnosticsHelper
             s_translationEnabledElements.Remove(element);
             ElementCompositionPreview.SetIsTranslationEnabled(element, false);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -102,7 +102,7 @@ public static class VisualDiagnosticsHelper
             {
                 visual.StopAnimation(propertyName);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -329,7 +329,7 @@ public static class VisualDiagnosticsHelper
                 }
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         var old = clipCache;
         clipCache = null;
@@ -341,7 +341,7 @@ public static class VisualDiagnosticsHelper
                 old.Dispose();
                 geom?.Dispose();
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 }

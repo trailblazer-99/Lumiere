@@ -318,7 +318,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
                 ThemeHelper.ApplyAccentColor(_settingsService.Current.AccentColor);
                 AccessibilityHelper.Apply(_settingsService.Current);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         _shellChrome.UpdateTheme();
         OnPropertyChanged(nameof(SelectedThemeIndex));

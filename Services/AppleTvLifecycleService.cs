@@ -346,7 +346,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 foreach (var p in am) p.Dispose();
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         try
         {
@@ -360,7 +360,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 foreach (var p in it) p.Dispose();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return false;
     }
@@ -413,7 +413,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 _trackingCts?.Cancel();
                 _trackingCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             _trackingCts = new CancellationTokenSource();
             long sessionId = Interlocked.Increment(ref _trackingSessionId);
@@ -552,7 +552,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                                 }
 
                                 long workingSet = 0;
-                                try { workingSet = proc.WorkingSet64; } catch { }
+                                try { workingSet = proc.WorkingSet64; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                                 try
                                 {
@@ -567,7 +567,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                                 totalReclaimedBytes += workingSet;
                                 killedCount++;
                             }
-                            catch { }
+                            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         }
                     }
                     finally
@@ -578,7 +578,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                         }
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
 
             if (killedCount > 0)
@@ -656,7 +656,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 _trackingCts?.Dispose();
                 _trackingCts = null;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             _isTrackingActive = false;
         }

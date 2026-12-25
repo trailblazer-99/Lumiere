@@ -125,9 +125,7 @@ public static class VideoMetadataHelper
                 directory = Path.GetDirectoryName(directory);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -306,7 +304,7 @@ public static class VideoMetadataHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         var rawName = !string.IsNullOrWhiteSpace(sourcePath) ? sourcePath : (title ?? "");
@@ -988,7 +986,7 @@ public static class VideoMetadataHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -1773,7 +1771,7 @@ public static class VideoMetadataHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }
 

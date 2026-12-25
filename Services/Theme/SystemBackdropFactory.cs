@@ -282,7 +282,7 @@ internal static class SystemBackdropFactory
                 style.BasedOn = defStyle;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, effectiveTheme));
         style.Setters.Add(new Setter(Control.BackgroundProperty, bgBrush));

@@ -1,3 +1,4 @@
+using System;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.ViewModels;
@@ -371,7 +372,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
                     FloatingOpenFileButton.Focus(FocusState.Programmatic);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
