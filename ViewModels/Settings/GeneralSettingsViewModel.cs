@@ -16,10 +16,12 @@ namespace LumiereMediaPlayer.ViewModels.Settings;
 public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
+    private readonly IShellChromeService _shellChrome;
+    private readonly IShellNotificationService _notifications;
     private readonly EventHandler _settingsChangedHandler;
     private readonly Action<AppUpdateInfo> _updateCheckedHandler;
-    private readonly Microsoft.UI.Xaml.DispatcherTimer? _textScaleDebounceTimer;
-    private readonly Microsoft.UI.Xaml.DispatcherTimer? _focusThicknessDebounceTimer;
+    private readonly DebounceScheduler _textScaleDebounceTimer;
+    private readonly DebounceScheduler _focusThicknessDebounceTimer;
     private bool _hasPendingTextScaleSave;
     private bool _hasPendingFocusThicknessSave;
     private bool _isSyncing;
@@ -153,32 +155,34 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         set { if (value >= 0 && SelectedColorBlindMode != (ColorBlindMode)value) SelectedColorBlindMode = (ColorBlindMode)value; }
     }
 
-    public GeneralSettingsViewModel(ISettingsService settingsService)
+    public GeneralSettingsViewModel(
+        ISettingsService settingsService,
+        IShellChromeService? shellChrome = null,
+        IShellNotificationService? notifications = null)
     {
         _settingsService = settingsService;
+        var defaultAdapter = new Services.Shell.MainWindowShellAdapter();
+        _shellChrome = shellChrome ?? (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService) ?? defaultAdapter;
+        _notifications = notifications ?? (App.Services?.GetService(typeof(IShellNotificationService)) as IShellNotificationService) ?? defaultAdapter;
 
-        try
-        {
-            _textScaleDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            _textScaleDebounceTimer.Tick += (s, e) =>
+        var uiDispatcher = App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue;
+        _textScaleDebounceTimer = new DebounceScheduler(
+            TimeSpan.FromMilliseconds(250),
+            () =>
             {
-                _textScaleDebounceTimer.Stop();
                 _hasPendingTextScaleSave = false;
                 SaveAndApplyAccessibility();
-            };
+            },
+            uiDispatcher);
 
-            _focusThicknessDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _focusThicknessDebounceTimer.Tick += (s, e) =>
+        _focusThicknessDebounceTimer = new DebounceScheduler(
+            TimeSpan.FromMilliseconds(200),
+            () =>
             {
-                _focusThicknessDebounceTimer.Stop();
                 _hasPendingFocusThicknessSave = false;
                 SaveAndApplyAccessibility();
-            };
-        }
-        catch
-        {
-            // Running in non-UI / unit test execution environment
-        }
+            },
+            uiDispatcher);
 
         SyncFromSettings();
         _settingsChangedHandler = (_, _) => App.DispatchToMainUiThread(() =>
@@ -217,8 +221,10 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         _installCts?.Cancel();
         _installCts?.Dispose();
         _installCts = null;
-        _textScaleDebounceTimer?.Stop();
-        _focusThicknessDebounceTimer?.Stop();
+        _textScaleDebounceTimer.Cancel();
+        _focusThicknessDebounceTimer.Cancel();
+        _textScaleDebounceTimer.Dispose();
+        _focusThicknessDebounceTimer.Dispose();
         if (_hasPendingTextScaleSave || _hasPendingFocusThicknessSave)
         {
             _hasPendingTextScaleSave = false;
@@ -349,7 +355,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 }
                 LatestVersion = info.LatestVersion ?? string.Empty;
                 _downloadUri = info.DownloadUri ?? string.Empty;
-                App.MainWindowInstance?.ShowUpdateNotification(info);
+                _notifications.ShowUpdateNotification(info);
             }
             else if (info.CheckSucceeded || !string.IsNullOrEmpty(info.LatestVersion))
             {
@@ -358,7 +364,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
                 UpdateStatusText = string.IsNullOrWhiteSpace(info.LatestVersion) && !string.IsNullOrWhiteSpace(info.StatusMessage)
                     ? info.StatusMessage
                     : $"No Updates: You're on the latest version (v{info.CurrentVersion}).";
-                App.MainWindowInstance?.ClearUpdateNotification();
+                _notifications.ClearUpdateNotification();
             }
         }
         finally
@@ -533,12 +539,12 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         if (_isSyncing) return;
 
-        var hwnd = App.MainWindowInstance != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero;
+        var hwnd = _shellChrome.WindowHandle;
         if (value)
         {
             _ = VerifyAndEnableAppLockAsync(hwnd);
         }
-        else if (App.MainWindowInstance != null)
+        else if (_shellChrome.IsWindowAttached)
         {
             _ = VerifyAndDisableAppLockAsync(hwnd);
         }
@@ -656,16 +662,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
             _settingsService.Current.TextScale = value;
             OnPropertyChanged(nameof(TextScaleText));
             _hasPendingTextScaleSave = true;
-            if (_textScaleDebounceTimer != null)
-            {
-                _textScaleDebounceTimer.Stop();
-                _textScaleDebounceTimer.Start();
-            }
-            else
-            {
-                _hasPendingTextScaleSave = false;
-                SaveAndApplyAccessibility();
-            }
+            _textScaleDebounceTimer.Schedule();
         }
     }
 
@@ -735,16 +732,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FocusIndicatorThicknessText));
         AccessibilityHelper.ApplyFocusResourcesOnly(_settingsService.Current);
         _hasPendingFocusThicknessSave = true;
-        if (_focusThicknessDebounceTimer != null)
-        {
-            _focusThicknessDebounceTimer.Stop();
-            _focusThicknessDebounceTimer.Start();
-        }
-        else
-        {
-            _hasPendingFocusThicknessSave = false;
-            SaveAndApplyAccessibility();
-        }
+        _focusThicknessDebounceTimer.Schedule();
     }
 
     partial void OnAutoReadControlsChanged(bool value)
@@ -859,7 +847,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
         App.MainDispatcher?.TryEnqueue(() =>
         {
             NoUpdatesDetected?.Invoke(currentVersion);
-            App.MainWindowInstance?.ShowBottomToast("No updates", string.IsNullOrEmpty(currentVersion) ? "You're on the latest version" : $"You're on the latest version (v{currentVersion})");
+            _notifications.ShowBottomToast("No updates", string.IsNullOrEmpty(currentVersion) ? "You're on the latest version" : $"You're on the latest version (v{currentVersion})");
         });
     }
 
@@ -867,7 +855,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         App.MainDispatcher?.TryEnqueue(() =>
         {
-            App.MainWindowInstance?.ShowBottomToast(
+            _notifications.ShowBottomToast(
                 info.IsChannelSwitch ? $"Switch to {info.Channel}" : "Update available",
                 $"v{info.LatestVersion} is available to install",
                 "\uE896");
@@ -878,7 +866,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         App.MainDispatcher?.TryEnqueue(() =>
         {
-            App.MainWindowInstance?.ShowBottomToast("Authoring Device", string.IsNullOrWhiteSpace(latestVersion) ? $"Local dev build v{currentVersion} active" : $"Local dev build active (Remote: v{latestVersion})", "\uE7BE");
+            _notifications.ShowBottomToast("Authoring Device", string.IsNullOrWhiteSpace(latestVersion) ? $"Local dev build v{currentVersion} active" : $"Local dev build active (Remote: v{latestVersion})", "\uE7BE");
         });
     }
 
@@ -1017,36 +1005,7 @@ public partial class GeneralSettingsViewModel : ObservableObject, IDisposable
     {
         _settingsService.ResetSettings();
         SyncFromSettings();
-        if (App.MainWindowContent != null && App.MainWindowInstance is MainWindow mainWindow)
-        {
-            try
-            {
-                AppIconHelper.RemoveShellShortcuts();
-                ThemeHelper.ApplyTheme(App.MainWindowContent, _settingsService.Current.Theme);
-                ThemeHelper.ApplyAccentColor(_settingsService.Current.AccentColor);
-                AccessibilityHelper.Apply(_settingsService.Current);
-                mainWindow.ApplyBackdrop(_settingsService.Current.BackdropType);
-                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
-                mainWindow.UpdateTheme();
-                mainWindow.UpdateTransportBarVisibility();
-                AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects();
-                try
-                {
-                    var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
-                    if (player != null)
-                    {
-                        Windows.Media.Playback.MediaPlaybackItem? item = player.Source as Windows.Media.Playback.MediaPlaybackItem
-                            ?? (player.Source as Windows.Media.Playback.MediaPlaybackList)?.CurrentItem;
-                        AppServices.HdrPipeline?.ConfigurePipeline(player, item);
-                    }
-                }
-                catch { }
-                Microsoft.UI.Xaml.ElementSoundPlayer.State = _settingsService.Current.EnableSoundEffects
-                    ? Microsoft.UI.Xaml.ElementSoundPlayerState.On
-                    : Microsoft.UI.Xaml.ElementSoundPlayerState.Off;
-            }
-            catch { }
-        }
+        _shellChrome.ApplyFactoryResetChrome(_settingsService.Current);
     }
 
     [RelayCommand]

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Models.Streaming;
+using LumiereMediaPlayer.Services.Networking;
 
 namespace LumiereMediaPlayer.Services.Streaming
 {
@@ -20,13 +21,8 @@ namespace LumiereMediaPlayer.Services.Streaming
 
     public class MusicStreamingService : IMusicStreamingService
     {
-        private static readonly HttpClient DefaultHttpClient = new(new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(14)
-        };
+        private static HttpClient ResolveDefaultClient() =>
+            SharedHttpClients.Resolve("LumiereMusicStreaming", TimeSpan.FromSeconds(14));
 
         private static readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
         private static readonly TimeSpan ChartSearchCacheTtl = TimeSpan.FromMinutes(5);
@@ -39,14 +35,18 @@ namespace LumiereMediaPlayer.Services.Streaming
 
         private static volatile bool _odesliDeprecated;
         private readonly HttpClient _httpClient;
+        private readonly bool _isCustomClient;
 
-        public MusicStreamingService() : this(DefaultHttpClient)
+        public MusicStreamingService()
         {
+            _httpClient = ResolveDefaultClient();
+            _isCustomClient = false;
         }
 
         internal MusicStreamingService(HttpClient httpClient)
         {
-            _httpClient = httpClient ?? DefaultHttpClient;
+            _httpClient = httpClient ?? ResolveDefaultClient();
+            _isCustomClient = httpClient != null;
         }
 
         internal static void ClearCache()
@@ -616,7 +616,7 @@ namespace LumiereMediaPlayer.Services.Streaming
             if (string.IsNullOrWhiteSpace(trackViewUrl) || _odesliDeprecated) return providers;
 
             // Default public production client avoids hitting retired Odesli endpoint (HTTP 401 PUBLIC_API_ACCESS_DEPRECATED).
-            if (ReferenceEquals(_httpClient, DefaultHttpClient)) return providers;
+            if (!_isCustomClient) return providers;
 
             string countryCode = ResolveEffectiveCountry(null).ToUpperInvariant();
             try

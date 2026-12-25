@@ -310,10 +310,11 @@ internal static unsafe class MediaFoundationInterop
         return fn(sample, duration100Ns);
     }
 
+    // IMFSample verified slot 40 = GetBufferByIndex (mfobjects.h; slot 41 is ConvertToContiguousBuffer)
     internal static int SampleGetBufferByIndex(IntPtr sample, uint index, out IntPtr buffer)
     {
         IntPtr* vtbl = *(IntPtr**)sample;
-        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtbl[41];
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)vtbl[40];
         fixed (IntPtr* pBuf = &buffer)
             return fn(sample, index, pBuf);
     }

@@ -733,7 +733,7 @@ public static class FresnelPaletteGenerator
                     _lastExtractedSec = currentSec;
                     _lastExtractedPath = path;
 
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = App.MainDispatcher;
                     dispatcher?.TryEnqueue(() =>
                     {
                         ApplyLiveSceneColorToSpecularBorder(color.Value);

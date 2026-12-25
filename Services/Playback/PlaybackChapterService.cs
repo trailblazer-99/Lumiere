@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Storage.Streams;
 
 namespace LumiereMediaPlayer.Services.Playback;
 
@@ -14,6 +16,11 @@ namespace LumiereMediaPlayer.Services.Playback;
 /// </summary>
 internal static class PlaybackChapterService
 {
+    private static readonly HashSet<string> SupportedTextSubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".srt", ".vtt", ".ass", ".ssa"
+    };
+
     public static void AttachExternalSubtitlesAsync(MediaSource mediaSource, string playablePath, Action<string>? log = null)
     {
         if (mediaSource == null || string.IsNullOrWhiteSpace(playablePath))
@@ -32,22 +39,51 @@ internal static class PlaybackChapterService
                 }
 
                 var videoFileName = Path.GetFileNameWithoutExtension(playablePath);
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var subtitleFiles = new List<string>();
+
+                void TryAddSubtitle(string candidatePath)
+                {
+                    if (!seenPaths.Add(candidatePath)) return;
+                    var ext = Path.GetExtension(candidatePath);
+                    if (!SupportedTextSubtitleExtensions.Contains(ext)) return;
+                    subtitleFiles.Add(candidatePath);
+                }
+
+                bool MatchesVideoStem(string candidatePath)
+                {
+                    var stem = Path.GetFileNameWithoutExtension(candidatePath);
+                    return stem.Equals(videoFileName, StringComparison.OrdinalIgnoreCase) ||
+                           stem.StartsWith(videoFileName + ".", StringComparison.OrdinalIgnoreCase) ||
+                           stem.StartsWith(videoFileName + " ", StringComparison.OrdinalIgnoreCase) ||
+                           stem.StartsWith(videoFileName + "_", StringComparison.OrdinalIgnoreCase) ||
+                           stem.StartsWith(videoFileName + "-", StringComparison.OrdinalIgnoreCase);
+                }
+
                 foreach (var candidatePath in Directory.EnumerateFiles(directoryName))
                 {
-                    var ext = Path.GetExtension(candidatePath);
-                    if (!ext.Equals(".srt", StringComparison.OrdinalIgnoreCase) &&
-                        !ext.Equals(".vtt", StringComparison.OrdinalIgnoreCase))
+                    if (MatchesVideoStem(candidatePath))
                     {
-                        continue;
+                        TryAddSubtitle(candidatePath);
                     }
-                    var stem = Path.GetFileNameWithoutExtension(candidatePath);
-                    if (stem.Equals(videoFileName, StringComparison.OrdinalIgnoreCase) ||
-                        stem.StartsWith(videoFileName + ".", StringComparison.OrdinalIgnoreCase) ||
-                        stem.StartsWith(videoFileName + " ", StringComparison.OrdinalIgnoreCase) ||
-                        stem.StartsWith(videoFileName + "_", StringComparison.OrdinalIgnoreCase))
+                }
+
+                // Also discover sidecars inside Subs\ or Subtitles\ subfolders (common for movie releases).
+                bool isSingleVideoFolder = Directory.EnumerateFiles(directoryName)
+                    .Count(p => MediaFormatRegistry.IsVideoExtension(Path.GetExtension(p))) <= 1;
+                foreach (var subDirName in new[] { "Subs", "Subtitles" })
+                {
+                    string subDir = Path.Combine(directoryName, subDirName);
+                    if (!Directory.Exists(subDir)) continue;
+
+                    var candidates = Directory.EnumerateFiles(subDir)
+                        .Where(p => SupportedTextSubtitleExtensions.Contains(Path.GetExtension(p)))
+                        .ToList();
+                    var matching = candidates.Where(MatchesVideoStem).ToList();
+                    var chosen = matching.Count > 0 ? matching : (isSingleVideoFolder ? candidates : new List<string>());
+                    foreach (var candidatePath in chosen)
                     {
-                        subtitleFiles.Add(candidatePath);
+                        TryAddSubtitle(candidatePath);
                     }
                 }
 
@@ -59,17 +95,7 @@ internal static class PlaybackChapterService
                         var subFileStream = File.OpenRead(subPath);
                         var subStream = subFileStream.AsRandomAccessStream();
 
-                        if (!mediaSource.CustomProperties.TryGetValue("ActiveStreams", out var strObj) || strObj is not List<IDisposable> activeList)
-                        {
-                            activeList = new List<IDisposable>();
-                            mediaSource.CustomProperties["ActiveStreams"] = activeList;
-                        }
-
-                        lock (activeList)
-                        {
-                            activeList.Add(subStream);
-                            activeList.Add(subFileStream);
-                        }
+                        TrackActiveStream(mediaSource, subStream, subFileStream);
 
                         var language = InferSubtitleLanguage(Path.GetFileNameWithoutExtension(subPath), videoFileName);
                         var timedTextSource = TimedTextSource.CreateFromStream(subStream, language);
@@ -105,6 +131,105 @@ internal static class PlaybackChapterService
                 Debug.WriteLine($"Failed to scan for subtitles: {ex.Message}");
             }
         });
+    }
+
+    public static async Task LoadAndActivateExternalSubtitleAsync(
+        MediaPlaybackItem playbackItem,
+        IRandomAccessStream subStream,
+        IDisposable? extraDisposable,
+        string label,
+        string language,
+        Action<int> selectTrack,
+        Action<string>? log = null)
+    {
+        if (playbackItem?.Source == null || subStream == null)
+        {
+            return;
+        }
+
+        // Reuse an already-attached track with the same label instead of duplicating entries.
+        for (int i = 0; i < playbackItem.TimedMetadataTracks.Count; i++)
+        {
+            if (string.Equals(playbackItem.TimedMetadataTracks[i].Label, label, StringComparison.OrdinalIgnoreCase))
+            {
+                subStream.Dispose();
+                extraDisposable?.Dispose();
+                selectTrack(i);
+                return;
+            }
+        }
+
+        TrackActiveStream(playbackItem.Source, subStream, extraDisposable);
+
+        var tcs = new TaskCompletionSource<TimedMetadataTrack?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timedTextSource = !string.IsNullOrWhiteSpace(language)
+            ? TimedTextSource.CreateFromStream(subStream, language)
+            : TimedTextSource.CreateFromStream(subStream);
+
+        timedTextSource.Resolved += (_, args) =>
+        {
+            if (args.Error == null && args.Tracks.Count > 0)
+            {
+                var track = args.Tracks[0];
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    track.Label = label;
+                }
+                tcs.TrySetResult(track);
+            }
+            else
+            {
+                tcs.TrySetResult(null);
+            }
+        };
+
+        try
+        {
+            playbackItem.Source.ExternalTimedTextSources.Add(timedTextSource);
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(3000)).ConfigureAwait(true);
+            TimedMetadataTrack? resolvedTrack = completed == tcs.Task ? await tcs.Task.ConfigureAwait(true) : null;
+
+            var tracks = playbackItem.TimedMetadataTracks;
+            if (resolvedTrack != null)
+            {
+                for (int i = 0; i < tracks.Count; i++)
+                {
+                    if (ReferenceEquals(tracks[i], resolvedTrack) ||
+                        (!string.IsNullOrWhiteSpace(label) && string.Equals(tracks[i].Label, label, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        selectTrack(i);
+                        return;
+                    }
+                }
+            }
+
+            if (tracks.Count > 0)
+            {
+                selectTrack(tracks.Count - 1);
+            }
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"LoadAndActivateExternalSubtitleAsync error ({label}): {ex.Message}");
+        }
+    }
+
+    private static void TrackActiveStream(MediaSource mediaSource, IDisposable stream, IDisposable? backingStream)
+    {
+        if (!mediaSource.CustomProperties.TryGetValue("ActiveStreams", out var strObj) || strObj is not List<IDisposable> activeList)
+        {
+            activeList = new List<IDisposable>();
+            mediaSource.CustomProperties["ActiveStreams"] = activeList;
+        }
+
+        lock (activeList)
+        {
+            activeList.Add(stream);
+            if (backingStream != null)
+            {
+                activeList.Add(backingStream);
+            }
+        }
     }
 
     internal static string InferSubtitleLanguage(string subtitleStem, string videoStem)

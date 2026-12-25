@@ -9,7 +9,9 @@ using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.Services.Lumex;
 
@@ -81,7 +83,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     }
 
     private static void OnMeshDiagnosticLogged(object? sender, string message) =>
-        AntiGravityLogger.Log($"[Lumex] {message}");
+        LumiereDiagnosticsLogger.Log($"[Lumex] {message}");
 
     private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
     {
@@ -274,9 +276,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                         var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, localMatch, source.Item.VirtualMediaId);
                         _playbackSession.ReorderQueue(updatedQueue);
                     }
-                    if (localMatch.IsVideo && App.MainWindowInstance != null)
+                    if (localMatch.IsVideo)
                     {
-                        App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                        (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.NavigateToPage(typeof(Pages.VideoPage));
                     }
                 }).ConfigureAwait(false);
             }
@@ -409,7 +411,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[Lumex] Variable stream seek failed (target={targetMovieSeconds:F1}s): {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[Lumex] Variable stream seek failed (target={targetMovieSeconds:F1}s): {ex.Message}");
             }
         });
     }
@@ -497,7 +499,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                     _ = Task.Run(async () =>
                     {
                         try { await AppServices.History.AddToHistoryAsync(activeTrack).ConfigureAwait(false); }
-                        catch (Exception ex) { AntiGravityLogger.Log($"[Lumex] AddToHistoryAsync failed: {ex.Message}"); }
+                        catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[Lumex] AddToHistoryAsync failed: {ex.Message}"); }
                     });
                 }
 
@@ -514,9 +516,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 _playbackSession.ReorderQueue(updatedQueue);
             }
 
-            if (prepared.Media.IsVideo && App.MainWindowInstance != null)
+            if (prepared.Media.IsVideo)
             {
-                App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.NavigateToPage(typeof(Pages.VideoPage));
             }
         }).ConfigureAwait(false);
     }

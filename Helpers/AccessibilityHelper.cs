@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -297,7 +298,7 @@ public static class AccessibilityHelper
                 ApplyToElementTree(root, settings);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyToOpenPopups(AppSettings settings, bool walkTree)
@@ -323,7 +324,7 @@ public static class AccessibilityHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ApplyToPage(object? page, AppSettings settings)
@@ -421,7 +422,7 @@ public static class AccessibilityHelper
             {
                 App.MainWindowInstance?.TriggerAccessibleVisualSoundCue(label, kind);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -448,7 +449,7 @@ public static class AccessibilityHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyFocusResourcesToDictionary(ResourceDictionary? dictionary, AppSettings settings)
@@ -470,7 +471,7 @@ public static class AccessibilityHelper
                 dictionary["FocusVisualPrimaryThickness"] = new Thickness(focusThickness);
                 dictionary["FocusVisualSecondaryThickness"] = new Thickness(Math.Max(0, focusThickness - 1));
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             UpdateBrushResource(dictionary, "SystemControlFocusVisualPrimaryBrush", primary, addIfMissing: true);
             UpdateBrushResource(dictionary, "SystemControlFocusVisualSecondaryBrush", secondary, addIfMissing: true);
@@ -483,7 +484,7 @@ public static class AccessibilityHelper
                 dictionary.Remove("FocusVisualPrimaryThickness");
                 dictionary.Remove("FocusVisualSecondaryThickness");
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             RemoveBrushResource(dictionary, "SystemControlFocusVisualPrimaryBrush");
             RemoveBrushResource(dictionary, "SystemControlFocusVisualSecondaryBrush");
@@ -537,12 +538,12 @@ public static class AccessibilityHelper
 
         if (highContrastChanged)
         {
-            try { App.MainWindowInstance?.UpdateTheme(); } catch { }
-            try { ThemeHelper.RefreshThemeBindings(); } catch { }
+            try { App.MainWindowInstance?.UpdateTheme(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { ThemeHelper.RefreshThemeBindings(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else if (colorBlindChanged || colorBlindToggled)
         {
-            try { ThemeHelper.RefreshThemeBindings(); } catch { }
+            try { ThemeHelper.RefreshThemeBindings(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (colorBlindToggled)
@@ -553,11 +554,11 @@ public static class AccessibilityHelper
                     Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo,
                     refreshUiTheming: true);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else if (colorBlindChanged && isColorBlindActive)
         {
-            try { App.MainWindowInstance?.SyncFrameServerVideoSurface(); } catch { }
+            try { App.MainWindowInstance?.SyncFrameServerVideoSurface(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -685,7 +686,7 @@ public static class AccessibilityHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplySettingsRecursive(FrameworkElement element, AppSettings settings)
@@ -714,7 +715,7 @@ public static class AccessibilityHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyElementSettings(FrameworkElement element, AppSettings settings)
@@ -874,7 +875,7 @@ public static class AccessibilityHelper
             else
                 obj.SetValue(property, snapshot.LocalFontSize);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -1013,7 +1014,7 @@ public static class AccessibilityHelper
             AutoReadState.PendingCts?.Dispose();
             AutoReadState.PendingCts = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -1023,11 +1024,11 @@ public static class AccessibilityHelper
                 AutoReadState.Player.Source = null;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        try { AutoReadState.ActiveSource?.Dispose(); } catch { }
+        try { AutoReadState.ActiveSource?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         AutoReadState.ActiveSource = null;
-        try { AutoReadState.ActiveStream?.Dispose(); } catch { }
+        try { AutoReadState.ActiveStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         AutoReadState.ActiveStream = null;
     }
 
@@ -1092,7 +1093,7 @@ public static class AccessibilityHelper
                     announcement,
                     "FocusedControl");
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (IsExternalScreenReaderActive())
             {
@@ -1149,8 +1150,8 @@ public static class AccessibilityHelper
                     player.Source = nextSource;
                     player.Play();
 
-                    try { prevSource?.Dispose(); } catch { }
-                    try { prevStream?.Dispose(); } catch { }
+                    try { prevSource?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { prevStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 catch
                 {
@@ -1313,7 +1314,7 @@ public static class AccessibilityHelper
                 current = VisualTreeHelper.GetParent(current);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 
@@ -1337,7 +1338,7 @@ public static class AccessibilityHelper
                 App.MainWindowContent.Resources.Remove(key);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void UpdateResource(string key, object value)
@@ -1378,7 +1379,7 @@ public static class AccessibilityHelper
                 dictionary[key] = new SolidColorBrush(color);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ClearHighContrastResources()
@@ -1399,7 +1400,7 @@ public static class AccessibilityHelper
                 RemoveBrushResource(App.MainWindowContent.Resources, key);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void RemoveBrushResource(ResourceDictionary dictionary, string key)
@@ -1410,7 +1411,7 @@ public static class AccessibilityHelper
         {
             dictionary.Remove(key);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static Color Mix(Color from, Color to, double amount)

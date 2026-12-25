@@ -47,7 +47,7 @@ internal static class FullscreenPopupTracker
 
     public static void StartFullscreenPopupWatcher()
     {
-        DispatcherQueue? dispatcher = App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue;
+        DispatcherQueue? dispatcher = App.MainDispatcher ?? App.MainWindowContent?.DispatcherQueue;
         if (dispatcher == null)
         {
             return;
@@ -132,7 +132,7 @@ internal static class FullscreenPopupTracker
     {
         try
         {
-            var dispatcher = App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
             if (dispatcher == null) return;
             if (_fullscreenPopupWatcherTimer == null)
             {

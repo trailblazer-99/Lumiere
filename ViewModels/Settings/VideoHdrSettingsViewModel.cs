@@ -15,6 +15,8 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IDisplayManager _displayManager;
     private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IPreviewOverlayController _previewOverlay;
+    private readonly IVideoSettingsBridge _videoBridge;
     private readonly EventHandler _settingsChangedHandler;
     private readonly EventHandler _advancedColorChangedHandler;
     private readonly GpuPreference _launchGpuPreference;
@@ -64,18 +66,25 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
     public string ActiveVideoPipelineSummary => Services.Display.HdrToneMappingCoordinator.DescribeActiveVideoPipeline(
         _settingsService.Current,
         _displayManager,
-        App.Services != null ? AppServices.HdrPipeline : null);
+        App.Services?.GetService(typeof(IHdrPipelineService)) as IHdrPipelineService);
 
     public VideoHdrSettingsViewModel(ISettingsService settingsService, IDisplayManager displayManager)
         : this(settingsService, displayManager, null)
     {
     }
 
-    public VideoHdrSettingsViewModel(ISettingsService settingsService, IDisplayManager displayManager, IUiDispatcherQueue? dispatcherQueue)
+    public VideoHdrSettingsViewModel(
+        ISettingsService settingsService,
+        IDisplayManager displayManager,
+        IUiDispatcherQueue? dispatcherQueue,
+        IPreviewOverlayController? previewOverlay = null,
+        IVideoSettingsBridge? videoBridge = null)
     {
         _settingsService = settingsService;
         _displayManager = displayManager;
-        _dispatcher = dispatcherQueue ?? (App.Services != null ? AppServices.Dispatcher : new UiDispatcherQueue());
+        _dispatcher = dispatcherQueue ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _previewOverlay = previewOverlay ?? (App.Services?.GetService(typeof(IPreviewOverlayController)) as IPreviewOverlayController) ?? new Services.Shell.MainWindowShellAdapter();
+        _videoBridge = videoBridge ?? (App.Services?.GetService(typeof(IVideoSettingsBridge)) as IVideoSettingsBridge) ?? new Services.Shell.MediaSettingsBridge();
         _launchGpuPreference = HardwareDetectionService.GetCurrentWindowsGpuPreference();
 
         SyncFromSettings();
@@ -146,7 +155,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (isSubsequentSync)
         {
             HardwareDetectionService.ApplyGpuPreferenceToWindows(c.PreferredGpu);
-            TryReapplyHdrPipeline();
+            _videoBridge.ReapplyHdrPipeline();
         }
 
         OnPropertyChanged(nameof(SelectedAspectRatioIndex));
@@ -185,17 +194,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.DefaultAspectRatio = value;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedAspectRatioIndex));
-        if (App.Services != null)
-        {
-            try
-            {
-                if (AppServices.PlaybackViewModel != null)
-                {
-                    AppServices.PlaybackViewModel.SelectedAspectRatio = value;
-                }
-            }
-            catch { }
-        }
+        _videoBridge.SetAspectRatio(value);
     }
 
     partial void OnEnableHoverVideoPreviewChanged(bool value)
@@ -203,13 +202,9 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.EnableHoverVideoPreview = value;
         _settingsService.Save();
-        if (!value && App.MainWindowContent != null)
+        if (!value)
         {
-            try
-            {
-                App.MainWindowInstance?.VideoHoverPreviewControl?.DisableAndReleasePreview();
-            }
-            catch { }
+            _previewOverlay.DisableAndReleasePreview();
         }
     }
 
@@ -218,15 +213,9 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.PreciseSeekThumbnails = value;
         _settingsService.Save();
-        if (!value && App.Services != null)
+        if (!value)
         {
-            try
-            {
-                (AppServices.PlaybackViewModel?.Session as PlaybackSession)?.ClearThumbnailCache();
-                AppServices.Playback?.CleanupActiveComposition();
-                MemoryTrimHelper.TrimWorkingSetAsync(delayMs: 100, deep: true);
-            }
-            catch { }
+            _videoBridge.ClearSeekThumbnailCache();
         }
     }
 
@@ -247,7 +236,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedHdrModeIndex));
         OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
-        TryReapplyHdrPipeline();
+        _videoBridge.ReapplyHdrPipeline();
     }
 
     partial void OnSelectedToneMappingModeChanged(ToneMappingMode value)
@@ -257,7 +246,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedToneMappingModeIndex));
         OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
-        TryReapplyHdrPipeline();
+        _videoBridge.ReapplyHdrPipeline();
     }
 
     partial void OnAutoBoostHdrBrightnessChanged(bool value)
@@ -265,7 +254,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.AutoBoostHdrBrightness = value;
         _settingsService.Save();
-        TryReapplyHdrPipeline();
+        _videoBridge.ReapplyHdrPipeline();
     }
 
     partial void OnShowHdrBadgeChanged(bool value)
@@ -274,34 +263,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.ShowHdrBadge = value;
             _settingsService.Save();
-            if (App.Services != null)
-            {
-                try
-                {
-                    if (AppServices.VideoViewModel != null)
-                    {
-                        AppServices.VideoViewModel.ShowHdrBadge = value;
-                    }
-                    AppServices.LumexTelemetryViewModel?.RefreshHdrBadgeVisibility();
-                }
-                catch { }
-            }
+            _videoBridge.SetHdrBadgeVisible(value);
         }
-    }
-
-    private static void TryReapplyHdrPipeline()
-    {
-        if (App.Services == null) return;
-        try
-        {
-            Services.Display.LiquidGlassVideoFrameService.Instance.InvalidateFrostedVideoCache();
-            var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
-            if (player == null) return;
-            Windows.Media.Playback.MediaPlaybackItem? item = null;
-            if (player.Source is Windows.Media.Playback.MediaPlaybackItem mpi) item = mpi;
-            else if (player.Source is Windows.Media.Playback.MediaPlaybackList mpl) item = mpl.CurrentItem;
-            AppServices.HdrPipeline?.ConfigurePipeline(player, item);
-        }
-        catch { }
     }
 }

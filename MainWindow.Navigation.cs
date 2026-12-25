@@ -9,6 +9,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Pages;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
@@ -117,7 +118,7 @@ public sealed partial class MainWindow
     {
         if (ContentFrame == null || _isNavigating)
         {
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Aborted: ContentFrame==null({ContentFrame == null}) or _isNavigating({_isNavigating}) for {pageType.Name}");
+            LumiereDiagnosticsLogger.Log($"[MainWindow.NavigateTo] Aborted: ContentFrame==null({ContentFrame == null}) or _isNavigating({_isNavigating}) for {pageType.Name}");
             return;
         }
         if (NavigationService.IsStreamingSection(pageType))
@@ -176,18 +177,18 @@ public sealed partial class MainWindow
                     MemoryTrimHelper.TrimWorkingSetAsync(300);
                 }
             }
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
+            LumiereDiagnosticsLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
             bool navSuccess = ContentFrame.Navigate(pageType, parameter, infoOverride);
             if (!navSuccess)
             {
                 _streamingHierarchy.ClearPendingRootReset();
             }
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] ContentFrame.Navigate returned {navSuccess}");
+            LumiereDiagnosticsLogger.Log($"[MainWindow.NavigateTo] ContentFrame.Navigate returned {navSuccess}");
         }
         catch (Exception ex)
         {
             _streamingHierarchy.ClearPendingRootReset();
-            AntiGravityLogger.Log($"[MainWindow.NavigateTo] Exception during navigate: {ex}");
+            LumiereDiagnosticsLogger.Log($"[MainWindow.NavigateTo] Exception during navigate: {ex}");
             System.Diagnostics.Debug.WriteLine($"[MainWindow.NavigateTo] Exception during navigate: {ex}");
         }
         finally
@@ -1451,7 +1452,11 @@ public sealed partial class MainWindow
         }
 
         // Preserve visibility if entered directly into a details sub-page with explicit origin recovery.
-        if (!isFs && !isExpandedLeftPane && ContentFrame.Content is StreamingDetailsPage && _streamingDetailsOriginPage != null)
+        if (NavPaneLayoutPolicy.ShouldShowDetailsOriginFallback(
+                isFullscreen: isFs,
+                isExpandedLeftPane: isExpandedLeftPane,
+                isDetailsPage: ContentFrame.Content is StreamingDetailsPage,
+                hasOriginPage: _streamingDetailsOriginPage != null))
         {
             return true;
         }
@@ -1552,7 +1557,10 @@ public sealed partial class MainWindow
                 }
 
                 // PaneDisplayMode
-                NavigationViewPaneDisplayMode desiredDisplayMode = targetDisplayMode ?? (isStreaming ? NavigationViewPaneDisplayMode.LeftCompact : (IsAppMaximized ? NavigationViewPaneDisplayMode.Left : NavigationViewPaneDisplayMode.LeftCompact));
+                NavigationViewPaneDisplayMode desiredDisplayMode = targetDisplayMode
+                    ?? (NavPaneLayoutPolicy.ResolvePaneLayoutMode(isStreaming, IsAppMaximized) == NavPaneLayoutPolicy.PaneLayoutMode.Left
+                        ? NavigationViewPaneDisplayMode.Left
+                        : NavigationViewPaneDisplayMode.LeftCompact);
                 if (!isVideo && RootNavigationView.PaneDisplayMode != desiredDisplayMode)
                 {
                     RootNavigationView.PaneDisplayMode = desiredDisplayMode;
@@ -1636,7 +1644,7 @@ public sealed partial class MainWindow
     private void OnContentFrameNavigationFailed(object sender, NavigationFailedEventArgs e)
     {
         _streamingHierarchy.ClearPendingRootReset();
-        AntiGravityLogger.Log($"[OnContentFrameNavigationFailed] {e.SourcePageType?.Name} failed: {e.Exception}");
+        LumiereDiagnosticsLogger.Log($"[OnContentFrameNavigationFailed] {e.SourcePageType?.Name} failed: {e.Exception}");
         System.Diagnostics.Debug.WriteLine($"[OnContentFrameNavigationFailed] {e.SourcePageType?.Name} failed: {e.Exception}");
         e.Handled = true;
         _isNavigating = false;
@@ -1644,7 +1652,7 @@ public sealed partial class MainWindow
 
     private void OnContentFrameNavigated(object sender, NavigationEventArgs e)
     {
-        AntiGravityLogger.Log($"[OnContentFrameNavigated] Successfully navigated to {e.SourcePageType?.Name}");
+        LumiereDiagnosticsLogger.Log($"[OnContentFrameNavigated] Successfully navigated to {e.SourcePageType?.Name}");
         if (ContentFrame == null) return;
         Helpers.StartupProfiler.Mark("Navigated.Start");
         bool isHistoryStep = e.NavigationMode == NavigationMode.Back || e.NavigationMode == NavigationMode.Forward;
@@ -1926,7 +1934,7 @@ public sealed partial class MainWindow
 
     public async Task NavigateToStreamingDetailsAsync(string? targetId = null)
     {
-        AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Starting. Passed targetId='{targetId}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
+        LumiereDiagnosticsLogger.Log($"[NavigateToStreamingDetailsAsync] Starting. Passed targetId='{targetId}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
         try
         {
             // 1. Capture target and preferred region before tearing down any playback or clearing session state
@@ -1953,7 +1961,7 @@ public sealed partial class MainWindow
                 ? (target, region)
                 : null;
 
-            AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Resolved target='{target}', region='{region}'");
+            LumiereDiagnosticsLogger.Log($"[NavigateToStreamingDetailsAsync] Resolved target='{target}', region='{region}'");
 
             // 2. Hide all metadata overlays immediately
             HideMetadataOverlayGlobal();
@@ -1967,7 +1975,7 @@ public sealed partial class MainWindow
 
             if (isFs)
             {
-                AntiGravityLogger.Log("[NavigateToStreamingDetailsAsync] Exiting fullscreen mode...");
+                LumiereDiagnosticsLogger.Log("[NavigateToStreamingDetailsAsync] Exiting fullscreen mode...");
                 await SetFullScreenModeAsync(false);
             }
 
@@ -2006,18 +2014,18 @@ public sealed partial class MainWindow
             _isNavigating = false; // ensure clean navigation state
             if (navParam != null)
             {
-                AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Navigating to StreamingDetailsPage with parameter tuple ({target}, {region})");
+                LumiereDiagnosticsLogger.Log($"[NavigateToStreamingDetailsAsync] Navigating to StreamingDetailsPage with parameter tuple ({target}, {region})");
                 NavigateTo(typeof(StreamingDetailsPage), navParam);
             }
             else
             {
-                AntiGravityLogger.Log("[NavigateToStreamingDetailsAsync] No target found; navigating to StreamingMoviesPage fallback");
+                LumiereDiagnosticsLogger.Log("[NavigateToStreamingDetailsAsync] No target found; navigating to StreamingMoviesPage fallback");
                 NavigateTo(typeof(StreamingMoviesPage));
             }
         }
         catch (Exception ex)
         {
-            AntiGravityLogger.Log($"[NavigateToStreamingDetailsAsync] Exception: {ex}");
+            LumiereDiagnosticsLogger.Log($"[NavigateToStreamingDetailsAsync] Exception: {ex}");
             System.Diagnostics.Debug.WriteLine($"[NavigateToStreamingDetailsAsync] Exception: {ex}");
         }
     }

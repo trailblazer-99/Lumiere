@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using LumiereMediaPlayer.Helpers;
 using Windows.Devices.Enumeration;
 using Windows.Media.Audio;
 using Windows.Media.Core;
@@ -116,7 +117,7 @@ public sealed class AudioGraphDspEngine : IDisposable
 
                 if (position > TimeSpan.Zero)
                 {
-                    try { _activeInputNode.Seek(position); } catch { }
+                    try { _activeInputNode.Seek(position); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 ApplyPlaybackRateInternal(_activeInputNode, playbackRate);
@@ -128,7 +129,7 @@ public sealed class AudioGraphDspEngine : IDisposable
                     ApplyPlaybackRateInternal(_activeInputNode, playbackRate);
                     if (Math.Abs((_activeInputNode.Position - position).TotalMilliseconds) > 90)
                     {
-                        try { _activeInputNode.Seek(position); } catch { }
+                        try { _activeInputNode.Seek(position); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
             }
@@ -265,7 +266,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             if (_activeInputNode != null)
                 _activeInputNode.OutgoingGain = Math.Clamp(incomingGain, 0.0, 1.0);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void CompleteCrossfade()
@@ -276,7 +277,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             if (_activeInputNode != null)
                 _activeInputNode.OutgoingGain = 1.0;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void SetVolumeAndMute(double volumePercent, bool isMuted)
@@ -296,7 +297,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             _graph.Start();
             _isPlaying = true;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void Pause()
@@ -307,7 +308,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             _outgoingCrossfadeNode?.Stop();
             _activeInputNode?.Stop();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }
 
     public void Seek(TimeSpan position)
@@ -317,7 +318,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             if (_activeInputNode == null) return;
             _activeInputNode.Seek(position < TimeSpan.Zero ? TimeSpan.Zero : position);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void SetPlaybackRate(double rate)
@@ -350,7 +351,7 @@ public sealed class AudioGraphDspEngine : IDisposable
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void ReleaseSource()
@@ -400,7 +401,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             {
                 result.Graph.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
 
             settings.EncodingProperties = Windows.Media.MediaProperties.AudioEncodingProperties.CreatePcm(48000, 2, 16);
             result = await AudioGraph.CreateAsync(settings).AsTask(ct).ConfigureAwait(false);
@@ -477,7 +478,7 @@ public sealed class AudioGraphDspEngine : IDisposable
         {
             if (_masterSubmix != null)
             {
-                try { _activeInputNode.RemoveOutgoingConnection(_masterSubmix); } catch { }
+                try { _activeInputNode.RemoveOutgoingConnection(_masterSubmix); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
             _activeInputNode.AddOutgoingConnection(submix);
         }
@@ -486,15 +487,15 @@ public sealed class AudioGraphDspEngine : IDisposable
         {
             if (_masterSubmix != null)
             {
-                try { _outgoingCrossfadeNode.RemoveOutgoingConnection(_masterSubmix); } catch { }
+                try { _outgoingCrossfadeNode.RemoveOutgoingConnection(_masterSubmix); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
             _outgoingCrossfadeNode.AddOutgoingConnection(submix);
         }
 
         if (_masterSubmix != null)
         {
-            try { _masterSubmix.RemoveOutgoingConnection(_outputNode); } catch { }
-            try { _masterSubmix.Dispose(); } catch { }
+            try { _masterSubmix.RemoveOutgoingConnection(_outputNode); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            try { _masterSubmix.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         _masterSubmix = submix;
@@ -508,14 +509,14 @@ public sealed class AudioGraphDspEngine : IDisposable
         bool wasGraphRunning = _isPlaying;
         if (wasGraphRunning)
         {
-            try { _graph.Stop(); } catch { }
+            try { _graph.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         AttachFreshSubmixInternal(profile);
 
         if (wasGraphRunning)
         {
-            try { _graph.Start(); } catch { }
+            try { _graph.Start(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -618,7 +619,7 @@ public sealed class AudioGraphDspEngine : IDisposable
                 _outputNode.OutgoingGain = _isMuted ? 0.0 : _volumeScalar;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyPlaybackRateInternal(MediaSourceAudioInputNode? node, double rate)
@@ -628,7 +629,7 @@ public sealed class AudioGraphDspEngine : IDisposable
         {
             node.PlaybackSpeedFactor = Math.Clamp(double.IsFinite(rate) ? rate : 1.0, 0.25, 4.0);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static async Task<MediaSource?> CreateMediaSourceAsync(string pathOrUri, string? falId, CancellationToken ct)
@@ -652,7 +653,7 @@ public sealed class AudioGraphDspEngine : IDisposable
                 file = await Windows.Storage.AccessCache.StorageApplicationPermissions.FutureAccessList.GetFileAsync(falId).AsTask(ct).ConfigureAwait(false);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (file == null)
         {
@@ -660,7 +661,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             {
                 file = await StorageFile.GetFileFromPathAsync(playablePath).AsTask(ct).ConfigureAwait(false);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         return file != null ? MediaSource.CreateFromStorageFile(file) : null;
@@ -675,12 +676,12 @@ public sealed class AudioGraphDspEngine : IDisposable
         _activeInputNode = null;
         if (node != null)
         {
-            try { node.Stop(); } catch { }
+            try { node.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             if (_masterSubmix != null)
             {
-                try { node.RemoveOutgoingConnection(_masterSubmix); } catch { }
+                try { node.RemoveOutgoingConnection(_masterSubmix); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
-            try { node.Dispose(); } catch { }
+            try { node.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         var ms = _activeMediaSource;
@@ -694,12 +695,12 @@ public sealed class AudioGraphDspEngine : IDisposable
         _outgoingCrossfadeNode = null;
         if (node != null)
         {
-            try { node.Stop(); } catch { }
+            try { node.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             if (_masterSubmix != null)
             {
-                try { node.RemoveOutgoingConnection(_masterSubmix); } catch { }
+                try { node.RemoveOutgoingConnection(_masterSubmix); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
-            try { node.Dispose(); } catch { }
+            try { node.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         var ms = _outgoingCrossfadeMediaSource;
@@ -715,7 +716,7 @@ public sealed class AudioGraphDspEngine : IDisposable
             ms.Reset();
             ms.Dispose();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }
 
     private void ReleaseGraphInternal()
@@ -729,24 +730,24 @@ public sealed class AudioGraphDspEngine : IDisposable
         {
             if (_outputNode != null)
             {
-                try { submix.RemoveOutgoingConnection(_outputNode); } catch { }
+                try { submix.RemoveOutgoingConnection(_outputNode); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
-            try { submix.Dispose(); } catch { }
+            try { submix.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         var output = _outputNode;
         _outputNode = null;
         if (output != null)
         {
-            try { output.Dispose(); } catch { }
+            try { output.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
 
         var graph = _graph;
         _graph = null;
         if (graph != null)
         {
-            try { graph.Stop(); } catch { }
-            try { graph.Dispose(); } catch { }
+            try { graph.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            try { graph.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         }
     }
 
@@ -762,7 +763,7 @@ public sealed class AudioGraphDspEngine : IDisposable
         }
         finally
         {
-            try { _syncLock.Release(); } catch { }
+            try { _syncLock.Release(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _syncLock.Dispose();
         }
     }

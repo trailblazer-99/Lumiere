@@ -1,6 +1,7 @@
 using System;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
@@ -15,8 +16,9 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IShellChromeService _shellChrome;
     private readonly EventHandler _settingsChangedHandler;
-    private readonly Microsoft.UI.Xaml.DispatcherTimer? _geminiKeyDebounceTimer;
+    private readonly DebounceScheduler _geminiKeyDebounceTimer;
     private bool _hasPendingGeminiKeySave;
     private bool _isSyncing;
 
@@ -96,24 +98,19 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     {
     }
 
-    public StreamingSettingsViewModel(ISettingsService settingsService, IUiDispatcherQueue? dispatcherQueue)
+    public StreamingSettingsViewModel(ISettingsService settingsService, IUiDispatcherQueue? dispatcherQueue, IShellChromeService? shellChrome = null)
     {
         _settingsService = settingsService;
-        _dispatcher = dispatcherQueue ?? (App.Services != null ? AppServices.Dispatcher : new UiDispatcherQueue());
-        try
-        {
-            _geminiKeyDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-            _geminiKeyDebounceTimer.Tick += (s, e) =>
+        _dispatcher = dispatcherQueue ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _shellChrome = shellChrome ?? (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService) ?? new Services.Shell.MainWindowShellAdapter();
+        _geminiKeyDebounceTimer = new DebounceScheduler(
+            TimeSpan.FromMilliseconds(300),
+            () =>
             {
-                _geminiKeyDebounceTimer.Stop();
                 _hasPendingGeminiKeySave = false;
                 _settingsService.Save();
-            };
-        }
-        catch
-        {
-            // Headless / unit test environment without UI dispatcher
-        }
+            },
+            _dispatcher);
         SyncFromSettings();
         _settingsChangedHandler = (_, _) =>
         {
@@ -139,7 +136,8 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _settingsService.SettingsChanged -= _settingsChangedHandler;
-        _geminiKeyDebounceTimer?.Stop();
+        _geminiKeyDebounceTimer.Cancel();
+        _geminiKeyDebounceTimer.Dispose();
         if (_hasPendingGeminiKeySave)
         {
             _hasPendingGeminiKeySave = false;
@@ -286,7 +284,7 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.AutoHideTransportBarInStreaming = value;
             _settingsService.Save();
-            App.MainWindowInstance?.UpdateTransportBarVisibility();
+            _shellChrome.UpdateTransportBarVisibility();
         }
     }
 
@@ -324,16 +322,7 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.GeminiApiKey = value;
             _hasPendingGeminiKeySave = true;
-            if (_geminiKeyDebounceTimer != null)
-            {
-                _geminiKeyDebounceTimer.Stop();
-                _geminiKeyDebounceTimer.Start();
-            }
-            else
-            {
-                _hasPendingGeminiKeySave = false;
-                _settingsService.Save();
-            }
+            _geminiKeyDebounceTimer.Schedule();
         }
     }
 
@@ -360,7 +349,7 @@ public partial class StreamingSettingsViewModel : ObservableObject, IDisposable
     {
         if (_hasPendingGeminiKeySave)
         {
-            _geminiKeyDebounceTimer?.Stop();
+            _geminiKeyDebounceTimer.Cancel();
             _hasPendingGeminiKeySave = false;
             _settingsService.Save();
         }

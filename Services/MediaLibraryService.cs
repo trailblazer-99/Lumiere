@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 
 namespace LumiereMediaPlayer.Services;
@@ -1030,23 +1031,51 @@ public static class MediaLibraryService
         });
     }
 
+    private static IMediaCatalogStore? _catalogStore;
+
+    /// <summary>
+    /// Pluggable persistence seam for the local media catalog cache.
+    /// Defaults to atomic JSON storage (<c>library_cache.json</c>); can be swapped for
+    /// a SQLite (WAL + FTS5) implementation without changing callers or ViewModels.
+    /// </summary>
+    public static IMediaCatalogStore CatalogStore
+    {
+        get => _catalogStore ??= new Storage.JsonMediaCatalogStore(GetDefaultLibraryCachePath());
+        set => _catalogStore = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    internal static string GetDefaultLibraryCachePath()
+    {
+        if (PackageIdentityHelper.IsPackaged)
+        {
+            try
+            {
+                return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "library_cache.json");
+            }
+            catch (Exception ex)
+            {
+                ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
+            }
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LumiereMediaPlayer",
+            "library_cache.json");
+    }
+
     public static async Task SaveLibraryAsync()
     {
         await _saveSemaphore.WaitAsync();
         try
         {
-            var folder = Windows.Storage.ApplicationData.Current.LocalFolder;
-            var tmpFile = await folder.CreateFileAsync("library_cache.tmp", Windows.Storage.CreationCollisionOption.ReplaceExisting);
-
             List<MediaItem> tracksToSave;
             lock (_lock)
             {
                 tracksToSave = _allTracks.ToList();
             }
 
-            var json = JsonSerializer.Serialize(tracksToSave);
-            await Windows.Storage.FileIO.WriteTextAsync(tmpFile, json);
-            await tmpFile.RenameAsync("library_cache.json", Windows.Storage.NameCollisionOption.ReplaceExisting);
+            await CatalogStore.SaveAsync(tracksToSave).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1062,19 +1091,9 @@ public static class MediaLibraryService
     {
         try
         {
-            var folder = Windows.Storage.ApplicationData.Current.LocalFolder;
-            var item = await folder.TryGetItemAsync("library_cache.json");
-            if (item is not Windows.Storage.StorageFile file)
+            var loadedTracks = await CatalogStore.LoadAsync().ConfigureAwait(false);
+            if (loadedTracks != null && loadedTracks.Count > 0)
             {
-                return;
-            }
-
-            var json = await Windows.Storage.FileIO.ReadTextAsync(file);
-
-            if (!string.IsNullOrWhiteSpace(json))
-            {
-                var loadedTracks = JsonSerializer.Deserialize<List<MediaItem>>(json);
-                if (loadedTracks != null)
                 {
                     bool wasModified = false;
                     var validTracks = loadedTracks.Where(t => !t.IsFolder).ToList();

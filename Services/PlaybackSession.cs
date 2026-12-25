@@ -1338,6 +1338,7 @@ public sealed class PlaybackSession : IPlaybackSession
 
         _selectedSubtitleTrackIndex = -1;
         _hasManualSubtitleOverride = false;
+        SubtitleDelaySeconds = 0;
 
         if (saveLastPlayed)
         {
@@ -4182,6 +4183,7 @@ public sealed class PlaybackSession : IPlaybackSession
             _runtimeAiMatchedPreset = null;
             _selectedSubtitleTrackIndex = -1;
             _hasManualSubtitleOverride = false;
+            SubtitleDelaySeconds = 0;
 
             IMediaPlaybackSource? nextSource = null;
 

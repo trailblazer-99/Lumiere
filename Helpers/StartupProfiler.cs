@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.Helpers;
 
@@ -206,7 +207,7 @@ internal static class StartupProfiler
                     hasReadyToRun);
 
                 Debug.WriteLine(line);
-                AntiGravityLogger.Log(line);
+                LumiereDiagnosticsLogger.Log(line);
 
                 var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
                 RollingFileLogger.Enqueue(

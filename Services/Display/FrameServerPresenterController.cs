@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Threading;
 using LumiereMediaPlayer.Services.Display;
@@ -66,7 +67,7 @@ internal sealed class FrameServerPresenterController : IDisposable
     private static void LogFrameServer(string message)
     {
         System.Diagnostics.Debug.WriteLine(message);
-        Streaming.AntiGravityLogger.Log(message);
+        Diagnostics.LumiereDiagnosticsLogger.Log(message);
     }
 
     public FrameServerPresenterController(
@@ -162,14 +163,14 @@ internal sealed class FrameServerPresenterController : IDisposable
         _frameServerRenderCts = null;
         _frameServerRenderWakeEvent = null;
 
-        try { cts?.Cancel(); } catch { }
-        try { wake?.Set(); } catch { }
+        try { cts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { wake?.Set(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         if (thread != null && thread.IsAlive && Thread.CurrentThread != thread)
         {
-            try { thread.Join(400); } catch { }
+            try { thread.Join(400); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
-        try { wake?.Dispose(); } catch { }
-        try { cts?.Dispose(); } catch { }
+        try { wake?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { cts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     internal void SignalFrameServerRedraw(bool force = false)
@@ -178,7 +179,7 @@ internal sealed class FrameServerPresenterController : IDisposable
         {
             Interlocked.Exchange(ref _frameServerRedrawRequested, 1);
         }
-        try { _frameServerRenderWakeEvent?.Set(); } catch { }
+        try { _frameServerRenderWakeEvent?.Set(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void QueueConfigureFrameServerSwapChainOnUiThread()
@@ -541,7 +542,7 @@ internal sealed class FrameServerPresenterController : IDisposable
                         }
                         else if (!usedFallbackColorBlind && _colorBlindVideoEffect != null)
                         {
-                            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch { }
+                            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             _colorBlindVideoEffect = null;
                             _colorBlindEffectMode = Models.ColorBlindMode.Off;
                         }
@@ -591,7 +592,7 @@ internal sealed class FrameServerPresenterController : IDisposable
             }
             if (_hdrStateSubscribed && App.Services != null)
             {
-                try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch { }
+                try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _hdrStateSubscribed = false;
             }
 
@@ -661,7 +662,7 @@ internal sealed class FrameServerPresenterController : IDisposable
                 AppServices.HdrPipeline.HdrStateChanged += OnHdrStateChangedForPresenter;
                 _hdrStateSubscribed = true;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         _frameServerPanelVisible = true;
@@ -853,7 +854,7 @@ internal sealed class FrameServerPresenterController : IDisposable
     {
         if (_frameServerPanelVisible)
         {
-            try { _frameServerRenderWakeEvent?.Set(); } catch { }
+            try { _frameServerRenderWakeEvent?.Set(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -879,7 +880,7 @@ internal sealed class FrameServerPresenterController : IDisposable
     {
         if (_hdrToneMapEffect != null)
         {
-            try { _hdrToneMapEffect.Source1 = null; _hdrToneMapEffect.Dispose(); } catch { }
+            try { _hdrToneMapEffect.Source1 = null; _hdrToneMapEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _hdrToneMapEffect = null;
             _hdrToneMapDevice = null;
             _lastToneMapParams = null;
@@ -887,13 +888,13 @@ internal sealed class FrameServerPresenterController : IDisposable
         }
         if (_colorBlindVideoEffect != null)
         {
-            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch { }
+            try { _colorBlindVideoEffect.Source = null; _colorBlindVideoEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _colorBlindVideoEffect = null;
             _colorBlindEffectMode = Models.ColorBlindMode.Off;
         }
         if (_frameServerVideoSwapChain != null)
         {
-            try { _frameServerVideoSwapChain.Dispose(); } catch { }
+            try { _frameServerVideoSwapChain.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _frameServerVideoSwapChain = null;
         }
         _frameServerSwapChainPixelW = 0;
@@ -911,7 +912,7 @@ internal sealed class FrameServerPresenterController : IDisposable
         }
         if (_hdrStateSubscribed && App.Services != null)
         {
-            try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch { }
+            try { AppServices.HdrPipeline.HdrStateChanged -= OnHdrStateChangedForPresenter; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _hdrStateSubscribed = false;
         }
         StopFrameServerRenderThread();
@@ -920,7 +921,7 @@ internal sealed class FrameServerPresenterController : IDisposable
             _frameServerSwapChainPanel.SwapChain = null;
             if (_frameServerSwapChainPanel.Parent is Panel parent)
             {
-                try { parent.Children.Remove(_frameServerSwapChainPanel); } catch { }
+                try { parent.Children.Remove(_frameServerSwapChainPanel); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             _frameServerSwapChainPanel = null;
         }

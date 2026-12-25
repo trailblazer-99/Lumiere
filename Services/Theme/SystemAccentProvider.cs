@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
 using Windows.System.Power;
@@ -384,7 +385,7 @@ public static class SystemAccentProvider
     private static void OnDefaultSystemColorValuesChanged()
     {
         InvalidateSystemAccentCache();
-        (App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue)?.TryEnqueue(() =>
+        (App.MainDispatcher ?? App.MainWindowContent?.DispatcherQueue)?.TryEnqueue(() =>
         {
             try
             {
@@ -400,7 +401,7 @@ public static class SystemAccentProvider
                     {
                         ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
                         WindowBackdropManager.ApplyBackdropTheme(appSettings.BackdropType, effectiveElementTheme);
-                        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+                        (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.RefreshTransportBarTheme();
                     }
                     AppIconHelper.UpdateAppIcon();
                 }

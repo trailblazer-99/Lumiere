@@ -67,14 +67,14 @@ public static class FlyoutHelper
 
         if (_translationEnabledPresenters.Remove(presenter) && visual != null)
         {
-            try { visual.StopAnimation("Translation"); } catch { }
+            try { visual.StopAnimation("Translation"); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         try
         {
             presenter.Translation = Vector3.Zero;
             ElementCompositionPreview.SetIsTranslationEnabled(presenter, false);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static readonly ConditionalWeakTable<MenuFlyoutSubItem, DispatcherTimer> _hoverTimers = new();
@@ -346,7 +346,7 @@ public static class FlyoutHelper
 
                     }
 
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 }
 
@@ -434,7 +434,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -534,7 +534,7 @@ public static class FlyoutHelper
                             v.Opacity = animateRoot ? 0.0f : 1.0f;
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else if (GetEnableSmoothAnimation(flyout) && ThemeHelper.IsAnimationEnabled && presenter is not MenuFlyoutPresenter)
 
@@ -559,7 +559,7 @@ public static class FlyoutHelper
 
                     }
 
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 }
                 else if (presenter is MenuFlyoutPresenter)
@@ -575,7 +575,7 @@ public static class FlyoutHelper
                             v.Opacity = (GetEnableSmoothAnimation(flyout) && ThemeHelper.IsAnimationEnabled) ? 0.0f : 1.0f;
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
             }
@@ -616,7 +616,7 @@ public static class FlyoutHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnFlyoutOpenedForBackdrop(object? sender, object e)
@@ -671,7 +671,7 @@ public static class FlyoutHelper
 
                 }
 
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             }
 
@@ -868,7 +868,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -1064,7 +1064,7 @@ public static class FlyoutHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1147,13 +1147,13 @@ public static class FlyoutHelper
                     visual.Scale = Vector3.One;
                     presenter.IsHitTestVisible = true;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 onCompleted();
             }
 
             batch.Completed += (s, e) =>
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 flyout.DispatcherQueue?.TryEnqueue(HandleCompletion);
             };
 
@@ -1279,7 +1279,7 @@ public static class FlyoutHelper
                     fp.IsDefaultShadowEnabled = true;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else
         {
@@ -1311,7 +1311,7 @@ public static class FlyoutHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1464,7 +1464,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
 
@@ -1480,7 +1480,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (enableLiquidGlass && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
         {
@@ -1530,7 +1530,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -1726,7 +1726,7 @@ public static class FlyoutHelper
                         _activeHoverTimers.Remove(timer);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             _fastSubItems.Clear();
         }
@@ -1761,7 +1761,7 @@ public static class FlyoutHelper
                 };
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void RecordMenuItemClick()
@@ -1790,7 +1790,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         ThemeHelper.StartFullscreenPopupWatcher();
         ThemeHelper.ProcessFullscreenPopups();
@@ -1828,7 +1828,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -1854,7 +1854,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return false;
 
@@ -1884,7 +1884,7 @@ public static class FlyoutHelper
 
         }
 
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
     }
 
@@ -1915,7 +1915,7 @@ public static class FlyoutHelper
                 FindVisualChildrenInternal(child, results);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject
@@ -1932,7 +1932,7 @@ public static class FlyoutHelper
                 if (desc != null) return desc;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 

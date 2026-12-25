@@ -162,7 +162,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 {
                     parent = VisualTreeHelper.GetParent(current);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (parent == null && current is FrameworkElement fe)
                 {
@@ -185,19 +185,19 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         InitializeComponent();
         StartupProfiler.Mark("VHover.InitComp");
 
-        _loopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _loopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.LoopIntervalMs) };
         _loopTimer.Tick += OnLoopTimerTick;
 
-        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.ExitGraceMs) };
         _exitGraceTimer.Tick += OnExitGraceTimerTick;
 
-        _videoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _videoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.VideoStartDelayMs) };
         _videoStartTimer.Tick += OnVideoStartTimerTick;
 
-        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.WatchdogIntervalMs) };
         _watchdogTimer.Tick += OnWatchdogTimerTick;
 
-        _neighborHandoffTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+        _neighborHandoffTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.NeighborHandoffDelayMs) };
         _neighborHandoffTimer.Tick += OnNeighborHandoffTimerTick;
 
         _playbackViewModelPropertyChangedHandler = OnPlaybackViewModelPropertyChanged;
@@ -236,7 +236,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             var player = GetOrCreateSharedPlayer();
             PreviewVideoPlayer.SetMediaPlayer(player);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (_playbackViewModelPropertyChangedHandler == null)
         {
@@ -275,10 +275,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             if (_sharedPlayer != null)
             {
                 DetachPlayerEvents(_sharedPlayer);
-                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                try { _sharedPlayer.Pause(); } catch { }
-                try { _sharedPlayer.Source = null; } catch { }
-                try { _sharedPlayer.Dispose(); } catch { }
+                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _sharedPlayer = null;
             }
         }
@@ -327,10 +327,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             if (_sharedPlayer != null)
             {
                 DetachPlayerEvents(_sharedPlayer);
-                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                try { _sharedPlayer.Pause(); } catch { }
-                try { _sharedPlayer.Source = null; } catch { }
-                try { _sharedPlayer.Dispose(); } catch { }
+                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _sharedPlayer = null;
             }
         }
@@ -365,7 +365,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     recoverOpacity = Math.Clamp(existingVisual.Opacity, 0.25f, 0.95f);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Capture outgoing card snapshot before clearing state so Card A collapses cleanly in-place
@@ -390,7 +390,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     previewBorderVisualOp = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder)?.Opacity ?? 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool usePrimaryPoster = PreviewPosterBorder == null ||
                                     (PreviewPosterBorder.Opacity >= 0.5 && previewBorderVisualOp >= 0.5f);
@@ -423,7 +423,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var ev = ElementCompositionPreview.GetElementVisual(CardBorder);
                 if (ev != null) outgoingStartOpacity = Math.Clamp(ev.Opacity, 0.0f, 1.0f);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Cancel any active morph / closing / collapse transition before setting up the new card
@@ -456,18 +456,18 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     vpVisual.Opacity = 0.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Safely unhook previous source card selection listener & restore covered title visibility
         if (_activeSourceCard != null)
         {
-            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             if (!wasSameCard)
             {
-                try { _activeSourceCard.ResetHoverVisuals(); } catch { }
+                try { _activeSourceCard.ResetHoverVisuals(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
-            try { _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged; } catch { }
+            try { _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeSourceCard = null;
         }
 
@@ -475,8 +475,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (_sharedPlayer != null)
         {
             DetachPlayerEvents(_sharedPlayer);
-            try { _sharedPlayer.Pause(); } catch { }
-            try { _sharedPlayer.Source = null; } catch { }
+            try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         CleanupActiveSources();
@@ -484,7 +484,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         // 2. Cancel previous load safely
         var oldCts = _loadCts;
         _loadCts = new CancellationTokenSource();
-        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         _previewOpenTime = DateTime.UtcNow;
         _isPointerInsideHost = true;
@@ -512,7 +512,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         _activeSourceCard = sourceCard;
         _activeItem = item;
-        try { sourceCard.SetHoveredTitleHidden(true); } catch { }
+        try { sourceCard.SetHoveredTitleHidden(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         UpdateHoveredSourceMask(sourceCard);
 
         double srcWidth = sourceCard.ActualWidth > 0
@@ -851,7 +851,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 player.Volume = 0.0;
                 player.IsMuted = true;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             DetachPlayerEvents(player);
             CleanupActiveSources();
@@ -861,9 +861,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             var mediaResult = await PreviewPlaybackCoordinator.CreateMediaSourceForPathAsync(path, ct);
             if (ct.IsCancellationRequested || !IsPreviewActive || loadGen != Volatile.Read(ref _playbackLoadGeneration) || mediaResult.Source == null)
             {
-                try { mediaResult.Source?.Dispose(); } catch { }
-                try { mediaResult.RandomAccessStream?.Dispose(); } catch { }
-                try { mediaResult.FileStream?.Dispose(); } catch { }
+                try { mediaResult.Source?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { mediaResult.RandomAccessStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { mediaResult.FileStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 return;
             }
 
@@ -880,7 +880,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var current = Interlocked.Exchange(ref _activeMediaOpenedHandler, null);
                 if (current != null)
                 {
-                    try { sender.MediaOpened -= current; } catch { }
+                    try { sender.MediaOpened -= current; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (ct.IsCancellationRequested || loadGen != Volatile.Read(ref _playbackLoadGeneration)) return;
@@ -901,7 +901,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                 natW = session.NaturalVideoWidth;
                                 natH = session.NaturalVideoHeight;
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                             if (natW > 0 && natH > 0)
                             {
@@ -925,13 +925,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                     }
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                             try
                             {
                                 session.Position = _previewStart;
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
 
                         try
@@ -941,7 +941,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                             player.Play();
                             _previewPlayInitiatedUtc = DateTime.UtcNow;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                         _isPreviewPlaybackFinished = false;
                         EnsureHardwareRoundedClip();
@@ -973,7 +973,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var current = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
                 if (current != null)
                 {
-                    try { sender.MediaFailed -= current; } catch { }
+                    try { sender.MediaFailed -= current; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 Debug.WriteLine($"[VideoHoverPreview] MediaPlayer error: {args.Error} ({args.ErrorMessage})");
             };
@@ -1235,7 +1235,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 UpdateSelectionVisuals(true);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static (Brush Bg, Brush Border) GetPreviewActionButtonColors(bool isLight)
@@ -1386,7 +1386,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 return;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
     }
@@ -1504,10 +1504,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         if (targetVisual != null && clipSlot != null && ReferenceEquals(targetVisual.Clip, clipSlot))
         {
-            try { targetVisual.Clip = null; } catch { }
+            try { targetVisual.Clip = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
-        try { geomSlot?.Dispose(); } catch { }
-        try { clipSlot?.Dispose(); } catch { }
+        try { geomSlot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { clipSlot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         geomSlot = null;
         clipSlot = null;
     }
@@ -1662,7 +1662,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
                 RootContainer.UpdateLayout();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         cardVisual.CenterPoint = spec.CenterPoint;
@@ -1756,10 +1756,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     spec.OnCompleted?.Invoke();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         };
         batch.End();
@@ -1782,12 +1782,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 if (_backdropOpenedHandler != null) bmp.ImageOpened -= _backdropOpenedHandler;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 if (_backdropFailedHandler != null) bmp.ImageFailed -= _backdropFailedHandler;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         _backdropOpenedHandler = null;
         _backdropFailedHandler = null;
@@ -1805,7 +1805,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 pv.Opacity = (float)opacity;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         PreviewPosterBorder.Opacity = opacity;
     }
 
@@ -1854,10 +1854,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         if (PreviousPosterBrush != null) PreviousPosterBrush.ImageSource = null;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
-                    try { batch.Dispose(); } catch { }
+                    try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -2068,7 +2068,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
             });
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     internal static int SelectNextGhostSlotIndex(bool primaryActive, bool secondaryActive, ref int roundRobinCursor) =>
@@ -2213,7 +2213,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             slot.Root.Visibility = Visibility.Collapsed;
             slot.PosterBrush.ImageSource = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ClearGhostOverlay()
@@ -2283,7 +2283,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             slot.Root.Margin = new Thickness(oldLeft, oldTop, 0, 0);
             slot.Root.Visibility = Visibility.Visible;
 
-            try { RootContainer.UpdateLayout(); } catch { }
+            try { RootContainer.UpdateLayout(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var ghostVisual = ElementCompositionPreview.GetElementVisual(slot.Root);
             if (ghostVisual == null)
@@ -2375,10 +2375,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         ClearGhostSlot(slot);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
-                    try { batch.Dispose(); } catch { }
+                    try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -2416,7 +2416,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     visual.Opacity = 1.0f;
                     PreviewVideoPlayer.Opacity = 1.0;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
                     batch.Dispose();
@@ -2559,7 +2559,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     return true;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         return false;
@@ -2606,7 +2606,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                     return card;
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                         break;
                     }
@@ -2614,7 +2614,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -2659,7 +2659,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 return;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         CancelNeighborHandoff();
         _isPointerInsideHost = false;
@@ -2794,13 +2794,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     private bool IsCursorOverHostOrSourceCard()
     {
-        if (Visibility != Visibility.Visible || _isClosingAnimated) return false;
-        if (_isFlyoutOpen || _isExpanded || _isCollapsingToCompact) return true;
-
-        // Grace window: cover only the entrance morph duration before watchdog checks pointer bounds
-        if ((DateTime.UtcNow - _previewOpenTime).TotalMilliseconds < 260)
+        var retention = HoverIntentPolicy.EvaluateRetentionBeforeHitTest(
+            isVisible: Visibility == Visibility.Visible,
+            isClosingAnimated: _isClosingAnimated,
+            isFlyoutOpen: _isFlyoutOpen,
+            isExpanded: _isExpanded,
+            isCollapsingToCompact: _isCollapsingToCompact,
+            elapsedSinceOpenMs: (DateTime.UtcNow - _previewOpenTime).TotalMilliseconds);
+        if (retention.HasValue)
         {
-            return true;
+            return retention.Value;
         }
 
         try
@@ -2903,7 +2906,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 _sharedPlayer?.Pause();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             EnsureHardwareRoundedClip();
             PreviewPosterBorder.Opacity = 1.0;
@@ -2940,7 +2943,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 player.MediaOpened -= opened;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             var failed = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
@@ -2949,12 +2952,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 player.MediaFailed -= failed;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             player.MediaEnded -= OnPlayerMediaEnded;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void CleanupActiveSources()
@@ -2964,26 +2967,26 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             if (_sharedPlayer != null)
             {
-                try { _sharedPlayer.Source = null; } catch { }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
-            try { _activeMediaSource?.Dispose(); } catch { }
+            try { _activeMediaSource?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeMediaSource = null;
 
             if (_activeRandomAccessStream != null)
             {
-                try { _activeRandomAccessStream.Dispose(); } catch { }
+                try { _activeRandomAccessStream.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _activeRandomAccessStream = null;
             }
 
             if (_activeFileStream != null)
             {
-                try { _activeFileStream.Dispose(); } catch { }
+                try { _activeFileStream.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _activeFileStream = null;
             }
             _currentlyLoadedPath = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void HidePreview() => ClosePreview();
@@ -3018,9 +3021,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             var oldCts = _loadCts;
             _loadCts = null;
-            try { oldCts?.Cancel(); } catch { }
+            try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-            try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+            try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _pendingHoverEpisode = null;
 
             _videoStartTimer.Stop();
@@ -3032,7 +3035,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 if (_sharedPlayer != null)
                 {
-                    try { _sharedPlayer.Pause(); } catch { }
+                    try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             if (LoopProgressBar != null)
@@ -3042,7 +3045,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             if (_activeSourceCard != null)
             {
-                try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+                try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
 
@@ -3165,9 +3168,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         var oldCts = _loadCts;
         _loadCts = null;
-        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+        try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pendingHoverEpisode = null;
         _currentlyLoadedPath = null;
 
@@ -3178,7 +3181,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         if (_activeSourceCard != null)
         {
-            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged;
         }
         Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
@@ -3219,7 +3222,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         ClearEpisodesList();
         ApplyHoverCornerGeometry();
@@ -3235,7 +3238,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     metaVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (MediaRowDefinition != null) MediaRowDefinition.Height = new GridLength(180);
         if (TitleText != null) TitleText.FontSize = 13;
@@ -3257,7 +3260,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     bdVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -3280,9 +3283,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 if (_sharedPlayer != null)
                 {
                     DetachPlayerEvents(_sharedPlayer);
-                    try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                    try { _sharedPlayer.Pause(); } catch { }
-                    try { _sharedPlayer.Source = null; } catch { }
+                    try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             PreviewVideoPlayer.Opacity = 0.0;
@@ -3305,10 +3308,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     visual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             UpdateSelectionVisuals(false);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         CleanupActiveSources();
         UpdateBottomGlassRefractionHost(false);
@@ -3364,7 +3367,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     {
                         session.Position = _previewStart;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -3613,7 +3616,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 {
                     PopulateEpisodesList(seriesItem);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 App.MainDispatcher?.TryEnqueue(() => UpdateEpisodeScrollButtons());
             }
@@ -3735,7 +3738,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         EnsureHardwareRoundedClip();
                         FadeInVideoPlayer();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -3820,7 +3823,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     bdVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         CardBorder.HorizontalAlignment = HorizontalAlignment.Left;
@@ -3855,12 +3858,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         ApplyBackdropTheming();
         EnsureHardwareRoundedClip();
-        try { CardBorder.UpdateLayout(); } catch { }
+        try { CardBorder.UpdateLayout(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (MetadataContainerBorder != null)
         {
@@ -4278,14 +4281,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 EpisodesListPanel.Children.Add(card);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ClearEpisodesList()
     {
-        try { _episodesThumbnailCts?.Cancel(); } catch { }
+        try { _episodesThumbnailCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _episodesThumbnailCts = null;
-        try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+        try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pendingHoverEpisode = null;
 
         if (EpisodesListPanel != null)
@@ -4520,7 +4523,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         _pendingHoverEpisode = episode;
         if (_episodeHoverDebounceTimer == null)
         {
-            _episodeHoverDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _episodeHoverDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.EpisodeHoverDebounceMs) };
             _episodeHoverDebounceTimer.Tick += (s, e) =>
             {
                 _episodeHoverDebounceTimer.Stop();
@@ -4928,7 +4931,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 });
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void UpdateSelectionVisuals(bool isSelected)
@@ -4978,7 +4981,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         EventHandler<object>? onClosed = null;
         onClosed = (s, args) =>
         {
-            try { flyout.Closed -= onClosed; } catch { }
+            try { flyout.Closed -= onClosed; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _isFlyoutOpen = false;
         };
         flyout.Closed += onClosed;
@@ -5004,7 +5007,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         EventHandler<object>? onRightClosed = null;
         onRightClosed = (s, args) =>
         {
-            try { flyout.Closed -= onRightClosed; } catch { }
+            try { flyout.Closed -= onRightClosed; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _isFlyoutOpen = false;
         };
         flyout.Closed += onRightClosed;

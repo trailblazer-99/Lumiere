@@ -252,14 +252,18 @@ public sealed partial class TransportBar
                     {
                         try
                         {
-                            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(extSub.FilePath);
-                            var timedTextSource = Windows.Media.Core.TimedTextSource.CreateFromStream(await storageFile.OpenReadAsync());
-                            playbackItem.Source.ExternalTimedTextSources.Add(timedTextSource);
-                            await Task.Delay(200);
-                            if (playbackItem.TimedMetadataTracks.Count > 0)
-                            {
-                                playback.SetSubtitleTrack(playbackItem.TimedMetadataTracks.Count - 1);
-                            }
+                            var fileStream = System.IO.File.OpenRead(extSub.FilePath);
+                            var subStream = System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(fileStream);
+                            string videoStem = System.IO.Path.GetFileNameWithoutExtension(currentPath ?? string.Empty);
+                            string subStem = System.IO.Path.GetFileNameWithoutExtension(extSub.FilePath);
+                            string lang = Services.Playback.PlaybackChapterService.InferSubtitleLanguage(subStem, videoStem);
+                            await Services.Playback.PlaybackChapterService.LoadAndActivateExternalSubtitleAsync(
+                                playbackItem,
+                                subStream,
+                                fileStream,
+                                System.IO.Path.GetFileName(extSub.FilePath),
+                                lang,
+                                playback.SetSubtitleTrack);
                         }
                         catch { }
                     };
@@ -394,15 +398,17 @@ public sealed partial class TransportBar
                 var playback = AppServices.PlaybackViewModel.Session;
                 if (playback.MediaPlayer.Source is MediaPlaybackItem playbackItem)
                 {
-                    var timedTextSource = Windows.Media.Core.TimedTextSource.CreateFromStream(await file.OpenReadAsync());
-                    playbackItem.Source.ExternalTimedTextSources.Add(timedTextSource);
-
-                    await Task.Delay(250);
-                    var tracks = playbackItem.TimedMetadataTracks;
-                    if (tracks.Count > 0)
-                    {
-                        playback.SetSubtitleTrack(tracks.Count - 1);
-                    }
+                    var subStream = await file.OpenReadAsync();
+                    string lang = Services.Playback.PlaybackChapterService.InferSubtitleLanguage(
+                        System.IO.Path.GetFileNameWithoutExtension(file.Name),
+                        System.IO.Path.GetFileNameWithoutExtension(AppServices.PlaybackViewModel.CurrentTrack?.SourcePath ?? string.Empty));
+                    await Services.Playback.PlaybackChapterService.LoadAndActivateExternalSubtitleAsync(
+                        playbackItem,
+                        subStream,
+                        extraDisposable: null,
+                        file.Name,
+                        lang,
+                        playback.SetSubtitleTrack);
                 }
             }
         }

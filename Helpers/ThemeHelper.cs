@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -198,7 +198,7 @@ public static class ThemeHelper
                     App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -282,9 +282,7 @@ public static class ThemeHelper
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return ResolveIsLight(ElementTheme.Default) ? ElementTheme.Light : ElementTheme.Dark;
     }
 
@@ -305,9 +303,7 @@ public static class ThemeHelper
             }
             AppIconHelper.UpdateAppIcon();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ApplyTheme(AppThemeOption option)
@@ -346,9 +342,7 @@ public static class ThemeHelper
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         bool previousBatch = _isBatchApplyingPreset;
         _isBatchApplyingPreset = true;
         try
@@ -357,9 +351,7 @@ public static class ThemeHelper
             {
                 ApplyTheme(preset.Theme);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 if (preset.AccentColor == AccentColorOption.Custom && !string.IsNullOrEmpty(preset.CustomAccentColorHex))
@@ -378,9 +370,7 @@ public static class ThemeHelper
                     ApplyAccentColor(preset.AccentColor);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         finally
         {
@@ -399,9 +389,7 @@ public static class ThemeHelper
             ElementTheme effectiveTheme = GetEffectiveElementTheme();
             ApplyBackdropTheme(preset.BackdropType, effectiveTheme);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             MainWindow mainWindowInstance = App.MainWindowInstance;
@@ -412,16 +400,12 @@ public static class ThemeHelper
                 mainWindowInstance.RefreshFlyoutTheming();
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppIconHelper.UpdateAppIcon();
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             AppSettings appSettings2 = AppServices.Settings?.Current;
@@ -430,9 +414,7 @@ public static class ThemeHelper
                 AccessibilityHelper.Apply(appSettings2);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ApplyAccentColor(AccentColorOption option)
@@ -450,9 +432,7 @@ public static class ThemeHelper
                 text = AppServices.Settings.Current.CustomAccentColorHex;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         if (option == AccentColorOption.Custom && !string.IsNullOrEmpty(text))
         {
             try
@@ -460,9 +440,7 @@ public static class ThemeHelper
                 ApplyAccentPalette(AccentPalette.FromBase(ColorHelper.FromHex(text)));
                 return;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         ApplyAccentPalette(GetAccentPalette(option));
     }
@@ -482,7 +460,7 @@ public static class ThemeHelper
                 customHex = AppServices.Settings.Current.CustomAccentColorHex;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (option == AccentColorOption.Custom && !string.IsNullOrEmpty(customHex))
         {
@@ -491,7 +469,7 @@ public static class ThemeHelper
                 ApplyAccentPalette(AccentPalette.FromBase(ColorHelper.FromHex(customHex)), forceThemeRefresh: false);
                 return;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         ApplyAccentPalette(GetAccentPalette(option), forceThemeRefresh: false);
@@ -602,9 +580,7 @@ public static class ThemeHelper
                         }
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
             App.MainWindowInstance?.VideoHoverPreviewControl?.RefreshBackdropTheming();
@@ -705,7 +681,7 @@ public static class ThemeHelper
                 AccentPaletteHelper.UpdateResourceIfPresent(App.MainWindowContent.Resources, key, value);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void UpdateResourceIfPresent(ResourceDictionary dictionary, string key, object value) =>
@@ -888,9 +864,7 @@ public static class ThemeHelper
                 res[key] = whiteBrush;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ClearFullscreenWhiteForegroundResources(Control? presenter)
@@ -920,9 +894,7 @@ public static class ThemeHelper
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ApplyDarkThemeToMenuFlyout(MenuFlyout? mf)
@@ -1660,9 +1632,7 @@ public static class ThemeHelper
                         SafeSetAppResource("VolumeFlyoutPresenterBorderBrush", fsBorder);
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 RefreshThemeBindings();
                 StartFullscreenPopupWatcherIfPopupsOpen();
                 if (GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Transparent)
@@ -1703,9 +1673,7 @@ public static class ThemeHelper
                         SafeSetAppResource("AutoSuggestBoxSuggestionsListBorderBrush", cbDropDownBorder);
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.UpdateTheming();
             FlyoutHelper.RefreshAllFlyouts();
@@ -2148,9 +2116,7 @@ public static class ThemeHelper
                     }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             foreach (MenuFlyoutItemBase item4 in FindVisualChildren<MenuFlyoutItemBase>(presenter))
             {
                 hashSet.Add(item4);
@@ -2323,7 +2289,7 @@ public static class ThemeHelper
                             w = (float)presenter.DesiredSize.Width;
                             h = (float)presenter.DesiredSize.Height;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     if (w <= 0) w = 240f;
                     if (h <= 0) h = 200f;
@@ -2357,7 +2323,7 @@ public static class ThemeHelper
                                 visual.Scale = Vector3.One;
                                 visual.Opacity = 1.0f;
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         });
                     };
 
@@ -2370,7 +2336,7 @@ public static class ThemeHelper
                     return;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         try
@@ -2388,7 +2354,7 @@ public static class ThemeHelper
                 VisualDiagnosticsHelper.SetTranslationEnabled(presenter, null, false);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (presenter.Opacity != 1.0)
         {
@@ -2472,7 +2438,7 @@ public static class ThemeHelper
                             resolvedRects[presenter] = rootRect;
                             _settledMenuRects[presenter] = rootRect;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                         if (isChildSubMenu && !_settledSubMenuPresenters.Contains(presenter))
                         {
@@ -2626,7 +2592,7 @@ public static class ThemeHelper
                         localOffsetX = rel.X;
                         localOffsetY = rel.Y;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 Point? committedOrigin = null;
@@ -2761,7 +2727,7 @@ public static class ThemeHelper
                                     hasParentRect = true;
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
 
                         if (!hasParentRect || parentRect.Width <= 10.0 || parentRect.Height <= 10.0 || (parentRect.Left <= 2.0 && parentRect.Top <= 2.0))
@@ -2807,7 +2773,7 @@ public static class ThemeHelper
                                         preferredY = ptItem.Y;
                                     }
                                 }
-                                catch { }
+                                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             }
 
                             childCascadedLeft = curRect.Left > screenEdgeMargin + 2.0
@@ -3282,9 +3248,7 @@ public static class ThemeHelper
                 {
                     presenter.ApplyTemplate();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 layoutRoot = FindVisualChildByName<Border>(presenter, "LayoutRoot");
                 if (layoutRoot == null)
                 {
@@ -3466,118 +3430,80 @@ public static class ThemeHelper
         out double minBlurRadiusDip)
     {
         AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
-        if (backdrop != AppThemeBackdrop.LiquidGlass ||
-            IsFullscreenPresentationActive ||
-            Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive ||
-            !Services.Theme.SystemAccentProvider.IsTransparencyEnabled)
-        {
-            effectiveTheme = IsFullscreenPresentationActive ? ElementTheme.Dark : GetEffectiveElementTheme();
-            forceDarkSmokedGlass = false;
-            readabilityLift = 0.0;
-            minBlurRadiusDip = 0.0;
-            return false;
-        }
-
+        bool isHighContrast = Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool isTransparencyEnabled = Services.Theme.SystemAccentProvider.IsTransparencyEnabled;
+        bool isFullscreen = IsFullscreenPresentationActive;
         bool appIsLight = GetEffectiveElementTheme() == ElementTheme.Light;
         var preset = Services.Display.LiquidGlassVideoFrameService.Instance.ActiveGlassyPreset;
-        if (preset == GlassyStylePreset.Crystal)
+
+        var probeMode = GlassyPopupPolicy.PopupBackdropMode.ClearCrystal;
+        if (backdrop == AppThemeBackdrop.LiquidGlass &&
+            !isFullscreen &&
+            !isHighContrast &&
+            isTransparencyEnabled &&
+            preset == GlassyStylePreset.Balanced)
         {
-            effectiveTheme = GetEffectiveElementTheme();
-            forceDarkSmokedGlass = false;
-            readabilityLift = 0.0;
-            minBlurRadiusDip = 0.0;
-            return false;
-        }
-        if (preset == GlassyStylePreset.Frosted)
-        {
-            effectiveTheme = GetEffectiveElementTheme();
-            forceDarkSmokedGlass = false;
-            readabilityLift = appIsLight ? 0.55 : 0.45;
-            minBlurRadiusDip = 16.0;
-            return false;
-        }
-        var probeMode = Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.ClearCrystal;
-        var uiSvc = Services.Display.LiquidGlassUiBackdropService.Instance;
-        if (uiSvc.HasUiSnapshot)
-        {
-            Windows.Foundation.Rect? probeRect = null;
-            try
+            var uiSvc = Services.Display.LiquidGlassUiBackdropService.Instance;
+            if (uiSvc.HasUiSnapshot)
             {
-                var mainHost = App.MainWindowInstance?.LiquidGlassCaptureHost;
-                if (realizedPopupElement != null &&
-                    realizedPopupElement.IsLoaded &&
-                    realizedPopupElement.ActualWidth > 1 &&
-                    realizedPopupElement.ActualHeight > 1)
+                Windows.Foundation.Rect? probeRect = null;
+                try
                 {
-                    Point origin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(realizedPopupElement, mainHost);
-                    probeRect = new Windows.Foundation.Rect(origin.X, origin.Y, realizedPopupElement.ActualWidth, realizedPopupElement.ActualHeight);
+                    var mainHost = App.MainWindowInstance?.LiquidGlassCaptureHost;
+                    if (realizedPopupElement != null &&
+                        realizedPopupElement.IsLoaded &&
+                        realizedPopupElement.ActualWidth > 1 &&
+                        realizedPopupElement.ActualHeight > 1)
+                    {
+                        Point origin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(realizedPopupElement, mainHost);
+                        probeRect = new Windows.Foundation.Rect(origin.X, origin.Y, realizedPopupElement.ActualWidth, realizedPopupElement.ActualHeight);
+                    }
+                    else if (anchorTarget != null &&
+                             anchorTarget.IsLoaded &&
+                             anchorTarget.ActualWidth > 1 &&
+                             anchorTarget.ActualHeight > 1)
+                    {
+                        Point anchorOrigin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(anchorTarget, mainHost);
+                        var anchorRect = new Windows.Foundation.Rect(anchorOrigin.X, anchorOrigin.Y, anchorTarget.ActualWidth, anchorTarget.ActualHeight);
+                        double estW = Math.Max(180.0, anchorRect.Width);
+                        double estH = 220.0;
+                        double rootH = mainHost?.ActualHeight ?? App.MainWindowContent?.ActualHeight ?? 900.0;
+                        double estTop = (anchorRect.Bottom + estH <= rootH)
+                            ? anchorRect.Bottom
+                            : Math.Max(0.0, anchorRect.Top - estH);
+                        probeRect = new Windows.Foundation.Rect(anchorRect.Left, estTop, estW, estH);
+                    }
                 }
-                else if (anchorTarget != null &&
-                         anchorTarget.IsLoaded &&
-                         anchorTarget.ActualWidth > 1 &&
-                         anchorTarget.ActualHeight > 1)
+                catch (Exception ex)
                 {
-                    Point anchorOrigin = Controls.LiquidGlassRefractionLens.ResolveOriginInMainRoot(anchorTarget, mainHost);
-                    var anchorRect = new Windows.Foundation.Rect(anchorOrigin.X, anchorOrigin.Y, anchorTarget.ActualWidth, anchorTarget.ActualHeight);
-                    double estW = Math.Max(180.0, anchorRect.Width);
-                    double estH = 220.0;
-                    double rootH = mainHost?.ActualHeight ?? App.MainWindowContent?.ActualHeight ?? 900.0;
-                    double estTop = (anchorRect.Bottom + estH <= rootH)
-                        ? anchorRect.Bottom
-                        : Math.Max(0.0, anchorRect.Top - estH);
-                    probeRect = new Windows.Foundation.Rect(anchorRect.Left, estTop, estW, estH);
+                    ExceptionTelemetry.LogSwallowed(ex);
+                }
+
+                if (probeRect is { Width: > 1, Height: > 1 } r)
+                {
+                    probeMode = uiSvc.ProbePopupBackdropForRect(r, appIsLight).Mode switch
+                    {
+                        Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.TextFrost => GlassyPopupPolicy.PopupBackdropMode.TextFrost,
+                        Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.SmokedObsidian => GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian,
+                        _ => GlassyPopupPolicy.PopupBackdropMode.ClearCrystal
+                    };
                 }
             }
-            catch { }
-
-            if (probeRect is { Width: > 1, Height: > 1 } r)
-            {
-                probeMode = uiSvc.ProbePopupBackdropForRect(r, appIsLight).Mode;
-            }
         }
 
-        if (appIsLight)
-        {
-            if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.SmokedObsidian)
-            {
-                effectiveTheme = ElementTheme.Dark;
-                forceDarkSmokedGlass = true;
-                readabilityLift = 0.90;
-                minBlurRadiusDip = 8.0;
-                return true;
-            }
-            effectiveTheme = ElementTheme.Light;
-            forceDarkSmokedGlass = false;
-            if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.TextFrost)
-            {
-                readabilityLift = 0.45;
-                minBlurRadiusDip = 7.5;
-            }
-            else
-            {
-                readabilityLift = 0.0;
-                minBlurRadiusDip = 0.0;
-            }
-            return false;
-        }
-
-        effectiveTheme = ElementTheme.Dark;
-        forceDarkSmokedGlass = false;
-        if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.SmokedObsidian)
-        {
-            readabilityLift = 0.65;
-            minBlurRadiusDip = 7.5;
-            return true;
-        }
-        if (probeMode == Services.Display.LiquidGlassUiBackdropService.GlassyPopupAdaptiveMode.TextFrost)
-        {
-            readabilityLift = 0.38;
-            minBlurRadiusDip = 7.5;
-            return false;
-        }
-        readabilityLift = 0.0;
-        minBlurRadiusDip = 0.0;
-        return false;
+        var decision = GlassyPopupPolicy.Resolve(
+            backdrop,
+            preset,
+            isFullscreen,
+            isHighContrast,
+            isTransparencyEnabled,
+            appIsLight,
+            probeMode);
+        effectiveTheme = decision.UseDarkTheme ? ElementTheme.Dark : ElementTheme.Light;
+        forceDarkSmokedGlass = decision.ForceDarkSmokedGlass;
+        readabilityLift = decision.ReadabilityLift;
+        minBlurRadiusDip = decision.MinimumBlurRadiusDip;
+        return decision.IsAdaptiveOverride;
     }
 
     internal static void OnWindowedPopupPresenterSizeChanged(object sender, SizeChangedEventArgs e)
@@ -3823,9 +3749,7 @@ public static class ThemeHelper
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void ApplySystemBackdropToPopup(Popup? popup)
@@ -4090,9 +4014,7 @@ public static class ThemeHelper
                         }
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             void ProcessItems(IList<MenuFlyoutItemBase> items)
             {
@@ -4291,9 +4213,7 @@ public static class ThemeHelper
                         }
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 try
                 {
                     if (presenter.Translation != Vector3.Zero)
@@ -4513,7 +4433,7 @@ public static class ThemeHelper
                 UpdateHostLiquidGlassLens(glassHost, enable: false);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject

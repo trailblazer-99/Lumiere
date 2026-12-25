@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
+using LumiereMediaPlayer.Services.Networking;
 
 namespace LumiereMediaPlayer.Services.Streaming
 {
@@ -22,13 +23,8 @@ namespace LumiereMediaPlayer.Services.Streaming
         private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(5);
         private static readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        private static readonly HttpClient DefaultHttpClient = new(new HttpClientHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(14)
-        };
+        private static HttpClient ResolveDefaultClient() =>
+            SharedHttpClients.Resolve("LumiereMusicEnrichment", TimeSpan.FromSeconds(14));
 
         private static readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, string Payload, bool IsEmpty)> _cache =
             new(StringComparer.Ordinal);
@@ -37,7 +33,7 @@ namespace LumiereMediaPlayer.Services.Streaming
         private readonly Func<string, CancellationToken, Task<string>> _musicBrainzGet;
 
         public MusicEnrichmentService()
-            : this(DefaultHttpClient, null)
+            : this(ResolveDefaultClient(), null)
         {
         }
 
@@ -45,7 +41,7 @@ namespace LumiereMediaPlayer.Services.Streaming
             HttpClient httpClient,
             Func<string, CancellationToken, Task<string>>? musicBrainzGet = null)
         {
-            _httpClient = httpClient ?? DefaultHttpClient;
+            _httpClient = httpClient ?? ResolveDefaultClient();
             _musicBrainzGet = musicBrainzGet ?? ((url, ct) => SpotifyDeepLinkHelper.FetchMusicBrainzJsonAsync(url, ct));
         }
 

@@ -1,33 +1,21 @@
 using System;
 using LumiereMediaPlayer.Models;
-using Microsoft.UI.Windowing;
 
 namespace LumiereMediaPlayer.Services;
 
 /// <summary>
-/// Service coordinating fullscreen state and dispatching transitions to the active main window.
+/// Service coordinating fullscreen state and dispatching transitions through <see cref="IShellChromeService"/>.
 /// </summary>
 public class FullscreenManager : IFullscreenManager
 {
     private bool _isStreamingFullScreen;
 
-    public bool IsFullScreen
-    {
-        get
-        {
-            var win = App.MainWindowInstance;
-            return win?.AppWindow?.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
-        }
-    }
+    private static IShellChromeService? ShellChrome =>
+        App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService;
 
-    public PresentationMode CurrentMode
-    {
-        get
-        {
-            var win = App.MainWindowInstance;
-            return win?.CurrentPresentationMode ?? PresentationMode.Windowed;
-        }
-    }
+    public bool IsFullScreen => ShellChrome?.IsFullscreenPresenter == true;
+
+    public PresentationMode CurrentMode => ShellChrome?.CurrentPresentationMode ?? PresentationMode.Windowed;
 
     public bool IsStreamingFullScreen
     {
@@ -44,15 +32,9 @@ public class FullscreenManager : IFullscreenManager
 
     public event EventHandler<bool>? FullscreenChanged;
 
-    public void ToggleFullscreen()
-    {
-        App.MainWindowInstance?.ToggleFullscreen();
-    }
+    public void ToggleFullscreen() => ShellChrome?.ToggleFullscreen();
 
-    public void SetFullScreenMode(bool isFullScreen)
-    {
-        App.MainWindowInstance?.SetFullScreenMode(isFullScreen);
-    }
+    public void SetFullScreenMode(bool isFullScreen) => ShellChrome?.SetFullScreenMode(isFullScreen);
 
     public void NotifyStateChanged(bool isFullScreen)
     {

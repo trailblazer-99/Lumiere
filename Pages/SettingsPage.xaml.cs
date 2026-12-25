@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -1390,6 +1391,47 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[SettingsPage] OnShowReleaseNotesClick error: {ex.Message}");
+        }
+    }
+
+    private async void OnExportDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var shellChrome = App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService;
+            var notifications = App.Services?.GetService(typeof(IShellNotificationService)) as IShellNotificationService;
+            var hwnd = shellChrome?.WindowHandle ?? IntPtr.Zero;
+            if (hwnd == IntPtr.Zero) return;
+
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop,
+                SuggestedFileName = $"Lumiere-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("ZIP archive", [".zip"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+
+            if (ExportDiagnosticsButton != null) ExportDiagnosticsButton.IsEnabled = false;
+            try
+            {
+                var service = new Services.Diagnostics.DiagnosticsBundleService(AppServices.Settings);
+                string version = Services.UpdateService.GetCurrentPackageDisplayVersion();
+                await service.ExportBundleAsync(file.Path, version);
+                notifications?.ShowBottomToast("Diagnostics exported", file.Name);
+            }
+            finally
+            {
+                if (ExportDiagnosticsButton != null) ExportDiagnosticsButton.IsEnabled = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            ExceptionTelemetry.LogSwallowed(ex);
+            var notifications = App.Services?.GetService(typeof(IShellNotificationService)) as IShellNotificationService;
+            notifications?.ShowBottomToast("Export failed", ex.Message, "\ue783");
         }
     }
 

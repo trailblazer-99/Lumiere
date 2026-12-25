@@ -10,6 +10,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LumiereMediaPlayer.ViewModels
@@ -18,6 +19,13 @@ namespace LumiereMediaPlayer.ViewModels
     {
         private readonly IMusicApiService _musicApiService;
         private readonly IMusicStreamingService _musicStreamingService;
+        private readonly IUiDispatcherQueue _dispatcher = ResolveDefaultDispatcher();
+
+        private static IUiDispatcherQueue ResolveDefaultDispatcher()
+        {
+            try { if (App.Services?.GetService(typeof(IUiDispatcherQueue)) is IUiDispatcherQueue d) return d; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            return new UiDispatcherQueue();
+        }
         private readonly object _ctsLock = new();
         private CancellationTokenSource? _loadCts;
         private int _contentRequestVersion;
@@ -137,10 +145,9 @@ namespace LumiereMediaPlayer.ViewModels
                 }
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(Apply);
+                _dispatcher.TryEnqueue(Apply);
             }
             else
             {
@@ -394,10 +401,9 @@ namespace LumiereMediaPlayer.ViewModels
 
         private void DispatchUi(Action action)
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(() => action());
+                _dispatcher.TryEnqueue(() => action());
             }
             else
             {
@@ -524,7 +530,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"LoadTracksAsync error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"LoadTracksAsync error: {ex.Message}");
                 if (requestVersion == _contentRequestVersion && !token.IsCancellationRequested)
                 {
                     DispatchUi(() => ErrorMessage = ex.Message);
@@ -703,7 +709,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicViewModel] LoadTrendingAsync error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicViewModel] LoadTrendingAsync error: {ex.Message}");
             }
             finally
             {

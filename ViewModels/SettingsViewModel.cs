@@ -8,7 +8,6 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.ViewModels.Settings;
-using Microsoft.UI.Xaml.Media;
 
 namespace LumiereMediaPlayer.ViewModels;
 

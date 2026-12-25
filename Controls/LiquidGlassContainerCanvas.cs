@@ -140,7 +140,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         };
         Unloaded += (_, _) =>
         {
-            try { _animTimer?.Stop(); } catch { }
+            try { _animTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _originCacheValid = false;
             _slotTransformsDirty = true;
             HookScopePointerTracking(attach: false);
@@ -306,7 +306,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         }
         else
         {
-            try { _animTimer?.Stop(); } catch { }
+            try { _animTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             Array.Clear(_slotPulses, 0, _slotPulses.Length);
             _materializeProgress = 1.0f;
         }
@@ -399,7 +399,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                     _pointerScope.PointerMoved -= OnScopePointerMoved;
                     _pointerScope.PointerExited -= OnScopePointerExited;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             return;
         }
@@ -432,7 +432,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                 long token = cfg.Element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnSlotVisibilityChanged);
                 _visibilityCallbackTokens[cfg.Element] = token;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -459,7 +459,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                     cfg.Element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         _visibilityCallbackTokens.Clear();
     }
@@ -489,7 +489,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
             _hasPointerInside = true;
             _canvas?.Invalidate();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnScopePointerExited(object sender, PointerRoutedEventArgs e)
@@ -794,7 +794,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                     if (_customBlurEffect != null && !ReferenceEquals(_customBlurDevice, sender.Device))
                     {
                         _customBlurEffect.Source = null;
-                        try { _customBlurEffect.Dispose(); } catch { }
+                        try { _customBlurEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         _customBlurEffect = null;
                         _customBlurDevice = null;
                     }
@@ -890,7 +890,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
                         _cachedSlotCornerRadii[i] = r;
                         _cachedSlotVisible[i] = true;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 _slotTransformsDirty = false;
@@ -991,7 +991,7 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
 
     private void DisposeResources()
     {
-        try { _transparentPixel?.Dispose(); } catch { }
+        try { _transparentPixel?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _transparentPixel = null;
         _uniformCacheShader = null;
         _lastShaderSource1 = null;
@@ -1000,25 +1000,25 @@ public sealed class LiquidGlassContainerCanvas : UserControl, LiquidGlassVideoFr
         if (_customBlurEffect != null)
         {
             _customBlurEffect.Source = null;
-            try { _customBlurEffect.Dispose(); } catch { }
+            try { _customBlurEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _customBlurEffect = null;
             _customBlurDevice = null;
         }
         if (_transformEffect != null)
         {
             _transformEffect.Source = null;
-            try { _transformEffect.Dispose(); } catch { }
+            try { _transformEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _transformEffect = null;
         }
         if (_borderEffect != null)
         {
             _borderEffect.Source = null;
-            try { _borderEffect.Dispose(); } catch { }
+            try { _borderEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _borderEffect = null;
         }
         if (_shaderEffect != null)
         {
-            try { _shaderEffect.Dispose(); } catch { }
+            try { _shaderEffect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _shaderEffect = null;
         }
         _shaderDevice = null;

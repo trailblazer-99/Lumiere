@@ -161,7 +161,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 
         string hdr = prep.Media.HdrFormat?.Trim() ?? string.Empty;
         bool outputHdr = prep.InitialTier == ActivePlaybackTier.DirectByteRange || prep.OutputPreservesHdr;
-        bool showBadgeSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
+        bool showBadgeSetting = (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.ShowHdrBadge ?? true;
         IsHdrBadgeVisible = showBadgeSetting &&
                             outputHdr &&
                             !string.IsNullOrEmpty(hdr) &&
@@ -303,7 +303,7 @@ public partial class LumexTelemetryOverlayViewModel : ObservableObject, IDisposa
 
     public void RefreshHdrBadgeVisibility()
     {
-        bool showSetting = App.Services == null || AppServices.Settings.Current.ShowHdrBadge;
+        bool showSetting = (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.ShowHdrBadge ?? true;
         IsHdrBadgeVisible = showSetting && !string.IsNullOrEmpty(HdrBadgeText);
     }
 

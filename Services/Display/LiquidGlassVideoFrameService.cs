@@ -348,7 +348,7 @@ public sealed class LiquidGlassVideoFrameService
         }
 
         DispatcherQueue? dispatcher = App.IsOnMainUiThread
-            ? (App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue)
+            ? (App.MainDispatcher)
             : App.MainDispatcher;
         if (dispatcher == null)
         {
@@ -395,7 +395,7 @@ public sealed class LiquidGlassVideoFrameService
                 FrameUpdated?.Invoke();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static float ActiveHdrWhiteScaleForBitmap(CanvasBitmap? bitmap)
@@ -413,7 +413,7 @@ public sealed class LiquidGlassVideoFrameService
                 whiteNits = MathF.Max(80f, AppServices.DisplayManager.SdrWhiteLevelInNits);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return MathF.Max(1.0f, whiteNits / 80f);
     }
@@ -506,7 +506,7 @@ public sealed class LiquidGlassVideoFrameService
         {
             supported = device.IsPixelFormatSupported(DirectXPixelFormat.R16G16B16A16Float);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         HdrFloatSupportCache.AddOrUpdate(device, new StrongBoxBool { Value = supported });
         return supported;
@@ -618,7 +618,7 @@ public sealed class LiquidGlassVideoFrameService
                 {
                     _cachedGpuEnv = await HardwareDetectionService.DetectGpuEnvironmentAsync().ConfigureAwait(false);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
     }
@@ -649,7 +649,7 @@ public sealed class LiquidGlassVideoFrameService
             {
                 device = CanvasDevice.GetSharedDevice();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             lock (_gpuProfileCacheLock)
             {
@@ -664,7 +664,7 @@ public sealed class LiquidGlassVideoFrameService
                         {
                             _cachedActiveAdapter = HardwareDetectionService.DetectActiveCanvasDeviceGpu(device);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
 
@@ -860,7 +860,7 @@ public sealed class LiquidGlassVideoFrameService
             {
                 var msg = $"[LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected] Error: {ex.Message}";
                 System.Diagnostics.Debug.WriteLine(msg);
-                Streaming.AntiGravityLogger.Log(msg);
+                Diagnostics.LumiereDiagnosticsLogger.Log(msg);
                 return false;
             }
         }
@@ -1143,20 +1143,20 @@ public sealed class LiquidGlassVideoFrameService
     {
         try
         {
-            (App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue)?
+            (App.MainDispatcher ?? App.MainWindowContent?.DispatcherQueue)?
                 .TryEnqueue(() => NotifyParametersChanged(LiquidGlassParameterChangeKind.SystemPolicy));
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnHighContrastPolicyChanged()
     {
         try
         {
-            (App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue)?
+            (App.MainDispatcher ?? App.MainWindowContent?.DispatcherQueue)?
                 .TryEnqueue(() => NotifyParametersChanged(LiquidGlassParameterChangeKind.SystemPolicy));
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void AttachMediaPlayer(MediaPlayer? player)
@@ -1167,12 +1167,12 @@ public sealed class LiquidGlassVideoFrameService
         {
             EnsureD3D11MultithreadProtected(CanvasDevice.GetSharedDevice());
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (_attachedPlayer != null && _attachedPlayer.TryGetTarget(out var existing))
         {
             if (ReferenceEquals(existing, player)) return;
-            try { existing.VideoFrameAvailable -= OnMediaPlayerVideoFrameAvailable; } catch { }
+            try { existing.VideoFrameAvailable -= OnMediaPlayerVideoFrameAvailable; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         try
@@ -1186,7 +1186,7 @@ public sealed class LiquidGlassVideoFrameService
         {
             var msg = $"[LiquidGlassVideoFrameService.AttachMediaPlayer] Error: {ex.Message}";
             System.Diagnostics.Debug.WriteLine(msg);
-            Streaming.AntiGravityLogger.Log(msg);
+            Diagnostics.LumiereDiagnosticsLogger.Log(msg);
         }
     }
 
@@ -1197,7 +1197,7 @@ public sealed class LiquidGlassVideoFrameService
         {
             player.VideoFrameAvailable -= OnMediaPlayerVideoFrameAvailable;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (_attachedPlayer != null && _attachedPlayer.TryGetTarget(out var existing) && ReferenceEquals(existing, player))
         {
@@ -1585,12 +1585,12 @@ public sealed class LiquidGlassVideoFrameService
                 if (gamma != null)
                 {
                     gamma.Source = null;
-                    try { gamma.Dispose(); } catch { }
+                    try { gamma.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 if (matrix != null)
                 {
                     matrix.Source = null;
-                    try { matrix.Dispose(); } catch { }
+                    try { matrix.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             return clone;
@@ -2035,7 +2035,7 @@ public sealed class LiquidGlassVideoFrameService
     private static void TryDisposeEffect<T>(ref T? effect) where T : class, IDisposable
     {
         if (effect == null) return;
-        try { effect.Dispose(); } catch { }
+        try { effect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         effect = null;
     }
 
@@ -2102,7 +2102,7 @@ public sealed class LiquidGlassVideoFrameService
                     _mfBack.Format != desiredFormat ||
                     !ReferenceEquals(_mfBack.Device, device))
                 {
-                    Streaming.AntiGravityLogger.Log($"[LiquidGlassVideoFrameService] Allocating capture surface {targetW}x{targetH} ({desiredFormat}, Tier={ActiveGpuProfile.Tier}, fp16Rejected={_fp16CaptureRejectedForTrack})");
+                    Diagnostics.LumiereDiagnosticsLogger.Log($"[LiquidGlassVideoFrameService] Allocating capture surface {targetW}x{targetH} ({desiredFormat}, Tier={ActiveGpuProfile.Tier}, fp16Rejected={_fp16CaptureRejectedForTrack})");
                     if (_mfBack != null)
                     {
                         (toDispose ??= new List<CanvasRenderTarget>()).Add(_mfBack);
@@ -2146,7 +2146,7 @@ public sealed class LiquidGlassVideoFrameService
                 {
                     // Single-shot automatic fallback to BGRA8 + ACES tone map if driver/codec rejects FP16 surface
                     _fp16CaptureRejectedForTrack = true;
-                    Streaming.AntiGravityLogger.Log($"[LiquidGlassVideoFrameService] CopyFrameToVideoSurface rejected FP16 ({targetW}x{targetH}); falling back to B8G8R8A8UIntNormalized + shader tone-mapping.");
+                    Diagnostics.LumiereDiagnosticsLogger.Log($"[LiquidGlassVideoFrameService] CopyFrameToVideoSurface rejected FP16 ({targetW}x{targetH}); falling back to B8G8R8A8UIntNormalized + shader tone-mapping.");
                     _mfBack.Dispose();
                     _mfBack = new CanvasRenderTarget(
                         device,
@@ -2163,7 +2163,7 @@ public sealed class LiquidGlassVideoFrameService
             {
                 var msg = $"[LiquidGlassVideoFrameService.CopyFrame] Handled: {ex.Message}";
                 System.Diagnostics.Debug.WriteLine(msg);
-                Streaming.AntiGravityLogger.Log(msg);
+                Diagnostics.LumiereDiagnosticsLogger.Log(msg);
                 TryDisposeTarget(ref _mfBack);
                 DisposeTargetList(toDispose);
                 return;
@@ -2201,14 +2201,14 @@ public sealed class LiquidGlassVideoFrameService
 
     private static void NotifyHdrPipelineFormatFallback()
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+        var dispatcher = App.MainDispatcher;
         dispatcher?.TryEnqueue(DispatcherQueuePriority.Normal, () =>
         {
             try
             {
                 AppServices.HdrPipeline?.RefreshFrameServerToneMapping();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -2218,7 +2218,7 @@ public sealed class LiquidGlassVideoFrameService
         {
             sender.DeviceLost -= OnCanvasDeviceLost;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _isDeviceLostHooked = false;
         ClearFrames();
     }
@@ -2231,7 +2231,7 @@ public sealed class LiquidGlassVideoFrameService
         }
 
         DispatcherQueue? dispatcher = App.IsOnMainUiThread
-            ? (App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue)
+            ? (App.MainDispatcher)
             : App.MainDispatcher;
         if (dispatcher == null)
         {
@@ -2256,7 +2256,7 @@ public sealed class LiquidGlassVideoFrameService
             {
                 var msg = $"[LiquidGlassVideoFrameService.FrameUpdated] Error: {ex.Message}";
                 System.Diagnostics.Debug.WriteLine(msg);
-                Streaming.AntiGravityLogger.Log(msg);
+                Diagnostics.LumiereDiagnosticsLogger.Log(msg);
             }
         });
 
@@ -2269,7 +2269,7 @@ public sealed class LiquidGlassVideoFrameService
     private static void TryDisposeTarget(ref CanvasRenderTarget? target)
     {
         if (target == null) return;
-        try { target.Dispose(); } catch { }
+        try { target.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         target = null;
     }
 }

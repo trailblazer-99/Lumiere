@@ -171,6 +171,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
     public double SegmentDurationSeconds => _request.SegmentDurationSeconds;
     public string? CompatibilityWarning => _compatibilityWarning;
     public bool OutputIsHdr => _outputIsHdr;
+    public string? DiagnosticDetails => string.IsNullOrEmpty(_diagnosticLog) ? null : _diagnosticLog;
 
     public Task StartAsync(CancellationToken ct)
     {
@@ -317,6 +318,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                     AttrSetUINT32(probeAttrs, in MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
                     if (MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, probeAttrs, out IntPtr probeReader) < 0 || probeReader == IntPtr.Zero)
                     {
+                        _diagnosticLog += "NVENC_SKIP(probe_open_failed);";
                         return false;
                     }
                     try
@@ -364,6 +366,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
             if (!sourceIsHdr)
             {
+                _diagnosticLog += "NVENC_SKIP(source_sdr);";
                 return false;
             }
 
@@ -388,6 +391,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
             if (MFCreateDXGIDeviceManager(out uint resetToken, out dxgiManager) < 0 || dxgiManager == IntPtr.Zero)
             {
+                _diagnosticLog += "NVENC_SKIP(dxgi_mgr_failed);";
                 return false;
             }
             ThrowIfFailed(DxgiManagerResetDevice(dxgiManager, nvEnc.D3dDevice, resetToken), "DxgiManagerResetDevice(NV)");
@@ -399,6 +403,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             AttrSetUINT32(readerAttrs, in MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
             if (MFCreateSourceReaderFromURL(_request.SourceCanonicalPath, readerAttrs, out sourceReader) < 0 || sourceReader == IntPtr.Zero)
             {
+                _diagnosticLog += "NVENC_SKIP(reader_open_failed);";
                 return false;
             }
 
@@ -433,6 +438,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
             if (!TrySetDecodedVideoFormat(sourceReader, videoNativeStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: true, isHlg: isHlg) &&
                 !TrySetDecodedVideoFormat(sourceReader, videoNativeStreamIdx, in MFVideoFormat_P010, applyHdr10: true, includeChromaSiting: false, isHlg: isHlg))
             {
+                _diagnosticLog += "NVENC_SKIP(set_p010_failed);";
                 return false;
             }
 
@@ -457,6 +463,7 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
                 int readHr = SourceReaderReadSample(sourceReader, MF_SOURCE_READER_ALL_STREAMS, 0, out uint actualIdx, out uint flags, out long ts, out IntPtr sample);
                 if (readHr < 0 || (flags & MF_SOURCE_READERF_ERROR) != 0)
                 {
+                    _diagnosticLog += $"NVENC_SKIP(read_hr=0x{readHr:X8},f=0x{flags:X});";
                     SafeRelease(ref sample);
                     return false;
                 }
@@ -480,12 +487,14 @@ internal sealed class MediaFoundationTranscodeSession : ITranscodeSession
 
                         if (!nvEnc.TryCopyAndEncodeSample(sample, relTs, dur, forceKeyFrame: true, out byte[] annexB, out _, srcW, srcH))
                         {
+                            _diagnosticLog += "NVENC_SKIP(first_frame_encode_failed);";
                             return false;
                         }
 
                         var conv = HevcAnnexBToHvc1Converter.ConvertSample(annexB);
                         if (conv.Vps == null || conv.Sps == null || conv.Pps == null || conv.LengthPrefixedData.Length == 0)
                         {
+                            _diagnosticLog += $"NVENC_SKIP(missing_params vps={conv.Vps != null} sps={conv.Sps != null} pps={conv.Pps != null} len={conv.LengthPrefixedData.Length});";
                             return false;
                         }
 

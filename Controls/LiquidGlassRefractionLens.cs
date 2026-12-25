@@ -303,7 +303,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         }
         else
         {
-            try { _effectAnimTimer?.Stop(); } catch { }
+            try { _effectAnimTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _pressPulse = 0f;
             _materializeProgress = 1.0f;
         }
@@ -425,8 +425,8 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        try { _effectAnimTimer?.Stop(); } catch { }
-        try { _popupOriginRetryTimer?.Stop(); } catch { }
+        try { _effectAnimTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        try { _popupOriginRetryTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         DetachPopupWindowTracking();
         _originCacheValid = false;
         HookParentPointerTracking(attach: false);
@@ -485,7 +485,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 _canvas?.Invalidate();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     bool LiquidGlassVideoFrameService.ILiquidGlassViewportObserver.TryGetRootBounds(out Rect boundsInRoot)
@@ -543,14 +543,14 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             _trackedPopupAppWindow = popupWindow;
             _trackedPopupAppWindow.Changed += OnTrackedPopupAppWindowChanged;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void DetachPopupWindowTracking()
     {
         if (_trackedPopupAppWindow != null)
         {
-            try { _trackedPopupAppWindow.Changed -= OnTrackedPopupAppWindowChanged; } catch { }
+            try { _trackedPopupAppWindow.Changed -= OnTrackedPopupAppWindowChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _trackedPopupAppWindow = null;
         }
     }
@@ -571,7 +571,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         if (!_autoActivateFullscreen || Math.Abs(resolvedOrigin.X) >= 4.0 || Math.Abs(resolvedOrigin.Y) >= 4.0)
         {
             _popupOriginRetryCount = 0;
-            try { _popupOriginRetryTimer?.Stop(); } catch { }
+            try { _popupOriginRetryTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             return;
         }
 
@@ -637,7 +637,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return localOrigin;
     }
@@ -664,7 +664,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                         _trackedPointerParent.RemoveHandler(UIElement.PointerPressedEvent, _parentPressHandler);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
                 _trackedPointerParent = null;
             }
             return;
@@ -703,7 +703,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             }
             UpdateLocalPointer(pt);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnParentPointerExited(object sender, PointerRoutedEventArgs e)
@@ -1161,7 +1161,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     {
         if (_cachedSolidBrush == null || !ReferenceEquals(_cachedSolidBrushDevice, sender.Device))
         {
-            try { _cachedSolidBrush?.Dispose(); } catch { }
+            try { _cachedSolidBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _cachedSolidBrush = new CanvasSolidColorBrush(ds, color);
             _cachedSolidBrushDevice = sender.Device;
             _cachedSolidBrushColor = color;
@@ -1178,7 +1178,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     {
         if (_cachedAcrylicImageBrush == null || !ReferenceEquals(_cachedAcrylicImageBrushDevice, sender.Device))
         {
-            try { _cachedAcrylicImageBrush?.Dispose(); } catch { }
+            try { _cachedAcrylicImageBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _cachedAcrylicImageBrush = new CanvasImageBrush(ds, image)
             {
                 ExtendX = CanvasEdgeBehavior.Clamp,
@@ -1400,7 +1400,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return transparentPixelSlot;
         }
 
-        try { transparentPixelSlot?.Dispose(); } catch { }
+        try { transparentPixelSlot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         transparentPixelSlot = CanvasBitmap.CreateFromBytes(
             device,
             new byte[] { 0, 0, 0, 0 },
@@ -1436,7 +1436,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 _cachedWashIsUi != isUiBackdrop ||
                 MathF.Abs(_cachedWashVeilDensity - veilDensity) > 0.01f)
             {
-                try { _cachedFallbackWashBrush?.Dispose(); } catch { }
+                try { _cachedFallbackWashBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
                 if (isLightUi)
                 {
                     _washStops[0] = new CanvasGradientStop { Position = 0.0f, Color = Color.FromArgb((byte)Math.Clamp((int)MathF.Round(132f * veilDensity), 0, 190), 255, 255, 255) };
@@ -1476,7 +1476,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 _cachedSheenIsLight != isLightUi ||
                 MathF.Abs(_cachedSheenFactor - sheenFactor) > 0.01f)
             {
-                try { _cachedFallbackSheenBrush?.Dispose(); } catch { }
+                try { _cachedFallbackSheenBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
                 float sheenCurve = MathF.Pow(sheenFactor, 0.85f);
                 byte crestAlpha = (byte)Math.Clamp((int)MathF.Round((isLightUi ? 82f : 56f) * sheenCurve), 0, 128);
                 byte midGlintAlpha = (byte)Math.Clamp((int)MathF.Round((isLightUi ? 16f : 12f) * sheenCurve), 0, 28);
@@ -1504,7 +1504,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 _cachedGlowIsLight != isLightUi ||
                 MathF.Abs(_cachedGlowSheen - sheenFactor) > 0.01f)
             {
-                try { _cachedFallbackGlowBrush?.Dispose(); } catch { }
+                try { _cachedFallbackGlowBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
                 float baseGlow = isLightUi ? 62f : 48f;
                 byte glowAlpha = (byte)Math.Clamp((int)MathF.Round(baseGlow * sheenFactor), 0, 96);
                 byte edgeAlpha = (byte)Math.Clamp((int)MathF.Round(16f * sheenFactor), 0, 28);
@@ -1595,7 +1595,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return;
         }
 
-        try { _asymmetricGeometry?.Dispose(); } catch { }
+        try { _asymmetricGeometry?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _asymmetricGeometry = null;
 
         float maxR = MathF.Min(w, h) * 0.5f;
@@ -1644,38 +1644,38 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
     private void DisposeResources()
     {
-        try { _transparentPixel?.Dispose(); } catch { }
+        try { _transparentPixel?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _transparentPixel = null;
-        try { _asymmetricGeometry?.Dispose(); } catch { }
+        try { _asymmetricGeometry?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _asymmetricGeometry = null;
         _geomCreator = null;
         _uniformCacheShader = null;
         _lastShaderSource1 = null;
         _lastDrawnOverlappedVideo = false;
 
-        try { _cachedSolidBrush?.Dispose(); } catch { }
+        try { _cachedSolidBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _cachedSolidBrush = null;
         _cachedSolidBrushDevice = null;
 
         if (_cachedAcrylicImageBrush != null)
         {
-            try { _cachedAcrylicImageBrush.Image = null; } catch { }
-            try { _cachedAcrylicImageBrush.Dispose(); } catch { }
+            try { _cachedAcrylicImageBrush.Image = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            try { _cachedAcrylicImageBrush.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             _cachedAcrylicImageBrush = null;
         }
         _cachedAcrylicImageBrushDevice = null;
 
-        try { _cachedFallbackWashBrush?.Dispose(); } catch { }
+        try { _cachedFallbackWashBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _cachedFallbackWashBrush = null;
         _cachedFallbackWashDevice = null;
         _cachedWashVeilDensity = -1f;
 
-        try { _cachedFallbackSheenBrush?.Dispose(); } catch { }
+        try { _cachedFallbackSheenBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _cachedFallbackSheenBrush = null;
         _cachedFallbackSheenDevice = null;
         _cachedSheenFactor = -1f;
 
-        try { _cachedFallbackGlowBrush?.Dispose(); } catch { }
+        try { _cachedFallbackGlowBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _cachedFallbackGlowBrush = null;
         _cachedFallbackGlowDevice = null;
         _cachedGlowSheen = -1f;
@@ -1715,7 +1715,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     {
         if (effect != null)
         {
-            try { effect.Dispose(); } catch { }
+            try { effect.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             effect = null;
         }
     }

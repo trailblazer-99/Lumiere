@@ -23,6 +23,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     private readonly ISettingsService _settings;
     private readonly ITmdbService _tmdbService;
     private readonly IFilePickerService _filePickers;
+    private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IPreviewOverlayController _previewOverlay;
     private readonly IHistoryService? _history;
     private static readonly System.Threading.SemaphoreSlim _tmdbSemaphore = new(3, 3);
     private List<MediaItem> _rawVideos = new();
@@ -111,13 +113,17 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         IHdrPipelineService hdrPipeline,
         ISettingsService settings,
         ITmdbService? tmdbService = null,
-        IFilePickerService? filePickers = null)
+        IFilePickerService? filePickers = null,
+        IUiDispatcherQueue? dispatcher = null,
+        IPreviewOverlayController? previewOverlay = null)
     {
         _playback = playback;
         _hdrPipeline = hdrPipeline;
         _settings = settings;
         _tmdbService = tmdbService ?? (App.Services?.GetService(typeof(ITmdbService)) as ITmdbService) ?? new TmdbService();
         _filePickers = filePickers ?? (App.Services?.GetService(typeof(IFilePickerService)) as IFilePickerService) ?? new FilePickerService();
+        _dispatcher = dispatcher ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _previewOverlay = previewOverlay ?? (App.Services?.GetService(typeof(IPreviewOverlayController)) as IPreviewOverlayController) ?? new Services.Shell.MainWindowShellAdapter();
         _history = App.Services?.GetService(typeof(IHistoryService)) as IHistoryService;
 
         _sessionStateChangedHandler = (_, _) => SyncFromPlayback();
@@ -142,10 +148,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
                 ShowHdrBadge = _settings.Current.ShowHdrBadge;
                 OnPropertyChanged(nameof(HdrBadgeVisibility));
             }
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(UpdateBadge);
+                _dispatcher.TryEnqueue(UpdateBadge);
             }
             else
             {
@@ -623,7 +628,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     public void PlayVideo(MediaItem? video)
     {
         if (video is null) return;
-        App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+        _previewOverlay.ClosePreview();
 
         if (video.IsLumexStream)
         {
@@ -708,10 +713,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
 
     public void RefreshUpNextQueue()
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(RefreshUpNextQueue);
+            _dispatcher.TryEnqueue(RefreshUpNextQueue);
             return;
         }
 
@@ -810,10 +814,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HdrBadgeVisibility));
         }
 
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(UpdateState);
+            _dispatcher.TryEnqueue(UpdateState);
         }
         else
         {

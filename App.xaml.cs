@@ -109,7 +109,7 @@ public partial class App : Application
                 : $"No Exception Object\nCallerStack:\n{callerStack}";
 
             _logger?.LogCritical(ex, "Unhandled UI exception: {Message}", e.Message);
-            LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log($"[App.UnhandledException] {e.Message} | {details}");
+            LumiereMediaPlayer.Services.Diagnostics.LumiereDiagnosticsLogger.Log($"[App.UnhandledException] {e.Message} | {details}");
             LogCrash("UI", e.Message, details);
 
             // Guard against masking catastrophic failures (unrecoverable layout cycle, heap corruption, access violation, OOM)
@@ -180,6 +180,7 @@ public partial class App : Application
     public static void ClearWindowReferences()
     {
         CancelBackgroundTasks();
+        (Services?.GetService(typeof(LumiereMediaPlayer.Services.Shell.MainWindowShellAdapter)) as LumiereMediaPlayer.Services.Shell.MainWindowShellAdapter)?.Detach();
         MainWindowInstance = null;
         MainWindowContent = null!;
     }
@@ -197,7 +198,7 @@ public partial class App : Application
             return;
         }
 
-        LumiereMediaPlayer.Services.Streaming.AntiGravityLogger.Log("[App.TerminateProcessCleanly] Initiating deferred graceful shutdown.");
+        LumiereMediaPlayer.Services.Diagnostics.LumiereDiagnosticsLogger.Log("[App.TerminateProcessCleanly] Initiating deferred graceful shutdown.");
 
         Task.Run(async () =>
         {

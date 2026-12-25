@@ -812,7 +812,7 @@ public class RemediationRegressionTests
                       transportCs.Contains("ApplyStudioFrostedAcrylicPolish(studioBase, isLight, effectiveTheme);"),
             "TransportBar must configure FrostedAcrylic with genuine AppThemeBackdrop.Acrylic, accent chrome, and calibrated Studio frost polish.");
         Assert.IsTrue(transportCs.Contains("or AppThemeBackdrop.BackdropStudio && !IsActiveFullscreenVideo") &&
-                      appearanceVmCs.Contains("App.MainWindowInstance?.UpdateTransportBarHeightSpacing();") &&
+                      appearanceVmCs.Contains("_shellChrome.UpdateTransportBarHeightSpacing();") &&
                       hoverPreviewCs.Contains("var studioKind = Services.Theme.WindowBackdropManager.ResolveStudioWindowBase();"),
             "TransportBar, AppearanceSettingsViewModel, and VideoHoverPreviewHost must align FrostedAcrylic blur spacing, Play/Pause accent ring, and preview surfaces for BackdropStudio.");
 
@@ -2104,9 +2104,13 @@ public class RemediationRegressionTests
         Assert.IsTrue(backdropMgrCs.Contains("App.MainWindowContent == null ||\r\n                LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive") ||
                       backdropMgrCs.Contains("LiquidGlassVideoFrameService.IsHighContrastActive"),
             "WindowBackdropManager.ApplyBackdropTheme must guard High Contrast.");
+        string glassyPolicyCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "GlassyPopupPolicy.cs"));
         Assert.IsTrue(factoryCs.Contains("if (LiquidGlassVideoFrameService.IsHighContrastActive)") &&
                       factoryCs.Contains("if (!SystemAccentProvider.IsTransparencyEnabled)") &&
-                      themeHelperCs.Contains("!Services.Theme.SystemAccentProvider.IsTransparencyEnabled"),
+                      themeHelperCs.Contains("isTransparencyEnabled = Services.Theme.SystemAccentProvider.IsTransparencyEnabled;") &&
+                      themeHelperCs.Contains("GlassyPopupPolicy.Resolve(") &&
+                      glassyPolicyCs.Contains("isHighContrastActive") &&
+                      glassyPolicyCs.Contains("!isTransparencyEnabled"),
             "Popup underlay brushes and popup state resolution must honor High Contrast and reduced transparency.");
         Assert.IsTrue(appearanceVmCs.Contains("ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);"),
             "OnSelectedBackdropChanged must preserve FrameServer when ColorBlindMode or HDR tone-mapping requires it.");
@@ -2616,22 +2620,22 @@ public class RemediationRegressionTests
                       streamingSettingsCs.Contains("catch"),
             "StreamingSettingsViewModel.CheckHardwareStatusAsync must shield async hardware/dispatcher updates.");
 
-        // 4. HDR & FrameServer AntiGravityLogger disk logging wiring (state-transition deduplicated)
+        // 4. HDR & FrameServer LumiereDiagnosticsLogger disk logging wiring (state-transition deduplicated)
         string hdrCs = File.ReadAllText(Path.Combine(root, "Services", "HdrPipelineService.cs"));
         string dispCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "AdvancedColorDisplayManager.cs"));
         string fsCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "FrameServerPresenterController.cs"));
         string lgCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
         Assert.IsTrue(hdrCs.Contains("LogHdr(") && hdrCs.Contains("_lastLoggedDisplayCapSummary") &&
-                      hdrCs.Contains("AntiGravityLogger.Log("),
-            "HdrPipelineService must mirror deduplicated [HDR] diagnostics to AntiGravityLogger.");
+                      hdrCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "HdrPipelineService must mirror deduplicated [HDR] diagnostics to LumiereDiagnosticsLogger.");
         Assert.IsTrue(dispCs.Contains("LogHdrDisplay(") && dispCs.Contains("_lastLoggedDisplaySummary") &&
-                      dispCs.Contains("AntiGravityLogger.Log("),
-            "AdvancedColorDisplayManager must mirror deduplicated [HDR Display] snapshots to AntiGravityLogger.");
+                      dispCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "AdvancedColorDisplayManager must mirror deduplicated [HDR Display] snapshots to LumiereDiagnosticsLogger.");
         Assert.IsTrue(fsCs.Contains("LogFrameServer(") && fsCs.Contains("_lastLoggedPresenterState") &&
-                      fsCs.Contains("_lastLoggedSurfaceActive") && fsCs.Contains("AntiGravityLogger.Log("),
-            "FrameServerPresenterController must mirror transition/shader state to AntiGravityLogger.");
-        Assert.IsTrue(lgCs.Contains("[LiquidGlassVideoFrameService]") && lgCs.Contains("AntiGravityLogger.Log("),
-            "LiquidGlassVideoFrameService must log surface/multithread diagnostics to AntiGravityLogger.");
+                      fsCs.Contains("_lastLoggedSurfaceActive") && fsCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "FrameServerPresenterController must mirror transition/shader state to LumiereDiagnosticsLogger.");
+        Assert.IsTrue(lgCs.Contains("[LiquidGlassVideoFrameService]") && lgCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "LiquidGlassVideoFrameService must log surface/multithread diagnostics to LumiereDiagnosticsLogger.");
     }
 
     [TestMethod]

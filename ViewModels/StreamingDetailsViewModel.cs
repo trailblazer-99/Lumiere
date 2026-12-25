@@ -9,6 +9,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LumiereMediaPlayer.ViewModels
@@ -211,13 +212,13 @@ namespace LumiereMediaPlayer.ViewModels
 
                 if (reqVer != Volatile.Read(ref _loadRequestVersion))
                 {
-                    AntiGravityLogger.Log($"[StreamingDetailsViewModel] LoadDetailsAsync superseded (WatchmodeId={WatchmodeId}, TitleIdFallback={TitleIdFallback}).");
+                    LumiereDiagnosticsLogger.Log($"[StreamingDetailsViewModel] LoadDetailsAsync superseded (WatchmodeId={WatchmodeId}, TitleIdFallback={TitleIdFallback}).");
                     return;
                 }
 
                 if (bundle?.Details == null)
                 {
-                    AntiGravityLogger.Log($"[StreamingDetailsViewModel] LoadDetailsAsync failed: Details resolved to null (WatchmodeId={WatchmodeId}, TitleIdFallback={TitleIdFallback}).");
+                    LumiereDiagnosticsLogger.Log($"[StreamingDetailsViewModel] LoadDetailsAsync failed: Details resolved to null (WatchmodeId={WatchmodeId}, TitleIdFallback={TitleIdFallback}).");
                     ErrorMessage = "Failed to load details.";
                     return;
                 }
@@ -270,7 +271,7 @@ namespace LumiereMediaPlayer.ViewModels
                     !StreamingProviderHelper.IsPlaceholderOrInvalidUrl(s.WebUrl) &&
                     !s.WebUrl!.Contains("/search", StringComparison.OrdinalIgnoreCase) &&
                     !s.WebUrl.Contains("explore?search_query", StringComparison.OrdinalIgnoreCase)) ?? 0;
-                AntiGravityLogger.Log(
+                LumiereDiagnosticsLogger.Log(
                     $"[StreamingDetailsViewModel] Sources resolved for '{Details.Title}' (WatchmodeId={WatchmodeId}, TmdbId={Details.TmdbId}, Region={SelectedRegion}): Total={Sources?.Count ?? 0}, ActiveRegion={regionalCount}, DirectWebUrls={directUrlCount}");
 
                 var rawCast = bundle.CastCrew;

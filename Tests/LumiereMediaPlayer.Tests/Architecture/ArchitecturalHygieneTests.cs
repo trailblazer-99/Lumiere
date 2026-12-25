@@ -507,6 +507,78 @@ public class ArchitecturalHygieneTests
         }
     }
 
+    [TestMethod]
+    public void ArchitectureDebtRatchet_NeverRegresses()
+    {
+        var root = GetProjectRoot();
+        // Baseline ratcheted down after Wave C — only ever ratchet these DOWN.
+        const int MaxMainWindowInViewModels = 0;
+        const int MaxMainWindowInServices = 32;
+        const int MaxAppServicesInViewModels = 43;
+        const int MaxWinUiInViewModels = 11;
+        const int MaxWinUiInServices = 98;
+        const int MaxEmptyCatchesInProd = 478;
+        const int MaxNewHttpClientsInProd = 4;
+
+        AssertRegexCountAtMost(root, "ViewModels", @"App\.MainWindowInstance", MaxMainWindowInViewModels, "Use shell interfaces / IUiDispatcherQueue instead of App.MainWindowInstance in ViewModels.");
+        AssertRegexCountAtMost(root, "Services", @"App\.MainWindowInstance", MaxMainWindowInServices, "Use IShellChromeService / App.MainDispatcher instead of App.MainWindowInstance in Services.");
+        AssertRegexCountAtMost(root, "ViewModels", @"AppServices\.", MaxAppServicesInViewModels, "Use constructor injection instead of AppServices in ViewModels.");
+        AssertRegexCountAtMost(root, "ViewModels", @"Microsoft\.UI\.Xaml", MaxWinUiInViewModels, "Keep WinUI XAML types out of ViewModels.");
+        AssertRegexCountAtMost(root, "Services", @"Microsoft\.UI\.Xaml", MaxWinUiInServices, "Keep WinUI XAML types out of Services.");
+        AssertRegexCountAtMost(root, ".", @"catch\s*(\([^)]*\))?\s*\{\s*\}", MaxEmptyCatchesInProd, "Use ExceptionTelemetry.LogSwallowed or handle explicitly instead of empty catch {}.", excludeTestsAndBuild: true);
+        AssertRegexCountAtMost(root, ".", @"\bnew\s+HttpClient\b", MaxNewHttpClientsInProd, "Use IHttpClientFactory with ResilientHttpHandler instead of new HttpClient.", excludeTestsAndBuild: true);
+    }
+
+    private static void AssertRegexCountAtMost(
+        string root,
+        string relativeSubDir,
+        string pattern,
+        int maxAllowed,
+        string guidance,
+        bool excludeTestsAndBuild = false)
+    {
+        string targetDir = Path.Combine(root, relativeSubDir);
+        Assert.IsTrue(Directory.Exists(targetDir), $"Directory not found: {targetDir}");
+
+        var regex = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.Compiled);
+        int count = 0;
+
+        foreach (string file in Directory.EnumerateFiles(targetDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (rel.StartsWith("bin/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("obj/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/AppX/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("web/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("website/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (excludeTestsAndBuild && rel.StartsWith("Tests/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (string line in File.ReadLines(file))
+            {
+                string trimmed = line.TrimStart();
+                if (trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (regex.IsMatch(line))
+                {
+                    count++;
+                }
+            }
+        }
+
+        Assert.IsTrue(count <= maxAllowed,
+            $"Architecture ratchet regression in '{relativeSubDir}' for /{pattern}/: found {count}, max allowed is {maxAllowed}. {guidance}");
+    }
+
     private static string GetProjectRoot()
     {
         var currentDir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

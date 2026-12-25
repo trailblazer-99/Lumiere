@@ -10,6 +10,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
@@ -728,7 +729,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicPage] OnCardPlayButtonClick error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardPlayButtonClick error: {ex.Message}");
             }
         }
 
@@ -760,7 +761,7 @@ namespace LumiereMediaPlayer.Pages
         private async void OnCardSpotifyClick(object sender, RoutedEventArgs e)
         {
             try { await HandleCardPlatformClickAsync(sender, "Spotify", t => t.ExternalUrls?.Spotify); }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardSpotifyClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardSpotifyClick error: {ex.Message}"); }
         }
 
         private async void OnCardAppleMusicClick(object sender, RoutedEventArgs e)
@@ -772,7 +773,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.AppleMusic
                         : $"https://music.apple.com/{ViewModel.SelectedRegion.ToLowerInvariant()}/search?term={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardAppleMusicClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardAppleMusicClick error: {ex.Message}"); }
         }
 
         private async void OnCardYouTubeMusicClick(object sender, RoutedEventArgs e)
@@ -784,7 +785,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.YouTubeMusic
                         : $"https://music.youtube.com/search?q={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardYouTubeMusicClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardYouTubeMusicClick error: {ex.Message}"); }
         }
 
         private async void OnCardDeezerClick(object sender, RoutedEventArgs e)
@@ -796,7 +797,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.Deezer
                         : $"https://www.deezer.com/search/{Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardDeezerClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardDeezerClick error: {ex.Message}"); }
         }
 
         private async void OnContextPlayClick(object sender, RoutedEventArgs e)
@@ -806,7 +807,7 @@ namespace LumiereMediaPlayer.Pages
                 var track = ExtractTrackFromSender(sender, out _);
                 if (track != null) await PlayTrackAsync(track);
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnContextPlayClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnContextPlayClick error: {ex.Message}"); }
         }
 
         private void OnContextWatchVideoClick(object sender, RoutedEventArgs e)

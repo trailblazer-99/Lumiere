@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
@@ -614,7 +615,7 @@ public static class WindowBackdropManager
             SetScopedBrush("SelectionRibbonBackground", color27, themeKey);
             FresnelPaletteGenerator.ApplyTextControlFocusedBrushes(accentPalette);
             ThemeHelper.RefreshThemeBindings();
-            App.MainWindowInstance?.UpdateNavigationPaneTheming();
+            (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.UpdateNavigationPaneTheming();
             FlyoutHelper.RefreshAllFlyouts();
             ComboBoxHelper.RefreshAllComboBoxes();
             MediaFlyoutHelper.RefreshActiveDialog();
@@ -1250,7 +1251,7 @@ public static class WindowBackdropManager
 
     private static void ApplyCinematicAdaptiveSurfaceStylingCore(DependencyObject root, bool enable, ElementTheme theme, ActiveRootSurfaceTracker tracker)
     {
-        bool isCinemaVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
+        bool isCinemaVideo = (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsVideoPlaybackActive == true;
         bool isLight = !isCinemaVideo && IsLightElementTheme(theme);
         bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
 

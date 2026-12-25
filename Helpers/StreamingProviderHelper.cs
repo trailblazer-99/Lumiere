@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.Helpers
 {
@@ -278,7 +279,7 @@ namespace LumiereMediaPlayer.Helpers
 
                     string mediaType = (details?.Type?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movies" : "shows";
                     webUrl = $"https://www.hotstar.com/in/{mediaType}/{titleSlug}/{hotstarId}";
-                    AntiGravityLogger.Log($"Hotstar URL upgraded to canonical deep link: {webUrl}");
+                    LumiereDiagnosticsLogger.Log($"Hotstar URL upgraded to canonical deep link: {webUrl}");
                 }
             }
 
@@ -297,7 +298,7 @@ namespace LumiereMediaPlayer.Helpers
 
                     string mediaType = (details?.Type?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movies" : "tv-shows";
                     webUrl = $"https://www.jiocinema.com/{mediaType}/{titleSlug}/{jioId}";
-                    AntiGravityLogger.Log($"JioCinema URL upgraded to canonical deep link: {webUrl}");
+                    LumiereDiagnosticsLogger.Log($"JioCinema URL upgraded to canonical deep link: {webUrl}");
                 }
             }
 

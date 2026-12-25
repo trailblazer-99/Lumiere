@@ -12,6 +12,7 @@ namespace LumiereMediaPlayer.ViewModels;
 public partial class PlaylistsViewModel : ObservableObject, IDisposable
 {
     private readonly PlaybackViewModel _playback;
+    private readonly IUiDispatcherQueue _dispatcher;
     private readonly EventHandler _libraryChangedHandler;
 
     [ObservableProperty]
@@ -28,15 +29,15 @@ public partial class PlaylistsViewModel : ObservableObject, IDisposable
     public bool SelectedPlaylistHasDescription => !string.IsNullOrWhiteSpace(SelectedPlaylist?.Description);
     public bool IsSelectedPlaylistEmpty => SelectedPlaylist != null && SelectedPlaylistTracks.Count == 0;
 
-    public PlaylistsViewModel(PlaybackViewModel playback)
+    public PlaylistsViewModel(PlaybackViewModel playback, IUiDispatcherQueue? dispatcher = null)
     {
         _playback = playback;
+        _dispatcher = dispatcher ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
         _libraryChangedHandler = (s, e) =>
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(RefreshFromLibrary);
+                _dispatcher.TryEnqueue(RefreshFromLibrary);
                 return;
             }
             RefreshFromLibrary();

@@ -156,7 +156,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
     private static void LogHdrDisplay(string message)
     {
         System.Diagnostics.Debug.WriteLine(message);
-        Streaming.AntiGravityLogger.Log(message);
+        Diagnostics.LumiereDiagnosticsLogger.Log(message);
     }
 
     // ── Current state ────────────────────────────────────────────────
@@ -317,7 +317,7 @@ public sealed class AdvancedColorDisplayManager : IDisplayManager
                 LogHdrDisplay(displaySummary);
             }
 
-            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+            App.MainDispatcher?.TryEnqueue(() =>
             {
                 AdvancedColorInfoChanged?.Invoke(this, EventArgs.Empty);
             });

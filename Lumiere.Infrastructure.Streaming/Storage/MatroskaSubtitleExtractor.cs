@@ -7,19 +7,19 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Lumiere.Application.Streaming.Ports;
+using Microsoft.Win32.SafeHandles;
 
 namespace Lumiere.Infrastructure.Streaming.Storage;
 
 /// <summary>
 /// Pure-C#, zero-dependency lazy Matroska (MKV) subtitle extractor.
-/// Scans only container headers at index time and seeks past video/audio Cluster payloads during extraction.
-/// Supports text subtitle codecs (S_TEXT/UTF8 -> srt, S_TEXT/ASS -> ass, S_TEXT/SSA -> ssa).
-/// Bitmap subtitle codecs (S_HDMV/PGS, S_VOBSUB) are intentionally skipped because WinRT TimedTextSource is text-only.
+/// Scans only container headers at index time and performs a single-pass RandomAccess scan across
+/// all text subtitle tracks (S_TEXT/UTF8 -> srt, S_TEXT/ASS -> ass, S_TEXT/SSA -> ssa), skipping
+/// video/audio payloads without Seek/ReadByte thrashing. Bitmap codecs (PGS/VobSub) are skipped.
 /// </summary>
 public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
 {
     public const int MaxSubtitleOutputBytes = 16 * 1024 * 1024;
-    private const int IdEbml = 0x1A45DFA3;
     private const int IdSegment = 0x18538067;
     private const int IdInfo = 0x1549A966;
     private const int IdTimecodeScale = 0x2AD7B1;
@@ -42,7 +42,7 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
     private const int IdBlockDuration = 0x9B;
 
     private readonly string _cacheDirectory;
-    private readonly ConcurrentDictionary<string, Task<string?>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Task<Dictionary<int, string>>> _inFlightByFile = new(StringComparer.OrdinalIgnoreCase);
 
     public MatroskaSubtitleExtractor(string? cacheDirectory = null)
     {
@@ -76,7 +76,7 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
         return null;
     }
 
-    public Task<string?> GetOrExtractSubtitlePathAsync(
+    public async Task<string?> GetOrExtractSubtitlePathAsync(
         Guid virtualMediaId,
         string canonicalMediaPath,
         int trackNumber,
@@ -87,39 +87,77 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
     {
         if (string.IsNullOrWhiteSpace(canonicalMediaPath) || !File.Exists(canonicalMediaPath))
         {
-            return Task.FromResult<string?>(null);
+            return null;
         }
 
         string safeFormat = format.Trim().TrimStart('.').ToLowerInvariant();
         if (safeFormat is not ("srt" or "ass" or "ssa"))
         {
-            return Task.FromResult<string?>(null);
+            return null;
         }
 
         Directory.CreateDirectory(_cacheDirectory);
-        string cacheFileName = $"{virtualMediaId:N}_{trackNumber}_{fileSize}_{lastModifiedUtc.UtcTicks}.{safeFormat}";
-        string cachePath = Path.Combine(_cacheDirectory, cacheFileName);
-        if (File.Exists(cachePath) && new FileInfo(cachePath).Length > 0)
+        string requestedCachePath = BuildCachePath(virtualMediaId, trackNumber, fileSize, lastModifiedUtc, safeFormat);
+        if (File.Exists(requestedCachePath) && new FileInfo(requestedCachePath).Length > 0)
         {
-            return Task.FromResult<string?>(cachePath);
+            return requestedCachePath;
         }
 
-        Task<string?> sharedTask = _inFlight.GetOrAdd(cachePath, key => Task.Run(async () =>
+        // Deduplicate by media file (not per track) so requesting Track 4 and Track 5 concurrently performs
+        // ONE single RandomAccess pass that writes every uncached text subtitle track in the MKV.
+        string fileKey = $"{virtualMediaId:N}|{fileSize}|{lastModifiedUtc.UtcTicks}";
+        Task<Dictionary<int, string>> sharedTask = _inFlightByFile.GetOrAdd(fileKey, key => Task.Run(async () =>
         {
             try
             {
-                bool ok = await ExtractTrackToFileAsync(canonicalMediaPath, trackNumber, safeFormat, key, CancellationToken.None)
-                    .ConfigureAwait(false);
-                return ok ? key : null;
+                var headers = EnumerateTextSubtitleTracks(canonicalMediaPath);
+                var targets = new Dictionary<int, (string Format, string OutputPath)>();
+                var alreadyCached = new Dictionary<int, string>();
+
+                foreach (var h in headers)
+                {
+                    string path = BuildCachePath(virtualMediaId, h.TrackNumber, fileSize, lastModifiedUtc, h.OutputFormat);
+                    if (File.Exists(path) && new FileInfo(path).Length > 0)
+                    {
+                        alreadyCached[h.TrackNumber] = path;
+                    }
+                    else
+                    {
+                        targets[h.TrackNumber] = (h.OutputFormat, path);
+                    }
+                }
+
+                if (!targets.ContainsKey(trackNumber) && !alreadyCached.ContainsKey(trackNumber))
+                {
+                    targets[trackNumber] = (safeFormat, requestedCachePath);
+                }
+
+                if (targets.Count > 0)
+                {
+                    var extracted = await ExtractTracksToFilesAsync(canonicalMediaPath, targets, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    foreach (var kvp in extracted)
+                    {
+                        alreadyCached[kvp.Key] = kvp.Value;
+                    }
+                }
+
+                return alreadyCached;
             }
             finally
             {
-                _inFlight.TryRemove(key, out _);
+                _inFlightByFile.TryRemove(key, out _);
             }
         }));
 
-        return sharedTask.WaitAsync(ct);
+        var results = await sharedTask.WaitAsync(ct).ConfigureAwait(false);
+        return results.TryGetValue(trackNumber, out string? foundPath) && File.Exists(foundPath)
+            ? foundPath
+            : null;
     }
+
+    private string BuildCachePath(Guid virtualMediaId, int trackNumber, long fileSize, DateTimeOffset lastModifiedUtc, string safeFormat) =>
+        Path.Combine(_cacheDirectory, $"{virtualMediaId:N}_{trackNumber}_{fileSize}_{lastModifiedUtc.UtcTicks}.{safeFormat}");
 
     public static List<MkvSubtitleTrackHeader> EnumerateTextSubtitleTracks(string mkvPath)
     {
@@ -131,8 +169,9 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
 
         try
         {
-            using var fs = new FileStream(mkvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192);
-            ParseHeader(fs, out _, tracks);
+            using var handle = File.OpenHandle(mkvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
+            long fileLen = RandomAccess.GetLength(handle);
+            ParseHeader(handle, fileLen, out _, tracks);
         }
         catch { }
 
@@ -152,175 +191,220 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
             return false;
         }
 
-        string? dir = Path.GetDirectoryName(outputPath);
-        if (!string.IsNullOrEmpty(dir))
+        var targets = new Dictionary<int, (string Format, string OutputPath)>
         {
-            Directory.CreateDirectory(dir);
+            [trackNumber] = (safeFormat, outputPath)
+        };
+        var extracted = await ExtractTracksToFilesAsync(mkvPath, targets, ct).ConfigureAwait(false);
+        return extracted.ContainsKey(trackNumber);
+    }
+
+    public static async Task<Dictionary<int, string>> ExtractTracksToFilesAsync(
+        string mkvPath,
+        IReadOnlyDictionary<int, (string Format, string OutputPath)> targets,
+        CancellationToken ct = default)
+    {
+        var completed = new Dictionary<int, string>();
+        if (targets.Count == 0 || string.IsNullOrWhiteSpace(mkvPath) || !File.Exists(mkvPath))
+        {
+            return completed;
         }
 
-        string tmpPath = $"{outputPath}.{Guid.NewGuid():N}.tmp";
+        var tempFiles = new List<string>(targets.Count);
         try
         {
             long timecodeScaleNs = 1_000_000L;
-            byte[]? codecPrivate = null;
-            var cues = new List<RawCue>(512);
+            var codecPrivates = new Dictionary<int, byte[]?>();
+            var cuesByTrack = new Dictionary<int, List<RawCue>>(targets.Count);
+            foreach (int tn in targets.Keys)
+            {
+                cuesByTrack[tn] = new List<RawCue>(512);
+            }
 
             await Task.Run(() =>
             {
-                using var fs = new FileStream(mkvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
-                long fileLen = fs.Length;
+                using var handle = File.OpenHandle(mkvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
+                long fileLen = RandomAccess.GetLength(handle);
                 if (fileLen < 16) return;
 
                 var trackHeaders = new List<MkvSubtitleTrackHeader>();
-                long segmentDataStart = ParseHeader(fs, out timecodeScaleNs, trackHeaders);
+                long segmentDataStart = ParseHeader(handle, fileLen, out timecodeScaleNs, trackHeaders);
                 if (segmentDataStart < 0) return;
 
                 foreach (var t in trackHeaders)
                 {
-                    if (t.TrackNumber == trackNumber)
+                    if (targets.ContainsKey(t.TrackNumber))
                     {
-                        codecPrivate = t.CodecPrivate;
-                        break;
+                        codecPrivates[t.TrackNumber] = t.CodecPrivate;
                     }
                 }
 
-                // Walk top-level Segment children from start of Segment payload.
-                fs.Seek(segmentDataStart, SeekOrigin.Begin);
+                // Single-pass positional RandomAccess walk: one tiny 24B syscall per block header,
+                // zero Seek/ReadByte buffer invalidation, extracts all target subtitle tracks together.
+                Span<byte> headerBuf = stackalloc byte[24];
                 Span<byte> peekBuf = stackalloc byte[16];
-                while (fs.Position < fileLen - 2)
+                Span<byte> tinyNumBuf = stackalloc byte[16];
+                long pos = segmentDataStart;
+
+                while (pos < fileLen - 2)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (!TryReadEbmlIdAndSize(fs, out int childId, out long childSize))
+                    if (!TryReadEbmlIdAndSize(handle, ref pos, fileLen, headerBuf, out int childId, out long childSize))
                     {
                         break;
                     }
 
-                    long childEnd = childSize >= 0 ? Math.Min(fileLen, fs.Position + childSize) : fileLen;
+                    long childEnd = childSize >= 0 ? Math.Min(fileLen, pos + childSize) : fileLen;
                     if (childId != IdCluster)
                     {
                         if (childSize < 0) break;
-                        fs.Seek(childEnd, SeekOrigin.Begin);
+                        pos = childEnd;
                         continue;
                     }
 
                     long clusterTimestamp = 0;
-                    while (fs.Position < childEnd - 1)
+                    while (pos < childEnd - 1)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (!TryReadEbmlIdAndSize(fs, out int elemId, out long elemSize))
+                        if (!TryReadEbmlIdAndSize(handle, ref pos, childEnd, headerBuf, out int elemId, out long elemSize) || elemSize < 0)
                         {
                             break;
                         }
 
-                        if (elemSize < 0)
-                        {
-                            break;
-                        }
-
-                        long elemStart = fs.Position;
+                        long elemStart = pos;
                         long elemEnd = Math.Min(childEnd, elemStart + elemSize);
 
                         if (elemId == IdTimestamp)
                         {
-                            clusterTimestamp = (long)ReadUnsigned(fs, (int)elemSize);
+                            clusterTimestamp = (long)ReadUnsigned(handle, elemStart, (int)elemSize, tinyNumBuf);
                         }
                         else if (elemId == IdSimpleBlock)
                         {
-                            TryReadMatchingBlock(fs, elemSize, peekBuf, trackNumber, clusterTimestamp, timecodeScaleNs, out RawCue? cue);
-                            if (cue.HasValue)
+                            if (TryReadMatchingBlock(handle, elemStart, elemSize, peekBuf, cuesByTrack.Keys, clusterTimestamp, timecodeScaleNs, out int matchedTrack, out RawCue cue))
                             {
-                                cues.Add(cue.Value);
+                                cuesByTrack[matchedTrack].Add(cue);
                             }
                         }
                         else if (elemId == IdBlockGroup)
                         {
                             long? blockDurationScaled = null;
-                            RawCue? pendingCue = null;
-                            while (fs.Position < elemEnd - 1)
+                            int pendingTrack = -1;
+                            RawCue pendingCue = default;
+                            long bgPos = elemStart;
+
+                            while (bgPos < elemEnd - 1)
                             {
-                                if (!TryReadEbmlIdAndSize(fs, out int bgId, out long bgSize) || bgSize < 0)
+                                if (!TryReadEbmlIdAndSize(handle, ref bgPos, elemEnd, headerBuf, out int bgId, out long bgSize) || bgSize < 0)
                                 {
                                     break;
                                 }
 
-                                long bgStart = fs.Position;
+                                long bgStart = bgPos;
                                 long bgEnd = Math.Min(elemEnd, bgStart + bgSize);
                                 if (bgId == IdBlock)
                                 {
-                                    TryReadMatchingBlock(fs, bgSize, peekBuf, trackNumber, clusterTimestamp, timecodeScaleNs, out pendingCue);
+                                    if (TryReadMatchingBlock(handle, bgStart, bgSize, peekBuf, cuesByTrack.Keys, clusterTimestamp, timecodeScaleNs, out int matchedTrack, out RawCue cue))
+                                    {
+                                        pendingTrack = matchedTrack;
+                                        pendingCue = cue;
+                                    }
                                 }
-                                else if (bgId == IdBlockDuration && pendingCue.HasValue)
+                                else if (bgId == IdBlockDuration && pendingTrack >= 0)
                                 {
-                                    blockDurationScaled = (long)ReadUnsigned(fs, (int)bgSize);
+                                    blockDurationScaled = (long)ReadUnsigned(handle, bgStart, (int)bgSize, tinyNumBuf);
                                 }
-                                fs.Seek(bgEnd, SeekOrigin.Begin);
+                                bgPos = bgEnd;
                             }
 
-                            if (pendingCue.HasValue)
+                            if (pendingTrack >= 0)
                             {
                                 long? durMs = blockDurationScaled.HasValue
                                     ? (blockDurationScaled.Value * timecodeScaleNs) / 1_000_000L
                                     : null;
-                                cues.Add(new RawCue(pendingCue.Value.StartMs, durMs, pendingCue.Value.Text));
+                                cuesByTrack[pendingTrack].Add(new RawCue(pendingCue.StartMs, durMs, pendingCue.Text));
                             }
                         }
 
-                        fs.Seek(elemEnd, SeekOrigin.Begin);
+                        pos = elemEnd;
                     }
 
                     if (childSize < 0) break;
-                    fs.Seek(childEnd, SeekOrigin.Begin);
+                    pos = childEnd;
                 }
             }, ct).ConfigureAwait(false);
 
-            if (cues.Count == 0)
+            foreach (var (tn, (format, outputPath)) in targets)
             {
-                return false;
+                if (!cuesByTrack.TryGetValue(tn, out var cues) || cues.Count == 0)
+                {
+                    continue;
+                }
+
+                string? dir = Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                cues.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
+                string safeFormat = format.Trim().TrimStart('.').ToLowerInvariant();
+                codecPrivates.TryGetValue(tn, out byte[]? codecPrivate);
+                string content = safeFormat == "srt"
+                    ? FormatSrt(cues)
+                    : FormatAssOrSsa(cues, codecPrivate);
+
+                byte[] utf8 = Encoding.UTF8.GetBytes(content);
+                if (utf8.Length == 0 || utf8.Length > MaxSubtitleOutputBytes)
+                {
+                    continue;
+                }
+
+                string tmpPath = $"{outputPath}.{Guid.NewGuid():N}.tmp";
+                tempFiles.Add(tmpPath);
+                await File.WriteAllBytesAsync(tmpPath, utf8, ct).ConfigureAwait(false);
+                File.Move(tmpPath, outputPath, overwrite: true);
+                tempFiles.Remove(tmpPath);
+                completed[tn] = outputPath;
             }
 
-            cues.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
-            string content = safeFormat == "srt"
-                ? FormatSrt(cues)
-                : FormatAssOrSsa(cues, codecPrivate);
-
-            byte[] utf8 = Encoding.UTF8.GetBytes(content);
-            if (utf8.Length == 0 || utf8.Length > MaxSubtitleOutputBytes)
-            {
-                return false;
-            }
-
-            await File.WriteAllBytesAsync(tmpPath, utf8, ct).ConfigureAwait(false);
-            File.Move(tmpPath, outputPath, overwrite: true);
-            return true;
+            return completed;
         }
-        catch
+        finally
         {
-            TryDeleteQuietly(tmpPath);
-            throw;
+            foreach (string tmp in tempFiles)
+            {
+                TryDeleteQuietly(tmp);
+            }
         }
     }
 
-    private static long ParseHeader(Stream fs, out long timecodeScaleNs, List<MkvSubtitleTrackHeader> subtitleTracks)
+    private static long ParseHeader(SafeFileHandle handle, long fileLen, out long timecodeScaleNs, List<MkvSubtitleTrackHeader> subtitleTracks)
     {
         timecodeScaleNs = 1_000_000L;
-        long fileLen = fs.Length;
+        if (fileLen < 8) return -1;
+
+        Span<byte> headerBuf = stackalloc byte[24];
+        Span<byte> tinyNumBuf = stackalloc byte[16];
+        long pos = 0;
         int steps = 0;
 
-        while (fs.Position < fileLen - 4 && steps++ < 64)
+        while (pos < fileLen - 4 && steps++ < 64)
         {
-            if (!TryReadEbmlIdAndSize(fs, out int elemId, out long elemSize))
+            if (!TryReadEbmlIdAndSize(handle, ref pos, fileLen, headerBuf, out int elemId, out long elemSize))
             {
                 break;
             }
 
             if (elemId == IdSegment)
             {
-                long segDataStart = fs.Position;
+                long segDataStart = pos;
                 long segEnd = elemSize >= 0 ? Math.Min(fileLen, segDataStart + elemSize) : fileLen;
                 int segChildren = 0;
-                while (fs.Position < segEnd - 2 && segChildren++ < 128)
+                long childPos = segDataStart;
+
+                while (childPos < segEnd - 2 && segChildren++ < 128)
                 {
-                    if (!TryReadEbmlIdAndSize(fs, out int childId, out long childSize))
+                    if (!TryReadEbmlIdAndSize(handle, ref childPos, segEnd, headerBuf, out int childId, out long childSize))
                     {
                         break;
                     }
@@ -330,51 +414,60 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
                         break;
                     }
 
-                    long childStart = fs.Position;
+                    long childStart = childPos;
                     long childEnd = Math.Min(segEnd, childStart + childSize);
 
                     if (childId == IdInfo && childSize <= 1024 * 1024)
                     {
-                        while (fs.Position < childEnd - 1)
+                        long infoPos = childStart;
+                        while (infoPos < childEnd - 1)
                         {
-                            if (!TryReadEbmlIdAndSize(fs, out int infoId, out long infoSize) || infoSize < 0) break;
-                            long nextInfo = Math.Min(childEnd, fs.Position + infoSize);
+                            if (!TryReadEbmlIdAndSize(handle, ref infoPos, childEnd, headerBuf, out int infoId, out long infoSize) || infoSize < 0)
+                            {
+                                break;
+                            }
+                            long infoStart = infoPos;
                             if (infoId == IdTimecodeScale)
                             {
-                                long parsed = (long)ReadUnsigned(fs, (int)infoSize);
+                                long parsed = (long)ReadUnsigned(handle, infoStart, (int)infoSize, tinyNumBuf);
                                 if (parsed > 0) timecodeScaleNs = parsed;
                             }
-                            fs.Seek(nextInfo, SeekOrigin.Begin);
+                            infoPos = Math.Min(childEnd, infoStart + infoSize);
                         }
                     }
                     else if (childId == IdTracks && childSize <= 4 * 1024 * 1024)
                     {
-                        ParseTracksElement(fs, childEnd, subtitleTracks);
+                        ParseTracksElement(handle, childStart, childEnd, subtitleTracks);
                     }
 
-                    fs.Seek(childEnd, SeekOrigin.Begin);
+                    childPos = childEnd;
                 }
 
                 return segDataStart;
             }
 
             if (elemSize < 0) break;
-            fs.Seek(Math.Min(fileLen, fs.Position + elemSize), SeekOrigin.Begin);
+            pos = Math.Min(fileLen, pos + elemSize);
         }
 
         return -1;
     }
 
-    private static void ParseTracksElement(Stream fs, long tracksEnd, List<MkvSubtitleTrackHeader> output)
+    private static void ParseTracksElement(SafeFileHandle handle, long tracksStart, long tracksEnd, List<MkvSubtitleTrackHeader> output)
     {
-        while (fs.Position < tracksEnd - 1)
+        Span<byte> headerBuf = stackalloc byte[24];
+        Span<byte> tinyNumBuf = stackalloc byte[16];
+        long pos = tracksStart;
+
+        while (pos < tracksEnd - 1)
         {
-            if (!TryReadEbmlIdAndSize(fs, out int elemId, out long elemSize) || elemSize < 0)
+            if (!TryReadEbmlIdAndSize(handle, ref pos, tracksEnd, headerBuf, out int elemId, out long elemSize) || elemSize < 0)
             {
                 break;
             }
 
-            long elemEnd = Math.Min(tracksEnd, fs.Position + elemSize);
+            long elemStart = pos;
+            long elemEnd = Math.Min(tracksEnd, elemStart + elemSize);
             if (elemId == IdTrackEntry)
             {
                 int trackNum = 0;
@@ -385,46 +478,51 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
                 bool isDefault = false;
                 bool isForced = false;
                 byte[]? codecPrivate = null;
+                long tePos = elemStart;
 
-                while (fs.Position < elemEnd - 1)
+                while (tePos < elemEnd - 1)
                 {
-                    if (!TryReadEbmlIdAndSize(fs, out int teId, out long teSize) || teSize < 0) break;
-                    long teEnd = Math.Min(elemEnd, fs.Position + teSize);
+                    if (!TryReadEbmlIdAndSize(handle, ref tePos, elemEnd, headerBuf, out int teId, out long teSize) || teSize < 0)
+                    {
+                        break;
+                    }
+                    long teStart = tePos;
+                    long teEnd = Math.Min(elemEnd, teStart + teSize);
                     switch (teId)
                     {
                         case IdTrackNumber:
-                            trackNum = (int)ReadUnsigned(fs, (int)teSize);
+                            trackNum = (int)ReadUnsigned(handle, teStart, (int)teSize, tinyNumBuf);
                             break;
                         case IdTrackType:
-                            trackType = (int)ReadUnsigned(fs, (int)teSize);
+                            trackType = (int)ReadUnsigned(handle, teStart, (int)teSize, tinyNumBuf);
                             break;
                         case IdCodecId:
-                            codecId = ReadAsciiString(fs, (int)teSize);
+                            codecId = ReadAsciiString(handle, teStart, (int)teSize);
                             break;
                         case IdLanguage:
-                            lang = ReadAsciiString(fs, (int)teSize);
+                            lang = ReadAsciiString(handle, teStart, (int)teSize);
                             break;
                         case IdLanguageIetf:
-                            if (string.IsNullOrEmpty(lang)) lang = ReadAsciiString(fs, (int)teSize);
+                            if (string.IsNullOrEmpty(lang)) lang = ReadAsciiString(handle, teStart, (int)teSize);
                             break;
                         case IdName:
-                            name = ReadUtf8String(fs, (int)teSize);
+                            name = ReadUtf8String(handle, teStart, (int)teSize);
                             break;
                         case IdFlagDefault:
-                            isDefault = ReadUnsigned(fs, (int)teSize) == 1;
+                            isDefault = ReadUnsigned(handle, teStart, (int)teSize, tinyNumBuf) == 1;
                             break;
                         case IdFlagForced:
-                            isForced = ReadUnsigned(fs, (int)teSize) == 1;
+                            isForced = ReadUnsigned(handle, teStart, (int)teSize, tinyNumBuf) == 1;
                             break;
                         case IdCodecPrivate:
                             if (teSize is > 0 and <= 512 * 1024)
                             {
                                 codecPrivate = new byte[(int)teSize];
-                                ReadExact(fs, codecPrivate);
+                                ReadExact(handle, teStart, codecPrivate);
                             }
                             break;
                     }
-                    fs.Seek(teEnd, SeekOrigin.Begin);
+                    tePos = teEnd;
                 }
 
                 if (trackType == 0x11 && trackNum > 0)
@@ -437,37 +535,40 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
                 }
             }
 
-            fs.Seek(elemEnd, SeekOrigin.Begin);
+            pos = elemEnd;
         }
     }
 
-    private static void TryReadMatchingBlock(
-        Stream fs,
+    private static bool TryReadMatchingBlock(
+        SafeFileHandle handle,
+        long blockStart,
         long blockSize,
         Span<byte> peekBuf,
-        int targetTrackNumber,
+        ICollection<int> targetTrackNumbers,
         long clusterTimestamp,
         long timecodeScaleNs,
-        out RawCue? cue)
+        out int matchedTrackNumber,
+        out RawCue cue)
     {
-        cue = null;
+        matchedTrackNumber = -1;
+        cue = default;
         if (blockSize < 4)
         {
-            return;
+            return false;
         }
 
         int headRead = (int)Math.Min(11, blockSize);
-        int actual = fs.Read(peekBuf[..headRead]);
+        int actual = RandomAccess.Read(handle, peekBuf[..headRead], blockStart);
         if (actual < 4)
         {
-            return;
+            return false;
         }
 
         int first = peekBuf[0];
         int vintLen = GetVintLength(first);
         if (vintLen <= 0 || vintLen + 3 > actual)
         {
-            return;
+            return false;
         }
 
         long trackNum = first & ((1 << (8 - vintLen)) - 1);
@@ -476,10 +577,9 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
             trackNum = (trackNum << 8) | peekBuf[i];
         }
 
-        if (trackNum != targetTrackNumber)
+        if (trackNum > int.MaxValue || !targetTrackNumbers.Contains((int)trackNum))
         {
-            // Fast path: video/audio block — caller immediately seeks to elemEnd!
-            return;
+            return false;
         }
 
         short relTs = (short)((peekBuf[vintLen] << 8) | peekBuf[vintLen + 1]);
@@ -487,34 +587,28 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
         int lacing = (flags >> 1) & 0x03;
         if (lacing != 0)
         {
-            // Laced subtitle blocks are non-standard; skip cleanly rather than corrupting text.
-            return;
+            return false;
         }
 
         long headerBytes = vintLen + 3;
         long payloadBytes = blockSize - headerBytes;
         if (payloadBytes <= 0 || payloadBytes > 256 * 1024)
         {
-            return;
-        }
-
-        // Rewind to end of block header because peekBuf may have read past headerBytes.
-        long extraRead = actual - headerBytes;
-        if (extraRead > 0)
-        {
-            fs.Seek(-extraRead, SeekOrigin.Current);
+            return false;
         }
 
         byte[] payload = new byte[(int)payloadBytes];
-        ReadExact(fs, payload);
+        ReadExact(handle, blockStart + headerBytes, payload);
         string text = Encoding.UTF8.GetString(payload).TrimEnd('\0');
         if (string.IsNullOrWhiteSpace(text))
         {
-            return;
+            return false;
         }
 
         long startMs = Math.Max(0, ((clusterTimestamp + relTs) * timecodeScaleNs) / 1_000_000L);
+        matchedTrackNumber = (int)trackNum;
         cue = new RawCue(startMs, null, text);
+        return true;
     }
 
     private static string FormatSrt(List<RawCue> cues)
@@ -569,7 +663,6 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
                 ? c.StartMs + c.DurationMs.Value
                 : Math.Max(c.StartMs + 500, fallbackEnd);
 
-            // MKV ASS/SSA block: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text
             string line = c.Text;
             int firstComma = line.IndexOf(',');
             int secondComma = firstComma >= 0 ? line.IndexOf(',', firstComma + 1) : -1;
@@ -613,83 +706,79 @@ public sealed class MatroskaSubtitleExtractor : IEmbeddedSubtitleExtractor
         return 0;
     }
 
-    private static bool TryReadEbmlIdAndSize(Stream fs, out int id, out long size)
+    private static bool TryReadEbmlIdAndSize(SafeFileHandle handle, ref long pos, long limit, Span<byte> buf, out int id, out long size)
     {
         id = 0;
         size = -1;
-        int first = fs.ReadByte();
-        if (first < 0) return false;
+        int want = (int)Math.Min(buf.Length, limit - pos);
+        if (want < 2) return false;
 
-        int idLen;
-        if ((first & 0x80) != 0) idLen = 1;
-        else if ((first & 0x40) != 0) idLen = 2;
-        else if ((first & 0x20) != 0) idLen = 3;
-        else if ((first & 0x10) != 0) idLen = 4;
-        else return false;
+        int got = RandomAccess.Read(handle, buf[..want], pos);
+        if (got < 2) return false;
 
-        int rawId = first;
+        int idLen = GetVintLength(buf[0]);
+        if (idLen is <= 0 or > 4 || idLen >= got) return false;
+
+        int rawId = buf[0];
         for (int i = 1; i < idLen; i++)
         {
-            int b = fs.ReadByte();
-            if (b < 0) return false;
-            rawId = (rawId << 8) | b;
+            rawId = (rawId << 8) | buf[i];
         }
-        id = rawId;
 
-        int sFirst = fs.ReadByte();
-        if (sFirst < 0) return false;
+        int sFirst = buf[idLen];
         int sizeLen = GetVintLength(sFirst);
-        if (sizeLen == 0) return false;
+        if (sizeLen == 0 || idLen + sizeLen > got) return false;
 
         int mask = (1 << (8 - sizeLen)) - 1;
         long sVal = sFirst & mask;
         bool allOnes = sVal == mask;
         for (int i = 1; i < sizeLen; i++)
         {
-            int b = fs.ReadByte();
-            if (b < 0) return false;
+            byte b = buf[idLen + i];
             if (b != 0xFF) allOnes = false;
-            sVal = (sVal << 8) | (uint)b;
+            sVal = (sVal << 8) | b;
         }
 
+        id = rawId;
         size = allOnes ? -1 : sVal;
+        pos += idLen + sizeLen;
         return true;
     }
 
-    private static ulong ReadUnsigned(Stream fs, int len)
+    private static ulong ReadUnsigned(SafeFileHandle handle, long offset, int len, Span<byte> buf)
     {
+        if (len <= 0 || len > buf.Length) return 0;
+        int got = RandomAccess.Read(handle, buf[..len], offset);
         ulong val = 0;
-        for (int i = 0; i < len; i++)
+        for (int i = 0; i < got; i++)
         {
-            int b = fs.ReadByte();
-            if (b < 0) break;
-            val = (val << 8) | (uint)b;
+            val = (val << 8) | buf[i];
         }
         return val;
     }
 
-    private static string ReadAsciiString(Stream fs, int len)
+    private static string ReadAsciiString(SafeFileHandle handle, long offset, int len)
     {
         if (len <= 0 || len > 4096) return string.Empty;
         byte[] buf = new byte[len];
-        ReadExact(fs, buf);
+        ReadExact(handle, offset, buf);
         return Encoding.ASCII.GetString(buf).TrimEnd('\0');
     }
 
-    private static string ReadUtf8String(Stream fs, int len)
+    private static string ReadUtf8String(SafeFileHandle handle, long offset, int len)
     {
         if (len <= 0 || len > 4096) return string.Empty;
         byte[] buf = new byte[len];
-        ReadExact(fs, buf);
+        ReadExact(handle, offset, buf);
         return Encoding.UTF8.GetString(buf).TrimEnd('\0');
     }
 
-    private static void ReadExact(Stream fs, byte[] buffer)
+    private static void ReadExact(SafeFileHandle handle, long offset, byte[] buffer)
     {
         int total = 0;
         while (total < buffer.Length)
         {
-            int r = fs.Read(buffer, total, buffer.Length - total);
+            int r = RandomAccess.Read(handle, buffer.AsSpan(total), offset + total);
             if (r <= 0) break;
             total += r;
         }

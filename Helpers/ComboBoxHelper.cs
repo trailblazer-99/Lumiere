@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -161,11 +162,11 @@ public static class ComboBoxHelper
 
         foreach (var cb in comboSnapshot)
         {
-            try { ApplyBackdropThemeToComboBox(cb); } catch { }
+            try { ApplyBackdropThemeToComboBox(cb); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         foreach (var asb in suggestSnapshot)
         {
-            try { ApplyBackdropThemeToAutoSuggestBox(asb); } catch { }
+            try { ApplyBackdropThemeToAutoSuggestBox(asb); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // 4. Directly update any currently open popups across the window
@@ -194,7 +195,7 @@ public static class ComboBoxHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -224,7 +225,7 @@ public static class ComboBoxHelper
                 ApplyBackdropToVisualTree(child);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnFollowBackdropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -332,7 +333,7 @@ public static class ComboBoxHelper
                 TryHookPopupOpened(asb);
                 ApplyBackdropThemeToAutoSuggestBox(asb);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -351,7 +352,7 @@ public static class ComboBoxHelper
                 popup.Opened += OnPopupOpened;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnPopupOpened(object? sender, object e)
@@ -372,7 +373,7 @@ public static class ComboBoxHelper
                     ThemeHelper.ApplySystemBackdropToPopup(popup);
                     ApplyThemeToPopupChild(popup);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
     }
@@ -400,7 +401,7 @@ public static class ComboBoxHelper
                     TryHookPopupOpened(cb);
                     ApplyBackdropThemeToComboBox(cb);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
 
             // Deferred pass 2: Low-priority queue to run after layout animations and storyboard initialization
@@ -411,7 +412,7 @@ public static class ComboBoxHelper
                     TryHookPopupOpened(cb);
                     ApplyBackdropThemeToComboBox(cb);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
     }
@@ -505,7 +506,7 @@ public static class ComboBoxHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Strategy 2: Control visual tree
@@ -541,7 +542,7 @@ public static class ComboBoxHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -627,7 +628,7 @@ public static class ComboBoxHelper
                 list.AddRange(FindAllBordersRecursively(child));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -649,7 +650,7 @@ public static class ComboBoxHelper
                 list.AddRange(FindAllVisualChildren<T>(child));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -731,14 +732,14 @@ public static class ComboBoxHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         try
         {
             UpdateComboBoxPopupLiquidGlassHost(border, enableLiquidGlass, forceDarkSmokedGlass, readabilityLift, minBlurDip);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -748,7 +749,7 @@ public static class ComboBoxHelper
                 sv.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -763,7 +764,7 @@ public static class ComboBoxHelper
                 border.Translation = System.Numerics.Vector3.Zero;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void UpdateComboBoxPopupLiquidGlassHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0, double minBlurDip = 0.0)
@@ -859,7 +860,7 @@ public static class ComboBoxHelper
                 if (desc != null) return desc;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 }

@@ -1,4 +1,5 @@
-﻿using System;
+using LumiereMediaPlayer.Helpers;
+using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
@@ -102,7 +103,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 _wmiCts?.Cancel();
                 _wmiCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             _wmiCts = new CancellationTokenSource();
             cts = _wmiCts;
@@ -328,7 +329,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                             {
                                 DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors);
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             _activeMonitors = null;
                             _activeMonitorsCount = 0;
                             _physicalMonitorHandle = IntPtr.Zero;
@@ -402,7 +403,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                             {
                                 if (_activeMonitors != null && _activeMonitorsCount > 0)
                                 {
-                                    try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch { }
+                                    try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                     _activeMonitors = null;
                                     _activeMonitorsCount = 0;
                                     _physicalMonitorHandle = IntPtr.Zero;
@@ -418,7 +419,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                         {
                             if (_activeMonitors != null && _activeMonitorsCount > 0)
                             {
-                                try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch { }
+                                try { DestroyPhysicalMonitors(_activeMonitorsCount, _activeMonitors); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                 _activeMonitors = null;
                                 _activeMonitorsCount = 0;
                                 _physicalMonitorHandle = IntPtr.Zero;
@@ -499,7 +500,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             ctsToCancel?.Cancel();
             ctsToCancel?.Dispose();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // Tier 0: Stop WinRT override
         if (winRtToStop != null)
@@ -564,9 +565,9 @@ internal sealed class BrightnessOverrideHelper : IDisposable
         if (shouldRestoreDdc)
         {
             IntPtr lastHwnd = _lastHwnd;
-            if (lastHwnd == IntPtr.Zero && App.MainWindowInstance != null)
+            if (lastHwnd == IntPtr.Zero)
             {
-                try { lastHwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance); } catch { }
+                lastHwnd = (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.WindowHandle ?? IntPtr.Zero;
             }
 
             _lastDdcTask = Task.Run(async () =>
@@ -590,7 +591,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                         }
                         finally
                         {
-                            try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch { }
+                            try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
                     else if (lastHwnd != IntPtr.Zero)
@@ -616,7 +617,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                 }
                                 finally
                                 {
-                                    try { DestroyPhysicalMonitors(count, monitors); } catch { }
+                                    try { DestroyPhysicalMonitors(count, monitors); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                 }
                             }
                         }
@@ -705,11 +706,11 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 _wmiCts?.Cancel();
                 _wmiCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (winRtToStop != null)
             {
-                try { winRtToStop.StopOverride(); } catch { }
+                try { winRtToStop.StopOverride(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (shouldRestoreWmi)
@@ -720,7 +721,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                     SetWmiBrightness(safeTarget);
                     Debug.WriteLine($"[HDR Brightness] WMI laptop brightness synchronously restored -> {safeTarget}%");
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (shouldRestoreDdc)
@@ -735,7 +736,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                             uint safeTarget = Math.Clamp(targetDdc, min, max);
                             SafeSetMonitorBrightnessSync(monitorsToDestroy[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(2));
                         }
-                        try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch { }
+                        try { DestroyPhysicalMonitors(countToDestroy, monitorsToDestroy); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     else if (lastHwnd != IntPtr.Zero)
                     {
@@ -751,12 +752,12 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                     uint safeTarget = Math.Clamp(targetDdc, min, max);
                                     SafeSetMonitorBrightnessSync(monitors[0].hPhysicalMonitor, safeTarget, TimeSpan.FromSeconds(2));
                                 }
-                                try { DestroyPhysicalMonitors(count, monitors); } catch { }
+                                try { DestroyPhysicalMonitors(count, monitors); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             }
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             ClearEmergencyBaseline();
@@ -838,7 +839,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             {
                 raw = AppServices.Settings?.Current?.EmergencyHdrBaselineBrightness;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (!raw.HasValue) return;
 
@@ -869,10 +870,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
             try
             {
                 IntPtr hwnd = IntPtr.Zero;
-                if (App.MainWindowInstance != null)
-                {
-                    try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance); } catch { }
-                }
+                hwnd = (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.WindowHandle ?? IntPtr.Zero;
                 if (hwnd == IntPtr.Zero)
                 {
                     hwnd = GetDesktopWindow();
@@ -900,7 +898,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                                         }
                                     }
                                 }
-                                catch { }
+                                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             }
                             DestroyPhysicalMonitors(count, monitors);
                         }
@@ -1016,7 +1014,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 Task.WaitAll(tasks!, timeout);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     // ── WMI Helper Methods ────────────────────────────────────────────
@@ -1325,7 +1323,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return true;
     }
@@ -1340,7 +1338,7 @@ internal sealed class BrightnessOverrideHelper : IDisposable
                 return mi.szDevice?.TrimEnd('\0') ?? string.Empty;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return string.Empty;
     }
 

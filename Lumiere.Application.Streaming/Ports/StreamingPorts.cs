@@ -190,6 +190,7 @@ public interface ITranscodeSession : IAsyncDisposable
     double SegmentDurationSeconds { get; }
     string? CompatibilityWarning { get; }
     bool OutputIsHdr => false;
+    string? DiagnosticDetails => null;
 
     Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct);
     Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct);

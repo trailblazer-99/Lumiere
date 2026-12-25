@@ -6,7 +6,6 @@ using CommunityToolkit.Mvvm.Input;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
-using Microsoft.UI.Xaml.Media;
 
 namespace LumiereMediaPlayer.ViewModels.Settings;
 
@@ -17,10 +16,11 @@ namespace LumiereMediaPlayer.ViewModels.Settings;
 public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
+    private readonly IShellChromeService _shellChrome;
     private readonly EventHandler _settingsChangedHandler;
     private readonly Action _batterySaverStatusChangedHandler;
-    private readonly Microsoft.UI.Xaml.DispatcherTimer? _customAccentDebounceTimer;
-    private readonly Microsoft.UI.Xaml.DispatcherTimer? _liquidGlassSaveDebounceTimer;
+    private readonly DebounceScheduler _customAccentDebounceTimer;
+    private readonly DebounceScheduler _liquidGlassSaveDebounceTimer;
     private bool _hasPendingCustomAccentSave;
     private bool _hasPendingLiquidGlassSave;
     private bool _isSyncing;
@@ -142,35 +142,33 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         set { if (value >= 0 && SelectedAccentColor != (AccentColorOption)value) SelectedAccentColor = (AccentColorOption)value; }
     }
 
-    public AppearanceSettingsViewModel(ISettingsService settingsService)
+    public AppearanceSettingsViewModel(ISettingsService settingsService, IShellChromeService? shellChrome = null)
     {
         _settingsService = settingsService;
+        _shellChrome = shellChrome
+            ?? (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)
+            ?? new Services.Shell.MainWindowShellAdapter();
 
-        try
-        {
-            _customAccentDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _customAccentDebounceTimer.Tick += (s, e) =>
+        _customAccentDebounceTimer = new DebounceScheduler(
+            TimeSpan.FromMilliseconds(200),
+            () =>
             {
-                _customAccentDebounceTimer.Stop();
                 _hasPendingCustomAccentSave = false;
                 _settingsService.Save();
                 ThemeHelper.ApplyAccentColor(AccentColorOption.Custom);
                 AccessibilityHelper.Apply(_settingsService.Current);
-                App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
-            };
+                _shellChrome.RefreshTransportBarTheme();
+            },
+            App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue);
 
-            _liquidGlassSaveDebounceTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
-            _liquidGlassSaveDebounceTimer.Tick += (s, e) =>
+        _liquidGlassSaveDebounceTimer = new DebounceScheduler(
+            TimeSpan.FromMilliseconds(180),
+            () =>
             {
-                _liquidGlassSaveDebounceTimer.Stop();
                 _hasPendingLiquidGlassSave = false;
                 _settingsService.Save();
-            };
-        }
-        catch
-        {
-            // Non-UI / unit test execution environment
-        }
+            },
+            App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue);
 
         SyncFromSettings();
         _settingsChangedHandler = (_, _) => App.DispatchToMainUiThread(() =>
@@ -184,11 +182,11 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             App.MainDispatcher?.TryEnqueue(() =>
             {
                 IsBatterySaverActive = ThemeHelper.IsBatterySaverActive;
-                if (App.MainWindowInstance != null)
+                if (_shellChrome.IsWindowAttached)
                 {
-                    ThemeHelper.ApplyFullscreenSpecularTheming(App.MainWindowInstance.IsFullscreenVideoActive, force: true);
-                    App.MainWindowInstance.TransportBarElement?.RefreshTheme();
-                    App.MainWindowInstance.TvEpisodeQueueOverlay?.UpdateTheming();
+                    _shellChrome.ApplyFullscreenSpecularTheming(_shellChrome.IsFullscreenVideoActive, force: true);
+                    _shellChrome.RefreshTransportBarTheme();
+                    _shellChrome.ApplyFullscreenSchemeVisuals();
                 }
             });
         };
@@ -205,8 +203,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         _isDisposed = true;
         _settingsService.SettingsChanged -= _settingsChangedHandler;
         ThemeHelper.BatterySaverStatusChanged -= _batterySaverStatusChangedHandler;
-        _customAccentDebounceTimer?.Stop();
-        _liquidGlassSaveDebounceTimer?.Stop();
+        _customAccentDebounceTimer.Cancel();
+        _liquidGlassSaveDebounceTimer.Cancel();
+        _customAccentDebounceTimer.Dispose();
+        _liquidGlassSaveDebounceTimer.Dispose();
         if (_hasPendingCustomAccentSave || _hasPendingLiquidGlassSave)
         {
             _hasPendingCustomAccentSave = false;
@@ -320,7 +320,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             }
             catch { }
         }
-        App.MainWindowInstance?.UpdateTheme();
+        _shellChrome.UpdateTheme();
         OnPropertyChanged(nameof(SelectedThemeIndex));
         UpdateActivePresetMatch();
     }
@@ -411,10 +411,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             _isSyncing = false;
         }
 
-        if ((wasLiquidGlass || value.BackdropType == AppThemeBackdrop.LiquidGlass) &&
-            App.MainWindowInstance is MainWindow mainWindow)
+        if (wasLiquidGlass || value.BackdropType == AppThemeBackdrop.LiquidGlass)
         {
-            _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+            _ = _shellChrome.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
         }
     }
 
@@ -566,19 +565,16 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         bool wasLiquidGlass = _settingsService.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
         _settingsService.Current.BackdropType = value;
         _settingsService.Save();
-        if (App.MainWindowInstance is MainWindow mainWindow)
+        _shellChrome.ApplyBackdrop(value);
+        if (wasLiquidGlass || value == AppThemeBackdrop.LiquidGlass)
         {
-            mainWindow.ApplyBackdrop(value);
-            if (wasLiquidGlass || value == AppThemeBackdrop.LiquidGlass)
-            {
-                _ = mainWindow.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
-            }
+            _ = _shellChrome.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
         }
         OnPropertyChanged(nameof(SelectedBackdropIndex));
         OnPropertyChanged(nameof(IsBackdropStudioSelected));
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
         OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
-        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        _shellChrome.RefreshTransportBarTheme();
         UpdateActivePresetMatch();
     }
 
@@ -589,10 +585,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.StudioWindowBase = value;
             _settingsService.Save();
-            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            if (SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
             {
-                mainWindow.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
-                mainWindow.RefreshMicaThemeAccentSurfaces();
+                _shellChrome.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
+                _shellChrome.RefreshMicaThemeAccentSurfaces();
             }
             UpdateActivePresetMatch();
         }
@@ -605,10 +601,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.StudioNavRail = value;
             _settingsService.Save();
-            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            if (SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
             {
-                mainWindow.RefreshMicaThemeAccentSurfaces();
-                mainWindow.UpdateTransportBarHeightSpacing();
+                _shellChrome.RefreshMicaThemeAccentSurfaces();
+                _shellChrome.UpdateTransportBarHeightSpacing();
             }
             UpdateActivePresetMatch();
         }
@@ -621,9 +617,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.StudioCanvas = value;
             _settingsService.Save();
-            if (App.MainWindowInstance is MainWindow mainWindow && SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
+            if (SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
             {
-                mainWindow.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
+                _shellChrome.ApplyBackdrop(AppThemeBackdrop.BackdropStudio);
             }
             UpdateActivePresetMatch();
         }
@@ -638,8 +634,8 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             _settingsService.Save();
             if (SelectedBackdrop == AppThemeBackdrop.BackdropStudio)
             {
-                App.MainWindowInstance?.UpdateTransportBarHeightSpacing();
-                App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+                _shellChrome.UpdateTransportBarHeightSpacing();
+                _shellChrome.RefreshTransportBarTheme();
             }
             UpdateActivePresetMatch();
         }
@@ -677,7 +673,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         }
         _settingsService.Save();
         AccessibilityHelper.Apply(_settingsService.Current);
-        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        _shellChrome.RefreshTransportBarTheme();
         OnPropertyChanged(nameof(SelectedAccentColorIndex));
         UpdateActivePresetMatch();
     }
@@ -696,11 +692,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         ThemeHelper.ApplyAccentColor(value);
 
         _hasPendingCustomAccentSave = true;
-        _customAccentDebounceTimer?.Stop();
-        _customAccentDebounceTimer?.Start();
+        _customAccentDebounceTimer.Schedule();
 
         OnPropertyChanged(nameof(SelectedAccentColorIndex));
-        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+        _shellChrome.RefreshTransportBarTheme();
         UpdateActivePresetMatch();
     }
 
@@ -710,7 +705,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.AlwaysShowTransportBar = value;
             _settingsService.Save();
-            App.MainWindowInstance?.UpdateTransportBarVisibility();
+            _shellChrome.UpdateTransportBarVisibility();
         }
     }
 
@@ -757,41 +752,15 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static void ApplyFullscreenSchemeChanges()
+    private void ApplyFullscreenSchemeChanges()
     {
-        try
-        {
-            if (App.MainWindowInstance is MainWindow mw)
-            {
-                if (mw.IsFullscreenVideoActive)
-                {
-                    _ = mw.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
-                }
-                else
-                {
-                    ThemeHelper.ApplyFullscreenSpecularTheming(false, force: true);
-                    mw.ApplyFullscreenSpecularOverlays(false);
-                    mw.TransportBarElement?.RefreshTheme();
-                    mw.TvShowQueueOverlay?.UpdateTheming();
-                }
-            }
-        }
-        catch { }
+        _shellChrome.ApplyFullscreenSchemeVisuals();
     }
 
     private void ScheduleLiquidGlassSave()
     {
         _hasPendingLiquidGlassSave = true;
-        if (_liquidGlassSaveDebounceTimer != null)
-        {
-            _liquidGlassSaveDebounceTimer.Stop();
-            _liquidGlassSaveDebounceTimer.Start();
-        }
-        else
-        {
-            _hasPendingLiquidGlassSave = false;
-            _settingsService.Save();
-        }
+        _liquidGlassSaveDebounceTimer.Schedule();
     }
 
     partial void OnSelectedGlassyPresetChanged(GlassyStylePreset value)
@@ -804,16 +773,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             ScheduleLiquidGlassSave();
             Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
                 Services.Display.LiquidGlassParameterChangeKind.All);
-            try
+            if (SelectedBackdrop == AppThemeBackdrop.LiquidGlass)
             {
-                if (SelectedBackdrop == AppThemeBackdrop.LiquidGlass && App.MainWindowInstance is MainWindow mw)
-                {
-                    ThemeHelper.ApplyBackdropTheme(AppThemeBackdrop.LiquidGlass, ThemeHelper.GetEffectiveElementTheme());
-                    mw.TransportBarElement?.RefreshTheme();
-                    mw.TvShowQueueOverlay?.UpdateTheming();
-                }
+                _shellChrome.ApplyGlassyPresetVisuals();
             }
-            catch { }
         }
     }
 
@@ -845,7 +808,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.CardOrientation = value;
             _settingsService.Save();
-            App.MainWindowInstance?.TransportBarElement?.RefreshMiniArtworkAndDimensions();
+            _shellChrome.RefreshMiniArtworkAndDimensions();
         }
     }
 }

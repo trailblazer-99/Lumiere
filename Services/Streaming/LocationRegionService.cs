@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LumiereMediaPlayer.Services.Networking;
 using Windows.Devices.Geolocation;
 
 namespace LumiereMediaPlayer.Services.Streaming;
@@ -15,7 +16,6 @@ public sealed class LocationRegionService : IDisposable
     private static readonly Lazy<LocationRegionService> _lazyInstance = new(() => new LocationRegionService());
     public static LocationRegionService Instance => _lazyInstance.Value;
 
-    private readonly HttpClient _httpClient;
     private readonly object _lock = new();
     private Geolocator? _geolocator;
     private bool _isMonitoring;
@@ -33,12 +33,13 @@ public sealed class LocationRegionService : IDisposable
 
     private LocationRegionService()
     {
-        _httpClient = new HttpClient
-        {
-            Timeout = TimeSpan.FromSeconds(5)
-        };
-        _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LumiereMediaPlayer/1.0");
     }
+
+    private static HttpClient ResolveHttpClient() =>
+        SharedHttpClients.Resolve("LumiereLocation", TimeSpan.FromSeconds(5), client =>
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LumiereMediaPlayer/1.0");
+        });
 
     /// <summary>
     /// Requests Windows location permissions and reverse geocodes the current device coordinates to a region code.
@@ -124,7 +125,7 @@ public sealed class LocationRegionService : IDisposable
 
     private void RaiseRegionChanged(string region)
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+        var dispatcher = App.MainDispatcher;
         if (dispatcher?.HasThreadAccess == true)
         {
             RegionChanged?.Invoke(region);
@@ -242,7 +243,7 @@ public sealed class LocationRegionService : IDisposable
             string url = $"https://nominatim.openstreetmap.org/reverse?lat={latStr}&lon={lonStr}&format=json";
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var response = await _httpClient.GetStringAsync(new Uri(url), cts.Token).ConfigureAwait(false);
+            var response = await ResolveHttpClient().GetStringAsync(new Uri(url), cts.Token).ConfigureAwait(false);
 
             using var doc = JsonDocument.Parse(response);
             string? countryCode = null;
@@ -273,6 +274,5 @@ public sealed class LocationRegionService : IDisposable
     public void Dispose()
     {
         StopMonitoring();
-        _httpClient.Dispose();
     }
 }

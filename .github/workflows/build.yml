@@ -47,6 +47,7 @@ jobs:
       run: |
         msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
         dotnet restore LumiereProxy\LumiereProxy.csproj
+        dotnet restore Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj
       shell: powershell
 
     - name: Code Format Check
@@ -56,6 +57,7 @@ jobs:
         dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes
         dotnet format LumiereProxy\LumiereProxy.csproj --verify-no-changes
+        dotnet format Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj --verify-no-changes
       shell: powershell
 
     - name: Build Verification (x64 Package)
@@ -78,6 +80,7 @@ jobs:
       run: |
         $releaseChannel = if ("${{ github.ref }}" -eq "refs/heads/beta" -or "${{ github.base_ref }}" -eq "beta") { "Beta" } else { "Stable" }
         dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release -p:AppReleaseChannel=$releaseChannel
+        dotnet test Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj -c Release --no-restore
       shell: powershell
 
     - name: Run Codebase Health Sentinel
@@ -173,6 +176,7 @@ jobs:
       run: |
         msbuild LumiereMediaPlayer.csproj -t:restore /p:Platform=x64 /p:Configuration=Release
         dotnet restore LumiereProxy\LumiereProxy.csproj
+        dotnet restore Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj
       shell: powershell
 
     - name: Code Format Check (Release Gate)
@@ -182,6 +186,7 @@ jobs:
         dotnet format Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj --verify-no-changes
         dotnet format Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj --verify-no-changes
         dotnet format LumiereProxy\LumiereProxy.csproj --verify-no-changes
+        dotnet format Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj --verify-no-changes
       shell: powershell
 
     - name: Build Core Application (Release Gate)
@@ -195,6 +200,7 @@ jobs:
       run: |
         $releaseChannel = if ($env:GITHUB_REF -eq "refs/heads/beta") { "Beta" } else { "Stable" }
         dotnet test Tests\LumiereMediaPlayer.Tests\LumiereMediaPlayer.Tests.csproj -p:Platform=x64 -c Release -p:AppReleaseChannel=$releaseChannel
+        dotnet test Tests\LumiereProxy.Tests\LumiereProxy.Tests.csproj -c Release --no-restore
 
     - name: Run Codebase Health Sentinel (Release Gate)
       shell: powershell

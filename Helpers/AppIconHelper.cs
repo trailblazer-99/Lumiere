@@ -197,11 +197,11 @@ public static class AppIconHelper
 
                 if (!isBigActive && handles.Big != IntPtr.Zero)
                 {
-                    try { DestroyIcon(handles.Big); } catch { }
+                    try { DestroyIcon(handles.Big); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 if (!isSmallActive && handles.Small != IntPtr.Zero)
                 {
-                    try { DestroyIcon(handles.Small); } catch { }
+                    try { DestroyIcon(handles.Small); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (!isBigActive && !isSmallActive)
@@ -219,12 +219,12 @@ public static class AppIconHelper
             {
                 if (_currentBigHIcon != IntPtr.Zero)
                 {
-                    try { DestroyIcon(_currentBigHIcon); } catch { }
+                    try { DestroyIcon(_currentBigHIcon); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     _currentBigHIcon = IntPtr.Zero;
                 }
                 if (_currentSmallHIcon != IntPtr.Zero)
                 {
-                    try { DestroyIcon(_currentSmallHIcon); } catch { }
+                    try { DestroyIcon(_currentSmallHIcon); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     _currentSmallHIcon = IntPtr.Zero;
                 }
                 _iconHandleCache.Clear();
@@ -265,7 +265,7 @@ public static class AppIconHelper
                 settings = AppServices.Settings.Current;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         var accentOption = settings?.AccentColor ?? AccentColorOption.SystemDefault;
         string colorKey = GetAccentColorKey(accentOption);
@@ -281,7 +281,7 @@ public static class AppIconHelper
             var p1 = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", fileName);
             if (File.Exists(p1)) return p1;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // 2. AppContext.BaseDirectory / AppX / Assets / Icons / fileName
         try
@@ -289,7 +289,7 @@ public static class AppIconHelper
             var p2 = Path.Combine(AppContext.BaseDirectory, "AppX", "Assets", "Icons", fileName);
             if (File.Exists(p2)) return p2;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // 3. Package installed location
         try
@@ -297,7 +297,7 @@ public static class AppIconHelper
             var p3 = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "Assets", "Icons", fileName);
             if (File.Exists(p3)) return p3;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // 4. ApplicationData / LocalFolder
         try
@@ -305,14 +305,14 @@ public static class AppIconHelper
             var p4 = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "Assets", "Icons", fileName);
             if (File.Exists(p4)) return p4;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
             var p5 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons", fileName);
             if (File.Exists(p5)) return p5;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -448,7 +448,7 @@ public static class AppIconHelper
                         var pPkg = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "Assets", "Square44x44Logo.ico");
                         if (File.Exists(pPkg)) icoPath = pPkg;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
 
@@ -528,7 +528,7 @@ public static class AppIconHelper
                         {
                             RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
             }
@@ -578,7 +578,7 @@ public static class AppIconHelper
                             aumid = $"{Windows.ApplicationModel.Package.Current.Id.FamilyName}!App";
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     var pvId = PROPVARIANT.FromString(aumid);
                     try
@@ -640,7 +640,7 @@ public static class AppIconHelper
             {
                 RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         catch (Exception ex)
         {
@@ -737,7 +737,7 @@ public static class AppIconHelper
         {
             createShortcutsNow = AppServices.Settings?.Current?.CreateShellShortcuts ?? false;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         lock (_shortcutSyncLock)
         {
@@ -782,7 +782,7 @@ public static class AppIconHelper
                             var pPkg = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "Assets", "Square44x44Logo.ico");
                             if (File.Exists(pPkg)) icoPath = pPkg;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
 
@@ -802,21 +802,21 @@ public static class AppIconHelper
                     string baseDir = Path.Combine(AppContext.BaseDirectory, "Assets");
                     if (Directory.Exists(baseDir)) assetDirs.Add(baseDir);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 try
                 {
                     string localFolderAssets = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "Assets");
                     assetDirs.Add(localFolderAssets);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 try
                 {
                     string localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets");
                     assetDirs.Add(localAppData);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 // 2. Synchronize all icons and tiles into each asset directory
                 foreach (var dir in assetDirs)
@@ -895,7 +895,7 @@ public static class AppIconHelper
                 {
                     packageFamilyName = Windows.ApplicationModel.Package.Current?.Id?.FamilyName;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 // Guarantee a permanent, un-sandboxed icon copy in local app data for Explorer shell shortcut resolution
                 string userIconsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LumiereMediaPlayer", "Assets", "Icons");
@@ -912,7 +912,7 @@ public static class AppIconHelper
                     {
                         createShortcuts = AppServices.Settings?.Current?.CreateShellShortcuts ?? false;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // User Desktop (e.g. OneDrive Desktop or regular Desktop)
                     try
@@ -928,7 +928,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(userDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // Local UserProfile Desktop (if distinct from redirected Desktop)
                     try
@@ -939,7 +939,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(altDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // Common Desktop
                     try
@@ -950,7 +950,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(commonDesktop, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // User Start Menu Programs
                     try
@@ -966,7 +966,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(startPrograms, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // Common Start Menu Programs
                     try
@@ -977,7 +977,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(commonStart, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                     // Taskbar Pinned Shortcuts
                     try
@@ -988,7 +988,7 @@ public static class AppIconHelper
                             UpdateExistingShortcuts(taskbar, targetExePath, effectiveShortcutIco, packageFamilyName);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 // 4. Invalidate Windows Shell icon caches (Start Menu, Taskbar, Desktop, Search)
@@ -1098,7 +1098,7 @@ public static class AppIconHelper
                 {
                     persistFile.Load(shortcutPath, 0);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (!string.IsNullOrEmpty(packageFamilyName))

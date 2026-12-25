@@ -225,8 +225,8 @@ namespace LumiereMediaPlayer.ViewModels
                 OnPropertyChanged(nameof(EmptyStateVisibility));
             };
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            var dispatcher = (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+            if (!dispatcher.HasThreadAccess)
             {
                 dispatcher.TryEnqueue(() => updateAction());
             }

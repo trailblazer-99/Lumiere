@@ -843,7 +843,7 @@ public sealed class HostShareManager : IAsyncDisposable
             var initBytes = await session.GetInitializationSegmentAsync(ct).ConfigureAwait(false);
             if (initBytes.IsEmpty)
             {
-                LogDiagnostic($"Host TranscodeOpen FAILED: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', warn='{session.CompatibilityWarning}'");
+                LogDiagnostic($"Host TranscodeOpen FAILED: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', warn='{session.CompatibilityWarning}', diag='{session.DiagnosticDetails}'");
                 var failedInit = new TranscodeOpenResponseMessage(
                     req.SessionId,
                     Success: false,
@@ -867,7 +867,8 @@ public sealed class HostShareManager : IAsyncDisposable
                 ActiveViewersChanged?.Invoke(this, EventArgs.Empty);
             }
 
-            LogDiagnostic($"Host TranscodeOpen OK: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', isHdr={session.OutputIsHdr}, initBytes={initBytes.Length}, warn='{session.CompatibilityWarning}'");
+            string diagSuffix = !string.IsNullOrEmpty(session.DiagnosticDetails) ? $", diag='{session.DiagnosticDetails}'" : string.Empty;
+            LogDiagnostic($"Host TranscodeOpen OK: start={safeStartSeconds:F1}s, profile={profile.Id}, copy={req.VideoCopyOnly}, enc='{session.EncoderName}', isHdr={session.OutputIsHdr}, initBytes={initBytes.Length}, warn='{session.CompatibilityWarning}'{diagSuffix}");
 
             await SendBinaryFrameAsync(
                 connection,

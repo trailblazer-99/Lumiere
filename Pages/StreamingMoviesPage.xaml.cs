@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -102,7 +103,7 @@ namespace LumiereMediaPlayer.Pages
             ViewModel.OnSurpriseMeRequested -= OnSurpriseMePicked;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.Movies.CollectionChanged -= OnMoviesCollectionChanged;
-            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _searchSuggestCts = null;
             if (_heroTimer != null)
             {
@@ -144,21 +145,21 @@ namespace LumiereMediaPlayer.Pages
             {
                 ViewModel.CancelLoading();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 _navigationCts?.Cancel();
                 _navigationCts?.Dispose();
                 _navigationCts = null;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 _searchSuggestCts?.Cancel();
                 _searchSuggestCts?.Dispose();
                 _searchSuggestCts = null;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         protected override async void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -227,7 +228,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
                 {
-                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     _searchSuggestCts = null;
 
                     string query = sender?.Text ?? string.Empty;
@@ -554,7 +555,7 @@ namespace LumiereMediaPlayer.Pages
                     TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex + 1) % list.Count;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void CollapseInternalFlipViewButtons(DependencyObject? parent)
@@ -585,7 +586,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void OnCarouselPrevClick(object sender, RoutedEventArgs e)
@@ -601,7 +602,7 @@ namespace LumiereMediaPlayer.Pages
                     _heroTimer?.Start();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void OnCarouselNextClick(object sender, RoutedEventArgs e)
@@ -616,7 +617,7 @@ namespace LumiereMediaPlayer.Pages
                     _heroTimer?.Start();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void OnHeroBannerTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
@@ -858,7 +859,7 @@ namespace LumiereMediaPlayer.Pages
                             border.Tag = holder;
                             border.Unloaded += Card_Unloaded;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
 
                     var dropShadow = (border.Tag as CardShadowHolder)?.Shadow;
@@ -888,7 +889,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)accentBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -941,7 +942,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)defaultBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -959,13 +960,13 @@ namespace LumiereMediaPlayer.Pages
                         visual.Scale = new System.Numerics.Vector3(1f, 1f, 1f);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 try
                 {
                     Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(border, null);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 border.Tag = null;
             }

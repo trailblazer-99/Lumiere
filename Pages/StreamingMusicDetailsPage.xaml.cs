@@ -8,6 +8,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -97,7 +98,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnNavigatedTo] Error: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnNavigatedTo] Error: {ex}");
             }
         }
 
@@ -240,7 +241,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.ApplyViewModelToUi] Error: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.ApplyViewModelToUi] Error: {ex}");
             }
         }
 
@@ -404,7 +405,7 @@ namespace LumiereMediaPlayer.Pages
                 }
                 catch (Exception ex)
                 {
-                    AntiGravityLogger.Log($"[StreamingMusicDetailsPage.PlayLocal] Error: {ex.Message}");
+                    LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.PlayLocal] Error: {ex.Message}");
                 }
             };
             return card;
@@ -751,7 +752,7 @@ namespace LumiereMediaPlayer.Pages
                 }
                 catch (Exception ex)
                 {
-                    AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnCreditPersonClicked] Error: {ex.Message}");
+                    LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnCreditPersonClicked] Error: {ex.Message}");
                 }
             }
         }
@@ -785,7 +786,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnOpenGeniusClick] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnOpenGeniusClick] Error: {ex.Message}");
             }
         }
 
@@ -830,7 +831,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.LaunchPlatform] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.LaunchPlatform] Error: {ex.Message}");
             }
         }
 

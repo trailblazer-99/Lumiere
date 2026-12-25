@@ -1,3 +1,5 @@
+using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Services;
 using System;
 using System.Buffers;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -89,7 +91,8 @@ public sealed class LiquidGlassUiBackdropService
     internal void IncrementUiConsumer()
     {
         int count = Interlocked.Increment(ref _activeUiConsumers);
-        if (count == 1 && IsThemeActive && !_isInteractionActive && App.MainWindowInstance?.IsVideoPlaybackActive != true)
+        if (count == 1 && IsThemeActive && !_isInteractionActive &&
+            (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsVideoPlaybackActive != true)
         {
             EnsureFreshCapture();
         }
@@ -368,7 +371,7 @@ public sealed class LiquidGlassUiBackdropService
                 _lumaProbeTarget.SizeInPixels.Width != probeSize ||
                 !ReferenceEquals(_lumaProbeTarget.Device, device))
             {
-                try { _lumaProbeTarget?.Dispose(); } catch { }
+                try { _lumaProbeTarget?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _lumaProbeTarget = new CanvasRenderTarget(
                     device,
                     probeSize,
@@ -420,7 +423,7 @@ public sealed class LiquidGlassUiBackdropService
                     return new Rect(rect.X - dx, rect.Y - dy, rect.Width, rect.Height);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         return rect;
     }
@@ -514,7 +517,7 @@ public sealed class LiquidGlassUiBackdropService
                 !ReferenceEquals(_frostedSnapshot.Device, targetDevice))
             {
                 LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(targetDevice);
-                try { _frostedSnapshot?.Dispose(); } catch { }
+                try { _frostedSnapshot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _frostedSnapshot = new CanvasRenderTarget(
                     targetDevice,
                     outW,
@@ -706,7 +709,8 @@ public sealed class LiquidGlassUiBackdropService
         }
 
         long elapsed = now - _lastCaptureTicks;
-        if (HasActiveUiConsumers && !_isCapturing && App.MainWindowInstance?.IsVideoPlaybackActive != true)
+        if (HasActiveUiConsumers && !_isCapturing &&
+            (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsVideoPlaybackActive != true)
         {
             if (elapsed >= LiveScrollCaptureIntervalMs)
             {
@@ -756,7 +760,7 @@ public sealed class LiquidGlassUiBackdropService
         {
             _activeScrollViewerRef = new WeakReference<ScrollViewer>(sv);
         }
-        try { _interactionSettleTimer?.Stop(); } catch { }
+        try { _interactionSettleTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _isInteractionActive = false;
         ScheduleCapture(host is ScrollViewer ? ResolveHost(null) : (host ?? ResolveHost(null)), delayMs: 0);
     }
@@ -777,25 +781,25 @@ public sealed class LiquidGlassUiBackdropService
         {
             EnvironmentChanged?.Invoke();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void ClearSnapshot()
     {
         Interlocked.Increment(ref _captureEpoch);
         _isInteractionActive = false;
-        try { _interactionSettleTimer?.Stop(); } catch { }
-        try { _paceTimer?.Stop(); } catch { }
-        try { _uiBlurEffect?.Dispose(); } catch { }
-        try { _uiBlurSaturation?.Dispose(); } catch { }
-        try { _uiBlurBorder?.Dispose(); } catch { }
+        try { _interactionSettleTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _paceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _uiBlurEffect?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _uiBlurSaturation?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _uiBlurBorder?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _uiBlurEffect = null;
         _uiBlurSaturation = null;
         _uiBlurBorder = null;
         _rtb = null;
-        try { _rawSnapshot?.Dispose(); } catch { }
-        try { _frostedSnapshot?.Dispose(); } catch { }
-        try { _lumaProbeTarget?.Dispose(); } catch { }
+        try { _rawSnapshot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _frostedSnapshot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _lumaProbeTarget?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _rawSnapshot = null;
         _frostedSnapshot = null;
         _lumaProbeTarget = null;
@@ -885,7 +889,7 @@ public sealed class LiquidGlassUiBackdropService
                     capScrollX = activeSv.HorizontalOffset;
                     capScrollY = activeSv.VerticalOffset;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             Point originInRoot = host.TransformToVisual(null).TransformPoint(new Point(0, 0));
             Rect capturedRect = new(originInRoot.X, originInRoot.Y, actualW, actualH);
@@ -964,7 +968,7 @@ public sealed class LiquidGlassUiBackdropService
 
             if (!reused)
             {
-                try { _rawSnapshot?.Dispose(); } catch { }
+                try { _rawSnapshot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _rawSnapshot = null;
 
                 if (pixels.Length == expectedBytes)
@@ -1006,7 +1010,7 @@ public sealed class LiquidGlassUiBackdropService
                         }
                         else
                         {
-                            try { _rawSnapshot?.Dispose(); } catch { }
+                            try { _rawSnapshot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             _rawSnapshot = CanvasBitmap.CreateFromBytes(
                                 device,
                                 exactView,
@@ -1056,6 +1060,6 @@ public sealed class LiquidGlassUiBackdropService
         {
             SnapshotUpdated?.Invoke();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

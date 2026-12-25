@@ -65,6 +65,7 @@ deploy/
 
 ## Agent / AI Rules & Customizations
 .agents/
+.continue/
 .github/agents/
 *.agent.md
 AGENTS.md
@@ -77,6 +78,10 @@ GEMINI.md
 .windsurf/
 .clonerules
 .copilot/
+
+## Test Outputs
+TestResults/
+**/TestResults/
 
 ## Node / Next.js Web Artifacts
 node_modules/

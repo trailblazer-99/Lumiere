@@ -16,6 +16,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels.Lumex;
 
 namespace LumiereMediaPlayer.Pages;
@@ -52,7 +53,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             uint time = GetDoubleClickTime();
             if (time > 0) return (int)Math.Clamp(time, 250, 750);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return 300;
     }
 
@@ -62,7 +63,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _videoTapVersion++;
         if (_videoTapCts != null)
         {
-            try { _videoTapCts.Cancel(); _videoTapCts.Dispose(); } catch { }
+            try { _videoTapCts.Cancel(); _videoTapCts.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _videoTapCts = null;
         }
     }
@@ -234,7 +235,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 return transform.TransformBounds(new Windows.Foundation.Rect(0, 0, (float)VideoPlayerHost.ActualWidth, (float)VideoPlayerHost.ActualHeight));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return Windows.Foundation.Rect.Empty;
     }
@@ -270,7 +271,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
             batch.Completed += (_, _) =>
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 DispatcherQueue?.TryEnqueue(() =>
                 {
                     if (VideoListBorder != null)
@@ -650,7 +651,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         if (_isNavigatedFrom) return;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             AttachEventHandlers();
             if (ViewModel.FilteredVideos.Any(v => v.IsSelected))
             {
@@ -679,7 +680,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch { }
+        try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         this.SizeChanged -= OnPageSizeChanged;
         DetachEventHandlers();
     }
@@ -786,7 +787,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _isNavigatedFrom = false;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             AttachEventHandlers();
             if (e.Parameter is string searchParam && !string.IsNullOrWhiteSpace(searchParam))
             {
@@ -813,7 +814,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         VideoPlayerHostLayoutChanged = null;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             VideoSelectionRibbon?.ClearSelection();
             App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
             var mainWin = App.MainWindowInstance;
@@ -900,7 +901,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         if (video == null || string.IsNullOrWhiteSpace(video.Title)) return;
 
         long reqVer = System.Threading.Interlocked.Increment(ref _metadataRequestVersion);
-        try { _metadataCts?.Cancel(); _metadataCts?.Dispose(); } catch { }
+        try { _metadataCts?.Cancel(); _metadataCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         var metadataCts = new System.Threading.CancellationTokenSource();
         _metadataCts = metadataCts;
 
@@ -1079,7 +1080,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     mainWin.FullscreenInternetMetadataProvidersPanel.Visibility = Visibility.Visible;
                 }
             }
-            catch { }
+            catch (Exception innerEx) { ExceptionTelemetry.LogSwallowed(innerEx); }
         }
         finally
         {
@@ -1125,7 +1126,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     public void HideMetadataOverlay()
     {
-        AntiGravityLogger.Log("[VideoPage.HideMetadataOverlay] Called.");
+        LumiereDiagnosticsLogger.Log("[VideoPage.HideMetadataOverlay] Called.");
         MetadataOverlay.Visibility = Visibility.Collapsed;
         ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
         SetMetadataModalTracked(false);
@@ -1151,9 +1152,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         DependencyObject? curr = source;
@@ -1189,7 +1188,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     private void OnStreamingDetailsButtonClick(object sender, RoutedEventArgs e)
     {
-        AntiGravityLogger.Log($"[VideoPage.OnStreamingDetailsButtonClick] Clicked! Tag='{(sender as FrameworkElement)?.Tag}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
+        LumiereDiagnosticsLogger.Log($"[VideoPage.OnStreamingDetailsButtonClick] Clicked! Tag='{(sender as FrameworkElement)?.Tag}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
         string? target = CurrentStreamingTargetId ?? (sender as FrameworkElement)?.Tag as string ?? App.MainWindowInstance?.CurrentStreamingTargetId;
         if (App.MainWindowInstance != null)
         {
@@ -1237,11 +1236,11 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 {
                     tapPt = e.GetPosition(this);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (IsSourceInsideMetadataOverlay(e.OriginalSource as DependencyObject, tapPt))
                 {
-                    AntiGravityLogger.Log("[VideoPage.OnVideoTapped] Click inside metadata overlay ignored.");
+                    LumiereDiagnosticsLogger.Log("[VideoPage.OnVideoTapped] Click inside metadata overlay ignored.");
                     return;
                 }
                 if (ViewModel.HasSource && AppServices.PlaybackViewModel.Session.MediaPlayer != null)
@@ -1290,7 +1289,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                         {
                             _videoTapCts = null;
                         }
-                        try { cts.Dispose(); } catch { }
+                        try { cts.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
 
                     if (tapVersion != _videoTapVersion || cts.IsCancellationRequested) return;
@@ -1377,7 +1376,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     positionChanged = true;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (sizeChanged || positionChanged)

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
+using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -157,8 +158,8 @@ namespace LumiereMediaPlayer.ViewModels
 
         private static void DispatchUi(Action action)
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            var dispatcher = (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+            if (!dispatcher.HasThreadAccess)
             {
                 dispatcher.TryEnqueue(() => action());
             }
