@@ -22,18 +22,20 @@ using Windows.UI;
 namespace LumiereMediaPlayer.Controls;
 
 /// <summary>
-/// Renders single-pass HLSL Glassy Liquid Glass optical edge refraction, dispersion,
+/// Renders single-pass HLSL Lumen Lumen optical edge refraction, dispersion,
 /// Gaussian frosted blur sharing, materialize transitions, and diagonal Fresnel specular highlights.
 /// </summary>
-public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFrameService.ILiquidGlassViewportObserver
+public sealed class LumenRefractionLens : UserControl, LumenVideoFrameService.ILumenViewportObserver
 {
-    private static readonly byte[]? s_shaderBytes = LoadEmbeddedShaderBytes("LiquidGlass.cso");
+    private static readonly byte[]? s_shaderBytes = LoadEmbeddedShaderBytes("Lumen.cso");
 
     private CanvasControl? _canvas;
+    private bool _liveScrollActive;
     private BorderEffect? _borderEffect;
     private Transform2DEffect? _transformEffect;
-    private GaussianBlurEffect? _customBlurEffect;
-    private CanvasDevice? _customBlurDevice;
+    private BorderEffect? _desktopBorderEffect;
+    private Transform2DEffect? _desktopTransformEffect;
+    private CompositeEffect? _desktopCompositeEffect;
     private CropEffect? _acrylicCropEffect;
     private ColorSourceEffect? _acrylicBlackEffect;
     private ColorSourceEffect? _acrylicTintColorEffect;
@@ -84,20 +86,13 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     private Vector4 _lastBevelMask;
     private Vector4 _lastTintColor;
     private Vector4 _lastBackdropBounds;
-    private float _lastRefractAmount = -1f;
-    private float _lastPassThrough = -1f;
-    private float _lastSheen = -1f;
     private float _lastMaterializeProgress = -1f;
     private float _lastIsLightUi = -1f;
-    private float _lastIsVideoBackdrop = -1f;
     private float _lastHasPointer = -1f;
     private float _lastDpiScale = -1f;
-    private float _lastTintStrength = -1f;
     private float _lastInteractivePulse = -1f;
     private float _lastHdrWhiteScale = -1f;
-    private float _lastReadabilityLift = -1f;
     private float _lastCrystalMode = -1f;
-    private float _lastFrostedMode = -1f;
     private int _lastMaxSamplerOffset = -1;
 
     private bool _isActive;
@@ -124,12 +119,13 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     public CornerRadius? CustomCornerRadius { get; set; }
     public LensBevelEdges BevelEdges { get; set; } = LensBevelEdges.All;
     public bool IsTopEdgeStrip { get; set; }
+    public bool IsCapsuleShape { get; set; }
     public bool UseSharedFrostedBackdrop { get; set; } = true;
     public bool IsNestedInGlassSurface { get; set; }
     public double BlurScale { get; set; } = 1.0;
     public double RefractionScale { get; set; } = 1.0;
     public double OpticalLiftStrength { get; set; } = 0.65;
-    public LiquidGlassVariant Variant { get; set; } = LiquidGlassVariant.Regular;
+    public LumenVariant Variant { get; set; } = LumenVariant.Regular;
     public Color SemanticTintColor { get; set; } = Colors.Transparent;
     public bool MaterializeOnActivate { get; set; }
     public double ReadabilityLift { get; set; } = 0.0;
@@ -140,7 +136,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     {
         try
         {
-            var asm = typeof(LiquidGlassRefractionLens).Assembly;
+            var asm = typeof(LumenRefractionLens).Assembly;
             string exactName = $"LumiereMediaPlayer.Shaders.{csoFileName}";
             Stream? stream = asm.GetManifestResourceStream(exactName);
             if (stream == null)
@@ -190,7 +186,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         }
     }
 
-    public LiquidGlassRefractionLens()
+    public LumenRefractionLens()
     {
         IsHitTestVisible = false;
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -204,7 +200,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         EffectiveViewportChanged += OnEffectiveViewportChanged;
     }
 
-    private void EnsureGlassyPipelineInitialized()
+    private void EnsureLumenPipelineInitialized()
     {
         _borderEffect ??= new BorderEffect
         {
@@ -217,14 +213,21 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         };
         if (_canvas == null)
         {
+            var win2dDevice = LumenGraphicsDeviceProvider.GetDevice();
+            bool useShared = LumenGraphicsDeviceProvider.IsSharedDevice(win2dDevice);
             _canvas = new CanvasControl
             {
-                UseSharedDevice = true,
+                UseSharedDevice = useShared,
                 IsHitTestVisible = false,
                 ClearColor = Colors.Transparent
             };
+            if (!useShared)
+            {
+                _canvas.CustomDevice = win2dDevice;
+            }
             _canvas.Draw -= OnCanvasDraw;
             _canvas.Draw += OnCanvasDraw;
+            // Attach CanvasControl directly (skip lazy _liveScrollHost / _liveScrollBackdrop / _layerRoot XAML overhead).
             Content = _canvas;
         }
     }
@@ -235,15 +238,15 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
     private static bool ShouldAutoActivateFullscreen() =>
         ThemeHelper.IsFullscreenPresentationActive
-            ? (IsVideoActive() && LiquidGlassVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent)
-            : LiquidGlassUiBackdropService.Instance.IsThemeActive;
+            ? (IsVideoActive() && LumenVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent)
+            : LumenUiBackdropService.Instance.IsThemeActive;
 
-    private static LiquidGlassVariant ResolveEffectiveAutoVariant() =>
+    private static LumenVariant ResolveEffectiveAutoVariant() =>
         ThemeHelper.IsFullscreenPresentationActive
-            ? (LiquidGlassVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
-                ? LiquidGlassVariant.Acrylic
-                : LiquidGlassVariant.Clear)
-            : LiquidGlassVariant.Regular;
+            ? (LumenVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
+                ? LumenVariant.Acrylic
+                : LumenVariant.Clear)
+            : LumenVariant.Clear;
 
     private void SyncAutoActivationState()
     {
@@ -252,7 +255,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         if (active)
         {
             Variant = ResolveEffectiveAutoVariant();
-            RefractionScale = Variant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
+            RefractionScale = Variant == LumenVariant.Acrylic ? 0.0 : 1.0;
         }
         SetActive(active);
     }
@@ -263,7 +266,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         {
             if (active)
             {
-                EnsureGlassyPipelineInitialized();
+                EnsureLumenPipelineInitialized();
                 if (Visibility != Visibility.Visible)
                 {
                     Visibility = Visibility.Visible;
@@ -273,7 +276,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 {
                     HookParentPointerTracking(attach: true);
                 }
-                LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+                LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
                 _canvas?.Invalidate();
             }
             return;
@@ -282,12 +285,12 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         _isActive = active;
         if (active)
         {
-            EnsureGlassyPipelineInitialized();
+            EnsureLumenPipelineInitialized();
         }
         Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         UpdateSubscription();
         HookParentPointerTracking(attach: active && IsLoaded);
-        LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+        LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
         if (active)
         {
             if (MaterializeOnActivate && ThemeHelper.IsAnimationEnabled)
@@ -416,7 +419,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         TryAttachPopupWindowTracking();
         UpdateSubscription();
         HookParentPointerTracking(attach: _isActive);
-        LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+        LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
         if (_isActive)
         {
             _canvas?.Invalidate();
@@ -433,17 +436,17 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         if (_isRegisteredFrostedConsumer)
         {
             _isRegisteredFrostedConsumer = false;
-            LiquidGlassVideoFrameService.Instance.DecrementFrostedConsumer();
+            LumenVideoFrameService.Instance.DecrementFrostedConsumer();
         }
         if (_isRegisteredUiConsumer)
         {
             _isRegisteredUiConsumer = false;
-            LiquidGlassUiBackdropService.Instance.DecrementUiConsumer();
+            LumenUiBackdropService.Instance.DecrementUiConsumer();
         }
         if (_isRegisteredViewportObserver)
         {
             _isRegisteredViewportObserver = false;
-            LiquidGlassVideoFrameService.Instance.UnregisterViewportObserver(this);
+            LumenVideoFrameService.Instance.UnregisterViewportObserver(this);
         }
         UpdateSubscription();
         if (_canvas != null)
@@ -459,7 +462,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         if (_isActive)
         {
             UpdateSubscription();
-            LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+            LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
             _canvas?.Invalidate();
         }
     }
@@ -474,21 +477,21 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
         try
         {
-            Point origin = ResolveLensOriginInMainRoot(LiquidGlassUiBackdropService.Instance.ResolveHost());
+            Point origin = ResolveLensOriginInMainRoot(LumenUiBackdropService.Instance.ResolveHost());
             _cachedOriginInMainRoot = origin;
             _originCacheValid = true;
             if (Math.Abs(origin.X - _lastScreenOrigin.X) > 0.5 ||
                 Math.Abs(origin.Y - _lastScreenOrigin.Y) > 0.5)
             {
                 _lastScreenOrigin = origin;
-                LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+                LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
                 _canvas?.Invalidate();
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
-    bool LiquidGlassVideoFrameService.ILiquidGlassViewportObserver.TryGetRootBounds(out Rect boundsInRoot)
+    bool LumenVideoFrameService.ILumenViewportObserver.TryGetRootBounds(out Rect boundsInRoot)
     {
         if (!_isActive || !IsLoaded || Visibility != Visibility.Visible || Opacity <= 0.001 ||
             ActualWidth <= 1 || ActualHeight <= 1)
@@ -501,7 +504,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         {
             Point origin = _originCacheValid
                 ? _cachedOriginInMainRoot
-                : ResolveOriginInMainRoot(this, LiquidGlassUiBackdropService.Instance.ResolveHost());
+                : ResolveOriginInMainRoot(this, LumenUiBackdropService.Instance.ResolveHost());
             _cachedOriginInMainRoot = origin;
             _originCacheValid = true;
             boundsInRoot = new Rect(origin.X, origin.Y, ActualWidth, ActualHeight);
@@ -527,10 +530,10 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     /// </summary>
     private void TryAttachPopupWindowTracking()
     {
-        if (!_autoActivateFullscreen) return;
+        if (!_autoActivateFullscreen || _trackedPopupAppWindow != null) return;
         try
         {
-            var mainHost = LiquidGlassUiBackdropService.Instance.ResolveHost();
+            var mainHost = LumenUiBackdropService.Instance.ResolveHost();
             if (mainHost == null || XamlRoot == null || mainHost.XamlRoot == null || ReferenceEquals(XamlRoot, mainHost.XamlRoot))
             {
                 return;
@@ -561,7 +564,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         _originCacheValid = false;
         if (_isActive && IsLoaded)
         {
-            LiquidGlassVideoFrameService.Instance.NotifyObserverGeometryChanged();
+            LumenVideoFrameService.Instance.NotifyObserverGeometryChanged();
             _canvas?.Invalidate();
         }
     }
@@ -683,10 +686,26 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     }
 
     private long _lastPointerInvalidateTicks;
+    private long _lastInvalidatedVideoFrameVersion = -1;
+    private static int s_perfDrawCount;
+    private static long s_perfDrawTotalUs;
+    private static long s_perfDrawLastLogTicks;
+#if DEBUG
+    private static readonly System.Collections.Generic.HashSet<int> s_perfUniqueLenses = new();
+#endif
+    private bool _cachedHiddenInTree;
+    private long _cachedHiddenCheckTicks;
+    private CanvasLinearGradientBrush? _cachedTopStripBrush;
+    private CanvasDevice? _cachedTopStripDevice;
+    private byte _cachedTopStripAlpha;
 
     private void OnParentPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_isActive || !IsLoaded) return;
+        // Pure Lumen HLSL shader does not use PointerPos/HasPointer; allow subtle hover tilt
+        // strictly for non-popup Liquid controls so nested menus stay zero-redraw over live video.
+        bool allowTilt = LumenVideoFrameService.IsLumenEnabledForVideo && !_autoActivateFullscreen && _shaderEffect != null;
+        if (!allowTilt && _shaderEffect != null) return;
         try
         {
             var pt = e.GetCurrentPoint(this).Position;
@@ -695,11 +714,15 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 float dx = (float)pt.X - _localPointer.X;
                 float dy = (float)pt.Y - _localPointer.Y;
                 long now = Environment.TickCount64;
-                if ((dx * dx + dy * dy) < 2.25f && (now - _lastPointerInvalidateTicks) < 16)
+                if (!LumenGeometry.ShouldAllowPointerMoveInvalidate(dx, dy, now - _lastPointerInvalidateTicks))
                 {
                     return;
                 }
                 _lastPointerInvalidateTicks = now;
+            }
+            else
+            {
+                _lastPointerInvalidateTicks = Environment.TickCount64;
             }
             UpdateLocalPointer(pt);
         }
@@ -710,6 +733,12 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     {
         if (_hasPointerInside)
         {
+            bool allowTilt = LumenVideoFrameService.IsLumenEnabledForVideo && !_autoActivateFullscreen && _shaderEffect != null;
+            if (!allowTilt && _shaderEffect != null)
+            {
+                _hasPointerInside = false;
+                return;
+            }
             UpdateLocalPointer(null);
         }
     }
@@ -720,67 +749,100 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         if (shouldSubscribe && !_isRegisteredFrostedConsumer)
         {
             _isRegisteredFrostedConsumer = true;
-            LiquidGlassVideoFrameService.Instance.IncrementFrostedConsumer();
+            LumenVideoFrameService.Instance.IncrementFrostedConsumer();
         }
         else if (!shouldSubscribe && _isRegisteredFrostedConsumer)
         {
             _isRegisteredFrostedConsumer = false;
-            LiquidGlassVideoFrameService.Instance.DecrementFrostedConsumer();
+            LumenVideoFrameService.Instance.DecrementFrostedConsumer();
         }
 
         if (shouldSubscribe && !_isRegisteredUiConsumer)
         {
             _isRegisteredUiConsumer = true;
-            LiquidGlassUiBackdropService.Instance.IncrementUiConsumer();
+            LumenUiBackdropService.Instance.IncrementUiConsumer();
         }
         else if (!shouldSubscribe && _isRegisteredUiConsumer)
         {
             _isRegisteredUiConsumer = false;
-            LiquidGlassUiBackdropService.Instance.DecrementUiConsumer();
+            LumenUiBackdropService.Instance.DecrementUiConsumer();
         }
 
         if (shouldSubscribe && !_isRegisteredViewportObserver)
         {
             _isRegisteredViewportObserver = true;
-            LiquidGlassVideoFrameService.Instance.RegisterViewportObserver(this);
+            LumenVideoFrameService.Instance.RegisterViewportObserver(this);
         }
         else if (!shouldSubscribe && _isRegisteredViewportObserver)
         {
             _isRegisteredViewportObserver = false;
-            LiquidGlassVideoFrameService.Instance.UnregisterViewportObserver(this);
+            LumenVideoFrameService.Instance.UnregisterViewportObserver(this);
         }
 
         if (shouldSubscribe && !_isSubscribed)
         {
-            LiquidGlassVideoFrameService.Instance.FrameUpdated += OnVideoFrameUpdated;
-            LiquidGlassVideoFrameService.Instance.ParametersChanged += OnBackdropEnvironmentUpdated;
-            LiquidGlassUiBackdropService.Instance.SnapshotUpdated += OnBackdropEnvironmentUpdated;
-            LiquidGlassUiBackdropService.Instance.EnvironmentChanged += OnBackdropEnvironmentUpdated;
+            LumenVideoFrameService.Instance.FrameUpdated += OnVideoFrameUpdated;
+            LumenVideoFrameService.Instance.ParametersChanged += OnBackdropEnvironmentUpdated;
+            LumenUiBackdropService.Instance.SnapshotUpdated += OnUiSnapshotUpdated;
+            LumenUiBackdropService.Instance.EnvironmentChanged += OnBackdropEnvironmentUpdated;
+            LumenDesktopBackdropService.Instance.BackdropUpdated += OnBackdropEnvironmentUpdated;
             _isSubscribed = true;
-            if (!IsVideoActive() && LiquidGlassUiBackdropService.Instance.IsThemeActive)
+            if (!IsVideoActive() && LumenUiBackdropService.Instance.IsThemeActive)
             {
-                LiquidGlassUiBackdropService.Instance.EnsureFreshCapture();
+                LumenUiBackdropService.Instance.EnsureFreshCapture();
             }
         }
         else if (!shouldSubscribe && _isSubscribed)
         {
-            LiquidGlassVideoFrameService.Instance.FrameUpdated -= OnVideoFrameUpdated;
-            LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnBackdropEnvironmentUpdated;
-            LiquidGlassUiBackdropService.Instance.SnapshotUpdated -= OnBackdropEnvironmentUpdated;
-            LiquidGlassUiBackdropService.Instance.EnvironmentChanged -= OnBackdropEnvironmentUpdated;
+            LumenVideoFrameService.Instance.FrameUpdated -= OnVideoFrameUpdated;
+            LumenVideoFrameService.Instance.ParametersChanged -= OnBackdropEnvironmentUpdated;
+            LumenUiBackdropService.Instance.SnapshotUpdated -= OnUiSnapshotUpdated;
+            LumenUiBackdropService.Instance.EnvironmentChanged -= OnBackdropEnvironmentUpdated;
+            LumenDesktopBackdropService.Instance.BackdropUpdated -= OnBackdropEnvironmentUpdated;
             _isSubscribed = false;
+            _liveScrollActive = false;
         }
+    }
+
+    internal static bool IsEffectivelyHiddenInTree(FrameworkElement element)
+    {
+        if (element.Visibility != Visibility.Visible || element.Opacity <= 0.005)
+        {
+            return true;
+        }
+        DependencyObject? cur = VisualTreeHelper.GetParent(element);
+        for (int hops = 0; hops < 16 && cur != null; hops++)
+        {
+            if (cur is UIElement ue && (ue.Visibility != Visibility.Visible || ue.Opacity <= 0.005))
+            {
+                return true;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private bool IsEffectivelyHiddenCached()
+    {
+        long now = Environment.TickCount64;
+        if (now - _cachedHiddenCheckTicks >= 250 || Visibility != Visibility.Visible || Opacity <= 0.005)
+        {
+            _cachedHiddenInTree = IsEffectivelyHiddenInTree(this);
+            _cachedHiddenCheckTicks = now;
+        }
+        return _cachedHiddenInTree;
     }
 
     private void OnVideoFrameUpdated()
     {
-        var videoService = LiquidGlassVideoFrameService.Instance;
-        if (!videoService.ShouldRenderFullscreenGlass)
+        var videoService = LumenVideoFrameService.Instance;
+        if (!videoService.ShouldRenderFullscreenGlass ||
+            (videoService.IsMiniPlayerDocked && !ThemeHelper.IsFullscreenPresentationActive))
         {
             return;
         }
 
-        if (!_isActive || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0)
+        if (!_isActive || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0 || IsEffectivelyHiddenCached())
         {
             return;
         }
@@ -793,12 +855,36 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return;
         }
 
+        long ver = videoService.FrameVersion;
+        if (ver == _lastInvalidatedVideoFrameVersion)
+        {
+            return;
+        }
+        _lastInvalidatedVideoFrameVersion = ver;
         _canvas?.Invalidate();
+    }
+
+    private void OnUiSnapshotUpdated()
+    {
+        // When GPU-composited live scrolling is active on this lens, DWM updates cards at 60–144 Hz
+        // directly; skip redundant Win2D redraws caused by UI snapshot updates.
+        if (_liveScrollActive || !_isActive || !IsLoaded || ActualWidth <= 0 || ActualHeight <= 0 || IsEffectivelyHiddenCached())
+        {
+            return;
+        }
+        OnBackdropEnvironmentUpdated();
     }
 
     private void OnBackdropEnvironmentUpdated()
     {
-        if (!LiquidGlassVideoFrameService.Instance.ShouldRenderFullscreenGlass)
+        var dq = App.MainDispatcher;
+        if (dq != null && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(OnBackdropEnvironmentUpdated);
+            return;
+        }
+
+        if (!LumenVideoFrameService.Instance.ShouldRenderFullscreenGlass)
         {
             return;
         }
@@ -819,43 +905,55 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
         if (_borderEffect == null || _transformEffect == null)
         {
-            EnsureGlassyPipelineInitialized();
+            EnsureLumenPipelineInitialized();
         }
 
-        LiquidGlassVideoFrameService.EnsureD3D11MultithreadProtected(sender.Device);
+        LumenVideoFrameService.EnsureD3D11MultithreadProtected(sender.Device);
 
         try
         {
-            var videoService = LiquidGlassVideoFrameService.Instance;
-            var activePreset = videoService.ActiveGlassyPreset;
-            bool isCrystalPreset = activePreset == Models.GlassyStylePreset.Crystal;
-            bool isFrostedPreset = activePreset == Models.GlassyStylePreset.Frosted;
+            var videoService = LumenVideoFrameService.Instance;
             var eff = videoService.ResolveEffectiveParameters(Variant, RefractionScale, IsNestedInGlassSurface);
-            if (eff.Variant == LiquidGlassVariant.Identity)
+            if (eff.Variant == LumenVariant.Identity)
             {
                 return;
             }
 
             float w = (float)sender.ActualWidth;
             float h = (float)sender.ActualHeight;
-            float radius = IsTopEdgeStrip ? 0f : MathF.Min((float)LensCornerRadius, MathF.Min(w, h) * 0.5f);
+            float radius = IsTopEdgeStrip
+                ? 0f
+                : (IsCapsuleShape
+                    ? MathF.Min(w, h) * 0.5f
+                    : MathF.Min((float)LensCornerRadius, MathF.Min(w, h) * 0.5f));
 
             if (IsTopEdgeStrip)
             {
+                _liveScrollActive = false;
                 DrawSimpleTopStrip(args.DrawingSession, w, h, eff.PassThrough, eff.Sheen);
                 return;
             }
 
-            if (Variant == LiquidGlassVariant.Acrylic)
+            if (Variant == LumenVariant.Acrylic)
             {
+                _liveScrollActive = false;
                 DrawAcrylicSurface(sender, args.DrawingSession, w, h, radius);
                 return;
             }
 
-            bool sampleRaw = isCrystalPreset || !UseSharedFrostedBackdrop || BlurScale < 0.95 || !SystemAccentProvider.IsTransparencyEnabled;
-            // Never reuse a potentially pre-placement cached origin for transient popup/flyout lenses
-            // (AutoActivateFullscreen == true), since WinUI opens Flyouts at (0,0) before final placement.
-            Point? cachedOrigin = (!_autoActivateFullscreen && _originCacheValid) ? _cachedOriginInMainRoot : null;
+            // Always route through the canonical Lumen.cso PixelShaderEffect (IOR 1.48 Snell refraction,
+            // 5-tap chromatic dispersion, dual-surface Fresnel & inner meniscus caustic). Smooth scrolling
+            // is driven by LumenUiBackdropService's 0.50x paced live capture + GPU GetLiveScrollAdjustedRect().
+            _liveScrollActive = false;
+
+            bool useLumen = !IsTopEdgeStrip;
+            // Pure-zero Clear Lumen always samples the full native-res frame (0.0 DIP blur)
+            bool sampleRaw = true;
+            // Bypass cache while a transient popup is still at pre-placement (0,0); once placed,
+            // reuse the cached origin until AppWindow.Changed / SizeChanged / InvalidateOriginCache fires.
+            bool canUseCachedOrigin = _originCacheValid &&
+                (!_autoActivateFullscreen || Math.Abs(_cachedOriginInMainRoot.X) >= 4.0 || Math.Abs(_cachedOriginInMainRoot.Y) >= 4.0);
+            Point? cachedOrigin = canUseCachedOrigin ? _cachedOriginInMainRoot : null;
             AcquireBackdropForControl(this, w, h, sender, sampleRaw, useAcrylicBlur: false, out var sourceBitmap, out var sourceRectInRoot, out bool isUiBackdrop, out Point resolvedOrigin, cachedOrigin);
             if (_autoActivateFullscreen &&
                 Math.Abs(resolvedOrigin.X) < 4.0 && Math.Abs(resolvedOrigin.Y) < 4.0 &&
@@ -876,7 +974,6 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             }
 
             bool isLightUi = isUiBackdrop &&
-                (isCrystalPreset || !ForceDarkSmokedGlass) &&
                 !ThemeHelper.IsFullscreenPresentationActive &&
                 ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
 
@@ -904,59 +1001,34 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
                 return;
             }
 
-            ICanvasImage glassInput = _transformEffect!;
-            float baseBlur = isCrystalPreset ? 0f : eff.BlurRadius;
-            double minBlurFloor = (!isCrystalPreset && hasRealBackdrop && SystemAccentProvider.IsTransparencyEnabled && (baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05))
-                ? MinimumBlurRadiusDip
-                : 0.0;
-            float effectiveTargetBlur = (float)Math.Clamp(
-                Math.Max(BlurScale * baseBlur, minBlurFloor),
-                0.0,
-                LiquidGlassVideoFrameService.MaxPhysicalBlurRadius);
-            bool useCustomBlurScale = !UseSharedFrostedBackdrop
-                || Math.Abs(BlurScale - 1.0) > 0.05
-                || effectiveTargetBlur > baseBlur + 0.05f;
-            if (hasRealBackdrop && useCustomBlurScale && effectiveTargetBlur > 0.05f)
-            {
-                float blurAmount = sampleRaw
-                    ? effectiveTargetBlur
-                    : (effectiveTargetBlur > baseBlur ? MathF.Sqrt(MathF.Max(0f, (effectiveTargetBlur * effectiveTargetBlur) - (baseBlur * baseBlur))) : 0f);
-                if (blurAmount > 0.1f)
-                {
-                    if (_customBlurEffect != null && !ReferenceEquals(_customBlurDevice, sender.Device))
-                    {
-                        DisposeEffect(ref _customBlurEffect);
-                        _customBlurDevice = null;
-                    }
-                    _customBlurEffect ??= new GaussianBlurEffect
-                    {
-                        Optimization = EffectOptimization.Speed,
-                        BorderMode = EffectBorderMode.Hard
-                    };
-                    _customBlurDevice = sender.Device;
-                    _customBlurEffect.Source = _transformEffect!;
-                    _customBlurEffect.BlurAmount = blurAmount;
-                    glassInput = _customBlurEffect;
-                }
-            }
-
+            ICanvasImage glassInput = TryComposeWithDesktopBackdrop(
+                sender.Device,
+                resolvedOrigin,
+                isUiBackdrop,
+                ref hasRealBackdrop,
+                _transformEffect!,
+                ref _desktopBorderEffect,
+                ref _desktopTransformEffect,
+                ref _desktopCompositeEffect,
+                ref backdropBounds);
             CornerRadius corners = IsTopEdgeStrip
                 ? new CornerRadius(0)
                 : (CustomCornerRadius ?? new CornerRadius(radius));
             LensBevelEdges bevelEdges = IsTopEdgeStrip ? LensBevelEdges.TopOnly : BevelEdges;
 
-            float minHalfDip = MathF.Min(w, h) * 0.5f;
+            bool transparencyEnabled = Services.Theme.SystemAccentProvider.IsTransparencyEnabled;
             float dipScale = MathF.Max(0.5f, sender.Dpi / 96f);
-            float refractNorm = hasRealBackdrop ? eff.RefractAmount : 0f;
-            float crystalModeF = (isCrystalPreset && eff.RefractAmount > 0.001f && !IsTopEdgeStrip) ? 1f : 0f;
-            float frostedModeF = (isFrostedPreset && SystemAccentProvider.IsTransparencyEnabled && !LiquidGlassVideoFrameService.IsHighContrastActive && !IsTopEdgeStrip) ? 1f : 0f;
-            float maxExpectedDip = Math.Clamp(minHalfDip * (isCrystalPreset ? 0.42f : 0.38f), 2.5f, isCrystalPreset ? 18.5f : 14.5f) * refractNorm;
+            float refractNorm = hasRealBackdrop ? (transparencyEnabled ? 1.0f : eff.RefractAmount) : 0f;
+            float crystalModeF = (useLumen && transparencyEnabled && refractNorm > 0.001f) ? 1f : 0f;
+            if (!transparencyEnabled)
+            {
+                DrawReducedTransparencyFallback(sender, ds, w, h, radius, isLightUi);
+                return;
+            }
             int samplerCap = videoService.ActiveGpuProfile.MaxSamplerOffsetCap;
-            int maxSamplerPx = Math.Clamp((int)MathF.Ceiling(maxExpectedDip * dipScale * 1.15f) + 6, 8, samplerCap);
-            float liftStrength = IsTopEdgeStrip ? 0.18f : (float)Math.Clamp(OpticalLiftStrength, 0.0, 1.0);
-            float readabilityLift = (IsTopEdgeStrip || isCrystalPreset) ? 0f : (float)Math.Clamp(ReadabilityLift, 0.0, 1.0);
+            int maxSamplerPx = LumenGeometry.ComputeMaxSamplerOffsetPx(w, h, dipScale, _pressPulse, samplerCap);
             float hdrWhiteScale = (hasRealBackdrop && !isUiBackdrop)
-                ? LiquidGlassVideoFrameService.ActiveHdrWhiteScaleForBitmap(sourceBitmap)
+                ? LumenVideoFrameService.ActiveHdrWhiteScaleForBitmap(sourceBitmap)
                 : 0f;
 
             PixelShaderEffect shader = _shaderEffect!;
@@ -997,35 +1069,55 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             var tintVec = new Vector4(SemanticTintColor.R / 255f, SemanticTintColor.G / 255f, SemanticTintColor.B / 255f, SemanticTintColor.A / 255f);
             if (forceWrite || tintVec != _lastTintColor) { props["TintColor"] = tintVec; _lastTintColor = tintVec; }
             if (forceWrite || backdropBounds != _lastBackdropBounds) { props["BackdropBounds"] = backdropBounds; _lastBackdropBounds = backdropBounds; }
-            if (forceWrite || refractNorm != _lastRefractAmount) { props["RefractAmount"] = refractNorm; _lastRefractAmount = refractNorm; }
-            if (forceWrite || eff.PassThrough != _lastPassThrough) { props["PassThrough"] = eff.PassThrough; _lastPassThrough = eff.PassThrough; }
-            if (forceWrite || eff.Sheen != _lastSheen) { props["Sheen"] = eff.Sheen; _lastSheen = eff.Sheen; }
             if (forceWrite || _materializeProgress != _lastMaterializeProgress) { props["MaterializeProgress"] = _materializeProgress; _lastMaterializeProgress = _materializeProgress; }
             float isLightUiF = isLightUi ? 1f : 0f;
             if (forceWrite || isLightUiF != _lastIsLightUi) { props["IsLightUi"] = isLightUiF; _lastIsLightUi = isLightUiF; }
-            float isVideoF = (hasRealBackdrop && !isUiBackdrop) ? 1f : 0f;
-            if (forceWrite || isVideoF != _lastIsVideoBackdrop) { props["IsVideoBackdrop"] = isVideoF; _lastIsVideoBackdrop = isVideoF; }
-            float hasPointerF = (_hasPointerInside && eff.Sheen > 0.01f) ? 1f : 0f;
+            float hasPointerF = (_hasPointerInside && (useLumen ? !_autoActivateFullscreen : eff.Sheen > 0.01f)) ? 1f : 0f;
             if (forceWrite || hasPointerF != _lastHasPointer) { props["HasPointer"] = hasPointerF; _lastHasPointer = hasPointerF; }
             if (forceWrite || dipScale != _lastDpiScale) { props["DpiScale"] = dipScale; _lastDpiScale = dipScale; }
-            if (forceWrite || liftStrength != _lastTintStrength) { props["TintStrength"] = liftStrength; _lastTintStrength = liftStrength; }
             if (forceWrite || _pressPulse != _lastInteractivePulse) { props["InteractivePulse"] = _pressPulse; _lastInteractivePulse = _pressPulse; }
             if (forceWrite || hdrWhiteScale != _lastHdrWhiteScale) { props["HdrWhiteScale"] = hdrWhiteScale; _lastHdrWhiteScale = hdrWhiteScale; }
-            if (forceWrite || readabilityLift != _lastReadabilityLift) { props["ReadabilityLift"] = readabilityLift; _lastReadabilityLift = readabilityLift; }
             if (forceWrite || crystalModeF != _lastCrystalMode) { props["CrystalMode"] = crystalModeF; _lastCrystalMode = crystalModeF; }
-            if (forceWrite || frostedModeF != _lastFrostedMode) { props["FrostedMode"] = frostedModeF; _lastFrostedMode = frostedModeF; }
 
+            long drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
             ds.DrawImage(shader, new Rect(0, 0, w, h), new Rect(0, 0, w, h));
+            long drawElapsedUs = (System.Diagnostics.Stopwatch.GetTimestamp() - drawStart) * 1_000_000L / System.Diagnostics.Stopwatch.Frequency;
+            s_perfDrawCount++;
+            s_perfDrawTotalUs += drawElapsedUs;
+#if DEBUG
+            s_perfUniqueLenses.Add(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this));
+#endif
+            long perfNow = Environment.TickCount64;
+            if (s_perfDrawLastLogTicks == 0)
+            {
+                s_perfDrawLastLogTicks = perfNow;
+            }
+            else if (perfNow - s_perfDrawLastLogTicks >= 5000 && s_perfDrawCount > 0)
+            {
+                double avgMs = (s_perfDrawTotalUs / 1000.0) / s_perfDrawCount;
+#if DEBUG
+                int uniqueCount = s_perfUniqueLenses.Count;
+                s_perfUniqueLenses.Clear();
+#else
+                int uniqueCount = -1;
+#endif
+                Services.Diagnostics.LumiereDiagnosticsLogger.Log(
+                    $"[LumenPerf.Lens] draws={s_perfDrawCount} unique={uniqueCount} avgDrawMs={avgMs:F3} lastSize={w:F0}x{h:F0} maxSamplerPx={maxSamplerPx}");
+                s_perfDrawCount = 0;
+                s_perfDrawTotalUs = 0;
+                s_perfDrawLastLogTicks = perfNow;
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            Services.Diagnostics.LumiereDiagnosticsLogger.Log($"[LumenLive.LensERR] {ex.GetType().Name}: {ex.Message}");
             DisposeResources();
         }
     }
 
     private void DrawAcrylicSurface(CanvasControl sender, CanvasDrawingSession ds, float w, float h, float radius)
     {
-        if (LiquidGlassVideoFrameService.IsHighContrastActive)
+        if (LumenVideoFrameService.IsHighContrastActive)
         {
             return;
         }
@@ -1037,7 +1129,9 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return;
         }
 
-        Point? cachedOrigin = _originCacheValid ? _cachedOriginInMainRoot : null;
+        bool canUseCachedOrigin = _originCacheValid &&
+            (!_autoActivateFullscreen || Math.Abs(_cachedOriginInMainRoot.X) >= 4.0 || Math.Abs(_cachedOriginInMainRoot.Y) >= 4.0);
+        Point? cachedOrigin = canUseCachedOrigin ? _cachedOriginInMainRoot : null;
         AcquireBackdropForControl(
             this,
             w,
@@ -1050,10 +1144,22 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             out bool isUiBackdrop,
             out Point resolvedOrigin,
             cachedOrigin);
-        if (!_originCacheValid)
+        if (_autoActivateFullscreen &&
+            Math.Abs(resolvedOrigin.X) < 4.0 && Math.Abs(resolvedOrigin.Y) < 4.0 &&
+            _originCacheValid &&
+            (Math.Abs(_cachedOriginInMainRoot.X) >= 4.0 || Math.Abs(_cachedOriginInMainRoot.Y) >= 4.0))
+        {
+            resolvedOrigin = _cachedOriginInMainRoot;
+        }
+        if (!_originCacheValid || (_autoActivateFullscreen && resolvedOrigin != _cachedOriginInMainRoot))
         {
             _cachedOriginInMainRoot = resolvedOrigin;
             _originCacheValid = true;
+        }
+        if (_autoActivateFullscreen)
+        {
+            TryAttachPopupWindowTracking();
+            SchedulePopupOriginRetryIfZero(resolvedOrigin);
         }
 
         bool hasRealBackdrop = TryConfigureTransformForBackdrop(
@@ -1075,12 +1181,12 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         }
         else
         {
-            var darkFallback = GetCachedSolidBrush(sender, ds, Color.FromArgb(210, 18, 18, 22));
+            var darkFallback = GetCachedSolidBrush(sender, ds, Color.FromArgb(214, 22, 22, 28));
             FillLensShape(ds, sender, w, h, radius, darkFallback);
             return;
         }
 
-        if (!isUiBackdrop && LiquidGlassVideoFrameService.Instance.IsPrebakedAcrylicFrame(sourceBitmap))
+        if (!isUiBackdrop && LumenVideoFrameService.Instance.IsPrebakedAcrylicFrame(sourceBitmap))
         {
             float pCropX = Math.Clamp(backdropBounds.X, 0f, w);
             float pCropY = Math.Clamp(backdropBounds.Y, 0f, h);
@@ -1088,6 +1194,11 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             float pCropB = Math.Clamp(backdropBounds.W, pCropY, h);
             if (pCropX <= 0.5f && pCropY <= 0.5f && pCropR >= w - 0.5f && pCropB >= h - 0.5f)
             {
+                if (ThemeHelper.IsFullscreenPresentationActive && !LumenVideoFrameService.Instance.LastFrostedWasFullFrame)
+                {
+                    var holeGuardBrush = GetCachedSolidBrush(sender, ds, Color.FromArgb(214, 22, 22, 28));
+                    FillLensShape(ds, sender, w, h, radius, holeGuardBrush);
+                }
                 var prebakedBrush = GetCachedAcrylicImageBrush(sender, ds, _transformEffect!, w, h);
                 FillLensShape(ds, sender, w, h, radius, prebakedBrush);
                 return;
@@ -1095,7 +1206,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
             float pCropW = pCropR - pCropX;
             float pCropH = pCropB - pCropY;
-            var letterboxBaseBrush = GetCachedSolidBrush(sender, ds, Color.FromArgb(255, 16, 16, 20));
+            var letterboxBaseBrush = GetCachedSolidBrush(sender, ds, Color.FromArgb(228, 22, 22, 28));
             FillLensShape(ds, sender, w, h, radius, letterboxBaseBrush);
             if (pCropW > 0.5f && pCropH > 0.5f)
             {
@@ -1124,7 +1235,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
         _acrylicCropEffect ??= new CropEffect { BorderMode = EffectBorderMode.Hard };
         _acrylicBlackEffect ??= new ColorSourceEffect { Color = Colors.Black };
-        _acrylicTintColorEffect ??= new ColorSourceEffect { Color = Color.FromArgb(255, 18, 18, 22) };
+        _acrylicTintColorEffect ??= new ColorSourceEffect { Color = Color.FromArgb(255, 22, 22, 28) };
         _acrylicBackdropCompositeEffect ??= new CompositeEffect { Mode = CanvasComposite.SourceOver };
         _acrylicLuminosityEffect ??= new BlendEffect { Mode = BlendEffectMode.Luminosity };
         _acrylicCrossFadeEffect ??= new CrossFadeEffect();
@@ -1136,15 +1247,13 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         _acrylicBackdropCompositeEffect.Sources.Add(_acrylicBlackEffect);
         _acrylicBackdropCompositeEffect.Sources.Add(_acrylicCropEffect);
 
-        // Replicate Windows 11 Dark Desktop Context Menu Acrylic:
-        // 1) Blend luminosity (0.72) toward #121216 while preserving 100% of blurred video hue saturation
-        // 2) Apply neutral 24% #121216 tint overlay
+        // Match unified Windows 11 Dark Acrylic (#16161C, luminosity 0.68, tint overlay 0.28)
         _acrylicLuminosityEffect.Background = _acrylicBackdropCompositeEffect;
         _acrylicLuminosityEffect.Foreground = _acrylicTintColorEffect;
 
         _acrylicCrossFadeEffect.Source1 = _acrylicBackdropCompositeEffect;
         _acrylicCrossFadeEffect.Source2 = _acrylicLuminosityEffect;
-        _acrylicCrossFadeEffect.CrossFade = 0.72f;
+        _acrylicCrossFadeEffect.CrossFade = 0.68f;
 
         _acrylicOutputCropEffect ??= new CropEffect { BorderMode = EffectBorderMode.Hard };
         _acrylicOutputCropEffect.Source = _acrylicCrossFadeEffect;
@@ -1153,7 +1262,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         var acrylicBrush = GetCachedAcrylicImageBrush(sender, ds, _acrylicOutputCropEffect, w, h);
         FillLensShape(ds, sender, w, h, radius, acrylicBrush);
 
-        var tintOverlay = GetCachedSolidBrush(sender, ds, Color.FromArgb(62, 18, 18, 22));
+        var tintOverlay = GetCachedSolidBrush(sender, ds, Color.FromArgb(71, 22, 22, 28));
         FillLensShape(ds, sender, w, h, radius, tintOverlay);
     }
 
@@ -1197,7 +1306,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     }
 
     internal static bool IsOverlappingRect(Rect rect, Point origin, float lensW, float lensH, double margin) =>
-        LiquidGlassGeometry.IsRectOverlapping(
+        LumenGeometry.IsRectOverlapping(
             rect.Left, rect.Top, rect.Width, rect.Height,
             origin.X, origin.Y, lensW, lensH, margin);
 
@@ -1235,7 +1344,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
 
         try
         {
-            lensOrigin = preResolvedOrigin ?? ResolveOriginInMainRoot(lensElement, LiquidGlassUiBackdropService.Instance.ResolveHost());
+            lensOrigin = preResolvedOrigin ?? ResolveOriginInMainRoot(lensElement, LumenUiBackdropService.Instance.ResolveHost());
         }
         catch
         {
@@ -1244,10 +1353,19 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         }
 
         Point origin = lensOrigin;
-        var videoService = LiquidGlassVideoFrameService.Instance;
+        var videoService = LumenVideoFrameService.Instance;
         var (rawVideoFrame, rawVideoRectInRoot) = videoService.AcquireUiFrameAndVideoRect();
 
-        if (rawVideoFrame != null && IsOverlappingRect(rawVideoRectInRoot, origin, w, h, 2.0))
+        bool canUseVideoBackdrop = rawVideoFrame != null &&
+            IsOverlappingRect(rawVideoRectInRoot, origin, w, h, 2.0) &&
+            LumenVideoFrameService.ShouldTreatVideoRectAsBackdrop(
+                videoService.IsMiniPlayerDocked,
+                ThemeHelper.IsFullscreenPresentationActive,
+                rawVideoRectInRoot.Width,
+                rawVideoRectInRoot.Height,
+                w);
+
+        if (canUseVideoBackdrop && rawVideoFrame != null)
         {
             if (sampleRaw)
             {
@@ -1272,21 +1390,21 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return;
         }
 
-        if (LiquidGlassUiBackdropService.Instance.IsThemeActive)
+        if (LumenUiBackdropService.Instance.IsThemeActive)
         {
             isUiBackdrop = true;
             var (uiSnapshot, uiRectInRoot) = sampleRaw
-                ? LiquidGlassUiBackdropService.Instance.AcquireUiSnapshotAndRect()
-                : LiquidGlassUiBackdropService.Instance.AcquireFrostedUiSnapshotAndRect(sender);
+                ? LumenUiBackdropService.Instance.AcquireUiSnapshotAndRect()
+                : LumenUiBackdropService.Instance.AcquireFrostedUiSnapshotAndRect(sender);
 
             if (uiSnapshot != null && IsOverlappingRect(uiRectInRoot, origin, w, h, 4.0))
             {
                 sourceBitmap = uiSnapshot;
                 sourceRectInRoot = uiRectInRoot;
             }
-            else if (uiSnapshot == null && !LiquidGlassUiBackdropService.Instance.IsInteractionActive && !IsVideoActive())
+            else if (uiSnapshot == null && !LumenUiBackdropService.Instance.IsInteractionActive && !IsVideoActive())
             {
-                LiquidGlassUiBackdropService.Instance.EnsureFreshCapture();
+                LumenUiBackdropService.Instance.EnsureFreshCapture();
             }
         }
     }
@@ -1345,6 +1463,97 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         }
 
         return hasRealBackdrop;
+    }
+
+    internal static ICanvasImage TryComposeWithDesktopBackdrop(
+        CanvasDevice device,
+        Point resolvedOrigin,
+        bool isUiBackdrop,
+        ref bool hasRealBackdrop,
+        Transform2DEffect uiTransformEffect,
+        ref BorderEffect? desktopBorderEffect,
+        ref Transform2DEffect? desktopTransformEffect,
+        ref CompositeEffect? desktopCompositeEffect,
+        ref Vector4 backdropBounds)
+    {
+        if (!isUiBackdrop)
+        {
+            return uiTransformEffect;
+        }
+
+        var (desktopBmp, desktopRect, isTiled) = LumenDesktopBackdropService.Instance.AcquireDesktopBackdrop();
+        if (desktopBmp == null ||
+            !ReferenceEquals(desktopBmp.Device, device) ||
+            desktopRect.Width <= 1 || desktopRect.Height <= 1 ||
+            desktopBmp.Size.Width <= 1 || desktopBmp.Size.Height <= 1)
+        {
+            return uiTransformEffect;
+        }
+
+        try
+        {
+            float dScaleX = (float)(desktopRect.Width / desktopBmp.Size.Width);
+            float dScaleY = (float)(desktopRect.Height / desktopBmp.Size.Height);
+            float dTx = (float)(desktopRect.X - resolvedOrigin.X);
+            float dTy = (float)(desktopRect.Y - resolvedOrigin.Y);
+            if (!float.IsFinite(dScaleX) || !float.IsFinite(dScaleY) ||
+                dScaleX <= 0.001f || dScaleY <= 0.001f ||
+                !float.IsFinite(dTx) || !float.IsFinite(dTy))
+            {
+                return uiTransformEffect;
+            }
+
+            desktopBorderEffect ??= new BorderEffect();
+            desktopBorderEffect.ExtendX = isTiled ? CanvasEdgeBehavior.Wrap : CanvasEdgeBehavior.Clamp;
+            desktopBorderEffect.ExtendY = isTiled ? CanvasEdgeBehavior.Wrap : CanvasEdgeBehavior.Clamp;
+            desktopBorderEffect.Source = desktopBmp;
+
+            desktopTransformEffect ??= new Transform2DEffect();
+            desktopTransformEffect.Source = desktopBorderEffect;
+            var matrix = Matrix3x2.CreateScale(dScaleX, dScaleY);
+            int rotDeg = LumenDesktopBackdropService.Instance.ActiveRotationDegrees;
+            if (rotDeg != 0)
+            {
+                float rad = rotDeg * (MathF.PI / 180f);
+                float cx = (float)desktopRect.Width * 0.5f;
+                float cy = (float)desktopRect.Height * 0.5f;
+                matrix *= Matrix3x2.CreateRotation(rad, new Vector2(cx, cy));
+            }
+            matrix *= Matrix3x2.CreateTranslation(dTx, dTy);
+            desktopTransformEffect.TransformMatrix = matrix;
+
+            Vector4 desktopBounds = isTiled
+                ? new Vector4(-10000f, -10000f, 10000f, 10000f)
+                : new Vector4(dTx, dTy, dTx + (float)desktopRect.Width, dTy + (float)desktopRect.Height);
+
+            if (hasRealBackdrop)
+            {
+                desktopCompositeEffect ??= new CompositeEffect { Mode = CanvasComposite.SourceOver };
+                if (desktopCompositeEffect.Sources.Count != 2 ||
+                    !ReferenceEquals(desktopCompositeEffect.Sources[0], desktopTransformEffect) ||
+                    !ReferenceEquals(desktopCompositeEffect.Sources[1], uiTransformEffect))
+                {
+                    desktopCompositeEffect.Sources.Clear();
+                    desktopCompositeEffect.Sources.Add(desktopTransformEffect);
+                    desktopCompositeEffect.Sources.Add(uiTransformEffect);
+                }
+                backdropBounds = new Vector4(
+                    MathF.Min(backdropBounds.X, desktopBounds.X),
+                    MathF.Min(backdropBounds.Y, desktopBounds.Y),
+                    MathF.Max(backdropBounds.Z, desktopBounds.Z),
+                    MathF.Max(backdropBounds.W, desktopBounds.W));
+                return desktopCompositeEffect;
+            }
+
+            hasRealBackdrop = true;
+            backdropBounds = desktopBounds;
+            return desktopTransformEffect;
+        }
+        catch (Exception ex)
+        {
+            ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
+            return uiTransformEffect;
+        }
     }
 
     internal static bool EnsureShaderEffectInstance(
@@ -1530,7 +1739,7 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     /// </summary>
     private void DrawSimpleTopStrip(CanvasDrawingSession ds, float w, float h, float passThroughFactor, float sheenFactor)
     {
-        if (LiquidGlassVideoFrameService.IsHighContrastActive)
+        if (LumenVideoFrameService.IsHighContrastActive)
         {
             return;
         }
@@ -1544,20 +1753,35 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
             return;
         }
 
-        _topStripStops[0] = new CanvasGradientStop { Position = 0.0f, Color = Color.FromArgb(crestAlpha, 255, 255, 255) };
-        _topStripStops[1] = new CanvasGradientStop { Position = 1.0f, Color = Color.FromArgb(0, 255, 255, 255) };
-        using var stripBrush = new CanvasLinearGradientBrush(ds, _topStripStops)
+        if (_cachedTopStripBrush == null || !ReferenceEquals(_cachedTopStripDevice, ds.Device) || _cachedTopStripAlpha != crestAlpha)
         {
-            StartPoint = new Vector2(0f, 0f),
-            EndPoint = new Vector2(0f, MathF.Max(1f, h))
-        };
-        ds.FillRectangle(0f, 0f, w, h, stripBrush);
+            try { _cachedTopStripBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            _topStripStops[0] = new CanvasGradientStop { Position = 0.0f, Color = Color.FromArgb(crestAlpha, 255, 255, 255) };
+            _topStripStops[1] = new CanvasGradientStop { Position = 1.0f, Color = Color.FromArgb(0, 255, 255, 255) };
+            _cachedTopStripBrush = new CanvasLinearGradientBrush(ds, _topStripStops);
+            _cachedTopStripDevice = ds.Device;
+            _cachedTopStripAlpha = crestAlpha;
+        }
+        _cachedTopStripBrush.StartPoint = new Vector2(0f, 0f);
+        _cachedTopStripBrush.EndPoint = new Vector2(0f, MathF.Max(1f, h));
+        ds.FillRectangle(0f, 0f, w, h, _cachedTopStripBrush);
+    }
+
+    private void DrawReducedTransparencyFallback(CanvasControl sender, CanvasDrawingSession ds, float w, float h, float radius, bool isLightUi)
+    {
+        Color fill = isLightUi ? Color.FromArgb(242, 244, 246, 250) : Color.FromArgb(238, 30, 30, 34);
+        Color stroke = isLightUi ? Color.FromArgb(42, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255);
+        var fillBrush = GetCachedSolidBrush(sender, ds, fill);
+        FillLensShape(ds, sender, w, h, radius, fillBrush);
+        using var strokeBrush = new CanvasSolidColorBrush(ds, stroke);
+        ds.DrawRoundedRectangle(0.5f, 0.5f, MathF.Max(1f, w - 1f), MathF.Max(1f, h - 1f), radius, radius, strokeBrush, 1.0f);
     }
 
     private void DrawFallbackMeniscus(CanvasDrawingSession ds, CanvasControl canvas, float w, float h, float radius, bool isLightUi = false)
     {
-        var videoService = LiquidGlassVideoFrameService.Instance;
-        DrawSurfaceWashAndSheen(ds, canvas, w, h, radius, isLightUi, isUiBackdrop: true, videoService.PassThroughFactor, videoService.SheenFactor);
+        var videoService = LumenVideoFrameService.Instance;
+        // Use 0.85 pass-through rather than hardcoded 1.0 so the shader-unavailable fallback keeps a subtle backing veil.
+        DrawSurfaceWashAndSheen(ds, canvas, w, h, radius, isLightUi, isUiBackdrop: true, 0.85f, videoService.SheenFactor);
     }
 
     private void FillLensShape(CanvasDrawingSession ds, ICanvasResourceCreator creator, float w, float h, float uniformRadius, ICanvasBrush brush)
@@ -1640,10 +1864,11 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
     /// encoding Snell's-law curved rim refraction and subtle convex lens curvature.
     /// </summary>
     public static byte[] GenerateDisplacementMapBytes(int width, int height, float cornerRadius, bool topEdgeOnly) =>
-        LiquidGlassGeometry.GenerateDisplacementMapBytes(width, height, cornerRadius, topEdgeOnly);
+        LumenGeometry.GenerateDisplacementMapBytes(width, height, cornerRadius, topEdgeOnly);
 
     private void DisposeResources()
     {
+        _liveScrollActive = false;
         try { _transparentPixel?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _transparentPixel = null;
         try { _asymmetricGeometry?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
@@ -1670,6 +1895,11 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         _cachedFallbackWashDevice = null;
         _cachedWashVeilDensity = -1f;
 
+        try { _cachedTopStripBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        _cachedTopStripBrush = null;
+        _cachedTopStripDevice = null;
+        _cachedTopStripAlpha = 0;
+
         try { _cachedFallbackSheenBrush?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         _cachedFallbackSheenBrush = null;
         _cachedFallbackSheenDevice = null;
@@ -1684,11 +1914,14 @@ public sealed class LiquidGlassRefractionLens : UserControl, LiquidGlassVideoFra
         DisposeEffect(ref _transformEffect);
         if (_borderEffect != null) _borderEffect.Source = null;
         DisposeEffect(ref _borderEffect);
+        _desktopCompositeEffect?.Sources.Clear();
+        DisposeEffect(ref _desktopCompositeEffect);
+        if (_desktopTransformEffect != null) _desktopTransformEffect.Source = null;
+        DisposeEffect(ref _desktopTransformEffect);
+        if (_desktopBorderEffect != null) _desktopBorderEffect.Source = null;
+        DisposeEffect(ref _desktopBorderEffect);
         DisposeEffect(ref _shaderEffect);
         _shaderDevice = null;
-        if (_customBlurEffect != null) _customBlurEffect.Source = null;
-        DisposeEffect(ref _customBlurEffect);
-        _customBlurDevice = null;
         if (_acrylicOutputCropEffect != null) _acrylicOutputCropEffect.Source = null;
         DisposeEffect(ref _acrylicOutputCropEffect);
         if (_acrylicCrossFadeEffect != null)

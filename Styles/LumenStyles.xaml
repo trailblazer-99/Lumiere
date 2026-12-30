@@ -7,114 +7,105 @@
 
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-            <!-- 3D Convex Optical Lens Gradient for Light Mode (Simulating spherical glass curvature & refraction) -->
-            <LinearGradientBrush x:Key="LiquidGlassLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-                <GradientStop Offset="0.0" Color="#D0FFFFFF" />
-                <GradientStop Offset="0.10" Color="#55FFFFFF" />
-                <GradientStop Offset="0.50" Color="#1EFFFFFF" />
-                <GradientStop Offset="0.88" Color="#38FFFFFF" />
-                <GradientStop Offset="1.0" Color="#75FFFFFF" />
+            <!-- Pure-zero Clear Lumen optical lens brush for Light Mode (zero milky wash) -->
+            <LinearGradientBrush x:Key="LumenLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+                <GradientStop Offset="0.0" Color="#18FFFFFF" />
+                <GradientStop Offset="0.25" Color="#08FFFFFF" />
+                <GradientStop Offset="0.75" Color="#06FFFFFF" />
+                <GradientStop Offset="1.0" Color="#12FFFFFF" />
             </LinearGradientBrush>
 
-            <!-- 45-degree Directional Specular Fresnel Rim Highlight (Light Mode) -->
+            <!-- Subtle neutral optical edge rim (Light Mode fallback when shader rim is inactive) -->
             <LinearGradientBrush x:Key="SpecularRimBorderBrush" StartPoint="0.0,0.0" EndPoint="1.0,1.0">
-                <GradientStop Offset="0.0" Color="#F5FFFFFF" />
-                <GradientStop Offset="0.30" Color="#75FFFFFF" />
-                <GradientStop Offset="0.70" Color="#18000000" />
-                <GradientStop Offset="1.0" Color="#60FFFFFF" />
+                <GradientStop Offset="0.0" Color="#48FFFFFF" />
+                <GradientStop Offset="0.45" Color="#12000000" />
+                <GradientStop Offset="1.0" Color="#28FFFFFF" />
             </LinearGradientBrush>
 
-            <!-- 3D Liquid Glass Elevated Card Tile Fill -->
-            <LinearGradientBrush x:Key="LiquidGlassCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-                <GradientStop Offset="0.0" Color="#70FFFFFF" />
-                <GradientStop Offset="0.25" Color="#25FFFFFF" />
-                <GradientStop Offset="0.85" Color="#1AFFFFFF" />
-                <GradientStop Offset="1.0" Color="#45FFFFFF" />
+            <!-- Whisper-crystal elevated card fill (Light Mode) -->
+            <LinearGradientBrush x:Key="LumenCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+                <GradientStop Offset="0.0" Color="#14FFFFFF" />
+                <GradientStop Offset="0.50" Color="#08FFFFFF" />
+                <GradientStop Offset="1.0" Color="#0EFFFFFF" />
             </LinearGradientBrush>
 
-            <SolidColorBrush x:Key="LiquidGlassControlFill" Color="#25FFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="#50FFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="#15FFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="#10FFFFFF" />
-            <StaticResource x:Key="LiquidGlassControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
-            <StaticResource x:Key="LiquidGlassPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <SolidColorBrush x:Key="LumenControlFill" Color="#10FFFFFF" />
+            <SolidColorBrush x:Key="LumenControlPointerOverFill" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="LumenControlPressedFill" Color="#0AFFFFFF" />
+            <SolidColorBrush x:Key="LumenSidebarBrush" Color="#06FFFFFF" />
+            <StaticResource x:Key="LumenControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="LumenPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
 
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
-            <!-- 3D Convex Optical Lens Gradient for Dark Mode (Smoky Obsidian Curvature) -->
-            <LinearGradientBrush x:Key="LiquidGlassLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-                <GradientStop Offset="0.0" Color="#55FFFFFF" />
-                <GradientStop Offset="0.12" Color="#25FFFFFF" />
-                <GradientStop Offset="0.50" Color="#0EFFFFFF" />
-                <GradientStop Offset="0.88" Color="#1AFFFFFF" />
-                <GradientStop Offset="1.0" Color="#38FFFFFF" />
+            <!-- Pure-zero Clear Lumen optical lens brush for Dark Mode (zero muddy wash) -->
+            <LinearGradientBrush x:Key="LumenLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+                <GradientStop Offset="0.0" Color="#16FFFFFF" />
+                <GradientStop Offset="0.25" Color="#07FFFFFF" />
+                <GradientStop Offset="0.75" Color="#05FFFFFF" />
+                <GradientStop Offset="1.0" Color="#10FFFFFF" />
             </LinearGradientBrush>
 
-            <!-- 45-degree Directional Specular Fresnel Rim Highlight (Dark Mode Silver Glint) -->
+            <!-- Subtle neutral optical edge rim (Dark Mode fallback when shader rim is inactive) -->
             <LinearGradientBrush x:Key="SpecularRimBorderBrush" StartPoint="0.0,0.0" EndPoint="1.0,1.0">
-                <GradientStop Offset="0.0" Color="#A5FFFFFF" />
-                <GradientStop Offset="0.30" Color="#35FFFFFF" />
-                <GradientStop Offset="0.70" Color="#0AFFFFFF" />
-                <GradientStop Offset="1.0" Color="#30FFFFFF" />
-            </LinearGradientBrush>
-
-            <!-- 3D Liquid Glass Elevated Card Tile Fill (Dark Mode) -->
-            <LinearGradientBrush x:Key="LiquidGlassCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-                <GradientStop Offset="0.0" Color="#35FFFFFF" />
-                <GradientStop Offset="0.25" Color="#12FFFFFF" />
-                <GradientStop Offset="0.85" Color="#0AFFFFFF" />
+                <GradientStop Offset="0.0" Color="#42FFFFFF" />
+                <GradientStop Offset="0.45" Color="#0CFFFFFF" />
                 <GradientStop Offset="1.0" Color="#22FFFFFF" />
             </LinearGradientBrush>
 
-            <SolidColorBrush x:Key="LiquidGlassControlFill" Color="#18FFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="#35FFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="#0DFFFFFF" />
-            <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="#08FFFFFF" />
-            <StaticResource x:Key="LiquidGlassControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
-            <StaticResource x:Key="LiquidGlassPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <!-- Whisper-crystal elevated card fill (Dark Mode) -->
+            <LinearGradientBrush x:Key="LumenCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+                <GradientStop Offset="0.0" Color="#12FFFFFF" />
+                <GradientStop Offset="0.50" Color="#06FFFFFF" />
+                <GradientStop Offset="1.0" Color="#0CFFFFFF" />
+            </LinearGradientBrush>
+
+            <SolidColorBrush x:Key="LumenControlFill" Color="#0CFFFFFF" />
+            <SolidColorBrush x:Key="LumenControlPointerOverFill" Color="#20FFFFFF" />
+            <SolidColorBrush x:Key="LumenControlPressedFill" Color="#08FFFFFF" />
+            <SolidColorBrush x:Key="LumenSidebarBrush" Color="#05FFFFFF" />
+            <StaticResource x:Key="LumenControlPointerOverForeground" ResourceKey="TextFillColorPrimaryBrush" />
+            <StaticResource x:Key="LumenPillPressedForeground" ResourceKey="TextFillColorPrimaryBrush" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="HighContrast">
-            <SolidColorBrush x:Key="LiquidGlassLensBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="LumenLensBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="SpecularRimBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
-            <SolidColorBrush x:Key="LiquidGlassCardBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="LiquidGlassControlFill" Color="{ThemeResource SystemColorButtonFaceColor}" />
-            <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="LumenCardBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="LumenControlFill" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="LumenControlPointerOverFill" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="LumenControlPressedFill" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="LumenSidebarBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="SpecularAccentRimBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-            <SolidColorBrush x:Key="LiquidGlassControlPointerOverForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
-            <SolidColorBrush x:Key="LiquidGlassPillPressedForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="LumenControlPointerOverForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="LumenPillPressedForeground" Color="{ThemeResource SystemColorHighlightTextColor}" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
-    <!-- Fallback resources for StaticResource resolution -->
-    <SolidColorBrush x:Key="LiquidGlassSidebarBrush" Color="#0EFFFFFF" />
-    <SolidColorBrush x:Key="LiquidGlassControlFill" Color="#1EFFFFFF" />
-    <SolidColorBrush x:Key="LiquidGlassControlPointerOverFill" Color="#45FFFFFF" />
-    <SolidColorBrush x:Key="LiquidGlassControlPressedFill" Color="#12FFFFFF" />
+    <!-- Fallback resources for StaticResource resolution (pure-zero Clear Lumen neutral stops) -->
+    <SolidColorBrush x:Key="LumenSidebarBrush" Color="#05FFFFFF" />
+    <SolidColorBrush x:Key="LumenControlFill" Color="#0CFFFFFF" />
+    <SolidColorBrush x:Key="LumenControlPointerOverFill" Color="#20FFFFFF" />
+    <SolidColorBrush x:Key="LumenControlPressedFill" Color="#08FFFFFF" />
 
     <LinearGradientBrush x:Key="SpecularRimBorderBrush" StartPoint="0.0,0.0" EndPoint="1.0,1.0">
-        <GradientStop Offset="0.0" Color="#E5FFFFFF" />
-        <GradientStop Offset="0.30" Color="#60FFFFFF" />
-        <GradientStop Offset="0.70" Color="#15000000" />
-        <GradientStop Offset="1.0" Color="#45FFFFFF" />
+        <GradientStop Offset="0.0" Color="#42FFFFFF" />
+        <GradientStop Offset="0.45" Color="#0CFFFFFF" />
+        <GradientStop Offset="1.0" Color="#22FFFFFF" />
     </LinearGradientBrush>
 
-    <LinearGradientBrush x:Key="LiquidGlassLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-        <GradientStop Offset="0.0" Color="#D0FFFFFF" />
-        <GradientStop Offset="0.10" Color="#55FFFFFF" />
-        <GradientStop Offset="0.50" Color="#1EFFFFFF" />
-        <GradientStop Offset="0.88" Color="#38FFFFFF" />
-        <GradientStop Offset="1.0" Color="#75FFFFFF" />
+    <LinearGradientBrush x:Key="LumenLensBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+        <GradientStop Offset="0.0" Color="#16FFFFFF" />
+        <GradientStop Offset="0.25" Color="#07FFFFFF" />
+        <GradientStop Offset="0.75" Color="#05FFFFFF" />
+        <GradientStop Offset="1.0" Color="#10FFFFFF" />
     </LinearGradientBrush>
 
-    <LinearGradientBrush x:Key="LiquidGlassCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
-        <GradientStop Offset="0.0" Color="#70FFFFFF" />
-        <GradientStop Offset="0.25" Color="#25FFFFFF" />
-        <GradientStop Offset="0.85" Color="#1AFFFFFF" />
-        <GradientStop Offset="1.0" Color="#45FFFFFF" />
+    <LinearGradientBrush x:Key="LumenCardBackgroundBrush" StartPoint="0.5,0.0" EndPoint="0.5,1.0">
+        <GradientStop Offset="0.0" Color="#12FFFFFF" />
+        <GradientStop Offset="0.50" Color="#06FFFFFF" />
+        <GradientStop Offset="1.0" Color="#0CFFFFFF" />
     </LinearGradientBrush>
 
     <LinearGradientBrush x:Key="SpecularAccentRimBorderBrush" StartPoint="0.0,0.0" EndPoint="1.0,1.0">
@@ -129,7 +120,7 @@
         <Setter Property="Padding" Value="0" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
-        <Setter Property="Background" Value="{ThemeResource LiquidGlassControlFill}" />
+        <Setter Property="Background" Value="{ThemeResource LumenControlFill}" />
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         <Setter Property="CornerRadius" Value="18" />
         <Setter Property="Template">
@@ -146,14 +137,14 @@
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPointerOverFill}" />
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LumenControlPointerOverFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassControlPointerOverForeground}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LumenControlPointerOverForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPressedFill}" />
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LumenControlPressedFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
                                     </VisualState.Setters>
@@ -230,7 +221,7 @@
         <Setter Property="Height" Value="34" />
         <Setter Property="Padding" Value="16,6" />
         <Setter Property="CornerRadius" Value="17" />
-        <Setter Property="Background" Value="{ThemeResource LiquidGlassControlFill}" />
+        <Setter Property="Background" Value="{ThemeResource LumenControlFill}" />
         <Setter Property="BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -250,16 +241,16 @@
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPointerOverFill}" />
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LumenControlPointerOverFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassControlPointerOverForeground}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LumenControlPointerOverForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LiquidGlassControlPressedFill}" />
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource LumenControlPressedFill}" />
                                         <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource SpecularRimBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LiquidGlassPillPressedForeground}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource LumenPillPressedForeground}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
@@ -346,22 +337,6 @@
                                 VerticalAlignment="Center" />
                         </Grid>
                     </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- GlassContainer Default Control Template -->
-    <Style TargetType="local:GlassContainer">
-        <Setter Property="IsTabStop" Value="False" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="local:GlassContainer">
-                    <ContentPresenter
-                        Content="{TemplateBinding Content}"
-                        ContentTemplate="{TemplateBinding ContentTemplate}"
-                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
