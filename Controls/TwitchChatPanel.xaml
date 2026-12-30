@@ -1,0 +1,442 @@
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.TwitchChatPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:LumiereMediaPlayer.Models.Streaming"
+    xmlns:helpers="using:LumiereMediaPlayer.Helpers">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Styles/TwitchStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <helpers:TwitchSharedImageConverter x:Key="ChatEmoteDecodedImg" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border
+        x:Name="ChatRootGrid"
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="14"
+        UseLayoutRounding="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Chat Header -->
+            <Grid
+                x:Name="ChatHeaderGrid"
+                Grid.Row="0"
+                Padding="14,10,10,10"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Ellipse x:Name="ConnectionDot" Width="8" Height="8" Fill="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="Stream Chat" Style="{StaticResource BodyStrongTextStyle}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock
+                x:Name="StatusLabel"
+                Grid.Column="1"
+                Text="Chat idle"
+                Style="{StaticResource CaptionTextStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                MaxLines="1"
+                VerticalAlignment="Center" />
+            <Button
+                x:Name="ChatOptionsButton"
+                Grid.Column="2"
+                Style="{StaticResource SubtleButtonStyle}"
+                Width="30"
+                Height="30"
+                Padding="0"
+                CornerRadius="8"
+                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                helpers:SpringAnimationHelper.HoverScale="1.05"
+                AutomationProperties.Name="Chat options"
+                ToolTipService.ToolTip="Chat options">
+                <FontIcon Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Button.Flyout>
+                    <MenuFlyout
+                        Placement="BottomEdgeAlignedRight"
+                        helpers:FlyoutHelper.LumenTintColor="#B39146FF"
+                        helpers:FlyoutHelper.FollowBackdrop="True"
+                        MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
+                        <ToggleMenuFlyoutItem x:Name="MenuTimestampsItem" Text="Show timestamps" IsChecked="True" Click="OnToggleTimestampsClick" />
+                        <ToggleMenuFlyoutItem x:Name="MenuBadgesItem" Text="Show badges" IsChecked="True" Click="OnToggleBadgesClick" />
+                        <ToggleMenuFlyoutItem x:Name="MenuPauseOnHoverItem" Text="Pause scroll on hover" IsChecked="False" Click="OnTogglePauseOnHoverClick" />
+                        <ToggleMenuFlyoutItem x:Name="MenuShowDeletedItem" Text="Show deleted messages" IsChecked="True" Click="OnToggleShowDeletedClick" />
+                        <MenuFlyoutSubItem Text="Text size">
+                            <MenuFlyoutSubItem.Icon>
+                                <FontIcon Glyph="&#xE8E9;" />
+                            </MenuFlyoutSubItem.Icon>
+                            <MenuFlyoutItem Text="Small (12px)" Tag="12" Click="OnSetFontSizeClick" />
+                            <MenuFlyoutItem Text="Normal (13px)" Tag="13" Click="OnSetFontSizeClick" />
+                            <MenuFlyoutItem Text="Large (15px)" Tag="15" Click="OnSetFontSizeClick" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="Reconnect chat" Click="OnReconnectClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE72C;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="Clear messages" Click="OnClearMessagesClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE74D;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                        <MenuFlyoutItem Text="Open in Web mode" Click="OnOpenWebRequestedClick">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE774;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <!-- Room Mode Badges Strip (Slow / Sub-only / Follow-only / Emote-only / Unique) -->
+        <Border
+            x:Name="RoomModesBar"
+            Grid.Row="1"
+            Padding="12,6"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1"
+            Visibility="Collapsed">
+            <ItemsRepeater x:Name="RoomModesRepeater">
+                <ItemsRepeater.Layout>
+                    <StackLayout Orientation="Horizontal" Spacing="6" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <Border Height="18" CornerRadius="6" Padding="8,0" Background="{ThemeResource ControlFillColorSecondaryBrush}" UseLayoutRounding="True">
+                            <TextBlock Text="{x:Bind}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        </Border>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+        </Border>
+
+        <!-- High-FPS Virtualized Message List (ContainerContentChanging — zero global statics) -->
+        <ListView
+            x:Name="MessagesListView"
+            Grid.Row="2"
+            SelectionMode="None"
+            IsItemClickEnabled="False"
+            Padding="8,6"
+            ScrollViewer.VerticalScrollBarVisibility="Auto"
+            ContainerContentChanging="OnMessagesContainerContentChanging"
+            PointerEntered="OnMessagesPointerEntered"
+            PointerExited="OnMessagesPointerExited">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="6,3" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="Margin" Value="0,1" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="models:TwitchChatMessage">
+                    <Border
+                        x:Name="MessageRowBorder"
+                        CornerRadius="6"
+                        Padding="4,1"
+                        Background="Transparent"
+                        RightTapped="OnMessageRowRightTapped">
+                        <RichTextBlock
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="False"
+                            FontSize="13"
+                            LineHeight="20" />
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!-- Resume Auto-Scroll Squircle Button (30px -> r=10) -->
+        <Button
+            x:Name="ResumeScrollButton"
+            Grid.Row="2"
+            Content="Resume live scroll"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,10"
+            Height="30"
+            CornerRadius="10"
+            Padding="14,0"
+            FontSize="12"
+            UseLayoutRounding="True"
+            Visibility="Collapsed"
+            Style="{StaticResource AccentButtonStyle}"
+            Background="{ThemeResource TwitchBrandDotBrush}"
+            Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}"
+            helpers:SpringAnimationHelper.EnableHoverSpring="True"
+            helpers:SpringAnimationHelper.HoverScale="1.04"
+            Click="OnResumeScrollClick" />
+
+        <!-- Subtle Chat Notice -->
+        <Border
+            x:Name="NoticeBannerBorder"
+            Grid.Row="3"
+            Margin="10,4,10,0"
+            Padding="8,5"
+            CornerRadius="8"
+            Background="{ThemeResource ControlFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            Visibility="Collapsed">
+            <TextBlock
+                x:Name="NoticeBanner"
+                Style="{StaticResource CaptionTextStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
+        </Border>
+
+        <!-- Composer + Reply Bar + Autocomplete + Emote Picker -->
+        <StackPanel
+            x:Name="ChatComposerPanel"
+            Grid.Row="4"
+            Padding="12,10"
+            Spacing="6"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0">
+
+            <!-- Autocomplete Popup Strip (@username / :emote) -->
+            <Border
+                x:Name="AutocompleteBorder"
+                Visibility="Collapsed"
+                MaxHeight="132"
+                CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <ListView
+                    x:Name="AutocompleteList"
+                    SelectionMode="Single"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnAutocompleteItemClick"
+                    Padding="4">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="MinHeight" Value="26" />
+                            <Setter Property="Padding" Value="8,3" />
+                            <Setter Property="FontSize" Value="12" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                </ListView>
+            </Border>
+
+            <!-- Quoted Reply Bar -->
+            <Border
+                x:Name="ReplyBar"
+                Visibility="Collapsed"
+                Padding="8,4"
+                CornerRadius="8"
+                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                BorderBrush="{StaticResource TwitchBrandBrush}"
+                BorderThickness="2,0,0,0">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="ReplyBarText"
+                        Grid.Column="0"
+                        Style="{StaticResource CaptionTextStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        MaxLines="1"
+                        TextTrimming="CharacterEllipsis"
+                        VerticalAlignment="Center" />
+                    <Button
+                        Grid.Column="1"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Width="22"
+                        Height="22"
+                        Padding="0"
+                        CornerRadius="6"
+                        ToolTipService.ToolTip="Cancel reply"
+                        AutomationProperties.Name="Cancel reply"
+                        Click="OnCancelReplyClick">
+                        <FontIcon Glyph="&#xE711;" FontSize="10" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Official Emote Picker Flyout -->
+                <Button
+                    x:Name="EmotePickerButton"
+                    Grid.Column="0"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="10"
+                    ToolTipService.ToolTip="Twitch emotes"
+                    AutomationProperties.Name="Open Twitch emote picker">
+                    <FontIcon Glyph="&#xE76E;" FontSize="15" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <Button.Flyout>
+                        <Flyout
+                            x:Name="EmotePickerFlyout"
+                            Placement="TopEdgeAlignedLeft"
+                            helpers:FlyoutHelper.LumenTintColor="#B39146FF"
+                            helpers:FlyoutHelper.FollowBackdrop="True"
+                            Opening="OnEmotePickerOpening"
+                            Closed="OnEmotePickerClosed">
+                            <Flyout.FlyoutPresenterStyle>
+                                <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                    <Setter Property="Padding" Value="12" />
+                                    <Setter Property="Background" Value="{ThemeResource VolumeFlyoutPresenterBackground}" />
+                                    <Setter Property="BorderBrush" Value="{ThemeResource VolumeFlyoutPresenterBorderBrush}" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+                                    <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
+                                </Style>
+                            </Flyout.FlyoutPresenterStyle>
+                            <Border
+                                x:Name="TwitchTintedSectionEmotes"
+                                RequestedTheme="Dark"
+                                Background="{ThemeResource TwitchTintedSectionBgBrush}"
+                                BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="10">
+                                <Border.Resources>
+                                    <ResourceDictionary>
+                                        <ResourceDictionary.MergedDictionaries>
+                                            <ResourceDictionary Source="ms-appx:///Styles/TwitchTintedControls.xaml" />
+                                        </ResourceDictionary.MergedDictionaries>
+                                    </ResourceDictionary>
+                                </Border.Resources>
+                                <StackPanel Width="292" Spacing="8">
+                                    <TextBox
+                                        x:Name="EmoteSearchBox"
+                                        Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}"
+                                        PlaceholderText="Filter Twitch, BTTV, FFZ &amp; 7TV emotes..."
+                                        Height="30"
+                                        CornerRadius="8"
+                                        TextChanged="OnEmoteSearchTextChanged" />
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                        <StackPanel x:Name="EmoteGroupChipsPanel" Orientation="Horizontal" Spacing="4">
+                                            <Button Content="All" Tag="" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Yours" Tag="Your Emotes" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Channel" Tag="Channel" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="BTTV" Tag="BTTV" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="FFZ" Tag="FFZ" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="7TV" Tag="7TV" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Global" Tag="Global" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                    <TextBlock
+                                        x:Name="EmoteGroupHeaderText"
+                                        Text="All emotes"
+                                        FontSize="10.5"
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
+                                    <TextBlock
+                                        x:Name="EmoteReauthHint"
+                                        Text="Sign out and back in to unlock your subscriber emotes."
+                                        Style="{StaticResource CaptionTextStyle}"
+                                        Foreground="{ThemeResource TwitchTintedSubTextBrush}"
+                                        TextWrapping="Wrap"
+                                        Visibility="Collapsed" />
+                                    <ProgressRing x:Name="EmoteLoadingRing" IsActive="False" Width="20" Height="20" Foreground="{ThemeResource TwitchTintedRingBrush}" HorizontalAlignment="Center" Visibility="Collapsed" />
+                                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                                        <ItemsRepeater x:Name="EmotePickerRepeater">
+                                            <ItemsRepeater.Layout>
+                                                <UniformGridLayout MinItemWidth="40" MinItemHeight="40" MinColumnSpacing="4" MinRowSpacing="4" />
+                                            </ItemsRepeater.Layout>
+                                            <ItemsRepeater.ItemTemplate>
+                                                <DataTemplate x:DataType="models:TwitchEmotePickerItem">
+                                                    <Button
+                                                        Width="38"
+                                                        Height="38"
+                                                        Padding="4"
+                                                        CornerRadius="8"
+                                                        Style="{StaticResource SubtleButtonStyle}"
+                                                        Tag="{x:Bind Name}"
+                                                        ToolTipService.ToolTip="{x:Bind Name}"
+                                                        Click="OnEmoteItemClick">
+                                                        <Image Source="{x:Bind ImageUrl, Converter={StaticResource ChatEmoteDecodedImg}, ConverterParameter=48x48}" Stretch="Uniform" />
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsRepeater.ItemTemplate>
+                                        </ItemsRepeater>
+                                    </ScrollViewer>
+                                    <TextBlock
+                                        x:Name="EmoteEmptyText"
+                                        Text="No emotes match your search."
+                                        Style="{StaticResource CaptionTextStyle}"
+                                        Foreground="{ThemeResource TwitchTintedSubTextBrush}"
+                                        HorizontalAlignment="Center"
+                                        Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+
+                <TextBox
+                    x:Name="ComposerBox"
+                    Grid.Column="1"
+                    Height="32"
+                    MinHeight="32"
+                    VerticalContentAlignment="Center"
+                    PlaceholderText="Send a message..."
+                    MaxLength="500"
+                    AcceptsReturn="False"
+                    CornerRadius="10"
+                    KeyDown="OnComposerKeyDown"
+                    TextChanged="OnComposerTextChanged" />
+                <Button
+                    x:Name="SendButton"
+                    Grid.Column="2"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Background="{ThemeResource TwitchBrandDotBrush}"
+                    Height="32"
+                    Width="36"
+                    Padding="0"
+                    CornerRadius="10"
+                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                    helpers:SpringAnimationHelper.HoverScale="1.05"
+                    AutomationProperties.Name="Send chat message"
+                    ToolTipService.ToolTip="Send message"
+                    Click="OnSendClick">
+                    <FontIcon Glyph="&#xE724;" FontSize="13" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
+                </Button>
+            </Grid>
+            <TextBlock
+                x:Name="CharCountText"
+                HorizontalAlignment="Right"
+                Style="{StaticResource CaptionTextStyle}"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Visibility="Collapsed" />
+        </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

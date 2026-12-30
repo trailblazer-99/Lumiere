@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <title>Lumière Twitch Embed</title>
+  <style>
+    html, body, #twitch-player, iframe {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0e0e10;
+      border: 0;
+    }
+    body[data-theme="light"] {
+      background-color: #f7f7f8;
+    }
+  </style>
+</head>
+<body>
+  <div id="twitch-player"></div>
+  <script>
+    window.__lumiereSdkLoadFailed = false;
+    function __lumiereOnSdkError() {
+      window.__lumiereSdkLoadFailed = true;
+      try {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage(JSON.stringify({ type: "error", message: "sdk_load_failed" }));
+        }
+      } catch (e) { }
+    }
+  </script>
+  <script src="https://embed.twitch.tv/embed/v1.js" onerror="__lumiereOnSdkError()"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const channel = params.get("channel") || "";
+      const video = params.get("video") || "";
+      const clip = params.get("clip") || "";
+      const time = params.get("t") || "";
+      const initialMuted = params.get("muted") === "1" || params.get("muted") === "true";
+      const theme = params.get("theme") === "light" ? "light" : "dark";
+      const parent = window.location.hostname || params.get("parent") || "trailblazer-99.github.io";
+
+      document.body.setAttribute("data-theme", theme);
+
+      function postState(type, data) {
+        try {
+          if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage(JSON.stringify(Object.assign({ type: type }, data || {})));
+          }
+        } catch (e) { }
+      }
+
+      let activePlayer = null;
+      let isPlaying = false;
+
+      window.__lumiereGetCurrentTime = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getCurrentTime === "function") {
+            const t = activePlayer.getCurrentTime();
+            return Number.isFinite(t) ? t : null;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereSeek = function (seconds) {
+        try {
+          if (activePlayer && typeof activePlayer.seek === "function" && Number.isFinite(Number(seconds))) {
+            activePlayer.seek(Math.max(0, Number(seconds)));
+            return true;
+          }
+        } catch (e) { }
+        return false;
+      };
+
+      window.__lumiereTogglePlay = function () {
+        try {
+          if (!activePlayer) return false;
+          if (typeof activePlayer.isPaused === "function" ? activePlayer.isPaused() : !isPlaying) {
+            activePlayer.play();
+            return true;
+          }
+          activePlayer.pause();
+          return false;
+        } catch (e) {
+          return null;
+        }
+      };
+
+      window.__lumierePause = function () {
+        try {
+          if (activePlayer && typeof activePlayer.pause === "function") {
+            activePlayer.pause();
+            return true;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumierePlay = function () {
+        try {
+          if (activePlayer && typeof activePlayer.play === "function") {
+            activePlayer.play();
+            return true;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereSetMuted = function (muted) {
+        try {
+          if (activePlayer && typeof activePlayer.setMuted === "function") {
+            activePlayer.setMuted(Boolean(muted));
+            return Boolean(muted);
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereToggleMute = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getMuted === "function" && typeof activePlayer.setMuted === "function") {
+            const next = !activePlayer.getMuted();
+            activePlayer.setMuted(next);
+            return next;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereIsMuted = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getMuted === "function") {
+            return Boolean(activePlayer.getMuted());
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereGetVolume = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getVolume === "function") {
+            const v = activePlayer.getVolume();
+            return Number.isFinite(v) ? v : null;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereSetVolume = function (volume) {
+        try {
+          if (activePlayer && typeof activePlayer.setVolume === "function") {
+            const clamped = Math.max(0, Math.min(1, Number(volume)));
+            activePlayer.setVolume(clamped);
+            return clamped;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      window.__lumiereGetQuality = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getQuality === "function") {
+            return String(activePlayer.getQuality() || "");
+          }
+        } catch (e) { }
+        return "";
+      };
+
+      window.__lumiereGetQualities = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getQualities === "function") {
+            const list = activePlayer.getQualities();
+            return Array.isArray(list) ? list : [];
+          }
+        } catch (e) { }
+        return [];
+      };
+
+      window.__lumiereSetQuality = function (group) {
+        try {
+          if (activePlayer && typeof activePlayer.setQuality === "function" && group) {
+            activePlayer.setQuality(String(group));
+            return true;
+          }
+        } catch (e) { }
+        return false;
+      };
+
+      window.__lumiereSetChannel = function (login) {
+        try {
+          if (activePlayer && typeof activePlayer.setChannel === "function" && login) {
+            activePlayer.setChannel(String(login));
+            return true;
+          }
+        } catch (e) { }
+        return false;
+      };
+
+      window.__lumiereSetVideo = function (videoId, timestampSec) {
+        try {
+          if (activePlayer && typeof activePlayer.setVideo === "function" && videoId) {
+            const clean = String(videoId).startsWith("v") ? String(videoId) : "v" + String(videoId);
+            const t = Number(timestampSec);
+            activePlayer.setVideo(clean, Number.isFinite(t) && t >= 0 ? Math.floor(t) : 0);
+            return true;
+          }
+        } catch (e) { }
+        return false;
+      };
+
+      window.__lumiereGetPlaybackStats = function () {
+        try {
+          if (activePlayer && typeof activePlayer.getPlaybackStats === "function") {
+            return activePlayer.getPlaybackStats() || null;
+          }
+        } catch (e) { }
+        return null;
+      };
+
+      const container = document.getElementById("twitch-player");
+
+      if (clip) {
+        const iframe = document.createElement("iframe");
+        let src = "https://clips.twitch.tv/embed?clip=" + encodeURIComponent(clip) +
+          "&parent=" + encodeURIComponent(parent) +
+          "&autoplay=true" +
+          "&muted=" + (initialMuted ? "true" : "false") +
+          "&theme=" + encodeURIComponent(theme);
+        if (time) {
+          src += "&t=" + encodeURIComponent(time);
+        }
+        iframe.src = src;
+        iframe.allowFullscreen = true;
+        iframe.setAttribute("allow", "autoplay; fullscreen; encrypted-media");
+        container.appendChild(iframe);
+        postState("ready", { kind: "clip", muted: initialMuted });
+        return;
+      }
+
+      if (window.__lumiereSdkLoadFailed || !window.Twitch || !window.Twitch.Embed) {
+        postState("error", { message: "Twitch Embed SDK failed to load." });
+        return;
+      }
+
+      const options = {
+        width: "100%",
+        height: "100%",
+        layout: "video",
+        autoplay: true,
+        muted: initialMuted,
+        theme: theme,
+        parent: [parent]
+      };
+
+      if (video) {
+        options.video = video;
+        if (time) {
+          options.time = time;
+        }
+      } else if (channel) {
+        options.channel = channel;
+      } else {
+        postState("error", { message: "No Twitch channel, video, or clip specified." });
+        return;
+      }
+
+      const embed = new window.Twitch.Embed("twitch-player", options);
+      embed.addEventListener(window.Twitch.Embed.VIDEO_READY, function () {
+        activePlayer = embed.getPlayer();
+        if (initialMuted && activePlayer && typeof activePlayer.setMuted === "function") {
+          try { activePlayer.setMuted(true); } catch (e) { }
+        }
+        let qualities = [];
+        let quality = "";
+        try {
+          if (activePlayer && typeof activePlayer.getQualities === "function") {
+            const q = activePlayer.getQualities();
+            if (Array.isArray(q)) qualities = q;
+          }
+          if (activePlayer && typeof activePlayer.getQuality === "function") {
+            quality = String(activePlayer.getQuality() || "");
+          }
+        } catch (e) { }
+        postState("ready", {
+          kind: video ? "video" : "channel",
+          muted: initialMuted,
+          quality: quality,
+          qualities: qualities
+        });
+      });
+      embed.addEventListener(window.Twitch.Embed.VIDEO_PLAY, function () {
+        isPlaying = true;
+        postState("play");
+      });
+      embed.addEventListener(window.Twitch.Embed.VIDEO_PAUSE, function () {
+        isPlaying = false;
+        postState("pause");
+      });
+      if (window.Twitch.Embed.VIDEO_OFFLINE) {
+        embed.addEventListener(window.Twitch.Embed.VIDEO_OFFLINE, function () {
+          isPlaying = false;
+          postState("offline");
+        });
+      }
+      if (window.Twitch.Embed.ENDED) {
+        embed.addEventListener(window.Twitch.Embed.ENDED, function () {
+          isPlaying = false;
+          postState("ended");
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
