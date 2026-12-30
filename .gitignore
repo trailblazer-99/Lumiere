@@ -83,6 +83,10 @@ GEMINI.md
 TestResults/
 **/TestResults/
 
+## Monitoring / Profiling Artifacts
+*.gcdump
+tools/MonitoringKit/reports/
+
 ## Node / Next.js Web Artifacts
 node_modules/
 .next/
