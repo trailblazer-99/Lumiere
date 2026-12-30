@@ -409,9 +409,11 @@ if ($httpClientWarns.Count -eq 0) {
     Record-Result "MemoryBudget" "Standalone HttpClient allocations (review/consolidate)" "WARN" "Found in: $($httpClientWarns -join ', ')"
 }
 
-# 2B.7 Persistent memory skill present
+# 2B.7 Persistent memory skill present (local-only; .agents/ is gitignored)
 if (Test-Path (Join-Path $rootDir ".agents/skills/lumiere-memory-optimization/SKILL.md")) {
     Record-Result "MemoryBudget" "Persistent lumiere-memory-optimization skill installed" "PASS"
+} elseif ($env:GITHUB_ACTIONS -eq "true" -or $env:CI -eq "true") {
+    Record-Result "MemoryBudget" "Persistent lumiere-memory-optimization skill check skipped in CI (.agents/ is gitignored)" "WARN"
 } else {
     Record-Result "MemoryBudget" "Missing lumiere-memory-optimization skill" "FAIL" "Expected .agents/skills/lumiere-memory-optimization/SKILL.md"
 }
