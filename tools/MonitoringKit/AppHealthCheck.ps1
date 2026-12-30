@@ -313,6 +313,110 @@ if ($sealedMutationIssues.Count -eq 0) {
 }
 
 # -----------------------------------------------------------------------------
+# 2B. MEMORY OPTIMIZATION & BUDGET SENTINELS
+# -----------------------------------------------------------------------------
+Write-Section "2B. Memory Optimization & Budget Sentinels"
+
+# 2B.1 EmptyWorkingSet strictly banned (Option A: real reclamation only)
+$emptyWsIssues = @()
+foreach ($file in $csFiles) {
+    $lines = Get-Content $file.FullName
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line.TrimStart().StartsWith("//") -or $line.TrimStart().StartsWith("///")) { continue }
+        if ($line -match "\bEmptyWorkingSet\b") {
+            $emptyWsIssues += "$(Get-RelPath $rootDir $file.FullName):$($i + 1)"
+        }
+    }
+}
+if ($emptyWsIssues.Count -eq 0) {
+    Record-Result "MemoryBudget" "Zero EmptyWorkingSet calls (pure real reclamation, Option A)" "PASS"
+} else {
+    Record-Result "MemoryBudget" "Banned EmptyWorkingSet usage" "FAIL" "Found EmptyWorkingSet in: $($emptyWsIssues -join ', ')"
+}
+
+# 2B.2 Workstation GC & page return flags in csproj
+$csprojPath = Join-Path $rootDir "LumiereMediaPlayer.csproj"
+if (Test-Path $csprojPath) {
+    $csprojRaw = Get-Content $csprojPath -Raw
+    if ($csprojRaw -match "<ServerGarbageCollection>false</ServerGarbageCollection>" -and
+        $csprojRaw -match "<RetainVMGarbageCollection>false</RetainVMGarbageCollection>") {
+        Record-Result "MemoryBudget" "Workstation GC + RetainVMGarbageCollection=false configured" "PASS"
+    } else {
+        Record-Result "MemoryBudget" "GC configuration drift" "FAIL" "Expected ServerGarbageCollection=false and RetainVMGarbageCollection=false in LumiereMediaPlayer.csproj" "LumiereMediaPlayer.csproj"
+    }
+}
+
+# 2B.3 MemoryDiagnosticsService bounded rolling log (<= 2 MB)
+$memDiagPath = Join-Path $rootDir "Services/Diagnostics/MemoryDiagnosticsService.cs"
+if (Test-Path $memDiagPath) {
+    $memDiagRaw = Get-Content $memDiagPath -Raw
+    if ($memDiagRaw -match "memory_profile\.log" -and $memDiagRaw -match "2L\s*\*\s*1024L\s*\*\s*1024L") {
+        Record-Result "MemoryBudget" "MemoryDiagnosticsService bounded <= 2 MB rolling log verified" "PASS"
+    } else {
+        Record-Result "MemoryBudget" "MemoryDiagnosticsService rollover guard" "FAIL" "Missing memory_profile.log or <= 2 MB rollover cap" "Services/Diagnostics/MemoryDiagnosticsService.cs"
+    }
+} else {
+    Record-Result "MemoryBudget" "MemoryDiagnosticsService missing" "FAIL" "Expected Services/Diagnostics/MemoryDiagnosticsService.cs"
+}
+
+# 2B.4 Every TrySuspendAsync must pair with MemoryUsageTargetLevel
+$wv2Issues = @()
+foreach ($file in $csFiles) {
+    $raw = Get-Content $file.FullName -Raw
+    if ($raw -match "TrySuspendAsync\s*\(" -and $raw -notmatch "MemoryUsageTargetLevel") {
+        $wv2Issues += (Get-RelPath $rootDir $file.FullName)
+    }
+}
+if ($wv2Issues.Count -eq 0) {
+    Record-Result "MemoryBudget" "All WebView2 TrySuspendAsync sites pair with MemoryUsageTargetLevel" "PASS"
+} else {
+    Record-Result "MemoryBudget" "WebView2 suspension missing MemoryUsageTargetLevel" "FAIL" "Missing MemoryUsageTargetLevel.Low/Normal in: $($wv2Issues -join ', ')"
+}
+
+# 2B.5 CanvasRenderTarget ownership & disposal check
+$crtIssues = @()
+foreach ($file in $csFiles) {
+    $rel = Get-RelPath $rootDir $file.FullName
+    $raw = Get-Content $file.FullName -Raw
+    if ($raw -match "new\s+CanvasRenderTarget\s*\(" -and $raw -notmatch "\.Dispose\s*\(") {
+        $crtIssues += $rel
+    }
+}
+if ($crtIssues.Count -eq 0) {
+    Record-Result "MemoryBudget" "All CanvasRenderTarget owners include explicit Dispose teardown" "PASS"
+} else {
+    Record-Result "MemoryBudget" "CanvasRenderTarget missing Dispose" "FAIL" "Missing .Dispose() in: $($crtIssues -join ', ')"
+}
+
+# 2B.6 Standalone new HttpClient advisory outside ServiceCollectionExtensions / SharedHttpClients
+$httpClientWarns = @()
+foreach ($file in $csFiles) {
+    $rel = Get-RelPath $rootDir $file.FullName
+    if ($rel -match "ServiceCollectionExtensions\.cs$" -or $rel -match "SharedHttpClients\.cs$" -or $rel -match "^LumiereProxy\\") { continue }
+    $lines = Get-Content $file.FullName
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line.TrimStart().StartsWith("//")) { continue }
+        if ($line -match "\bnew\s+HttpClient\s*\(") {
+            $httpClientWarns += "${rel}:$($i + 1)"
+        }
+    }
+}
+if ($httpClientWarns.Count -eq 0) {
+    Record-Result "MemoryBudget" "Zero standalone HttpClient allocations outside DI factory/SharedHttpClients" "PASS"
+} else {
+    Record-Result "MemoryBudget" "Standalone HttpClient allocations (review/consolidate)" "WARN" "Found in: $($httpClientWarns -join ', ')"
+}
+
+# 2B.7 Persistent memory skill present
+if (Test-Path (Join-Path $rootDir ".agents/skills/lumiere-memory-optimization/SKILL.md")) {
+    Record-Result "MemoryBudget" "Persistent lumiere-memory-optimization skill installed" "PASS"
+} else {
+    Record-Result "MemoryBudget" "Missing lumiere-memory-optimization skill" "FAIL" "Expected .agents/skills/lumiere-memory-optimization/SKILL.md"
+}
+
+# -----------------------------------------------------------------------------
 # 3. UI/UX PERFORMANCE & VIRTUALIZATION
 # -----------------------------------------------------------------------------
 Write-Section "3. UI/UX Rendering, Jitter & Virtualization"
@@ -479,7 +583,8 @@ foreach ($file in $csFiles) {
             $line -notmatch 'StartsWith\(' -and 
             $line -notmatch 'Replace\(' -and 
             $line -notmatch 'Equals\(' -and 
-            $line -notmatch 'xmlns') {
+            $line -notmatch 'xmlns' -and
+            $line -notmatch '^\s*XNamespace\b') {
             
             $relPath = Get-RelPath $rootDir $file.FullName
             $insecureNetworkIssues += [PSCustomObject]@{

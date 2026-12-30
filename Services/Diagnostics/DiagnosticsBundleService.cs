@@ -26,17 +26,24 @@ public sealed class DiagnosticsBundleService
         "crash.txt",
         "crash.bak.txt",
         "com_exceptions.log",
-        "com_exceptions.log.old"
+        "com_exceptions.log.old",
+        "memory_profile.log",
+        "memory_profile.log.old"
     ];
 
     private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
 
     private readonly string _logDirectory;
     private readonly ISettingsService? _settingsService;
+    private readonly MemoryDiagnosticsService? _memoryDiagnostics;
 
-    public DiagnosticsBundleService(ISettingsService? settingsService = null, string? logDirectory = null)
+    public DiagnosticsBundleService(
+        ISettingsService? settingsService = null,
+        string? logDirectory = null,
+        MemoryDiagnosticsService? memoryDiagnostics = null)
     {
         _settingsService = settingsService;
+        _memoryDiagnostics = memoryDiagnostics;
         _logDirectory = string.IsNullOrWhiteSpace(logDirectory)
             ? LumiereDiagnosticsLogger.LogDirectory
             : logDirectory;
@@ -97,6 +104,10 @@ public sealed class DiagnosticsBundleService
                 await WriteJsonEntryAsync(zip, "environment.json", BuildEnvironmentSummary(appVersion), cancellationToken).ConfigureAwait(false);
                 await WriteJsonEntryAsync(zip, "exception_counters.json", ExceptionTelemetry.GetTopCounters(50), cancellationToken).ConfigureAwait(false);
                 await WriteJsonEntryAsync(zip, "settings_redacted.json", BuildRedactedSettingsSummary(_settingsService?.Current), cancellationToken).ConfigureAwait(false);
+                if (_memoryDiagnostics != null)
+                {
+                    await WriteJsonEntryAsync(zip, "memory_report.json", _memoryDiagnostics.BuildReportObject(), cancellationToken).ConfigureAwait(false);
+                }
             }
 
             File.Move(tempZipPath, destinationZipPath, overwrite: true);
@@ -142,7 +153,7 @@ public sealed class DiagnosticsBundleService
             ["Theme"] = s.Theme.ToString(),
             ["BackdropType"] = s.BackdropType.ToString(),
             ["FullscreenControlsScheme"] = s.FullscreenControlsScheme.ToString(),
-            ["GlassyPreset"] = s.GlassyPreset.ToString(),
+            ["LumenPreset"] = s.LumenPreset.ToString(),
             ["HdrMode"] = s.HdrMode.ToString(),
             ["ToneMappingMode"] = s.ToneMappingMode.ToString(),
             ["PreferredGpu"] = s.PreferredGpu.ToString(),

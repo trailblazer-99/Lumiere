@@ -44,6 +44,7 @@ We do not control and are not responsible for the privacy practices of these thi
 
 * **No Personal Data Collection**: We do not collect, harvest, store, or share any personally identifiable information (such as names, email addresses, physical addresses, or device identifiers).
 * **Telemetry**: The Application does not contain any third-party tracking, profiling, or analytical analytics SDKs.
+* **Local-Only Memory Diagnostics**: To help detect memory leaks and keep resource usage bounded, the Application records compact, rolling local-only memory statistics (process, GC, estimated GPU cache bytes, and child WebView2 totals — zero personal data or file paths) in `%APPDATA%\LumiereMediaPlayer\memory_profile.log` (capped at 2 MB with rollover). These logs never leave your device unless you explicitly choose **Export diagnostics**.
 
 ---
 
