@@ -67,12 +67,6 @@ internal static class WindowBoundsPersistenceService
         try
         {
             var overlappedPresenter = appWindow?.Presenter as OverlappedPresenter;
-            if (settings.WindowIsMaximized && overlappedPresenter != null)
-            {
-                overlappedPresenter.Maximize();
-                return;
-            }
-
             bool hasDisplayAtSavedPoint = false;
             if (settings.WindowPositionX != -1 && settings.WindowPositionY != -1)
             {
@@ -95,6 +89,11 @@ internal static class WindowBoundsPersistenceService
             if (windowHandle != IntPtr.Zero && Environment.OSVersion.Version.Build >= 22000)
             {
                 applySharpCorners?.Invoke(windowHandle);
+            }
+
+            if (settings.WindowIsMaximized && overlappedPresenter != null)
+            {
+                overlappedPresenter.Maximize();
             }
         }
         catch (Exception)

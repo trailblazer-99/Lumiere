@@ -249,6 +249,14 @@ internal static class PlaybackChapterService
         return "en";
     }
 
+    public static bool ShouldUseApplicationPresentedSubtitles(MediaPlayer? mediaPlayer) =>
+        mediaPlayer?.IsVideoFrameServerEnabled == true;
+
+    public static TimedMetadataTrackPresentationMode ResolveSubtitlePresentationMode(MediaPlayer? mediaPlayer) =>
+        ShouldUseApplicationPresentedSubtitles(mediaPlayer)
+            ? TimedMetadataTrackPresentationMode.ApplicationPresented
+            : TimedMetadataTrackPresentationMode.PlatformPresented;
+
     public static int GetActiveSubtitleTrackIndex(MediaPlayer? mediaPlayer, ref int selectedSubtitleTrackIndex)
     {
         if (mediaPlayer?.Source is MediaPlaybackItem playbackItem)
@@ -256,7 +264,9 @@ internal static class PlaybackChapterService
             var tracks = playbackItem.TimedMetadataTracks;
             for (int i = 0; i < tracks.Count; i++)
             {
-                if (tracks.GetPresentationMode((uint)i) == TimedMetadataTrackPresentationMode.PlatformPresented)
+                var mode = tracks.GetPresentationMode((uint)i);
+                if (mode is TimedMetadataTrackPresentationMode.PlatformPresented
+                    or TimedMetadataTrackPresentationMode.ApplicationPresented)
                 {
                     selectedSubtitleTrackIndex = i;
                     return i;
@@ -274,11 +284,12 @@ internal static class PlaybackChapterService
         {
             if (mediaPlayer?.Source is MediaPlaybackItem playbackItem)
             {
+                var activeMode = ResolveSubtitlePresentationMode(mediaPlayer);
                 var tracks = playbackItem.TimedMetadataTracks;
                 for (uint i = 0; i < tracks.Count; i++)
                 {
                     var targetMode = (trackIndex >= 0 && i == (uint)trackIndex)
-                        ? TimedMetadataTrackPresentationMode.PlatformPresented
+                        ? activeMode
                         : TimedMetadataTrackPresentationMode.Disabled;
 
                     try
@@ -293,6 +304,7 @@ internal static class PlaybackChapterService
                         log?.Invoke($"SetSubtitleTrack presentation mode error for track {i}: {exTrack.Message}");
                     }
                 }
+                Display.FrameServerPresenterController.NotifySubtitleTracksChanged();
             }
         }
         catch (Exception ex)

@@ -18,6 +18,7 @@ namespace LumiereMediaPlayer.Pages
     public sealed partial class StreamingMusicPage : Page
     {
         public StreamingMusicViewModel ViewModel { get; } = AppServices.StreamingMusicViewModel;
+        private LumiereMediaPlayer.Controls.LumenPageSceneHost? _sceneHost;
 
         private CancellationTokenSource? _searchSuggestCts;
         private CancellationTokenSource? _navigationCts;
@@ -32,6 +33,15 @@ namespace LumiereMediaPlayer.Pages
             this.InitializeComponent();
             this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
             this.DataContext = this;
+            _sceneHost = new LumiereMediaPlayer.Controls.LumenPageSceneHost(
+                this,
+                PageGlassUnderlayHost,
+                () => (MainPivot?.SelectedItem as PivotItem)?.Header?.ToString() switch
+                {
+                    "Library" => LibraryGridView,
+                    "Trending" => TrendingGridView,
+                    _ => MusicGridView
+                });
             this.Unloaded += OnUnloaded;
             this.Loaded += OnControlLoadedSetup;
             ViewModel.Tracks.CollectionChanged += OnTracksCollectionChanged;
@@ -67,7 +77,11 @@ namespace LumiereMediaPlayer.Pages
 
         private void OnTracksCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
-            DispatcherQueue?.TryEnqueue(UpdateEmptyStateVisibility);
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                UpdateEmptyStateVisibility();
+                _sceneHost?.MarkDirty();
+            });
         }
 
         private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -168,12 +182,14 @@ namespace LumiereMediaPlayer.Pages
             if (TrendingGridView != null) TrendingGridView.ItemsSource = null;
             if (MusicGridView != null) MusicGridView.ItemsSource = null;
             if (LibraryGridView != null) LibraryGridView.ItemsSource = null;
+            _sceneHost?.Detach();
         }
 
         protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
             ViewModel.IsActiveView = false;
+            _sceneHost?.Detach();
             _heroTimer?.Stop();
             try { ViewModel.CancelLoading(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
@@ -186,6 +202,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 base.OnNavigatedTo(e);
                 ViewModel.IsActiveView = true;
+                _sceneHost?.Attach();
 
                 _navigationCts?.Cancel();
                 _navigationCts?.Dispose();
@@ -875,6 +892,7 @@ namespace LumiereMediaPlayer.Pages
                 {
                     _heroTimer?.Stop();
                 }
+                _sceneHost?.MarkDirty();
             }
             catch (Exception ex)
             {

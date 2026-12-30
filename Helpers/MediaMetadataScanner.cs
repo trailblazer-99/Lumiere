@@ -498,20 +498,27 @@ public static class MediaMetadataScanner
                 {
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     TagLib.File? tagFile = null;
-                    try { tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
-                    if (tagFile?.Tag?.Pictures?.Length > 0)
+                    try
                     {
-                        var pic = tagFile.Tag.Pictures[0];
-                        if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                        try { tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                        if (tagFile?.Tag?.Pictures?.Length > 0)
                         {
-                            var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-                            var thumbDir = Path.Combine(localFolder, "Thumbnails");
-                            Directory.CreateDirectory(thumbDir);
-                            var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
-                            await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
-                            if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
-                            return thumbPath;
+                            var pic = tagFile.Tag.Pictures[0];
+                            if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                            {
+                                var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                                var thumbDir = Path.Combine(localFolder, "Thumbnails");
+                                Directory.CreateDirectory(thumbDir);
+                                var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
+                                await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
+                                if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
+                                return thumbPath;
+                            }
                         }
+                    }
+                    finally
+                    {
+                        tagFile?.Dispose();
                     }
                 }
                 catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -12,6 +13,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 using LumiereMediaPlayer.Controls;
 
 namespace LumiereMediaPlayer.Helpers;
@@ -89,6 +91,54 @@ public static class FlyoutHelper
     public static MenuFlyoutPresenter? LastExpandingParentPresenter { get; private set; }
 
     public static bool LastExpandingParentCascadedLeft { get; private set; }
+
+    public static readonly DependencyProperty LumenTintColorProperty =
+        DependencyProperty.RegisterAttached(
+            "LumenTintColor",
+            typeof(Color),
+            typeof(FlyoutHelper),
+            new PropertyMetadata(Colors.Transparent, OnLumenTintColorChanged));
+
+    public static Color GetLumenTintColor(DependencyObject obj) => (Color)obj.GetValue(LumenTintColorProperty);
+
+    public static void SetLumenTintColor(DependencyObject obj, Color value) => obj.SetValue(LumenTintColorProperty, value);
+
+    private static void OnLumenTintColorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not Color tint) return;
+        if (d is FlyoutBase flyout)
+        {
+            if (GetFollowBackdrop(flyout))
+            {
+                ThemeHelper.UpdateFlyoutPresenterInstance(flyout);
+            }
+            if (_flyoutToPresenter.TryGetValue(flyout, out var existingPresenter))
+            {
+                ApplyLumenTintToPresenter(existingPresenter, tint);
+            }
+        }
+        else if (d is Control presenter)
+        {
+            ApplyLumenTintToPresenter(presenter, tint);
+        }
+    }
+
+    private static void ApplyLumenTintToPresenter(Control presenter, Color tint)
+    {
+        if (!Equals(presenter.GetValue(LumenTintColorProperty), tint))
+        {
+            presenter.SetValue(LumenTintColorProperty, tint);
+        }
+        if (FindVisualChild<LumenRefractionLens>(presenter) is { } lens && lens.SemanticTintColor != tint)
+        {
+            lens.SemanticTintColor = tint;
+            if (lens.IsLoaded)
+            {
+                lens.SetActive(false);
+                lens.SetActive(true);
+            }
+        }
+    }
 
     public static readonly DependencyProperty FollowBackdropProperty =
 
@@ -511,6 +561,12 @@ public static class FlyoutHelper
 
                 _flyoutToPresenter.AddOrUpdate(flyout, presenter);
 
+                Color openingTint = GetLumenTintColor(flyout);
+                if (openingTint.A > 0)
+                {
+                    ApplyLumenTintToPresenter(presenter, openingTint);
+                }
+
                 presenter.Tag = "ROOT_FLYOUT";
 
                 ResetPresenterAnimationState(presenter);
@@ -642,6 +698,12 @@ public static class FlyoutHelper
             {
 
                 _flyoutToPresenter.AddOrUpdate(flyout, presenter);
+
+                Color openedTint = GetLumenTintColor(flyout);
+                if (openedTint.A > 0)
+                {
+                    ApplyLumenTintToPresenter(presenter, openedTint);
+                }
 
                 presenter.Tag = "ROOT_FLYOUT";
 
@@ -1342,21 +1404,21 @@ public static class FlyoutHelper
 
         var activeBackdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
         bool useDesktopAcrylic = ThemeHelper.ShouldUsePopupDesktopAcrylic(activeBackdrop, isFullscreenVideo: false);
-        bool enableLiquidGlass = activeBackdrop == LumiereMediaPlayer.Models.AppThemeBackdrop.LiquidGlass;
+        bool enableLumen = activeBackdrop == LumiereMediaPlayer.Models.AppThemeBackdrop.Lumen;
         bool forceSmoked = false;
         double readabilityLift = 0.0;
         double minBlurDip = 0.0;
 
-        if (enableLiquidGlass)
+        if (enableLumen)
         {
             presenter.SizeChanged -= ThemeHelper.OnWindowedPopupPresenterSizeChanged;
             presenter.SizeChanged += ThemeHelper.OnWindowedPopupPresenterSizeChanged;
             if (App.MainWindowInstance is { IsVideoPlaybackActive: false } captureWin &&
-                !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                !Services.Display.LumenVideoFrameService.IsHighContrastActive)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(captureWin.LiquidGlassCaptureHost);
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(captureWin.LumenCaptureHost);
             }
-            ThemeHelper.ResolveWindowedLiquidGlassPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift, out minBlurDip);
+            ThemeHelper.ResolveWindowedLumenPopupState(presenter, null, out theme, out forceSmoked, out readabilityLift, out minBlurDip);
             bgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
                 theme == ElementTheme.Light,
                 forceSmoked || (theme == ElementTheme.Dark && readabilityLift > 0.01));
@@ -1377,7 +1439,7 @@ public static class FlyoutHelper
         {
             presenter.RequestedTheme = theme;
         }
-        if (enableLiquidGlass && presenter is MenuFlyoutPresenter adaptiveMfp)
+        if (enableLumen && presenter is MenuFlyoutPresenter adaptiveMfp)
         {
             foreach (var menuItem in FindVisualChildren<MenuFlyoutItemBase>(adaptiveMfp))
             {
@@ -1482,11 +1544,12 @@ public static class FlyoutHelper
 
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        if (enableLiquidGlass && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+        if (enableLumen && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+            Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
         }
-        ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter, enableLiquidGlass, forceSmoked, readabilityLift, minBlurDip);
+        LumenAppTextStyler.ApplyOrRestore(presenter, enable: enableLumen, isFullscreenSurface: false);
+        ThemeHelper.UpdatePresenterLumenRefraction(presenter, enableLumen, forceSmoked, readabilityLift, minBlurDip);
 
     }
 

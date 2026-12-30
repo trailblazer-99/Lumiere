@@ -14,30 +14,46 @@ namespace LumiereMediaPlayer.Helpers
 {
     public static class SpotifyDeepLinkHelper
     {
-        private static readonly HttpClient _httpClient = new(new HttpClientHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(5)
-        };
+        private static HttpClient _httpClient => Services.Networking.SharedHttpClients.Resolve("LumiereDeepLink", TimeSpan.FromSeconds(5));
 
-        private static readonly ConcurrentDictionary<string, (Uri? NativeUri, string WebUrl)> _dynamicCache = new(StringComparer.OrdinalIgnoreCase);
+        private const int MaxDynamicCacheEntries = 300;
+        private static readonly ConcurrentDictionary<string, ((Uri? NativeUri, string WebUrl) Value, long TickMs)> _dynamicCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly IDisposable _trimToken = MemoryTrimHelper.RegisterTrimAction(
+            "SpotifyDeepLinkHelper.Cache",
+            tier =>
+            {
+                if (tier >= MemoryTrimTier.Deep) ClearDynamicCache();
+                else if (tier == MemoryTrimTier.Normal) PruneOldest(MaxDynamicCacheEntries / 2);
+            });
+
+        private static void PruneOldest(int targetCount)
+        {
+            if (_dynamicCache.Count <= targetCount) return;
+            var toRemove = _dynamicCache
+                .OrderBy(kvp => kvp.Value.TickMs)
+                .Take(_dynamicCache.Count - targetCount)
+                .Select(kvp => kvp.Key)
+                .ToList();
+            for (int i = 0; i < toRemove.Count; i++)
+            {
+                _dynamicCache.TryRemove(toRemove[i], out _);
+            }
+        }
 
         private static void CacheDynamic(string key, (Uri? NativeUri, string WebUrl) result)
         {
+            _ = _trimToken;
             if (result.NativeUri == null ||
                 result.NativeUri.ToString().Contains(":search:", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            if (_dynamicCache.Count > 300)
+            if (_dynamicCache.Count >= MaxDynamicCacheEntries)
             {
-                var keysToPrune = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Take(_dynamicCache.Keys, 50));
-                foreach (var k in keysToPrune) _dynamicCache.TryRemove(k, out _);
+                PruneOldest(MaxDynamicCacheEntries - 50);
             }
-            _dynamicCache[key] = result;
+            _dynamicCache[key] = (result, Environment.TickCount64);
         }
 
         internal static bool IsDynamicCached(string key) => _dynamicCache.ContainsKey(key);
@@ -343,7 +359,7 @@ namespace LumiereMediaPlayer.Helpers
                 : $"{cleanType}:{cleanTitle}:{cleanArtist}:{cleanIsrc}";
             if (_dynamicCache.TryGetValue(cacheKey, out var cached))
             {
-                return cached;
+                return cached.Value;
             }
 
             // 4. Try official Spotify Web API via LumiereProxy (or local credentials fallback when proxy disabled)

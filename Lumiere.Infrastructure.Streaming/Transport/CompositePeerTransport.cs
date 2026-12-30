@@ -155,10 +155,18 @@ public sealed class CompositePeerTransport : IPeerTransport
             ulong msgId = (ulong)Interlocked.Increment(ref _nextMsgId);
             int total = frameBytes.Length;
 
-            byte[] packet = new byte[EnvelopeHeaderSize + total];
-            WriteSliceHeader(packet, msgId, total, FlagSingle, 0);
-            frameBytes.Span.CopyTo(packet.AsSpan(EnvelopeHeaderSize));
-            await _inner.SendBulkFrameAsync(packet, ct).ConfigureAwait(false);
+            int packetLen = EnvelopeHeaderSize + total;
+            byte[] packet = System.Buffers.ArrayPool<byte>.Shared.Rent(packetLen);
+            try
+            {
+                WriteSliceHeader(packet, msgId, total, FlagSingle, 0);
+                frameBytes.Span.CopyTo(packet.AsSpan(EnvelopeHeaderSize, total));
+                await _inner.SendBulkFrameAsync(packet.AsMemory(0, packetLen), ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(packet);
+            }
         }
 
         private void OnInnerBulkFrame(object? sender, ReadOnlyMemory<byte> raw)

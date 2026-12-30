@@ -19,26 +19,32 @@ public sealed partial class MusicLibraryPage : Page
     private DataTemplate? _compactTrackTemplate;
     private bool _isCompactLayout = false;
     private bool _isUpdatingSelectAll = false;
+    private Controls.LumenPageSceneHost? _sceneHost;
 
     public MusicLibraryPage()
     {
         InitializeComponent();
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => TrackListView);
         this.Loaded += (s, e) =>
         {
             ComboBoxHelper.ApplyBackdropToVisualTree(this);
             UpdateLayoutForWidth(this.ActualWidth);
+            _sceneHost?.Attach();
             DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 UpdateLayoutForWidth(this.ActualWidth);
+                _sceneHost?.MarkDirty();
             });
         };
+        this.Unloaded += (_, _) => _sceneHost?.Detach();
         this.SizeChanged += OnPageSizeChanged;
     }
 
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
     {
         UpdateLayoutForWidth(e.NewSize.Width);
+        _sceneHost?.MarkDirty();
     }
 
     private void UpdateLayoutForWidth(double width)
@@ -100,6 +106,7 @@ public sealed partial class MusicLibraryPage : Page
         {
             _initialSearchQuery = query;
         }
+        _sceneHost?.Attach();
     }
 
     protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -107,6 +114,7 @@ public sealed partial class MusicLibraryPage : Page
         base.OnNavigatedFrom(e);
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         this.KeyDown -= OnPageKeyDown;
+        _sceneHost?.Detach();
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

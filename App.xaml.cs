@@ -162,6 +162,12 @@ public partial class App : Application
 
     public static void CancelBackgroundTasks()
     {
+        try
+        {
+            (Services?.GetService(typeof(Services.Streaming.ITwitchNotificationService)) as Services.Streaming.ITwitchNotificationService)?.Stop();
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+
         System.Threading.CancellationTokenSource? ctsToDispose;
         lock (_startupCtsLock)
         {
@@ -202,6 +208,15 @@ public partial class App : Application
 
         Task.Run(async () =>
         {
+            try
+            {
+                if (Services != null)
+                {
+                    await AppServices.MemoryDiagnostics.ShutdownAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+
             try
             {
                 if (Services != null)
@@ -294,6 +309,43 @@ public partial class App : Application
             {
                 Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstCompositionRender;
                 StartupProfiler.MarkFirstFrameAndFlushAsync();
+                try
+                {
+                    var memDiag = AppServices.MemoryDiagnostics;
+                    memDiag.RegisterProvider("ImageBindHelper", ImageBindHelper.GetMemoryStats);
+                    memDiag.RegisterProvider("ColorHelperCache", () =>
+                        new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("ColorHelperCache", ColorHelper.CacheCount * 160L, ColorHelper.CacheCount));
+                    memDiag.RegisterProvider("MediaTrackFormatCache", () =>
+                    {
+                        var (count, est) = MediaTrackFormatHelper.GetCacheStats();
+                        return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("MediaTrackFormatCache", est, count);
+                    });
+                    memDiag.RegisterProvider("TwitchChatCache", () =>
+                    {
+                        var (img, brush) = LumiereMediaPlayer.Controls.TwitchChatPanel.TryGetSharedCacheStats();
+                        return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("TwitchChatCache", (img * 64L * 1024L) + (brush * 160L), img + brush, $"img={img},brush={brush}");
+                    });
+                    memDiag.RegisterProvider("YouTubeImageCache", () =>
+                    {
+                        if (!TwitchDecodedImageConverter.IsYouTubeInitialized)
+                        {
+                            return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("YouTubeImageCache", 0, 0);
+                        }
+                        var yt = TwitchDecodedImageConverter.SharedYouTube;
+                        return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("YouTubeImageCache", yt.EstimatedBytes, yt.CacheCount);
+                    });
+                    memDiag.RegisterProvider("TwitchImageCache", () =>
+                    {
+                        if (!TwitchDecodedImageConverter.IsTwitchInitialized)
+                        {
+                            return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("TwitchImageCache", 0, 0);
+                        }
+                        var tw = TwitchDecodedImageConverter.SharedTwitch;
+                        return new LumiereMediaPlayer.Services.Diagnostics.MemorySubsystemStats("TwitchImageCache", tw.EstimatedBytes, tw.CacheCount);
+                    });
+                    memDiag.Start();
+                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             }
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFirstCompositionRender;
 
@@ -334,7 +386,40 @@ public partial class App : Application
                         }
                     });
 
-                    _ = AppServices.LumexViewModel.EnsureInitializedAsync();
+                    // Option A memory policy: defer LumexMesh / libdatachannel native WebRTC startup
+                    // until the user opens Lumex or initiates a peer share/stream.
+
+                    // Only initialize Twitch live polling when notifications are explicitly enabled.
+                    try
+                    {
+                        if (AppServices.Settings.Current.TwitchGoLiveNotificationsEnabled)
+                        {
+                            var twitchNotif = AppServices.TwitchNotifications;
+                            twitchNotif.ChannelActivationRequested -= OnTwitchToastActivation;
+                            twitchNotif.ChannelActivationRequested += OnTwitchToastActivation;
+                            twitchNotif.Start();
+                        }
+                        AppServices.Settings.SettingsChanged += (_, _) =>
+                        {
+                            try
+                            {
+                                bool enabled = AppServices.Settings.Current.TwitchGoLiveNotificationsEnabled;
+                                if (enabled)
+                                {
+                                    var tn = AppServices.TwitchNotifications;
+                                    tn.ChannelActivationRequested -= OnTwitchToastActivation;
+                                    tn.ChannelActivationRequested += OnTwitchToastActivation;
+                                    tn.Start();
+                                }
+                                else if (AppServices.IsTwitchNotificationsCreated)
+                                {
+                                    AppServices.TwitchNotifications.Stop();
+                                }
+                            }
+                            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx, isExpected: true); }
+                        };
+                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
 
                     AudioPipelineHelper.CleanupTempTranscodedFiles();
 
@@ -385,6 +470,24 @@ public partial class App : Application
             LogCrash("OnLaunched", ex.Message, ex.ToString());
             // Do not call Activate() on a corrupt/failed window instance
         }
+    }
+
+    private static void OnTwitchToastActivation(object? sender, string channelLogin)
+    {
+        if (string.IsNullOrWhiteSpace(channelLogin)) return;
+        DispatchToMainUiThread(() =>
+        {
+            try
+            {
+                var mw = MainWindowInstance;
+                if (mw != null)
+                {
+                    mw.Activate();
+                    mw.NavigateToTwitch($"https://www.twitch.tv/{Uri.EscapeDataString(channelLogin.Trim())}");
+                }
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        });
     }
 
     private string? _lastToastNotifiedUpdateVersion;

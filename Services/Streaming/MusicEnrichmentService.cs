@@ -45,6 +45,13 @@ namespace LumiereMediaPlayer.Services.Streaming
             _musicBrainzGet = musicBrainzGet ?? ((url, ct) => SpotifyDeepLinkHelper.FetchMusicBrainzJsonAsync(url, ct));
         }
 
+        private static readonly IDisposable _trimToken = Helpers.MemoryTrimHelper.RegisterTrimAction(
+            "MusicEnrichmentService.Cache",
+            tier =>
+            {
+                if (tier >= Helpers.MemoryTrimTier.Deep) ClearCache();
+            });
+
         internal static void ClearCache() => _cache.Clear();
 
         private async Task<string?> GetCachedStringAsync(string url, TimeSpan ttl, CancellationToken cancellationToken)
@@ -120,6 +127,7 @@ namespace LumiereMediaPlayer.Services.Streaming
 
         private static void CacheEntry(string key, string value, TimeSpan ttl, bool isEmpty)
         {
+            _ = _trimToken;
             if (_cache.Count >= MaxCacheEntries)
             {
                 foreach (var oldKey in _cache.Keys.Take(64).ToList())

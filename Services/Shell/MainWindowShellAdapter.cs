@@ -102,16 +102,16 @@ public sealed class MainWindowShellAdapter :
 
     public void ApplyBackdrop(AppThemeBackdrop backdrop) => GetWindow()?.ApplyBackdrop(backdrop);
 
-    public Task ApplyLiquidGlassRefractionPreferenceAsync(bool enable)
+    public Task ApplyLumenRefractionPreferenceAsync(bool enable)
     {
         var mw = GetWindow();
-        return mw != null ? mw.ApplyLiquidGlassRefractionPreferenceAsync(enable) : Task.CompletedTask;
+        return mw != null ? mw.ApplyLumenRefractionPreferenceAsync(enable) : Task.CompletedTask;
     }
 
     public Task SetVideoFrameServerModeAsync(bool enable)
     {
         var mw = GetWindow();
-        return mw != null ? mw.ApplyLiquidGlassRefractionPreferenceAsync(enable, refreshUiTheming: false) : Task.CompletedTask;
+        return mw != null ? mw.ApplyLumenRefractionPreferenceAsync(enable, refreshUiTheming: false) : Task.CompletedTask;
     }
 
     public void ApplyFullscreenSpecularTheming(bool isFullscreenVideo, bool force = false)
@@ -129,7 +129,7 @@ public sealed class MainWindowShellAdapter :
         {
             if (mw.IsFullscreenVideoActive)
             {
-                _ = mw.ApplyLiquidGlassRefractionPreferenceAsync(LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+                _ = mw.ApplyLumenRefractionPreferenceAsync(LumenVideoFrameService.IsVideoFrameServerNeededForVideo);
             }
             else
             {
@@ -145,14 +145,14 @@ public sealed class MainWindowShellAdapter :
         }
     }
 
-    public void ApplyGlassyPresetVisuals()
+    public void ApplyLumenPresetVisuals()
     {
         var mw = GetWindow();
         if (mw == null) return;
 
         try
         {
-            ThemeHelper.ApplyBackdropTheme(AppThemeBackdrop.LiquidGlass, ThemeHelper.GetEffectiveElementTheme());
+            ThemeHelper.ApplyBackdropTheme(AppThemeBackdrop.Lumen, ThemeHelper.GetEffectiveElementTheme());
             mw.TransportBarElement?.RefreshTheme();
             mw.TvShowQueueOverlay?.UpdateTheming();
         }
@@ -161,6 +161,9 @@ public sealed class MainWindowShellAdapter :
             ExceptionTelemetry.LogSwallowed(ex);
         }
     }
+
+    public void RefreshLumenBackgroundMode() => GetWindow()?.RefreshLumenBackgroundMode();
+    public void InvalidateLumenBackgroundSoftness() => GetWindow()?.InvalidateLumenBackgroundSoftness();
 
     public void ApplyFactoryResetChrome(AppSettings settings)
     {
@@ -201,6 +204,8 @@ public sealed class MainWindowShellAdapter :
         ArgumentNullException.ThrowIfNull(pageType);
         GetWindow()?.NavigateTo(pageType);
     }
+
+    public void NotifyPlaybackStopped() => GetWindow()?.SyncFrameServerVideoSurface();
 
     public void ShowBottomToast(string title, string? subtitle = null, string glyph = "\ue73e")
         => GetWindow()?.ShowBottomToast(title, subtitle, glyph);

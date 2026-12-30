@@ -575,9 +575,8 @@ public static class VideoMetadataHelper
         if (item == null || item.Kind != MediaKind.Video || item.IsFolder) return false;
         if (IsLikelyPersonalOrScreenRecording(item.Title, item.SourcePath)) return false;
 
-        if (!string.IsNullOrWhiteSpace(item.SeriesTitle) ||
-            item.SeasonNumber > 0 ||
-            item.EpisodeNumber > 0 ||
+        if (item.IsSeries ||
+            !string.IsNullOrWhiteSpace(item.SeriesTitle) ||
             TryCreateEpisodeLookup(item) != null)
         {
             return true;
@@ -803,15 +802,14 @@ public static class VideoMetadataHelper
         var tmdb = tmdbService ?? _sharedTmdbService;
 
         string? year = null;
-        var yearRegex = new Regex(@"\b((?:19|20)\d{2})\b");
         if (!string.IsNullOrEmpty(lookupPath))
         {
-            var match = yearRegex.Match(Path.GetFileName(lookupPath));
+            var match = YearMatchRegex.Match(Path.GetFileName(lookupPath));
             if (match.Success) year = match.Groups[1].Value;
         }
         if (string.IsNullOrEmpty(year) && !string.IsNullOrEmpty(item.Title))
         {
-            var match = yearRegex.Match(item.Title);
+            var match = YearMatchRegex.Match(item.Title);
             if (match.Success) year = match.Groups[1].Value;
         }
 
@@ -1219,6 +1217,12 @@ public static class VideoMetadataHelper
         string? newOverview = !string.IsNullOrWhiteSpace(movieDetails?.Overview) ? movieDetails.Overview : bestMatch.Overview;
         string? newGenre = FormatExplicitGenres(movieDetails?.Genres)
             ?? await ResolveGenresAsync(bestMatch.GenreIds, tmdb, isTv: false);
+        int? newCollectionId = movieDetails?.BelongsToCollection?.Id > 0
+            ? movieDetails.BelongsToCollection.Id
+            : null;
+        string? newCollectionName = !string.IsNullOrWhiteSpace(movieDetails?.BelongsToCollection?.Name)
+            ? movieDetails.BelongsToCollection.Name.Trim()
+            : null;
 
         ApplyPropertyUpdate(() =>
         {
@@ -1233,6 +1237,14 @@ public static class VideoMetadataHelper
             if (!string.IsNullOrEmpty(newReleaseYear)) item.ReleaseYear = newReleaseYear;
             if (!string.IsNullOrEmpty(newOverview)) item.Description = newOverview;
             if (!string.IsNullOrEmpty(newGenre)) item.Genre = newGenre;
+            if (newCollectionId.HasValue) item.CollectionId = newCollectionId;
+            if (!string.IsNullOrEmpty(newCollectionName)) item.CollectionName = newCollectionName;
+            // Ensure confirmed movies never keep stale default TV episode numbers.
+            if (!item.IsSeries && string.IsNullOrWhiteSpace(item.SeriesTitle))
+            {
+                item.SeasonNumber = 0;
+                item.EpisodeNumber = 0;
+            }
         });
 
         SyncWithRecentlyPlayed(
@@ -1241,7 +1253,9 @@ public static class VideoMetadataHelper
             director: newDirector,
             description: newOverview,
             genre: newGenre,
-            officialTitle: newOfficialTitle);
+            officialTitle: newOfficialTitle,
+            collectionId: newCollectionId,
+            collectionName: newCollectionName);
         return true;
     }
 
@@ -1647,8 +1661,21 @@ public static class VideoMetadataHelper
         { 10768, "War & Politics" }
     };
 
+    private static readonly Regex YearMatchRegex = new(@"\b((?:19|20)\d{2})\b", RegexOptions.Compiled);
+
+    private const int MaxGenreCacheEntries = 256;
     private static readonly ConcurrentDictionary<int, string> _movieGenreCache = new();
     private static readonly ConcurrentDictionary<int, string> _tvGenreCache = new();
+    private static readonly IDisposable _genreCacheTrimToken = MemoryTrimHelper.RegisterTrimAction(
+        "VideoMetadataHelper.GenreCache",
+        tier =>
+        {
+            if (tier >= MemoryTrimTier.Deep)
+            {
+                _movieGenreCache?.Clear();
+                _tvGenreCache?.Clear();
+            }
+        });
 
     private static async Task<string?> ResolveGenresAsync(IEnumerable<int>? genreIds, ITmdbService tmdb, bool isTv)
     {
@@ -1657,6 +1684,7 @@ public static class VideoMetadataHelper
         if (ids.Count == 0) return null;
 
         var cache = isTv ? _tvGenreCache : _movieGenreCache;
+        _ = _genreCacheTrimToken;
         if (cache.IsEmpty)
         {
             try
@@ -1668,7 +1696,7 @@ public static class VideoMetadataHelper
                 {
                     foreach (var g in remoteGenres)
                     {
-                        if (g.Id > 0 && !string.IsNullOrWhiteSpace(g.Name))
+                        if (g.Id > 0 && !string.IsNullOrWhiteSpace(g.Name) && cache.Count < MaxGenreCacheEntries)
                         {
                             cache.TryAdd(g.Id, g.Name.Trim());
                         }
@@ -1711,7 +1739,9 @@ public static class VideoMetadataHelper
         string? seriesTitle = null,
         string? episodeTitle = null,
         int? seasonNumber = null,
-        int? episodeNumber = null)
+        int? episodeNumber = null,
+        int? collectionId = null,
+        string? collectionName = null)
     {
         if (sourceItem == null) return;
         try
@@ -1750,6 +1780,8 @@ public static class VideoMetadataHelper
                         if (!string.IsNullOrEmpty(episodeTitle)) recentMatch.EpisodeTitle = episodeTitle;
                         if (seasonNumber.HasValue && seasonNumber.Value > 0) recentMatch.SeasonNumber = seasonNumber.Value;
                         if (episodeNumber.HasValue && episodeNumber.Value > 0) recentMatch.EpisodeNumber = episodeNumber.Value;
+                        if (collectionId.HasValue && collectionId.Value > 0) recentMatch.CollectionId = collectionId.Value;
+                        if (!string.IsNullOrEmpty(collectionName)) recentMatch.CollectionName = collectionName;
                         if (!string.IsNullOrEmpty(director))
                             recentMatch.Director = director;
                         else if (IsPlaceholderDirector(recentMatch.Director))

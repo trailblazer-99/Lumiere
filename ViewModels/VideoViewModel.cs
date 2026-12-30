@@ -733,7 +733,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             itemsToDisplay = currentQueue.Where(q => q.IsVideo).ToList();
             if (itemsToDisplay.Count == 0) itemsToDisplay = currentQueue.ToList();
         }
-        else if (current != null && (current.IsSeries || current.SeasonNumber > 0 || !string.IsNullOrWhiteSpace(current.SeriesTitle)))
+        else if (current != null && TvShowHelper.IsSeriesEpisode(current))
         {
             // Playing a TV series: find series episodes
             var parentSeries = FilteredVideos.FirstOrDefault(s => s.IsSeries && s.Episodes?.Any(e =>
@@ -741,6 +741,10 @@ public partial class VideoViewModel : ObservableObject, IDisposable
                 (!string.IsNullOrEmpty(e.Id) && string.Equals(e.Id, current.Id, StringComparison.Ordinal)) ||
                 (!string.IsNullOrEmpty(e.SourcePath) && string.Equals(e.SourcePath, current.SourcePath, StringComparison.OrdinalIgnoreCase))) == true);
             itemsToDisplay = parentSeries?.Episodes?.ToList() ?? new List<MediaItem> { current };
+        }
+        else if (current != null && TvShowHelper.GetCollectionPeers(current, _rawVideos) is { Count: >= 2 } collectionPeers)
+        {
+            itemsToDisplay = collectionPeers;
         }
         else
         {

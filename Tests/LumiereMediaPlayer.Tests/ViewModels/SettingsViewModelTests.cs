@@ -122,14 +122,14 @@ public class SettingsViewModelTests
         Assert.AreEqual(AppThemeBackdrop.BackdropStudio, vm.SelectedBackdrop);
         Assert.AreEqual(AppThemeBackdrop.BackdropStudio, appSettings.BackdropType);
         Assert.IsTrue(vm.IsBackdropStudioSelected);
-        Assert.IsFalse(vm.IsLiquidGlassParametersVisible);
+        Assert.IsFalse(vm.IsLumenParametersVisible);
 
-        // Index 7: Glassy
+        // Index 7: Lumen
         vm.SelectedBackdropIndex = 7;
-        Assert.AreEqual(AppThemeBackdrop.LiquidGlass, vm.SelectedBackdrop);
-        Assert.AreEqual(AppThemeBackdrop.LiquidGlass, appSettings.BackdropType);
+        Assert.AreEqual(AppThemeBackdrop.Lumen, vm.SelectedBackdrop);
+        Assert.AreEqual(AppThemeBackdrop.Lumen, appSettings.BackdropType);
         Assert.IsFalse(vm.IsBackdropStudioSelected);
-        Assert.IsTrue(vm.IsLiquidGlassParametersVisible);
+        Assert.IsTrue(vm.IsLumenParametersVisible);
 
         // Studio Window Base
         vm.SelectedStudioWindowBaseIndex = (int)AppThemeBackdrop.Acrylic;
@@ -300,72 +300,72 @@ public class SettingsViewModelTests
     }
 
     [TestMethod]
-    public void SettingsViewModel_LiquidGlassRefraction_DefaultsFalse_AndPersistsOnToggle()
+    public void SettingsViewModel_LumenRefraction_DefaultsFalse_AndPersistsOnToggle()
     {
         var appSettings = new AppSettings();
-        Assert.IsFalse(appSettings.LiquidGlassRefraction, "LiquidGlassRefraction must default to false to preserve MPO HDR passthrough.");
+        Assert.IsFalse(appSettings.LumenRefraction, "LumenRefraction must default to false to preserve MPO HDR passthrough.");
 
         var mockSettings = new Mock<ISettingsService>();
         mockSettings.Setup(s => s.Current).Returns(appSettings);
         var mockDisplay = new Mock<IDisplayManager>();
 
         var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
-        Assert.IsFalse(vm.LiquidGlassRefraction);
+        Assert.IsFalse(vm.LumenRefraction);
 
         var changedProps = new System.Collections.Generic.List<string?>();
         vm.PropertyChanged += (_, e) => changedProps.Add(e.PropertyName);
 
-        vm.LiquidGlassRefraction = true;
-        Assert.IsTrue(appSettings.LiquidGlassRefraction);
-        Assert.IsTrue(vm.LiquidGlassRefraction);
-        Assert.IsTrue(changedProps.Contains(nameof(vm.LiquidGlassRefraction)));
+        vm.LumenRefraction = true;
+        Assert.IsTrue(appSettings.LumenRefraction);
+        Assert.IsTrue(vm.LumenRefraction);
+        Assert.IsTrue(changedProps.Contains(nameof(vm.LumenRefraction)));
         mockSettings.Verify(s => s.Save(), Times.AtLeastOnce);
 
-        // Glassy style presets default to Crystal, persist cleanly, migrate legacy PureCrystal, and map to calibrated optical tuples
-        Assert.AreEqual(GlassyStylePreset.Crystal, vm.SelectedGlassyPreset);
-        Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
-        Assert.AreEqual((0.0, 100.0, 98.0, 85.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Crystal));
-        Assert.AreEqual((0.0, 85.0, 96.0, 35.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Balanced));
-        Assert.AreEqual((65.0, 35.0, 32.0, 55.0), LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.GetPresetParameters(GlassyStylePreset.Frosted));
-        Assert.AreEqual(GlassyStylePreset.Crystal, LumiereMediaPlayer.Services.SettingsService.ParseGlassyPresetValue("PureCrystal", GlassyStylePreset.Frosted));
-        Assert.AreEqual(GlassyStylePreset.Balanced, LumiereMediaPlayer.Services.SettingsService.ParseGlassyPresetValue("Balanced", GlassyStylePreset.Crystal));
+        // Lumen style presets default to Crystal, persist cleanly, migrate legacy PureCrystal, and map to calibrated optical tuples
+        Assert.AreEqual(LumenStylePreset.Crystal, vm.SelectedLumenPreset);
+        Assert.AreEqual(0, vm.SelectedLumenPresetIndex);
+        Assert.AreEqual((0.0, 100.0, 100.0, 85.0), LumiereMediaPlayer.Services.Display.LumenVideoFrameService.GetPresetParameters(LumenStylePreset.Crystal));
+        Assert.AreEqual((0.0, 100.0, 100.0, 85.0), LumiereMediaPlayer.Services.Display.LumenVideoFrameService.GetPresetParameters(LumenStylePreset.Balanced));
+        Assert.AreEqual((0.0, 100.0, 100.0, 85.0), LumiereMediaPlayer.Services.Display.LumenVideoFrameService.GetPresetParameters(LumenStylePreset.Frosted));
+        Assert.AreEqual(LumenStylePreset.Crystal, LumiereMediaPlayer.Services.SettingsService.ParseLumenPresetValue("PureCrystal", LumenStylePreset.Frosted));
+        Assert.AreEqual(LumenStylePreset.Balanced, LumiereMediaPlayer.Services.SettingsService.ParseLumenPresetValue("Balanced", LumenStylePreset.Crystal));
 
-        vm.SelectedGlassyPreset = GlassyStylePreset.Balanced;
-        Assert.AreEqual(GlassyStylePreset.Balanced, appSettings.GlassyPreset);
-        Assert.AreEqual(1, vm.SelectedGlassyPresetIndex);
-        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("legibility", StringComparison.OrdinalIgnoreCase));
+        vm.SelectedLumenPreset = LumenStylePreset.Balanced;
+        Assert.AreEqual(LumenStylePreset.Balanced, appSettings.LumenPreset);
+        Assert.AreEqual(1, vm.SelectedLumenPresetIndex);
+        Assert.IsTrue(vm.SelectedLumenPresetDescription.Contains("legibility", StringComparison.OrdinalIgnoreCase));
 
-        vm.SelectedGlassyPresetIndex = 2;
-        Assert.AreEqual(GlassyStylePreset.Frosted, appSettings.GlassyPreset);
-        Assert.AreEqual(GlassyStylePreset.Frosted, vm.SelectedGlassyPreset);
-        Assert.IsTrue(vm.SelectedGlassyPresetDescription.Contains("frosted", StringComparison.OrdinalIgnoreCase));
+        vm.SelectedLumenPresetIndex = 2;
+        Assert.AreEqual(LumenStylePreset.Frosted, appSettings.LumenPreset);
+        Assert.AreEqual(LumenStylePreset.Frosted, vm.SelectedLumenPreset);
+        Assert.IsTrue(vm.SelectedLumenPresetDescription.Contains("frosted", StringComparison.OrdinalIgnoreCase));
 
-        Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(0.0), 0.001);
-        Assert.AreEqual(24.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleBlurPercentToRadius(100.0), 0.001);
-        Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleRefractionPercentToDisplacement(0.0), 0.001);
-        Assert.AreEqual(64.0, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ScaleRefractionPercentToDisplacement(100.0), 0.001);
+        Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ScaleBlurPercentToRadius(0.0), 0.001);
+        Assert.AreEqual(24.0, LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ScaleBlurPercentToRadius(100.0), 0.001);
+        Assert.AreEqual(0.0, LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ScaleRefractionPercentToDisplacement(0.0), 0.001);
+        Assert.AreEqual(64.0, LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ScaleRefractionPercentToDisplacement(100.0), 0.001);
 
-        vm.LiquidGlassRefraction = false;
-        Assert.IsFalse(appSettings.LiquidGlassRefraction);
-        Assert.IsFalse(vm.LiquidGlassRefraction);
+        vm.LumenRefraction = false;
+        Assert.IsFalse(appSettings.LumenRefraction);
+        Assert.IsFalse(vm.LumenRefraction);
 
-        // External update (e.g. from TransportBar Glassy style flyout) syncs cleanly without extra Save calls
+        // External update (e.g. from TransportBar Lumen style flyout) syncs cleanly without extra Save calls
         mockSettings.Invocations.Clear();
-        appSettings.LiquidGlassRefraction = true;
-        appSettings.GlassyPreset = GlassyStylePreset.Crystal;
-        vm.Appearance.SyncLiquidGlassFromSettings();
-        Assert.IsTrue(vm.LiquidGlassRefraction);
-        Assert.AreEqual(GlassyStylePreset.Crystal, vm.SelectedGlassyPreset);
-        Assert.AreEqual(0, vm.SelectedGlassyPresetIndex);
+        appSettings.LumenRefraction = true;
+        appSettings.LumenPreset = LumenStylePreset.Crystal;
+        vm.Appearance.SyncLumenFromSettings();
+        Assert.IsTrue(vm.LumenRefraction);
+        Assert.AreEqual(LumenStylePreset.Crystal, vm.SelectedLumenPreset);
+        Assert.AreEqual(0, vm.SelectedLumenPresetIndex);
         mockSettings.Verify(s => s.Save(), Times.Never);
     }
 
     [TestMethod]
-    public void LiquidGlassGeometry_OptionARailBevel_SuppressesLeftEdgeAndLimitsCenterSqueeze()
+    public void LumenGeometry_OptionARailBevel_SuppressesLeftEdgeAndLimitsCenterSqueeze()
     {
         int w = 48;
         int h = 360;
-        byte[] railMap = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.GenerateDisplacementMapBytes(
+        byte[] railMap = LumiereMediaPlayer.Helpers.LumenGeometry.GenerateDisplacementMapBytes(
             w,
             h,
             0f,
@@ -390,11 +390,11 @@ public class SettingsViewModelTests
     }
 
     [TestMethod]
-    public void LiquidGlassGeometry_ComputeVideoRenderRect_AndDisplacementMap_AreValid()
+    public void LumenGeometry_ComputeVideoRenderRect_AndDisplacementMap_AreValid()
     {
         // Uniform 16:9 inside 4:3 host should letterbox vertically with equal top/bottom margins
-        var letterbox = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.ComputeVideoRenderRect(
-            1200, 900, 1920, 1080, LumiereMediaPlayer.Helpers.LiquidGlassStretchMode.Uniform);
+        var letterbox = LumiereMediaPlayer.Helpers.LumenGeometry.ComputeVideoRenderRect(
+            1200, 900, 1920, 1080, LumiereMediaPlayer.Helpers.LumenStretchMode.Uniform);
         Assert.AreEqual(1200.0, letterbox.Width, 0.5);
         Assert.AreEqual(675.0, letterbox.Height, 0.5);
         Assert.AreEqual(0.0, letterbox.X, 0.5);
@@ -403,7 +403,7 @@ public class SettingsViewModelTests
         // Displacement map center pixel (neutral interior) should sit near 128, top-left rim should bend inward (>128)
         int w = 120;
         int h = 100;
-        byte[] map = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.GenerateDisplacementMapBytes(w, h, 8f, topEdgeOnly: false);
+        byte[] map = LumiereMediaPlayer.Helpers.LumenGeometry.GenerateDisplacementMapBytes(w, h, 8f, topEdgeOnly: false);
         Assert.AreEqual(w * h * 4, map.Length);
 
         int centerIdx = ((h / 2) * w + (w / 2)) * 4;
@@ -414,7 +414,7 @@ public class SettingsViewModelTests
         Assert.IsTrue(map[leftEdgeIdx + 2] > 140, $"Left bevel rim should produce positive inward X displacement (>140), got {map[leftEdgeIdx + 2]}");
 
         // Top-edge transport strip must produce downward meniscus curvature near top row and neutral (128) near bottom
-        byte[] barMap = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.GenerateDisplacementMapBytes(200, 90, 0f, topEdgeOnly: true);
+        byte[] barMap = LumiereMediaPlayer.Helpers.LumenGeometry.GenerateDisplacementMapBytes(200, 90, 0f, topEdgeOnly: true);
         int topRowMid = (1 * 200 + 100) * 4;
         int bottomRowMid = (75 * 200 + 100) * 4;
         Assert.AreEqual(128, barMap[topRowMid + 2]);
@@ -422,20 +422,20 @@ public class SettingsViewModelTests
         Assert.AreEqual(128, barMap[bottomRowMid + 1]);
 
         // Concentric corner radius & smooth-min bridging math
-        Assert.AreEqual(7.0, LumiereMediaPlayer.Helpers.LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0), 0.001);
-        Assert.AreEqual(2.0, LumiereMediaPlayer.Helpers.LiquidGlassGeometry.ComputeConcentricRadius(3.0, 5.0), 0.001);
-        Assert.AreEqual(0.0, LumiereMediaPlayer.Helpers.LiquidGlassGeometry.ComputeConcentricRadius(0.0, 1.0), 0.001);
-        float exactMin = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.SmoothMin(4f, 10f, 0f);
+        Assert.AreEqual(7.0, LumiereMediaPlayer.Helpers.LumenGeometry.ComputeConcentricRadius(8.0, 1.0), 0.001);
+        Assert.AreEqual(2.0, LumiereMediaPlayer.Helpers.LumenGeometry.ComputeConcentricRadius(3.0, 5.0), 0.001);
+        Assert.AreEqual(0.0, LumiereMediaPlayer.Helpers.LumenGeometry.ComputeConcentricRadius(0.0, 1.0), 0.001);
+        float exactMin = LumiereMediaPlayer.Helpers.LumenGeometry.SmoothMin(4f, 10f, 0f);
         Assert.AreEqual(4.0f, exactMin, 0.001f);
-        float bridgedMid = LumiereMediaPlayer.Helpers.LiquidGlassGeometry.SmoothMin(0f, 0f, 8f);
+        float bridgedMid = LumiereMediaPlayer.Helpers.LumenGeometry.SmoothMin(0f, 0f, 8f);
         Assert.AreEqual(-2.0f, bridgedMid, 0.001f);
 
         // Policy Identity variant & null-safe parameter resolution
-        var identityParams = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance
-            .ResolveEffectiveParameters(LumiereMediaPlayer.Helpers.LiquidGlassVariant.Identity, 1.0);
+        var identityParams = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.Instance
+            .ResolveEffectiveParameters(LumiereMediaPlayer.Helpers.LumenVariant.Identity, 1.0);
         Assert.AreEqual(0f, identityParams.RefractAmount);
         Assert.AreEqual(0f, identityParams.Sheen);
-        Assert.AreEqual(LumiereMediaPlayer.Helpers.LiquidGlassVariant.Identity, identityParams.Variant);
+        Assert.AreEqual(LumiereMediaPlayer.Helpers.LumenVariant.Identity, identityParams.Variant);
     }
 
     [TestMethod]
@@ -445,14 +445,14 @@ public class SettingsViewModelTests
         Assert.AreEqual(FullscreenControlsScheme.Acrylic, appSettings.FullscreenControlsScheme,
             "FullscreenControlsScheme must default to Gaussian-blurred Acrylic.");
         Assert.AreEqual(3, Enum.GetValues<FullscreenControlsScheme>().Length,
-            "Fullscreen controls must support strictly 3 schemes: Acrylic, Transparent, and Glassy.");
+            "Fullscreen controls must support strictly 3 schemes: Acrylic, Transparent, and Lumen.");
         Assert.AreEqual(0, (int)FullscreenControlsScheme.Acrylic);
         Assert.AreEqual(1, (int)FullscreenControlsScheme.Transparent);
-        Assert.AreEqual(2, (int)FullscreenControlsScheme.Glassy);
+        Assert.AreEqual(2, (int)FullscreenControlsScheme.Lumen);
     }
 
     [TestMethod]
-    public void SettingsViewModel_FullscreenControlsScheme_IsolatesGlassy_FromAcrylicAndTransparent()
+    public void SettingsViewModel_FullscreenControlsScheme_IsolatesLumen_FromAcrylicAndTransparent()
     {
         var appSettings = new AppSettings
         {
@@ -465,46 +465,138 @@ public class SettingsViewModelTests
         var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
         Assert.AreEqual(FullscreenControlsScheme.Acrylic, vm.SelectedFullscreenControlsScheme);
         Assert.AreEqual(0, vm.SelectedFullscreenControlsSchemeIndex);
-        Assert.IsFalse(vm.IsLiquidGlassParametersVisible);
+        Assert.IsFalse(vm.IsLumenParametersVisible);
 
-        // Switching to Transparent disables Glassy refraction and preserves MPO passthrough
+        // Switching to Transparent disables Lumen refraction and preserves MPO passthrough
         vm.SelectedFullscreenControlsSchemeIndex = 1;
         Assert.AreEqual(FullscreenControlsScheme.Transparent, vm.SelectedFullscreenControlsScheme);
         Assert.AreEqual(FullscreenControlsScheme.Transparent, appSettings.FullscreenControlsScheme);
-        Assert.IsFalse(appSettings.LiquidGlassRefraction);
-        Assert.IsFalse(vm.IsLiquidGlassParametersVisible);
+        Assert.IsFalse(appSettings.LumenRefraction);
+        Assert.IsFalse(vm.IsLumenParametersVisible);
 
-        // Switching to Glassy enables LiquidGlassRefraction and reveals tuning parameters
-        vm.SelectedFullscreenControlsScheme = FullscreenControlsScheme.Glassy;
+        // Switching to Lumen enables LumenRefraction and reveals tuning parameters
+        vm.SelectedFullscreenControlsScheme = FullscreenControlsScheme.Lumen;
         Assert.AreEqual(2, vm.SelectedFullscreenControlsSchemeIndex);
-        Assert.AreEqual(FullscreenControlsScheme.Glassy, appSettings.FullscreenControlsScheme);
-        Assert.IsTrue(appSettings.LiquidGlassRefraction);
-        Assert.IsTrue(vm.IsLiquidGlassParametersVisible);
+        Assert.AreEqual(FullscreenControlsScheme.Lumen, appSettings.FullscreenControlsScheme);
+        Assert.IsTrue(appSettings.LumenRefraction);
+        Assert.IsTrue(vm.IsLumenParametersVisible);
         // Without initialized App.Services DI container, EffectiveFullscreenScheme falls back safely to default Acrylic without throwing
-        Assert.AreEqual(FullscreenControlsScheme.Acrylic, LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme);
+        Assert.AreEqual(FullscreenControlsScheme.Acrylic, LumiereMediaPlayer.Services.Display.LumenVideoFrameService.EffectiveFullscreenScheme);
 
-        // Returning to Acrylic turns off Glassy optical refraction cleanly
+        // Returning to Acrylic turns off Lumen optical refraction cleanly
         vm.SelectedFullscreenControlsSchemeIndex = 0;
         Assert.AreEqual(FullscreenControlsScheme.Acrylic, vm.SelectedFullscreenControlsScheme);
-        Assert.IsFalse(appSettings.LiquidGlassRefraction);
-        Assert.IsFalse(vm.IsLiquidGlassParametersVisible);
+        Assert.IsFalse(appSettings.LumenRefraction);
+        Assert.IsFalse(vm.IsLumenParametersVisible);
     }
 
     [TestMethod]
-    public void SettingsService_ParseFullscreenControlsSchemeValue_MigratesLegacyWin2DToGlassy()
+    public void SettingsService_ParseFullscreenControlsSchemeValue_MigratesLegacyWin2DToLumen()
     {
-        Assert.AreEqual(FullscreenControlsScheme.Glassy,
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
             SettingsService.ParseFullscreenControlsSchemeValue("Win2D", FullscreenControlsScheme.Acrylic));
-        Assert.AreEqual(FullscreenControlsScheme.Glassy,
-            SettingsService.ParseFullscreenControlsSchemeValue("win2d", FullscreenControlsScheme.Acrylic));
-        Assert.AreEqual(FullscreenControlsScheme.Glassy,
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
             SettingsService.ParseFullscreenControlsSchemeValue("Glassy", FullscreenControlsScheme.Acrylic));
-        Assert.AreEqual(FullscreenControlsScheme.Glassy,
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
+            SettingsService.ParseFullscreenControlsSchemeValue("Liquid", FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
+            SettingsService.ParseFullscreenControlsSchemeValue(3, FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
+            SettingsService.ParseFullscreenControlsSchemeValue("win2d", FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
+            SettingsService.ParseFullscreenControlsSchemeValue("Lumen", FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual(FullscreenControlsScheme.Lumen,
             SettingsService.ParseFullscreenControlsSchemeValue(2, FullscreenControlsScheme.Acrylic));
         Assert.AreEqual(FullscreenControlsScheme.Transparent,
             SettingsService.ParseFullscreenControlsSchemeValue("Transparent", FullscreenControlsScheme.Acrylic));
         Assert.AreEqual(FullscreenControlsScheme.Acrylic,
             SettingsService.ParseFullscreenControlsSchemeValue("Unknown", FullscreenControlsScheme.Acrylic));
+    }
+
+    [TestMethod]
+    public void SettingsViewModel_LumenBackgroundMode_DefaultsToAcrylic_AndTogglesSubOptions()
+    {
+        var appSettings = new AppSettings { BackdropType = AppThemeBackdrop.Mica };
+        var mockSettings = new Mock<ISettingsService>();
+        mockSettings.Setup(s => s.Current).Returns(appSettings);
+        var mockShell = new Mock<IShellChromeService>();
+        var mockDisplay = new Mock<IDisplayManager>();
+
+        var vm = new SettingsViewModel(mockSettings.Object, mockDisplay.Object);
+        Assert.AreEqual(LumenBackgroundMode.Acrylic, appSettings.LumenBackgroundMode);
+        Assert.AreEqual(LumenBackgroundMode.Acrylic, vm.SelectedLumenBackgroundMode);
+        Assert.AreEqual(0, vm.SelectedLumenBackgroundModeIndex);
+        Assert.IsFalse(vm.IsLumenBackdropSelected);
+        Assert.IsFalse(vm.IsLiveDesktopWarningVisible);
+        Assert.IsFalse(vm.IsLumenBackgroundSoftnessVisible);
+
+        vm.SelectedBackdrop = AppThemeBackdrop.Lumen;
+        Assert.IsTrue(vm.IsLumenBackdropSelected);
+        Assert.IsFalse(vm.IsLiveDesktopWarningVisible);
+        Assert.IsFalse(vm.IsLumenBackgroundSoftnessVisible);
+
+        vm.SelectedLumenBackgroundModeIndex = 1; // Desktop
+        Assert.AreEqual(LumenBackgroundMode.Desktop, vm.SelectedLumenBackgroundMode);
+        Assert.AreEqual(LumenBackgroundMode.Desktop, appSettings.LumenBackgroundMode);
+        Assert.IsTrue(vm.IsLumenBackgroundSoftnessVisible);
+        Assert.IsTrue(vm.IsDesktopWallpaperMode);
+        Assert.IsFalse(vm.IsLiveDesktopWarningVisible);
+
+        vm.SelectedLumenBackgroundModeIndex = 2; // Live Desktop
+        Assert.AreEqual(LumenBackgroundMode.LiveDesktop, vm.SelectedLumenBackgroundMode);
+        Assert.AreEqual(LumenBackgroundMode.LiveDesktop, appSettings.LumenBackgroundMode);
+        Assert.IsTrue(vm.IsLumenBackgroundSoftnessVisible);
+        Assert.IsFalse(vm.IsDesktopWallpaperMode);
+        Assert.IsTrue(vm.IsLiveDesktopWarningVisible);
+
+        vm.LumenBackgroundSoftness = 42.0;
+        Assert.AreEqual(42.0, appSettings.LumenBackgroundSoftness, 0.001);
+        Assert.AreEqual("42%", vm.LumenBackgroundSoftnessText);
+        Assert.AreEqual(90, LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DxgiRotationToDegrees(2));
+        Assert.AreEqual(180, LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DxgiRotationToDegrees(3));
+        Assert.AreEqual(270, LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DxgiRotationToDegrees(4));
+        Assert.AreEqual(0, LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DxgiRotationToDegrees(1));
+        mockSettings.Verify(s => s.Save(), Times.AtLeastOnce);
+        _ = mockShell;
+    }
+
+    [TestMethod]
+    public void LumenDesktopBackdropService_WallpaperPlacementAndCropMath_Verified()
+    {
+        var mon = new LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.PixelRect(0, 0, 1920, 1080);
+
+        // Fill: 16:9 image on 1920x1080 at client offset (200, 100), DPI 1.0
+        var fillRect = LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.ComputeWallpaperPlacementRect(
+            3840, 2160, mon, 0, 0, 1920, 1080, 200, 100, 1.0,
+            LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DesktopWallpaperPosition.Fill);
+        Assert.AreEqual(-200.0, fillRect.X, 0.01);
+        Assert.AreEqual(-100.0, fillRect.Y, 0.01);
+        Assert.AreEqual(1920.0, fillRect.Width, 0.01);
+        Assert.AreEqual(1080.0, fillRect.Height, 0.01);
+
+        // Fit: tall 1000x2000 image centered horizontally on 1920x1080 at DPI 1.0
+        var fitRect = LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.ComputeWallpaperPlacementRect(
+            1000, 2000, mon, 0, 0, 1920, 1080, 0, 0, 1.0,
+            LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.DesktopWallpaperPosition.Fit);
+        Assert.AreEqual(540.0, fitRect.Width, 0.01);
+        Assert.AreEqual(1080.0, fitRect.Height, 0.01);
+        Assert.AreEqual(690.0, fitRect.X, 0.01);
+
+        // Crop box: window partially overhanging right edge of monitor
+        var crop = LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.ComputeLiveDesktopCropBox(
+            mon, clientLeftPx: 1500, clientTopPx: 100, clientWidthPx: 800, clientHeightPx: 600);
+        Assert.IsFalse(crop.IsEmpty);
+        Assert.AreEqual(1500, crop.SrcLeft);
+        Assert.AreEqual(1920, crop.SrcRight);
+        Assert.AreEqual(420, crop.Width);
+        Assert.AreEqual(600, crop.Height);
+        Assert.AreEqual(0, crop.DstX);
+        Assert.AreEqual(0, crop.DstY);
+
+        // Off-monitor window produces empty crop
+        var empty = LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.ComputeLiveDesktopCropBox(
+            mon, clientLeftPx: 2000, clientTopPx: 0, clientWidthPx: 500, clientHeightPx: 500);
+        Assert.IsTrue(empty.IsEmpty);
     }
 }
 

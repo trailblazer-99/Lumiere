@@ -36,7 +36,7 @@
 
         <!-- Main Scrollable Details Area -->
         <Grid x:Name="PageGlassUnderlayHost">
-        <ScrollViewer>
+        <ScrollViewer x:Name="DetailsScrollViewer">
             <StackPanel x:Name="DetailsScrollContent" Padding="32,48,32,24" Spacing="24">
 
                 <!-- Top Info Section: Backdrop Overlay & Basic Meta -->

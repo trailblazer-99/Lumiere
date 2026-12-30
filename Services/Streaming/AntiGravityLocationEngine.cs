@@ -9,7 +9,7 @@ namespace LumiereMediaPlayer.Services.Streaming
 {
     public static class AntiGravityLocationEngine
     {
-        private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+        private static readonly HttpClient HttpClient = Services.Networking.SharedHttpClients.Resolve("LumiereLocation", TimeSpan.FromSeconds(5));
         private static string? _cachedCountryCode;
         private static long _cacheExpirationTicks;
 

@@ -284,6 +284,59 @@ public static class SpringAnimationHelper
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
+    /// <summary>
+    /// Glides a shared indicator smoothly from its previous Canvas coordinates to its new resting
+    /// position using a GPU-composited Translation spring (zero XAML layout thrash), independent
+    /// of hover Scale animations.
+    /// </summary>
+    public static void AnimateGlideTranslation(
+        FrameworkElement indicator,
+        float startDeltaX,
+        float startDeltaY,
+        float dampingRatio = 0.86f,
+        int periodMilliseconds = 58)
+    {
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(indicator, true);
+            var visual = ElementCompositionPreview.GetElementVisual(indicator);
+            if (visual == null) return;
+            var compositor = visual.Compositor;
+            if (compositor == null) return;
+
+            if (!ThemeHelper.IsAnimationEnabled ||
+                !float.IsFinite(startDeltaX) || !float.IsFinite(startDeltaY) ||
+                (MathF.Abs(startDeltaX) < 0.5f && MathF.Abs(startDeltaY) < 0.5f))
+            {
+                visual.StopAnimation("Translation");
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                return;
+            }
+
+            var spring = compositor.CreateSpringVector3Animation();
+            spring.Target = "Translation";
+            spring.InitialValue = new Vector3(startDeltaX, startDeltaY, 0f);
+            spring.FinalValue = Vector3.Zero;
+            spring.DampingRatio = Math.Clamp(dampingRatio, 0.5f, 1.0f);
+            spring.Period = TimeSpan.FromMilliseconds(Math.Clamp(periodMilliseconds, 25, 250));
+            visual.StartAnimation("Translation", spring);
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    public static void ResetVisualTranslationImmediate(FrameworkElement element)
+    {
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            if (visual == null) return;
+            visual.StopAnimation("Translation");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
     private static void OnElementPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (sender is FrameworkElement element)

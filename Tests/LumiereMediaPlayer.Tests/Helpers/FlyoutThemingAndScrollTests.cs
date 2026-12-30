@@ -206,7 +206,7 @@ public class FlyoutThemingAndScrollTests
 
         Assert.AreEqual(6, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.BackdropStudio);
 
-        Assert.AreEqual(7, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.LiquidGlass);
+        Assert.AreEqual(7, (int)LumiereMediaPlayer.Models.AppThemeBackdrop.Lumen);
 
     }
 
@@ -1219,7 +1219,7 @@ public class FlyoutThemingAndScrollTests
 
 
 
-        // Verify DrawerContainer.Background in fullscreen follows FullscreenControlsScheme (Gaussian Acrylic by default, or specular Transparent/Glassy) and not CreatePrismBackgroundBrush
+        // Verify DrawerContainer.Background in fullscreen follows FullscreenControlsScheme (Gaussian Acrylic by default, or specular Transparent/Lumen) and not CreatePrismBackgroundBrush
         Assert.IsFalse(content.Contains("DrawerContainer.Background = ThemeHelper.CreatePrismBackgroundBrush"),
             "DrawerContainer in fullscreen must never use retired CreatePrismBackgroundBrush");
         Assert.IsTrue(content.Contains("DrawerContainer.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();"),

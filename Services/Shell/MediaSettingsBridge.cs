@@ -87,7 +87,7 @@ public sealed class MediaSettingsBridge : IAudioEffectsController, IVideoSetting
         {
             (AppServices.PlaybackViewModel?.Session as PlaybackSession)?.ClearThumbnailCache();
             AppServices.Playback?.CleanupActiveComposition();
-            MemoryTrimHelper.TrimWorkingSetAsync(delayMs: 100, deep: true);
+            MemoryTrimHelper.TrimAsync(MemoryTrimTier.Normal, delayMs: 100);
         }
         catch (Exception ex)
         {
@@ -117,7 +117,7 @@ public sealed class MediaSettingsBridge : IAudioEffectsController, IVideoSetting
         if (App.Services == null) return;
         try
         {
-            LiquidGlassVideoFrameService.Instance.InvalidateFrostedVideoCache();
+            LumenVideoFrameService.Instance.InvalidateFrostedVideoCache();
             var player = AppServices.PlaybackViewModel?.Session?.MediaPlayer;
             if (player == null) return;
             Windows.Media.Playback.MediaPlaybackItem? item = player.Source as Windows.Media.Playback.MediaPlaybackItem

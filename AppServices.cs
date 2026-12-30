@@ -1,6 +1,7 @@
 using System;
 using Lumiere.Application.Streaming.Mesh;
 using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.Services.Hardware;
 using LumiereMediaPlayer.Services.Lumex;
@@ -50,6 +51,44 @@ public static class AppServices
 
     public static ITmdbService TmdbService
         => App.Services.GetRequiredService<ITmdbService>();
+
+    public static ITwitchAuthService TwitchAuth
+        => App.Services.GetRequiredService<ITwitchAuthService>();
+
+    public static ITwitchService TwitchService
+        => App.Services.GetRequiredService<ITwitchService>();
+
+    public static ITwitchChatService TwitchChat
+        => App.Services.GetRequiredService<ITwitchChatService>();
+
+    public static ITwitchLocalStore TwitchLocalStore
+        => App.Services.GetRequiredService<ITwitchLocalStore>();
+
+    private static bool s_twitchNotificationsCreated;
+    public static bool IsTwitchNotificationsCreated => s_twitchNotificationsCreated;
+    public static ITwitchNotificationService TwitchNotifications
+    {
+        get
+        {
+            s_twitchNotificationsCreated = true;
+            return App.Services.GetRequiredService<ITwitchNotificationService>();
+        }
+    }
+
+    public static IYouTubeAuthService YouTubeAuth
+        => App.Services.GetRequiredService<IYouTubeAuthService>();
+
+    public static IYouTubeService YouTubeService
+        => App.Services.GetRequiredService<IYouTubeService>();
+
+    public static IYouTubeLiveChatService YouTubeLiveChat
+        => App.Services.GetRequiredService<IYouTubeLiveChatService>();
+
+    public static IYouTubeLocalStore YouTubeLocalStore
+        => App.Services.GetRequiredService<IYouTubeLocalStore>();
+
+    public static MemoryDiagnosticsService MemoryDiagnostics
+        => App.Services.GetRequiredService<MemoryDiagnosticsService>();
 
     public static SettingsService Settings
         => App.Services.GetRequiredService<SettingsService>();
@@ -165,6 +204,14 @@ public static class AppServices
     private static readonly Lazy<StreamingSportsViewModel> _streamingSportsViewModel = new(()
         => App.Services.GetRequiredService<StreamingSportsViewModel>());
     public static StreamingSportsViewModel StreamingSportsViewModel => _streamingSportsViewModel.Value;
+
+    private static readonly Lazy<TwitchViewModel> _twitchViewModel = new(()
+        => App.Services.GetRequiredService<TwitchViewModel>());
+    public static TwitchViewModel TwitchViewModel => _twitchViewModel.Value;
+
+    private static readonly Lazy<YouTubeViewModel> _youTubeViewModel = new(()
+        => App.Services.GetRequiredService<YouTubeViewModel>());
+    public static YouTubeViewModel YouTubeViewModel => _youTubeViewModel.Value;
 
     // Transient per page so StreamingDetailsPage -> StreamingDetailsPage navigations keep isolated load state.
     public static StreamingDetailsViewModel StreamingDetailsViewModel

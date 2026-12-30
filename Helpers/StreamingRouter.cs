@@ -689,6 +689,11 @@ namespace LumiereMediaPlayer.Helpers
                         App.MainWindowInstance.NavigateToPrimeVideo(inAppWebUrl);
                         return;
                     }
+                    if (inAppPageKey == PageKeys.StreamTwitch)
+                    {
+                        App.MainWindowInstance.NavigateToTwitch(inAppWebUrl);
+                        return;
+                    }
                 }
                 catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
@@ -778,6 +783,13 @@ namespace LumiereMediaPlayer.Helpers
                 if (IsPrimeVideoWebHost(host))
                 {
                     targetPageKey = PageKeys.StreamPrimeVideo;
+                    targetWebUrl = EnsureHttpsUrl(webUri);
+                    return true;
+                }
+
+                if (TwitchUrlHelper.IsTwitchHost(host))
+                {
+                    targetPageKey = PageKeys.StreamTwitch;
                     targetWebUrl = EnsureHttpsUrl(webUri);
                     return true;
                 }

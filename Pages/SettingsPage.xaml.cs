@@ -17,11 +17,15 @@ public sealed partial class SettingsPage : Page
 {
     public SettingsViewModel ViewModel { get; } = AppServices.SettingsViewModel;
 
+    private Controls.LumenPageSceneHost? _sceneHost;
+
     public SettingsPage()
     {
         InitializeComponent();
         AppIconHelper.RegisterBrandIcon(SettingsBrandIcon);
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => PageScrollViewer);
+        this.Unloaded += (_, _) => _sceneHost?.Detach();
         this.SizeChanged += OnPageSizeChanged;
         if (PageScrollViewer != null)
         {
@@ -97,7 +101,7 @@ public sealed partial class SettingsPage : Page
         base.OnNavigatedTo(e);
 
         AppIconHelper.ApplyCurrentIcon(SettingsBrandIcon);
-        ViewModel.Appearance.SyncLiquidGlassFromSettings();
+        ViewModel.Appearance.SyncLumenFromSettings();
         if (GeminiApiKeyPasswordBox != null)
         {
             _isInitializingPasswordBox = true;
@@ -510,6 +514,7 @@ public sealed partial class SettingsPage : Page
 
             PageContent.Opacity = 1.0;
             UpdatePageContentWidth();
+            _sceneHost?.Attach();
             Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(this);
             var effectiveTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
             var activeBackdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
@@ -550,9 +555,9 @@ public sealed partial class SettingsPage : Page
         _allSearchItems.Add(new SettingSearchItem { Title = "Default aspect ratio", Description = "Choose the default aspect ratio for video playback", Section = "Video", Keywords = "aspect ratio, widescreen, 16:9, 4:3, 21:9, fill, auto, crop, letterbox", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Active display color profile", Description = "Hardware profile and luminance range detected for current screen", Section = "Video", Keywords = "display profile, color profile, monitor, luminance, nits, edid, panel", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Hardware decoding GPU preference", Description = "Choose Integrated or Dedicated GPU for hardware video decoding", Section = "Video", Keywords = "gpu, hardware decoding, hardware acceleration, integrated, dedicated, dxva, nvdec, power saving, high performance", TargetElement = VideoSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "HDR mode", Description = "Configure Auto, Forced, or SDR mode for HDR10 & streaming-only displays", Section = "Video", Keywords = "hdr, high dynamic range, auto, force, color, 10bit, bt2020, dci, dual gpu, streaming, mpo", TargetElement = VideoSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "HDR mode", Description = "Configure Auto, Forced, or SDR mode for HDR10 & streaming-only displays", Section = "Video", Keywords = "hdr, high dynamic range, auto, force, color, 10bit, bt2020, dci, dual gpu, streaming, native, mpo", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Auto brightness boost in HDR", Description = "Automatically boost monitor or laptop brightness to 100% when HDR playback starts, and restore when finished", Section = "Video", Keywords = "brightness, auto, hdr, boost, luminance, monitor, screen, 100%", TargetElement = VideoSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Tone mapping & color grading", Description = "Calibrates HDR highlights, midtone exposure, and color gamut to the display", Section = "Video", Keywords = "tonemap, tone mapping, bt2408, aces, reinhard, clip, luminance, bright, color grading", TargetElement = VideoSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Tone mapping & color grading", Description = "Display-Adaptive keeps Native hardware playback when supported; custom curves switch to GPU shaders", Section = "Video", Keywords = "tonemap, tone mapping, bt2408, aces, reinhard, clip, luminance, bright, color grading, native, mpo", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Show HDR badge on player", Description = "Display HDR10/HLG badge indicator on the video player", Section = "Video", Keywords = "badge, overlay, indicator, status, hdr10, hlg, dolby vision", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Hover video preview", Description = "Play an elevated animated preview when hovering over a video card", Section = "Video", Keywords = "hover, preview, video preview, card preview, animation, scene", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Precise seekbar thumbnails", Description = "Decode exact video frames when hovering over the seekbar", Section = "Video", Keywords = "seekbar, thumbnails, scrub, scrubbing, preview frames, precise, seek preview, memory", TargetElement = VideoSection });
@@ -560,14 +565,14 @@ public sealed partial class SettingsPage : Page
         // 4. Appearance & Visuals
         _allSearchItems.Add(new SettingSearchItem { Title = "Theme preset", Description = "Quickly switch between curated styles or save your own custom appearance", Section = "Appearance & Visuals", Keywords = "preset, theme preset, curated styles, custom preset, save preset, visual profile", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "App theme", Description = "Switch between Dark, Light, or System default theme", Section = "Appearance & Visuals", Keywords = "theme, dark, light, system, mode, color, appearance, style, dark mode, light mode", TargetElement = AppearanceSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, Glassy)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, fluent, cinematic adaptive, backdrop studio, glassy, liquid glass, refraction, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, Lumen)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, fluent, cinematic adaptive, backdrop studio, lumen, Lumen, refraction, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop Studio settings", Description = "Customize Window shell base, Navigation rail, Content surface, and Playback transport bar independently", Section = "Appearance & Visuals", Keywords = "backdrop studio, studio settings, window shell base, navigation rail, content surface, playback transport bar, mica alt tint, frosted acrylic, match window, solid layer, modular", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Accent color", Description = "Sync with System Theme (Windows accent color) or choose a color (Orange, Purple, Blue, Teal, Red, Pink, Custom)", Section = "Appearance & Visuals", Keywords = "accent, color, tint, orange, purple, blue, teal, red, pink, custom color, system default, system theme, windows accent color", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Create Desktop & Start Menu shortcuts", Description = "Automatically create and maintain shortcuts with the current icon theme", Section = "Appearance & Visuals", Keywords = "shortcut, desktop shortcut, start menu, icon, lnk, pin, launcher", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Always show transport bar", Description = "Keep the playback controls bar visible even when no media is loaded", Section = "Appearance & Visuals", Keywords = "always show transport bar, transport bar, bottom bar, playback bar, keep visible", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Transport bar options", Description = "Configure playback controls bar visibility, fullscreen scheme, and streaming auto-hide", Section = "Appearance & Visuals", Keywords = "transport bar, show transport bar, hide transport bar, player bar, bottom bar, playback bar, mini bar, toggle transport bar, transport", TargetElement = TransportBarExpander });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Fullscreen controls scheme", Description = "Choose Acrylic, Transparent, or Glassy fullscreen scheme", Section = "Appearance & Visuals", Keywords = "fullscreen scheme, fullscreen controls, acrylic, transparent, glassy, liquid glass, refraction, fullscreen menu, transport controls", TargetElement = TransportBarExpander });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Glassy style", Description = "Switch between Crystal, Balanced, and Frosted Glassy presets", Section = "Appearance & Visuals", Keywords = "glassy style, crystal, pure crystal, balanced, frosted, glass preset, liquid glass, blur, refraction, clarity, sheen, adaptive legibility", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Fullscreen controls scheme", Description = "Choose Acrylic, Transparent (Native playback when Display-Adaptive and filters are off), or Lumen fullscreen scheme", Section = "Appearance & Visuals", Keywords = "fullscreen scheme, fullscreen controls, acrylic, transparent, native, mpo, lumen, Lumen, refraction, fullscreen menu, transport controls", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Lumen style", Description = "Switch between Crystal, Balanced, and Frosted Lumen presets", Section = "Appearance & Visuals", Keywords = "lumen style, crystal, pure crystal, balanced, frosted, glass preset, Lumen, blur, refraction, clarity, sheen, adaptive legibility", TargetElement = TransportBarExpander });
         _allSearchItems.Add(new SettingSearchItem { Title = "Auto-hide in Streaming", Description = "Automatically hide playback controls when navigating movies, TV shows, and streaming", Section = "Appearance & Visuals", Keywords = "streaming, auto hide transport bar, hide transport bar in streaming, transport bar, bottom bar, streaming bar, movies, tv shows, youtube, twitch", TargetElement = TransportBarExpander });
 
         _allSearchItems.Add(new SettingSearchItem { Title = "Show open files button on home page", Description = "Display quick file picker button on the Home screen", Section = "Appearance & Visuals", Keywords = "open files, browse, home page button, picker button, show button, home browse", TargetElement = AppearanceSection });
@@ -1417,7 +1422,8 @@ public sealed partial class SettingsPage : Page
             if (ExportDiagnosticsButton != null) ExportDiagnosticsButton.IsEnabled = false;
             try
             {
-                var service = new Services.Diagnostics.DiagnosticsBundleService(AppServices.Settings);
+                var service = App.Services?.GetService(typeof(Services.Diagnostics.DiagnosticsBundleService)) as Services.Diagnostics.DiagnosticsBundleService
+                    ?? new Services.Diagnostics.DiagnosticsBundleService(AppServices.Settings);
                 string version = Services.UpdateService.GetCurrentPackageDisplayVersion();
                 await service.ExportBundleAsync(file.Path, version);
                 notifications?.ShowBottomToast("Diagnostics exported", file.Name);

@@ -49,6 +49,13 @@ namespace LumiereMediaPlayer.Services.Streaming
             _isCustomClient = httpClient != null;
         }
 
+        private static readonly IDisposable _trimToken = Helpers.MemoryTrimHelper.RegisterTrimAction(
+            "MusicStreamingService.ResponseCache",
+            tier =>
+            {
+                if (tier >= Helpers.MemoryTrimTier.Deep) ClearCache();
+            });
+
         internal static void ClearCache()
         {
             _responseCache.Clear();
@@ -97,6 +104,7 @@ namespace LumiereMediaPlayer.Services.Streaming
 
         private static void CacheResponse(string url, string body, TimeSpan ttl, bool isEmpty)
         {
+            _ = _trimToken;
             if (_responseCache.Count >= MaxCacheEntries)
             {
                 foreach (var key in _responseCache.Keys.Take(64).ToList())

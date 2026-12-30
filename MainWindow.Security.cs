@@ -48,7 +48,7 @@ public sealed partial class MainWindow
         {
             AppLockOverlay.Opacity = 1.0;
             AppLockOverlay.Visibility = Visibility.Visible;
-            ApplyAppLockCardGlassyChrome(true);
+            ApplyAppLockCardLumenChrome(true);
             if (AppLockStatusMessage != null)
             {
                 AppLockStatusMessage.Visibility = Visibility.Collapsed;
@@ -144,7 +144,7 @@ public sealed partial class MainWindow
             if (!Helpers.ThemeHelper.IsAnimationEnabled)
             {
                 AppLockOverlay.Visibility = Visibility.Collapsed;
-                ApplyAppLockCardGlassyChrome(false);
+                ApplyAppLockCardLumenChrome(false);
                 return;
             }
             Visual elementVisual = ElementCompositionPreview.GetElementVisual(AppLockOverlay);
@@ -163,7 +163,7 @@ public sealed partial class MainWindow
                         {
                             AppLockOverlay.Visibility = Visibility.Collapsed;
                             AppLockOverlay.Opacity = 1.0;
-                            ApplyAppLockCardGlassyChrome(false);
+                            ApplyAppLockCardLumenChrome(false);
                         }
                         finally
                         {
@@ -176,16 +176,16 @@ public sealed partial class MainWindow
                 }
             }
             AppLockOverlay.Visibility = Visibility.Collapsed;
-            ApplyAppLockCardGlassyChrome(false);
+            ApplyAppLockCardLumenChrome(false);
         }
         catch
         {
             AppLockOverlay.Visibility = Visibility.Collapsed;
-            ApplyAppLockCardGlassyChrome(false);
+            ApplyAppLockCardLumenChrome(false);
         }
     }
 
-    internal void ApplyAppLockCardGlassyChrome(bool isOpen)
+    internal void ApplyAppLockCardLumenChrome(bool isOpen)
     {
         if (AppLockOverlay == null || AppLockCardBorder == null) return;
         try
@@ -193,15 +193,15 @@ public sealed partial class MainWindow
             var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             bool enable = isOpen &&
                 AppLockOverlay.Visibility == Visibility.Visible &&
-                backdrop == Models.AppThemeBackdrop.LiquidGlass;
+                backdrop == Models.AppThemeBackdrop.Lumen;
 
             if (enable)
             {
-                if (!IsVideoPlaybackActive && !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                if (!IsVideoPlaybackActive && !Services.Display.LumenVideoFrameService.IsHighContrastActive)
                 {
-                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                    Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(LumenCaptureHost);
                 }
-                Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                Helpers.ThemeHelper.ResolveWindowedLumenPopupState(
                     AppLockCardBorder,
                     null,
                     out ElementTheme lockTheme,
@@ -209,7 +209,7 @@ public sealed partial class MainWindow
                     out double readabilityLift,
                     out double minBlurDip);
 
-                AppLockOverlay.Background = Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive
+                AppLockOverlay.Background = Services.Display.LumenVideoFrameService.IsHighContrastActive
                     ? Helpers.ThemeResourceHelper.GetThemeBrush("LayerFillColorDefaultBrush")
                     : new Microsoft.UI.Xaml.Media.SolidColorBrush(
                         lockTheme == ElementTheme.Light
@@ -220,7 +220,7 @@ public sealed partial class MainWindow
                     lockTheme == ElementTheme.Light,
                     forceSmoked || (lockTheme == ElementTheme.Dark && readabilityLift > 0.01));
                 AppLockCardBorder.BorderBrush = Helpers.ThemeHelper.GetFlyoutBorderBrush(backdrop, lockTheme);
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(
+                Helpers.ThemeHelper.UpdateHostLumenLens(
                     AppLockCardGlassHost,
                     true,
                     cornerRadius: 15.0,
@@ -231,7 +231,7 @@ public sealed partial class MainWindow
             }
             else
             {
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(AppLockCardGlassHost, false);
+                Helpers.ThemeHelper.UpdateHostLumenLens(AppLockCardGlassHost, false);
                 AppLockOverlay.Background = Helpers.ThemeResourceHelper.GetThemeBrush("LayerFillColorDefaultBrush");
                 AppLockCardBorder.RequestedTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
                 AppLockCardBorder.Background = Helpers.ThemeResourceHelper.GetThemeBrush("CardBackgroundFillColorDefaultBrush");

@@ -11,16 +11,18 @@ namespace LumiereMediaPlayer.Helpers
 {
     public static class AppleTvDeepLinkHelper
     {
-        private static readonly HttpClient _httpClient = new HttpClient(new HttpClientHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(6)
-        };
+        private static HttpClient _httpClient => Services.Networking.SharedHttpClients.Resolve("LumiereDeepLink", TimeSpan.FromSeconds(6));
 
-        private static readonly ConcurrentDictionary<string, string> _dynamicCache = new(StringComparer.OrdinalIgnoreCase);
+        private const int MaxDynamicCacheEntries = 300;
+        private static readonly ConcurrentDictionary<string, (string Url, long TickMs)> _dynamicCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly ConcurrentDictionary<string, DateTime> _negativeCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly IDisposable _trimToken = MemoryTrimHelper.RegisterTrimAction(
+            "AppleTvDeepLinkHelper.Cache",
+            tier =>
+            {
+                if (tier >= MemoryTrimTier.Deep) ClearCaches();
+                else PruneExpired();
+            });
 
         internal static void ClearCaches()
         {
@@ -28,14 +30,31 @@ namespace LumiereMediaPlayer.Helpers
             _negativeCache.Clear();
         }
 
+        internal static void PruneExpired()
+        {
+            DateTime cutoff = DateTime.UtcNow.AddHours(-1);
+            foreach (var kvp in _negativeCache)
+            {
+                if (kvp.Value < cutoff)
+                {
+                    _negativeCache.TryRemove(kvp.Key, out _);
+                }
+            }
+            if (_dynamicCache.Count > MaxDynamicCacheEntries)
+            {
+                var oldest = _dynamicCache.OrderBy(kvp => kvp.Value.TickMs).Take(_dynamicCache.Count - MaxDynamicCacheEntries + 50).Select(kvp => kvp.Key).ToList();
+                for (int i = 0; i < oldest.Count; i++) _dynamicCache.TryRemove(oldest[i], out _);
+            }
+        }
+
         private static void CacheDynamic(string key, string url)
         {
-            if (_dynamicCache.Count > 300)
+            _ = _trimToken;
+            if (_dynamicCache.Count >= MaxDynamicCacheEntries)
             {
-                var keysToPrune = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Take(_dynamicCache.Keys, 50));
-                foreach (var k in keysToPrune) _dynamicCache.TryRemove(k, out _);
+                PruneExpired();
             }
-            _dynamicCache[key] = url;
+            _dynamicCache[key] = (url, Environment.TickCount64);
         }
 
         // Pre-indexed database of canonical Apple TV+ paths for immediate, zero-latency resolution
@@ -252,9 +271,9 @@ namespace LumiereMediaPlayer.Helpers
 
             // 3. Check dynamic in-memory cache & short negative search cache
             string cacheKey = $"{cleanTitle}_{targetRegion}_{mediaType}";
-            if (_dynamicCache.TryGetValue(cacheKey, out var cachedUrl))
+            if (_dynamicCache.TryGetValue(cacheKey, out var cachedEntry))
             {
-                return cachedUrl;
+                return cachedEntry.Url;
             }
 
             string searchFallbackUrl = $"https://tv.apple.com/{targetRegion}/search?term={Uri.EscapeDataString(cleanTitle)}";

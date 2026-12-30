@@ -40,13 +40,13 @@ public sealed partial class SelectionRibbon : UserControl
         {
             UpdateResponsiveRibbon(e.NewSize.Width);
             if (Visibility == Visibility.Visible &&
-                (AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica) == Models.AppThemeBackdrop.LiquidGlass)
+                (AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica) == Models.AppThemeBackdrop.Lumen)
             {
                 RefreshBackdropTheming();
             }
         };
         Loaded += (_, _) => RefreshBackdropTheming();
-        Unloaded += (_, _) => ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+        Unloaded += (_, _) => ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
     }
 
     private static void TrackRibbon(SelectionRibbon ribbon)
@@ -94,15 +94,15 @@ public sealed partial class SelectionRibbon : UserControl
             var backdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
             var effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
 
-            if (backdrop == Models.AppThemeBackdrop.LiquidGlass && this.Visibility == Visibility.Visible)
+            if (backdrop == Models.AppThemeBackdrop.Lumen && this.Visibility == Visibility.Visible)
             {
                 if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw &&
-                    !Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                    !Services.Display.LumenVideoFrameService.IsHighContrastActive)
                 {
-                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                    Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
                 }
 
-                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                ThemeHelper.ResolveWindowedLumenPopupState(
                     RibbonCard,
                     null,
                     out effectiveTheme,
@@ -120,7 +120,7 @@ public sealed partial class SelectionRibbon : UserControl
                     effectiveTheme == ElementTheme.Light,
                     forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
                 RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
-                ThemeHelper.UpdateHostLiquidGlassLens(
+                ThemeHelper.UpdateHostLumenLens(
                     RibbonGlassHost,
                     true,
                     cornerRadius: 7.0,
@@ -128,10 +128,12 @@ public sealed partial class SelectionRibbon : UserControl
                     readabilityLift: readabilityLift,
                     materializeOnActivate: true,
                     minimumBlurRadiusDip: minBlurDip);
+                Helpers.LumenAppTextStyler.ApplyOrRestore(RibbonCard, enable: true);
             }
             else
             {
-                ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+                Helpers.LumenAppTextStyler.ApplyOrRestore(RibbonCard, enable: false);
+                ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
                 if (RibbonCard.Shadow == null)
                 {
                     RibbonCard.Shadow = _ribbonThemeShadow ??= new ThemeShadow();
@@ -197,7 +199,7 @@ public sealed partial class SelectionRibbon : UserControl
     public void HideRibbon()
     {
         this.Visibility = Visibility.Collapsed;
-        ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
     }
 
     private void OnPlayClick(object sender, RoutedEventArgs e)

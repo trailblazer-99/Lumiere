@@ -25,7 +25,14 @@
         </Grid.RowDefinitions>
 
         <Border
-            x:Name="LiquidGlassRefractionHost"
+            x:Name="LumenScrollEdgeScrim"
+            Grid.RowSpan="2"
+            Margin="0,-24,0,0"
+            IsHitTestVisible="False"
+            Visibility="Collapsed" />
+
+        <Border
+            x:Name="LumenRefractionHost"
             Grid.RowSpan="2"
             IsHitTestVisible="False"
             Visibility="Collapsed" />
@@ -43,7 +50,7 @@
                 Visibility="Collapsed" />
         </Canvas>
 
-        <!-- Progress bar row — floating capsule in Liquid Glass mode -->
+        <!-- Progress bar row — floating capsule in Lumen mode -->
         <Grid x:Name="ProgressRowGrid" Grid.Row="0" Margin="16,8,16,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -54,7 +61,7 @@
             <Border
                 x:Name="ProgressCapsuleGlassHost"
                 Grid.ColumnSpan="3"
-                Margin="-6,0,-6,0"
+                Margin="-8,-3,-8,-3"
                 CornerRadius="15"
                 IsHitTestVisible="False"
                 Visibility="Collapsed" />
@@ -139,6 +146,11 @@
                 <Border
                     x:Name="MetadataCapsuleGlassHost"
                     CornerRadius="14"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+                <Border
+                    x:Name="MetadataHoverIndicator"
+                    BorderThickness="1"
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
                 <Button
@@ -227,18 +239,44 @@
                 </Button>
             </Grid>
 
-            <!-- Center: Playback Buttons (single shared LiquidGlassContainerCanvas) -->
+            <!-- Center: 2-layer Liquid Glass dock capsule + crisp inner squircle/circular controls -->
             <Grid
                 Grid.Column="1"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
-                <animatedvisuals:LiquidGlassContainerCanvas
-                    x:Name="CenterClusterGlassHost"
-                    Margin="-4,-4,-4,-4"
-                    MergeSpacing="5.0"
-                    OpticalLiftStrength="0.72"
+                <Border
+                    x:Name="CenterDockCapsuleGlassHost"
+                    Margin="-14,-8,-14,-8"
+                    CornerRadius="22"
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
+                <animatedvisuals:LumenContainerCanvas
+                    x:Name="CenterClusterGlassHost"
+                    Margin="-8,-6,-8,-6"
+                    MergeSpacing="0.01"
+                    OpticalLiftStrength="0.78"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+                <Canvas
+                    x:Name="CenterHoverIndicatorCanvas"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Border
+                        x:Name="ShuffleActiveIndicator"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <Border
+                        x:Name="RepeatActiveIndicator"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                    <Border
+                        x:Name="CenterHoverIndicator"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                </Canvas>
                 <StackPanel
                     x:Name="CenterControlsPanel"
                     Orientation="Horizontal"
@@ -418,6 +456,16 @@
                     CornerRadius="20"
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
+                <Canvas
+                    x:Name="RightHoverIndicatorCanvas"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <Border
+                        x:Name="RightHoverIndicator"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed" />
+                </Canvas>
                 <StackPanel
                     x:Name="RightControlsPanel"
                     Orientation="Horizontal"
@@ -617,18 +665,18 @@
                     <FontIcon x:Name="TvEpisodeQueueIcon" FontSize="16" Glyph="&#xE78B;" />
                 </Button>
 
-                <!-- Glassy Style Preset Button (Visible only when Glassy mode is active) -->
+                <!-- Lumen Style Preset Button (Visible only when Lumen mode is active) -->
                 <Button
-                    x:Name="LiquidGlassTuneButton"
-                    AutomationProperties.Name="Glassy style preset"
+                    x:Name="LumenTuneButton"
+                    AutomationProperties.Name="Lumen style preset"
                     Style="{StaticResource TransportIconButtonStyle}"
                     helpers:SpringAnimationHelper.EnableHoverSpring="True"
                     helpers:SpringAnimationHelper.HoverScale="1.05"
-                    ToolTipService.ToolTip="Glassy style"
+                    ToolTipService.ToolTip="Lumen style"
                     Visibility="Collapsed">
-                    <FontIcon x:Name="LiquidGlassTuneIcon" FontSize="16" Glyph="&#xE81E;" />
+                    <FontIcon x:Name="LumenTuneIcon" FontSize="16" Glyph="&#xE81E;" />
                     <Button.Flyout>
-                        <Flyout x:Name="LiquidGlassTuneFlyout" Placement="Top" Opening="OnLiquidGlassTuneFlyoutOpening" Opened="OnLiquidGlassTuneFlyoutOpened" helpers:FlyoutHelper.FollowBackdrop="True">
+                        <Flyout x:Name="LumenTuneFlyout" Placement="Top" Opening="OnLumenTuneFlyoutOpening" Opened="OnLumenTuneFlyoutOpened" helpers:FlyoutHelper.FollowBackdrop="True">
                             <Flyout.FlyoutPresenterStyle>
                                 <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
                                     <Setter Property="Padding" Value="14,12,14,12" />
@@ -641,7 +689,7 @@
                                     <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
                                 </Style>
                             </Flyout.FlyoutPresenterStyle>
-                            <StackPanel x:Name="LiquidGlassTuneFlyoutContentGrid" Spacing="8" Width="264">
+                            <StackPanel x:Name="LumenTuneFlyoutContentGrid" Spacing="8" Width="300">
                                 <StackPanel.Resources>
                                     <Style x:Key="TuneSegmentToggleStyle" TargetType="ToggleButton">
                                         <Setter Property="Height" Value="30" />
@@ -728,51 +776,117 @@
                                         </Setter>
                                     </Style>
                                 </StackPanel.Resources>
-                                <TextBlock x:Name="LiquidGlassPresetHeaderText" Text="Glassy style" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <TextBlock x:Name="LumenPresetHeaderText" Text="Lumen background" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 <Border
                                     CornerRadius="{ThemeResource OverlayCornerRadius}"
                                     Padding="3"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                     BorderThickness="1">
-                                    <Grid ColumnSpacing="3">
+                                    <Grid ColumnSpacing="3" RowSpacing="3">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <ToggleButton
                                             x:Name="TuneCrystalButton"
+                                            Grid.Row="0"
                                             Grid.Column="0"
-                                            Tag="Crystal"
+                                            Tag="Acrylic"
                                             Style="{StaticResource TuneSegmentToggleStyle}"
-                                            Click="OnGlassyPresetTuneClick"
-                                            AutomationProperties.Name="Crystal Glassy style">
-                                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Acrylic Lumen background"
+                                            ToolTipService.ToolTip="Acrylic + Lumen">
+                                            <TextBlock Text="Acrylic" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </ToggleButton>
                                         <ToggleButton
                                             x:Name="TuneBalancedButton"
+                                            Grid.Row="0"
                                             Grid.Column="1"
-                                            Tag="Balanced"
+                                            Tag="Desktop"
                                             Style="{StaticResource TuneSegmentToggleStyle}"
-                                            Click="OnGlassyPresetTuneClick"
-                                            AutomationProperties.Name="Balanced Glassy style">
-                                            <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Desktop Lumen background"
+                                            ToolTipService.ToolTip="Desktop wallpaper + Lumen">
+                                            <TextBlock Text="Desktop" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </ToggleButton>
                                         <ToggleButton
                                             x:Name="TuneFrostedButton"
+                                            Grid.Row="0"
                                             Grid.Column="2"
-                                            Tag="Frosted"
+                                            Tag="LiveDesktop"
                                             Style="{StaticResource TuneSegmentToggleStyle}"
-                                            Click="OnGlassyPresetTuneClick"
-                                            AutomationProperties.Name="Frosted Glassy style">
-                                            <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Live Desktop Lumen background"
+                                            ToolTipService.ToolTip="Live Desktop + Lumen">
+                                            <TextBlock Text="Live" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </ToggleButton>
+                                        <ToggleButton
+                                            x:Name="TuneMicaButton"
+                                            Grid.Row="0"
+                                            Grid.Column="3"
+                                            Tag="Mica"
+                                            Style="{StaticResource TuneSegmentToggleStyle}"
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Mica Lumen background"
+                                            ToolTipService.ToolTip="Mica (Base) + Lumen">
+                                            <TextBlock Text="Mica" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </ToggleButton>
+                                        <ToggleButton
+                                            x:Name="TuneMicaAltButton"
+                                            Grid.Row="1"
+                                            Grid.Column="0"
+                                            Tag="MicaAlt"
+                                            Style="{StaticResource TuneSegmentToggleStyle}"
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Mica Alt Lumen background"
+                                            ToolTipService.ToolTip="Mica Alt + Lumen">
+                                            <TextBlock Text="Mica Alt" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </ToggleButton>
+                                        <ToggleButton
+                                            x:Name="TuneFluentButton"
+                                            Grid.Row="1"
+                                            Grid.Column="1"
+                                            Tag="Fluent"
+                                            Style="{StaticResource TuneSegmentToggleStyle}"
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Fluent Lumen background"
+                                            ToolTipService.ToolTip="Fluent 2 + Lumen">
+                                            <TextBlock Text="Fluent" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </ToggleButton>
+                                        <ToggleButton
+                                            x:Name="TuneSolidButton"
+                                            Grid.Row="1"
+                                            Grid.Column="2"
+                                            Tag="Solid"
+                                            Style="{StaticResource TuneSegmentToggleStyle}"
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Solid Lumen background"
+                                            ToolTipService.ToolTip="Solid matte + Lumen">
+                                            <TextBlock Text="Solid" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </ToggleButton>
+                                        <ToggleButton
+                                            x:Name="TuneCinemaButton"
+                                            Grid.Row="1"
+                                            Grid.Column="3"
+                                            Tag="CinematicAdaptive"
+                                            Style="{StaticResource TuneSegmentToggleStyle}"
+                                            Click="OnLumenPresetTuneClick"
+                                            AutomationProperties.Name="Cinematic Adaptive Lumen background"
+                                            ToolTipService.ToolTip="Cinematic Adaptive + Lumen">
+                                            <TextBlock Text="Cinema" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </ToggleButton>
                                     </Grid>
                                 </Border>
                                 <TextBlock
-                                    x:Name="LiquidGlassPresetDescText"
-                                    Text="Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen."
+                                    x:Name="LumenPresetDescText"
+                                    Text="Clear zero-blur refraction over the OS desktop acrylic."
                                     FontSize="12"
                                     TextWrapping="Wrap"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -813,14 +927,14 @@
                                  <MenuFlyoutSubItem.Icon>
                                      <FontIcon Glyph="&#xEBE6;" />
                                  </MenuFlyoutSubItem.Icon>
-                                 <RadioMenuFlyoutItem Text="0.25x" Click="OnSpeedClick" Tag="0.25" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="0.5x" Click="OnSpeedClick" Tag="0.5" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="0.75x" Click="OnSpeedClick" Tag="0.75" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="1.0x (Normal)" Click="OnSpeedClick" Tag="1.0" GroupName="PlaybackSpeedGroup" IsChecked="True" />
-                                 <RadioMenuFlyoutItem Text="1.25x" Click="OnSpeedClick" Tag="1.25" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="1.5x" Click="OnSpeedClick" Tag="1.5" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="1.75x" Click="OnSpeedClick" Tag="1.75" GroupName="PlaybackSpeedGroup" />
-                                 <RadioMenuFlyoutItem Text="2.0x" Click="OnSpeedClick" Tag="2.0" GroupName="PlaybackSpeedGroup" />
+                                 <ToggleMenuFlyoutItem Text="0.25x" Click="OnSpeedClick" Tag="0.25" />
+                                 <ToggleMenuFlyoutItem Text="0.5x" Click="OnSpeedClick" Tag="0.5" />
+                                 <ToggleMenuFlyoutItem Text="0.75x" Click="OnSpeedClick" Tag="0.75" />
+                                 <ToggleMenuFlyoutItem Text="1.0x (Normal)" Click="OnSpeedClick" Tag="1.0" IsChecked="True" />
+                                 <ToggleMenuFlyoutItem Text="1.25x" Click="OnSpeedClick" Tag="1.25" />
+                                 <ToggleMenuFlyoutItem Text="1.5x" Click="OnSpeedClick" Tag="1.5" />
+                                 <ToggleMenuFlyoutItem Text="1.75x" Click="OnSpeedClick" Tag="1.75" />
+                                 <ToggleMenuFlyoutItem Text="2.0x" Click="OnSpeedClick" Tag="2.0" />
                              </MenuFlyoutSubItem>
 
                               <MenuFlyoutSubItem x:Name="MenuSleepTimerSubItem" Text="Sleep Timer">

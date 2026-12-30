@@ -400,9 +400,32 @@ public sealed partial class MainWindow
 
         try
         {
-            if (AppWindow?.TitleBar != null && AppWindow.TitleBar.ExtendsContentIntoTitleBar != enabled)
+            if (AppWindow?.TitleBar != null)
             {
-                AppWindow.TitleBar.ExtendsContentIntoTitleBar = enabled;
+                if (enabled)
+                {
+                    if (AppWindow.TitleBar.ExtendsContentIntoTitleBar != true)
+                    {
+                        AppWindow.TitleBar.ExtendsContentIntoTitleBar = true;
+                    }
+                    if (AppWindow.TitleBar.PreferredHeightOption != TitleBarHeightOption.Tall)
+                    {
+                        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+                    }
+                }
+                else
+                {
+                    // Set PreferredHeightOption while ExtendsContentIntoTitleBar is still true to avoid COMException (0x8007139F).
+                    if (AppWindow.TitleBar.ExtendsContentIntoTitleBar &&
+                        AppWindow.TitleBar.PreferredHeightOption != TitleBarHeightOption.Collapsed)
+                    {
+                        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
+                    }
+                    if (AppWindow.TitleBar.ExtendsContentIntoTitleBar)
+                    {
+                        AppWindow.TitleBar.ExtendsContentIntoTitleBar = false;
+                    }
+                }
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
@@ -568,6 +591,7 @@ public sealed partial class MainWindow
                 }
 
                 ApplyFullscreenDwmAttributesOnly(isFullscreen: true);
+                LumenDesktopBackdropService.Instance.SetPaused(true);
 
                 if (isActualFullscreenPresenter)
                 {
@@ -1003,6 +1027,7 @@ public sealed partial class MainWindow
                             (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
                         }
                         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                        NotifyLumenDesktopBoundsChanged();
                     });
                     break;
                 case 126u: // WM_DISPLAYCHANGE
@@ -1013,6 +1038,8 @@ public sealed partial class MainWindow
                             (AppServices.DisplayManager as Services.Display.AdvancedColorDisplayManager)?.NotifyWindowMonitorOrDpiChanged(forceRefresh: true);
                         }
                         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                        LumenDesktopBackdropService.Instance.NotifyWallpaperChanged();
+                        NotifyLumenDesktopBoundsChanged(forceReinit: true);
                     });
                     break;
                 case 536u: // WM_POWERBROADCAST
@@ -1030,6 +1057,23 @@ public sealed partial class MainWindow
                     break;
                 case 26u:
                 case 800u:
+                    if (uMsg == 26u)
+                    {
+                        bool isWallpaperChange = wParam == 0x0014u;
+                        if (!isWallpaperChange && lParam != IntPtr.Zero)
+                        {
+                            try
+                            {
+                                string? settingName = Marshal.PtrToStringUni(lParam);
+                                isWallpaperChange = string.Equals(settingName, "WallPaper", StringComparison.OrdinalIgnoreCase);
+                            }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+                        }
+                        if (isWallpaperChange)
+                        {
+                            DispatcherQueue?.TryEnqueue(() => LumenDesktopBackdropService.Instance.NotifyWallpaperChanged());
+                        }
+                    }
                     if (AppServices.Settings.Current.AccentColor == AccentColorOption.SystemDefault)
                     {
                         DispatcherQueue?.TryEnqueue(() =>
@@ -1038,6 +1082,12 @@ public sealed partial class MainWindow
                             ThemeHelper.ApplyAccentColor(AccentColorOption.SystemDefault);
                             AppIconHelper.UpdateAppIcon(this);
                         });
+                    }
+                    break;
+                case 6u: // WM_ACTIVATE: check Slideshow / Spotlight wallpaper updates cleanly with zero polling
+                    if ((wParam & 0xFFFFu) != 0)
+                    {
+                        DispatcherQueue?.TryEnqueue(() => LumenDesktopBackdropService.Instance.RefreshWallpaperIfChanged());
                     }
                     break;
                 case WM_ERASEBKGND:
@@ -1132,7 +1182,7 @@ public sealed partial class MainWindow
         {
             AppTitleBar.Opacity = ((args.WindowActivationState == WindowActivationState.Deactivated) ? 0.5 : 1.0);
         }
-        LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(
+        LumenUiBackdropService.Instance.NotifyEnvironmentChanged(
             recapture: args.WindowActivationState != WindowActivationState.Deactivated);
         if (args.WindowActivationState == WindowActivationState.Deactivated)
         {
@@ -1253,6 +1303,45 @@ public sealed partial class MainWindow
         }
     }
 
+    private System.Threading.CancellationTokenSource? _minimizedDeepTrimCts;
+    private bool _isWindowMinimizedForDiagnostics;
+
+    private void ScheduleMinimizedDeepTrim()
+    {
+        CancelMinimizedDeepTrim();
+        var cts = new System.Threading.CancellationTokenSource();
+        _minimizedDeepTrimCts = cts;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(60), cts.Token).ConfigureAwait(false);
+                if (!cts.IsCancellationRequested && !_isCloseFinalized && !_isClosingAnimated && !_isCleanedUp)
+                {
+                    MemoryTrimHelper.Trim(MemoryTrimTier.Deep);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Window restored before sustained idle window elapsed
+            }
+            catch (Exception ex)
+            {
+                ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
+            }
+        });
+    }
+
+    private void CancelMinimizedDeepTrim()
+    {
+        var cts = System.Threading.Interlocked.Exchange(ref _minimizedDeepTrimCts, null);
+        if (cts != null)
+        {
+            try { cts.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            cts.Dispose();
+        }
+    }
+
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         try
@@ -1267,7 +1356,17 @@ public sealed partial class MainWindow
             if ((flag || (args.DidVisibilityChange && !sender.IsVisible)) &&
                 !_isCloseFinalized && !_isClosingAnimated && !_isCleanedUp)
             {
-                MemoryTrimHelper.TrimWorkingSetAsync(150, deep: true);
+                if (!_isWindowMinimizedForDiagnostics)
+                {
+                    _isWindowMinimizedForDiagnostics = true;
+                    if (App.Services != null)
+                    {
+                        AppServices.MemoryDiagnostics.SetMinimized(true);
+                        AppServices.MemoryDiagnostics.CaptureSnapshotAsync("Minimized", includeChildProcesses: true);
+                    }
+                    MemoryTrimHelper.TrimAsync(MemoryTrimTier.Normal, delayMs: 150);
+                    ScheduleMinimizedDeepTrim();
+                }
                 if (AppServices.Settings.Current.EnableAppLock && AppServices.Settings.Current.AppLockWhenMinimized)
                 {
                     _isMinimizedForLock = true;
@@ -1279,6 +1378,12 @@ public sealed partial class MainWindow
             }
             else if (_isMinimizedForLock)
             {
+                CancelMinimizedDeepTrim();
+                if (_isWindowMinimizedForDiagnostics)
+                {
+                    _isWindowMinimizedForDiagnostics = false;
+                    AppServices.MemoryDiagnostics.SetMinimized(false);
+                }
                 _isMinimizedForLock = false;
                 if (AppServices.Settings.Current.EnableAppLock && AppServices.Settings.Current.AppLockWhenMinimized)
                 {
@@ -1295,15 +1400,27 @@ public sealed partial class MainWindow
             if (flag)
             {
                 _saveBoundsTimer?.Stop();
+                LumenDesktopBackdropService.Instance.SetPaused(true);
                 return;
             }
+            CancelMinimizedDeepTrim();
+            if (_isWindowMinimizedForDiagnostics)
+            {
+                _isWindowMinimizedForDiagnostics = false;
+                if (App.Services != null)
+                {
+                    AppServices.MemoryDiagnostics.SetMinimized(false);
+                }
+            }
+            LumenDesktopBackdropService.Instance.SetPaused(false);
             if (args.DidSizeChange || args.DidPositionChange)
             {
+                NotifyLumenDesktopBoundsChanged();
                 if (args.DidSizeChange)
                 {
-                    LiquidGlassUiBackdropService.Instance.NotifyInteractionMoving(ContentFrameHost);
+                    LumenUiBackdropService.Instance.NotifyInteractionMoving(ContentFrameHost);
                 }
-                LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: false);
+                LumenUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: false);
                 if (args.DidPositionChange)
                 {
                     try
@@ -1342,7 +1459,7 @@ public sealed partial class MainWindow
             {
                 return;
             }
-            LiquidGlassUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: true);
+            LumenUiBackdropService.Instance.NotifyEnvironmentChanged(recapture: true);
             try
             {
                 UpdateTitleBarInsets();

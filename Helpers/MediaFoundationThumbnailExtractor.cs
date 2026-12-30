@@ -802,17 +802,30 @@ public static class MediaFoundationThumbnailExtractor
         }
     }
 
+    public static Services.Diagnostics.MemorySubsystemStats GetMemoryStats()
+    {
+        lock (_readerLock)
+        {
+            bool active = _activeReader != null;
+            return new Services.Diagnostics.MemorySubsystemStats(
+                "MfThumbExtractor",
+                active ? 16L * 1024L * 1024L : 0L,
+                active ? 1 : 0,
+                active ? $"{_nativeWidth}x{_nativeHeight}" : "idle");
+        }
+    }
+
     private static void ResetIdleTimer()
     {
         try
         {
             if (_idleTimer == null)
             {
-                _idleTimer = new Timer(_ => CleanupActiveReader(), null, TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
+                _idleTimer = new Timer(_ => CleanupActiveReader(), null, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
             }
             else
             {
-                _idleTimer.Change(TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
+                _idleTimer.Change(TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }

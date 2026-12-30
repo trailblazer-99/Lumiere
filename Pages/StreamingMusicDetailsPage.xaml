@@ -19,7 +19,7 @@
         </Grid>
 
         <Grid x:Name="PageGlassUnderlayHost">
-        <ScrollViewer>
+        <ScrollViewer x:Name="MusicDetailsScrollViewer">
             <StackPanel x:Name="DetailsScrollContent" Padding="32,48,32,32" Spacing="24">
 
                 <!-- Top Info Section -->

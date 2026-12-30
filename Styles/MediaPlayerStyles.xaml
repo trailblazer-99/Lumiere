@@ -814,8 +814,8 @@
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="{TemplateBinding CornerRadius}">
                 <Grid CornerRadius="{TemplateBinding CornerRadius}">
-                    <Border x:Name="LiquidGlassRefractionHost" IsHitTestVisible="False">
-                        <controls:LiquidGlassRefractionLens
+                    <Border x:Name="LumenRefractionHost" IsHitTestVisible="False">
+                        <controls:LumenRefractionLens
                             AutoActivateFullscreen="True"
                             LensCornerRadius="8"
                             BlurScale="1.0"
@@ -844,8 +844,8 @@
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="{TemplateBinding CornerRadius}">
                 <Grid CornerRadius="{TemplateBinding CornerRadius}">
-                    <Border x:Name="LiquidGlassRefractionHost" IsHitTestVisible="False">
-                        <controls:LiquidGlassRefractionLens
+                    <Border x:Name="LumenRefractionHost" IsHitTestVisible="False">
+                        <controls:LumenRefractionLens
                             AutoActivateFullscreen="True"
                             LensCornerRadius="8"
                             BlurScale="1.0"
@@ -899,11 +899,11 @@
         <Setter Property="CornerRadius" Value="8" />
     </Style>
 
-    <Style x:Key="LiquidGlassMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource BaseThemedMenuFlyoutPresenterStyle}">
+    <Style x:Key="LumenMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource BaseThemedMenuFlyoutPresenterStyle}">
         <Setter Property="Template" Value="{StaticResource CinematicMenuFlyoutPresenterTemplate}" />
     </Style>
 
-    <Style x:Key="LiquidGlassFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+    <Style x:Key="LumenFlyoutPresenterStyle" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
         <Setter Property="IsDefaultShadowEnabled" Value="False" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
@@ -1555,19 +1555,20 @@
                 <ControlTemplate TargetType="Button">
                     <Grid x:Name="RootGrid" Background="Transparent" UseLayoutRounding="True">
 
-                        <!-- Modern Fluent 2 Rounded-Square Hover / Active Container sized cleanly for 16px glyphs -->
+                        <!-- Modern Fluent 2 Rounded-Square Hover / Active Container sized cleanly for 16px glyphs.
+                             Keep ContentPresenter as a sibling so setting ButtonContentBackground.Opacity = 0 in Lumen
+                             never hides the icon glyph inside it. -->
                         <Border x:Name="ButtonContentBackground"
                                 Width="32"
                                 Height="32"
                                 CornerRadius="7"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="Transparent"
-                                BorderThickness="1">
-                            <ContentPresenter x:Name="ContentPresenter"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"
-                                              Foreground="{TemplateBinding Foreground}"/>
-                        </Border>
+                                BorderThickness="1" />
+                        <ContentPresenter x:Name="ContentPresenter"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          Foreground="{TemplateBinding Foreground}"/>
 
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">

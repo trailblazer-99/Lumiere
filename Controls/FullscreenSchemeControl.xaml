@@ -134,7 +134,7 @@
                     x:Name="FullDescriptionText"
                     Style="{StaticResource SubtleCaptionTextStyle}"
                     TextWrapping="Wrap"
-                    Text="Choose Acrylic (Windows 11 dark Gaussian blur), Transparent specular glass (HDR-safe), or Glassy optical refraction." />
+                    Text="Acrylic uses the GPU shader to blur live video. Transparent uses Native hardware playback when Display-Adaptive and filters are off. Lumen uses Clear optical refraction." />
             </StackPanel>
 
             <Border
@@ -161,7 +161,7 @@
                         Click="OnSchemeButtonClick"
                         MinWidth="84"
                         AutomationProperties.Name="Fullscreen Acrylic scheme"
-                        ToolTipService.ToolTip="Windows 11 Gaussian-blurred Acrylic over video (Default)">
+                        ToolTipService.ToolTip="Frosted Acrylic over live video (uses GPU shader for blur)">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xE790;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="FullAcrylicText" Text="Acrylic" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -175,123 +175,39 @@
                         Click="OnSchemeButtonClick"
                         MinWidth="98"
                         AutomationProperties.Name="Fullscreen Transparent scheme"
-                        ToolTipService.ToolTip="Crystal transparent glass with specular rim (HDR-safe)">
+                        ToolTipService.ToolTip="Crystal transparent glass with specular rim (Native playback when Display-Adaptive and color filters are off)">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xF570;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="FullTransparentText" Text="Transparent" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
                     <ToggleButton
-                        x:Name="FullGlassyButton"
+                        x:Name="FullLumenButton"
                         Grid.Column="2"
-                        Tag="Glassy"
+                        Tag="Lumen"
                         Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
-                        MinWidth="82"
-                        AutomationProperties.Name="Fullscreen Glassy scheme"
-                        ToolTipService.ToolTip="Glassy optical refraction with live backdrop">
+                        MinWidth="84"
+                        AutomationProperties.Name="Fullscreen Lumen scheme"
+                        ToolTipService.ToolTip="Pure Clear Lumen optical refraction over live video (uses GPU shader)">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock FontFamily="{ThemeResource SymbolThemeFontFamily}" Text="&#xE81E;" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
-                            <TextBlock x:Name="FullGlassyText" Text="Glassy" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FullLumenText" Text="Lumen" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
                 </Grid>
             </Border>
 
-            <!-- Contextual Glassy Preset Row (visible in Settings whenever Glassy backdrop or fullscreen scheme is active) -->
-            <Grid x:Name="FullGlassyPresetGrid" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" ColumnSpacing="16" RowSpacing="12" Padding="0,8,0,0" Visibility="Collapsed">
-                <VisualStateManager.VisualStateGroups>
-                    <VisualStateGroup x:Name="PresetLayoutWidthStates">
-                        <VisualState x:Name="WidePreset">
-                            <VisualState.StateTriggers>
-                                <AdaptiveTrigger MinWindowWidth="720" />
-                            </VisualState.StateTriggers>
-                        </VisualState>
-                        <VisualState x:Name="NarrowPreset">
-                            <VisualState.StateTriggers>
-                                <AdaptiveTrigger MinWindowWidth="0" />
-                            </VisualState.StateTriggers>
-                            <VisualState.Setters>
-                                <Setter Target="FullPresetCol1.Width" Value="0" />
-                                <Setter Target="FullPresetSelectorBorder.(Grid.Row)" Value="1" />
-                                <Setter Target="FullPresetSelectorBorder.(Grid.Column)" Value="0" />
-                                <Setter Target="FullPresetSelectorBorder.(Grid.ColumnSpan)" Value="2" />
-                                <Setter Target="FullPresetSelectorBorder.HorizontalAlignment" Value="Left" />
-                            </VisualState.Setters>
-                        </VisualState>
-                    </VisualStateGroup>
-                </VisualStateManager.VisualStateGroups>
-
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition x:Name="FullPresetCol1" Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Spacing="4">
-                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Glassy style" />
-                    <TextBlock
-                        x:Name="FullGlassyPresetDescriptionText"
-                        Style="{StaticResource SubtleCaptionTextStyle}"
-                        TextWrapping="Wrap"
-                        Text="Zero-blur refracting crystal glass with smart adaptive legibility." />
-                </StackPanel>
-
-                <Border
-                    x:Name="FullPresetSelectorBorder"
-                    Grid.Row="0"
-                    Grid.Column="1"
-                    VerticalAlignment="Center"
-                    CornerRadius="{ThemeResource OverlayCornerRadius}"
-                    Padding="3"
-                    Background="{ThemeResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid ColumnSpacing="3">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ToggleButton
-                            x:Name="FullPresetCrystalButton"
-                            Grid.Column="0"
-                            Tag="Crystal"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            MinWidth="84"
-                            AutomationProperties.Name="Crystal Glassy style"
-                            ToolTipService.ToolTip="Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen">
-                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </ToggleButton>
-                        <ToggleButton
-                            x:Name="FullPresetBalancedButton"
-                            Grid.Column="1"
-                            Tag="Balanced"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            MinWidth="84"
-                            AutomationProperties.Name="Balanced Glassy style"
-                            ToolTipService.ToolTip="Crystal-clear refraction with smart adaptive legibility">
-                            <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </ToggleButton>
-                        <ToggleButton
-                            x:Name="FullPresetFrostedButton"
-                            Grid.Column="2"
-                            Tag="Frosted"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            MinWidth="76"
-                            AutomationProperties.Name="Frosted Glassy style"
-                            ToolTipService.ToolTip="Soft frosted diffusion and rich tint across glass surfaces">
-                            <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        </ToggleButton>
-                    </Grid>
-                </Border>
-            </Grid>
+            <TextBlock
+                x:Name="FullPipelineStatusText"
+                Grid.Row="2"
+                Grid.Column="0"
+                Grid.ColumnSpan="2"
+                Margin="0,2,0,0"
+                FontSize="12"
+                FontWeight="SemiBold"
+                TextWrapping="Wrap"
+                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
         </Grid>
 
         <!-- Layout 2: Compact Flyout Switcher for Live Fullscreen Adjustment -->
@@ -334,7 +250,8 @@
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
                         Padding="6,0"
-                        AutomationProperties.Name="Acrylic fullscreen scheme">
+                        AutomationProperties.Name="Acrylic fullscreen scheme"
+                        ToolTipService.ToolTip="Frosted Acrylic over live video (uses GPU shader for blur)">
                         <TextBlock x:Name="CompactAcrylicText" Text="Acrylic" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </ToggleButton>
                     <ToggleButton
@@ -345,79 +262,31 @@
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
                         Padding="6,0"
-                        AutomationProperties.Name="Transparent fullscreen scheme">
+                        AutomationProperties.Name="Transparent fullscreen scheme"
+                        ToolTipService.ToolTip="Crystal transparent glass with specular rim (Native playback when Display-Adaptive and color filters are off)">
                         <TextBlock x:Name="CompactTransparentText" Text="Transparent" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </ToggleButton>
                     <ToggleButton
-                        x:Name="CompactGlassyButton"
+                        x:Name="CompactLumenButton"
                         Grid.Column="2"
-                        Tag="Glassy"
+                        Tag="Lumen"
                         Style="{StaticResource SchemeSegmentToggleStyle}"
                         Click="OnSchemeButtonClick"
                         HorizontalAlignment="Stretch"
                         Padding="6,0"
-                        AutomationProperties.Name="Glassy fullscreen scheme">
-                        <TextBlock x:Name="CompactGlassyText" Text="Glassy" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        AutomationProperties.Name="Lumen fullscreen scheme"
+                        ToolTipService.ToolTip="Pure Clear Lumen optical refraction over live video (uses GPU shader)">
+                        <TextBlock x:Name="CompactLumenText" Text="Lumen" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </ToggleButton>
                 </Grid>
             </Border>
 
-            <!-- Contextual Glassy Style Preset (visible in compact switcher only when Glassy is active) -->
-            <StackPanel x:Name="CompactPresetPanel" Spacing="6" Visibility="Collapsed">
-                <TextBlock Text="Glassy style" Style="{StaticResource SubtleCaptionTextStyle}" />
-                <Border
-                    CornerRadius="{ThemeResource OverlayCornerRadius}"
-                    Padding="3"
-                    Background="{ThemeResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid ColumnSpacing="3">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <ToggleButton
-                            x:Name="CompactPresetCrystalButton"
-                            Grid.Column="0"
-                            Tag="Crystal"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            HorizontalAlignment="Stretch"
-                            Padding="4,0"
-                            AutomationProperties.Name="Crystal Glassy style">
-                            <TextBlock Text="Crystal" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </ToggleButton>
-                        <ToggleButton
-                            x:Name="CompactPresetBalancedButton"
-                            Grid.Column="1"
-                            Tag="Balanced"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            HorizontalAlignment="Stretch"
-                            Padding="4,0"
-                            AutomationProperties.Name="Balanced Glassy style">
-                            <TextBlock Text="Balanced" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </ToggleButton>
-                        <ToggleButton
-                            x:Name="CompactPresetFrostedButton"
-                            Grid.Column="2"
-                            Tag="Frosted"
-                            Style="{StaticResource SchemeSegmentToggleStyle}"
-                            Click="OnGlassyPresetButtonClick"
-                            HorizontalAlignment="Stretch"
-                            Padding="4,0"
-                            AutomationProperties.Name="Frosted Glassy style">
-                            <TextBlock Text="Frosted" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </ToggleButton>
-                    </Grid>
-                </Border>
-                <TextBlock
-                    x:Name="CompactGlassyPresetDescriptionText"
-                    Style="{StaticResource SubtleCaptionTextStyle}"
-                    TextWrapping="Wrap"
-                    Text="Zero-blur refracting crystal glass with smart adaptive legibility." />
-            </StackPanel>
+            <TextBlock
+                x:Name="CompactPipelineStatusText"
+                Style="{StaticResource SubtleCaptionTextStyle}"
+                FontSize="11"
+                Opacity="0.88"
+                TextWrapping="Wrap" />
         </StackPanel>
     </StackPanel>
 </UserControl>

@@ -21,7 +21,7 @@ using LumiereMediaPlayer.ViewModels.Lumex;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoStagePage
+public sealed partial class VideoPage : Page, ILumenOverlayRefreshable, IVideoStagePage
 {
     public VideoViewModel ViewModel { get; } = AppServices.VideoViewModel;
     public LumexTelemetryOverlayViewModel LumexTelemetry { get; } = AppServices.LumexTelemetryViewModel;
@@ -112,7 +112,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             if (PlayerSidebarGrid != null) PlayerSidebarGrid.ColumnSpacing = 0;
             if (VideoListBorder != null) VideoListBorder.Visibility = Visibility.Collapsed;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Collapsed;
-            RefreshQueueToggleGlassyChrome();
+            RefreshQueueToggleLumenChrome();
 
             if (PageContent != null)
             {
@@ -149,7 +149,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 }
             }
             if (ShowQueueButton != null) ShowQueueButton.Visibility = _isQueueVisible ? Visibility.Collapsed : Visibility.Visible;
-            RefreshQueueToggleGlassyChrome();
+            RefreshQueueToggleLumenChrome();
 
             if (PageContent != null)
             {
@@ -323,7 +323,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Visible;
             if (LumexPlayerHudBar != null) LumexPlayerHudBar.Margin = new Thickness(16, 16, 112, 0);
         }
-        RefreshQueueToggleGlassyChrome();
+        RefreshQueueToggleLumenChrome();
     }
 
     private void OnToggleQueueClick(object sender, RoutedEventArgs e)
@@ -532,8 +532,8 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
         if (InternetMetadataPoster != null) InternetMetadataPoster.Source = null;
         SetMetadataModalTracked(false);
-        ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
-        ThemeHelper.UpdateHostLiquidGlassLens(QueueToggleGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(QueueToggleGlassHost, false);
         App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
     }
 
@@ -542,14 +542,14 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         DispatcherQueue?.TryEnqueue(() =>
         {
             UpdateCardOrientationLayout();
-            RefreshGlassyOverlays();
+            RefreshLumenOverlays();
         });
     }
 
-    public void RefreshGlassyOverlays()
+    public void RefreshLumenOverlays()
     {
         VideoSelectionRibbon?.RefreshBackdropTheming();
-        RefreshQueueToggleGlassyChrome();
+        RefreshQueueToggleLumenChrome();
         if (MetadataOverlay != null && VideoMetadataGlassHost != null)
         {
             if (MetadataOverlay.Visibility == Visibility.Visible)
@@ -558,18 +558,18 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             }
             else
             {
-                ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+                ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
             }
         }
     }
 
-    private void RefreshQueueToggleGlassyChrome()
+    private void RefreshQueueToggleLumenChrome()
     {
         if (ShowQueueButton == null || QueueToggleGlassHost == null) return;
 
         bool isVisible = !_isFullscreen && this.IsLoaded && ShowQueueButton.Visibility == Visibility.Visible;
         bool overVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
-        ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+        ThemeHelper.ApplyWindowedFloatingSurfaceLumenChrome(
             ShowQueueButton,
             QueueToggleGlassHost,
             isVisible: isVisible,
@@ -585,11 +585,11 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _isMetadataModalTracked = tracked;
         if (tracked)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.IncrementInPageModalOpen();
+            Services.Display.LumenUiBackdropService.Instance.IncrementInPageModalOpen();
         }
         else
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.DecrementInPageModalOpen();
+            Services.Display.LumenUiBackdropService.Instance.DecrementInPageModalOpen();
         }
     }
 
@@ -1119,7 +1119,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         else
         {
             MetadataOverlay.Visibility = Visibility.Collapsed;
-            ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+            ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
             SetMetadataModalTracked(false);
         }
     }
@@ -1128,7 +1128,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
     {
         LumiereDiagnosticsLogger.Log("[VideoPage.HideMetadataOverlay] Called.");
         MetadataOverlay.Visibility = Visibility.Collapsed;
-        ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
         SetMetadataModalTracked(false);
         if (App.MainWindowInstance?.FullscreenMetadataOverlay != null)
         {

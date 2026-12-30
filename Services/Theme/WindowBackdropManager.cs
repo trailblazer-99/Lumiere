@@ -44,11 +44,12 @@ public static class WindowBackdropManager
             // handles compositor targets and DWM backdrop integration internally.
             // Explicitly calling DWMWA_SYSTEMBACKDROP_TYPE interferes with the WinUI swapchain,
             // EXCEPT for Solid where we explicitly request DWMSBT_NONE (1) to clear DWM state.
-            if (backdrop == AppThemeBackdrop.Solid || (backdrop == AppThemeBackdrop.BackdropStudio && AppServices.Settings?.Current?.StudioWindowBase == AppThemeBackdrop.Solid))
-            {
-                int none = 1; // DWMSBT_NONE
-                DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, sizeof(int));
-            }
+            bool isSolidBackdrop = Helpers.ThemeChromePolicy.IsSolidWindowBackdrop(
+                backdrop,
+                AppServices.Settings?.Current?.StudioWindowBase ?? AppThemeBackdrop.Mica,
+                AppServices.Settings?.Current?.LumenBackgroundMode ?? LumenBackgroundMode.Acrylic);
+            int dwmBackdrop = isSolidBackdrop ? 1 /* DWMSBT_NONE */ : 0 /* DWMSBT_AUTO */;
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref dwmBackdrop, sizeof(int));
             return true;
         }
         catch
@@ -87,11 +88,25 @@ public static class WindowBackdropManager
                 Kind = MicaKind.Base
             },
             AppThemeBackdrop.BackdropStudio => CreateStudioSystemBackdrop(),
-            AppThemeBackdrop.LiquidGlass => new MicaBackdrop
-            {
-                Kind = MicaKind.BaseAlt
-            },
+            AppThemeBackdrop.Lumen => CreateLumenSystemBackdrop(),
             _ => new MicaBackdrop(),
+        };
+    }
+
+    private static SystemBackdrop? CreateLumenSystemBackdrop()
+    {
+        var mode = AppServices.Settings?.Current?.LumenBackgroundMode ?? LumenBackgroundMode.Acrylic;
+        return mode switch
+        {
+            LumenBackgroundMode.Acrylic => new DesktopAcrylicBackdrop(),
+            LumenBackgroundMode.Mica => new MicaBackdrop { Kind = MicaKind.Base },
+            LumenBackgroundMode.MicaAlt => new MicaBackdrop { Kind = MicaKind.BaseAlt },
+            LumenBackgroundMode.Fluent => new MicaBackdrop { Kind = MicaKind.BaseAlt },
+            LumenBackgroundMode.CinematicAdaptive => new MicaBackdrop { Kind = MicaKind.Base },
+            LumenBackgroundMode.Solid => null,
+            _ => LumiereMediaPlayer.Services.Display.LumenDesktopBackdropService.Instance.AcquireDesktopBackdrop().Bitmap != null
+                ? null
+                : new MicaBackdrop { Kind = MicaKind.BaseAlt }
         };
     }
 
@@ -144,7 +159,7 @@ public static class WindowBackdropManager
         try
         {
             if (App.MainWindowContent == null ||
-                LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive)
             {
                 return;
             }
@@ -262,61 +277,37 @@ public static class WindowBackdropManager
                     }
                     break;
                 case AppThemeBackdrop.Fluent:
-                    // Authentic Fluent 2 Layered Design over MicaAlt shell:
-                    // Crisp elevated cards & tactile controls over a softly tinted LayerOnMicaBaseAlt canvas
+                    // Fluent 2 Layered Design over MicaAlt shell using translucent Mica card/control surfaces
+                    // (matching official Windows 11 Mica Base Light/Dark tokens so wallpaper warmth shines through).
                     if (flag)
                     {
-                        // Light: CardBackgroundFillColorDefaultBrush — crisp white card over tinted Layer 1
-                        color = Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255);
-                        // CardBackgroundFillColorSecondaryBrush
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(236, 245, 246, 250);
-                        // CardStrokeColorDefaultBrush
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0);
-                        // LayerFillColorDefaultBrush — LayerOnMicaBaseAlt tinted canvas so white cards separate clearly
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(204, 244, 245, 249);
-                        // ControlFillColorDefaultBrush
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252);
-                        // ControlFillColorSecondaryBrush — hover
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(255, 239, 241, 246);
-                        // ControlFillColorTertiaryBrush — pressed
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(255, 229, 232, 239);
-                        // ControlStrokeColorDefaultBrush
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(34, 0, 0, 0);
-                        // TextControlBackground
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252);
-                        // TextControlBackgroundPointerOver
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 255);
-                        // TextControlBackgroundFocused
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255);
-                        // TextControlBorderBrush
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(38, 0, 0, 0);
+                        color = Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255);    // #B3FFFFFF CardBackgroundFillColorDefault
+                        color2 = Microsoft.UI.ColorHelper.FromArgb(128, 246, 246, 246);   // #80F6F6F6 CardBackgroundFillColorSecondary
+                        color3 = Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0);          // CardStrokeColorDefault
+                        color4 = Microsoft.UI.ColorHelper.FromArgb(128, 255, 255, 255);   // #80FFFFFF LayerFillColorDefault
+                        color5 = Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255);   // #B3FFFFFF ControlFillColorDefault
+                        color6 = Microsoft.UI.ColorHelper.FromArgb(144, 249, 249, 249);   // ControlFillColorSecondary (hover)
+                        color7 = Microsoft.UI.ColorHelper.FromArgb(96, 245, 245, 245);    // ControlFillColorTertiary (pressed)
+                        color8 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);          // ControlStrokeColorDefault
+                        color9 = Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255);   // TextControlBackground
+                        color10 = Microsoft.UI.ColorHelper.FromArgb(128, 249, 249, 249);  // TextControlBackgroundPointerOver
+                        color11 = Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255);  // TextControlBackgroundFocused
+                        color12 = Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0);         // TextControlBorderBrush
                     }
                     else
                     {
-                        // Dark: CardBackgroundFillColorDefaultBrush — elevated charcoal tier over Layer 1
-                        color = Microsoft.UI.ColorHelper.FromArgb(212, 46, 46, 53);
-                        // CardBackgroundFillColorSecondaryBrush — secondary tier
-                        color2 = Microsoft.UI.ColorHelper.FromArgb(196, 38, 38, 44);
-                        // CardStrokeColorDefaultBrush
-                        color3 = Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255);
-                        // LayerFillColorDefaultBrush — Dark LayerOnMicaBaseAlt smoky sheet letting MicaAlt warmth glow cleanly
-                        color4 = Microsoft.UI.ColorHelper.FromArgb(148, 34, 34, 40);
-                        // ControlFillColorDefaultBrush — tactile Dark keycap fill
-                        color5 = Microsoft.UI.ColorHelper.FromArgb(220, 56, 56, 64);
-                        // ControlFillColorSecondaryBrush — hover
-                        color6 = Microsoft.UI.ColorHelper.FromArgb(232, 66, 66, 75);
-                        // ControlFillColorTertiaryBrush — pressed
-                        color7 = Microsoft.UI.ColorHelper.FromArgb(208, 44, 44, 50);
-                        // ControlStrokeColorDefaultBrush
-                        color8 = Microsoft.UI.ColorHelper.FromArgb(28, 255, 255, 255);
-                        // TextControlBackground — recessed input well inside Dark card
-                        color9 = Microsoft.UI.ColorHelper.FromArgb(204, 32, 32, 38);
-                        // TextControlBackgroundPointerOver
-                        color10 = Microsoft.UI.ColorHelper.FromArgb(220, 40, 40, 48);
-                        // TextControlBackgroundFocused
-                        color11 = Microsoft.UI.ColorHelper.FromArgb(245, 30, 30, 36);
-                        // TextControlBorderBrush
-                        color12 = Microsoft.UI.ColorHelper.FromArgb(30, 255, 255, 255);
+                        color = Microsoft.UI.ColorHelper.FromArgb(16, 255, 255, 255);     // #10FFFFFF CardBackgroundFillColorDefault
+                        color2 = Microsoft.UI.ColorHelper.FromArgb(10, 255, 255, 255);    // #0AFFFFFF CardBackgroundFillColorSecondary
+                        color3 = Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255);    // #14FFFFFF CardStrokeColorDefault
+                        color4 = Microsoft.UI.ColorHelper.FromArgb(76, 58, 58, 58);       // #4C3A3A3A LayerFillColorDefault
+                        color5 = Microsoft.UI.ColorHelper.FromArgb(18, 255, 255, 255);    // ControlFillColorDefault
+                        color6 = Microsoft.UI.ColorHelper.FromArgb(28, 255, 255, 255);    // ControlFillColorSecondary (hover)
+                        color7 = Microsoft.UI.ColorHelper.FromArgb(12, 255, 255, 255);    // ControlFillColorTertiary (pressed)
+                        color8 = Microsoft.UI.ColorHelper.FromArgb(24, 255, 255, 255);    // ControlStrokeColorDefault
+                        color9 = Microsoft.UI.ColorHelper.FromArgb(16, 255, 255, 255);    // TextControlBackground
+                        color10 = Microsoft.UI.ColorHelper.FromArgb(24, 255, 255, 255);   // TextControlBackgroundPointerOver
+                        color11 = Microsoft.UI.ColorHelper.FromArgb(245, 30, 30, 34);     // TextControlBackgroundFocused
+                        color12 = Microsoft.UI.ColorHelper.FromArgb(26, 255, 255, 255);   // TextControlBorderBrush
                     }
                     break;
                 case AppThemeBackdrop.CinematicAdaptive:
@@ -378,40 +369,38 @@ public static class WindowBackdropManager
                 case AppThemeBackdrop.BackdropStudio:
                     ApplyBackdropTheme(ResolveStudioWindowBase(), effectiveTheme);
                     return;
-                case AppThemeBackdrop.LiquidGlass:
+                case AppThemeBackdrop.Lumen:
                     {
-                        double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
-                        double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
-                        double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
+                        // Pure-zero Clear Lumen: whisper-crystal neutral surfaces matching fullscreen Lumen shader physics
                         if (flag)
                         {
-                            color = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(215.0 * density + 10.0), 10, 228), 252, 253, 255);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(152.0 * density + 6.0), 6, 178), 246, 249, 255);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(20, 0, 0, 0);
+                            color = Microsoft.UI.ColorHelper.FromArgb(14, 248, 251, 255);
+                            color2 = Microsoft.UI.ColorHelper.FromArgb(8, 246, 249, 255);
+                            color3 = Microsoft.UI.ColorHelper.FromArgb(16, 0, 0, 0);
                             color4 = Microsoft.UI.ColorHelper.FromArgb(0, 0, 0, 0);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(186.0 * density + 12.0), 12, 212), byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(226.0 * density + 24.0 * sheen), 20, 242), byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(144.0 * density + 8.0), 8, 175), 240, 244, 252);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(22, 0, 0, 0);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(192.0 * density + 12.0), 12, 222), byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(228.0 * density + 20.0 * sheen), 20, 242), byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(238.0 * density + 18.0), 24, 248), byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(24, 0, 0, 0);
+                            color5 = Microsoft.UI.ColorHelper.FromArgb(14, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color6 = Microsoft.UI.ColorHelper.FromArgb(30, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color7 = Microsoft.UI.ColorHelper.FromArgb(8, 240, 244, 252);
+                            color8 = Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0);
+                            color9 = Microsoft.UI.ColorHelper.FromArgb(14, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color10 = Microsoft.UI.ColorHelper.FromArgb(26, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color11 = Microsoft.UI.ColorHelper.FromArgb(36, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color12 = Microsoft.UI.ColorHelper.FromArgb(22, 0, 0, 0);
                         }
                         else
                         {
-                            color = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(164.0 * density + 8.0), 8, 182), 32, 36, 48);
-                            color2 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(122.0 * density + 6.0), 6, 140), 24, 28, 38);
-                            color3 = Microsoft.UI.ColorHelper.FromArgb(22, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color = Microsoft.UI.ColorHelper.FromArgb(12, 16, 18, 26);
+                            color2 = Microsoft.UI.ColorHelper.FromArgb(8, 16, 18, 26);
+                            color3 = Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue);
                             color4 = Microsoft.UI.ColorHelper.FromArgb(0, 0, 0, 0);
-                            color5 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(134.0 * density + 10.0), 10, 156), 40, 44, 58);
-                            color6 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(176.0 * density + 22.0 * sheen), 18, 196), 52, 58, 76);
-                            color7 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(102.0 * density + 8.0), 8, 122), 22, 26, 36);
-                            color8 = Microsoft.UI.ColorHelper.FromArgb(24, byte.MaxValue, byte.MaxValue, byte.MaxValue);
-                            color9 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(138.0 * density + 10.0), 10, 160), 30, 34, 46);
-                            color10 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(174.0 * density + 20.0 * sheen), 18, 196), 42, 48, 64);
-                            color11 = Microsoft.UI.ColorHelper.FromArgb((byte)Math.Clamp((int)Math.Round(196.0 * density + 18.0), 20, 214), 28, 32, 44);
-                            color12 = Microsoft.UI.ColorHelper.FromArgb(26, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color5 = Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color6 = Microsoft.UI.ColorHelper.FromArgb(26, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color7 = Microsoft.UI.ColorHelper.FromArgb(8, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color8 = Microsoft.UI.ColorHelper.FromArgb(20, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+                            color9 = Microsoft.UI.ColorHelper.FromArgb(12, 18, 20, 28);
+                            color10 = Microsoft.UI.ColorHelper.FromArgb(24, 24, 28, 38);
+                            color11 = Microsoft.UI.ColorHelper.FromArgb(32, 20, 24, 34);
+                            color12 = Microsoft.UI.ColorHelper.FromArgb(24, byte.MaxValue, byte.MaxValue, byte.MaxValue);
                         }
                         break;
                     }
@@ -502,10 +491,10 @@ public static class WindowBackdropManager
             SetScopedBrush("TextControlBackgroundPointerOver", color10, themeKey);
             SetScopedBrush("TextControlBackgroundFocused", color11, themeKey);
             SetScopedBrush("TextControlBorderBrush", color12, themeKey);
-            SetScopedBrush("LiquidGlassSidebarBrush", color4, themeKey);
-            SetScopedBrush("LiquidGlassControlFill", color5, themeKey);
-            SetScopedBrush("LiquidGlassControlPointerOverFill", color6, themeKey);
-            SetScopedBrush("LiquidGlassControlPressedFill", color7, themeKey);
+            SetScopedBrush("LumenSidebarBrush", color4, themeKey);
+            SetScopedBrush("LumenControlFill", color5, themeKey);
+            SetScopedBrush("LumenControlPointerOverFill", color6, themeKey);
+            SetScopedBrush("LumenControlPressedFill", color7, themeKey);
             Color color13 = (flag ? Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(18, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             Color color14 = (flag ? Microsoft.UI.ColorHelper.FromArgb(12, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(12, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             SetScopedBrush("SubtleFillColorSecondaryBrush", color13, themeKey);
@@ -523,7 +512,10 @@ public static class WindowBackdropManager
             SetScopedBrush("ExpanderHeaderBackgroundPointerOver", color6, themeKey);
             SetScopedBrush("ExpanderHeaderBackgroundPressed", color7, themeKey);
             SetScopedBrush("ExpanderHeaderBorderBrush", color3, themeKey);
-            SetScopedBrush("ExpanderContentBackground", color2, themeKey);
+            Color expContentColor = backdrop == AppThemeBackdrop.Lumen
+                ? (flag ? Microsoft.UI.ColorHelper.FromArgb(6, 248, 251, 255) : Microsoft.UI.ColorHelper.FromArgb(6, 16, 18, 26))
+                : color2;
+            SetScopedBrush("ExpanderContentBackground", expContentColor, themeKey);
             SetScopedBrush("ExpanderContentBorderBrush", color3, themeKey);
             Color transparent = Transparent;
             Color color15 = (flag ? Microsoft.UI.ColorHelper.FromArgb(15, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(15, byte.MaxValue, byte.MaxValue, byte.MaxValue));
@@ -556,6 +548,24 @@ public static class WindowBackdropManager
             Color color23 = (flag ? Microsoft.UI.ColorHelper.FromArgb(138, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(165, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             Color color24 = (flag ? Microsoft.UI.ColorHelper.FromArgb(158, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(192, byte.MaxValue, byte.MaxValue, byte.MaxValue));
             Color color25 = (flag ? Microsoft.UI.ColorHelper.FromArgb(64, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(64, byte.MaxValue, byte.MaxValue, byte.MaxValue));
+            Color primaryText = flag ? Microsoft.UI.ColorHelper.FromArgb(228, 0, 0, 0) : Colors.White;
+            Color secondaryText = flag ? Microsoft.UI.ColorHelper.FromArgb(158, 0, 0, 0) : Microsoft.UI.ColorHelper.FromArgb(197, 255, 255, 255);
+            SetScopedBrush("TextFillColorPrimaryBrush", primaryText, themeKey);
+            SetScopedBrush("TextFillColorSecondaryBrush", secondaryText, themeKey);
+            SetScopedBrush("TextControlForeground", primaryText, themeKey);
+            SetScopedBrush("TextControlForegroundPointerOver", primaryText, themeKey);
+            SetScopedBrush("TextControlForegroundFocused", primaryText, themeKey);
+            SetScopedBrush("ButtonForeground", primaryText, themeKey);
+            SetScopedBrush("ButtonForegroundPointerOver", primaryText, themeKey);
+            SetScopedBrush("ButtonForegroundPressed", primaryText, themeKey);
+            SetScopedBrush("ComboBoxForeground", primaryText, themeKey);
+            SetScopedBrush("ComboBoxForegroundPointerOver", primaryText, themeKey);
+            SetScopedBrush("ComboBoxForegroundPressed", primaryText, themeKey);
+            SetScopedBrush("NavigationViewItemForeground", primaryText, themeKey);
+            SetScopedBrush("NavigationViewItemForegroundPointerOver", primaryText, themeKey);
+            SetScopedBrush("NavigationViewItemForegroundPressed", primaryText, themeKey);
+            SetScopedBrush("ToggleSwitchHeaderForeground", primaryText, themeKey);
+            SetScopedBrush("ToggleSwitchContentForeground", primaryText, themeKey);
             SetScopedBrush("ScrollBarThumbBackground", color22, themeKey);
             SetScopedBrush("ScrollBarPanningThumbBackground", color22, themeKey);
             SetScopedBrush("ScrollBarThumbFill", color22, themeKey);
@@ -841,8 +851,8 @@ public static class WindowBackdropManager
 
         switch (activeBackdrop)
         {
-            case AppThemeBackdrop.LiquidGlass:
-                ApplyLiquidGlassSurfaceStylingCore(root, true, theme, tracker);
+            case AppThemeBackdrop.Lumen:
+                ApplyLumenSurfaceStylingCore(root, true, theme, tracker);
                 break;
             case AppThemeBackdrop.Mica:
                 ApplyMicaSurfaceStylingCore(root, true, theme, tracker);
@@ -936,15 +946,15 @@ public static class WindowBackdropManager
     /// Applies or restores glossy Fresnel glass card surfaces across live visual subtrees without mutating
     /// sealed/live ResourceDictionaries (preventing WinUI 3 COMException 0x800F0902).
     /// </summary>
-    private static (bool IsLight, double Pass, double Sheen, bool TransparencyEnabled, Brush CardBg, Brush SecondaryBg, Brush ControlBg, Brush RimBrush, Brush ControlFg)? _cachedLiquidGlassBrushSet;
+    private static (bool IsLight, double Pass, double Sheen, bool TransparencyEnabled, Brush CardBg, Brush SecondaryBg, Brush ControlBg, Brush RimBrush, Brush ControlFg)? _cachedLumenBrushSet;
 
-    public static void ApplyLiquidGlassSurfaceStyling(DependencyObject? root, bool enable, ElementTheme theme) =>
-        HandleLegacySurfaceStylingCall(root, AppThemeBackdrop.LiquidGlass, enable, theme, ApplyLiquidGlassSurfaceStylingCore);
+    public static void ApplyLumenSurfaceStyling(DependencyObject? root, bool enable, ElementTheme theme) =>
+        HandleLegacySurfaceStylingCall(root, AppThemeBackdrop.Lumen, enable, theme, ApplyLumenSurfaceStylingCore);
 
-    private static void ApplyLiquidGlassSurfaceStylingCore(DependencyObject root, bool enable, ElementTheme theme, ActiveRootSurfaceTracker tracker)
+    private static void ApplyLumenSurfaceStylingCore(DependencyObject root, bool enable, ElementTheme theme, ActiveRootSurfaceTracker tracker)
     {
         bool isLight = IsLightElementTheme(theme);
-        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
 
         Brush? cardBg = null;
         Brush? secondaryBg = null;
@@ -954,11 +964,11 @@ public static class WindowBackdropManager
 
         if (effectiveEnable)
         {
-            double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
-            double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
+            double pass = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.Instance.PassThroughFactor;
+            double sheen = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.Instance.SheenFactor;
             bool transparencyEnabled = SystemAccentProvider.IsTransparencyEnabled;
 
-            if (_cachedLiquidGlassBrushSet is { } cached &&
+            if (_cachedLumenBrushSet is { } cached &&
                 cached.IsLight == isLight &&
                 cached.TransparencyEnabled == transparencyEnabled &&
                 Math.Abs(cached.Pass - pass) < 0.005 &&
@@ -972,19 +982,19 @@ public static class WindowBackdropManager
             }
             else
             {
-                cardBg = CreateLiquidGlassCardBrush(isLight);
-                secondaryBg = CreateLiquidGlassSecondaryBrush(isLight);
-                controlBg = CreateLiquidGlassControlBrush(isLight);
-                cardRim = CreateLiquidGlassRimBrush(isLight);
+                cardBg = CreateLumenCardBrush(isLight);
+                secondaryBg = CreateLumenSecondaryBrush(isLight);
+                controlBg = CreateLumenControlBrush(isLight);
+                cardRim = CreateLumenRimBrush(isLight);
                 controlFg = new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(228, 0, 0, 0) : Colors.White);
-                _cachedLiquidGlassBrushSet = (isLight, pass, sheen, transparencyEnabled, cardBg, secondaryBg, controlBg, cardRim, controlFg);
+                _cachedLumenBrushSet = (isLight, pass, sheen, transparencyEnabled, cardBg, secondaryBg, controlBg, cardRim, controlFg);
             }
         }
 
         ApplyTrackedSurfaceSubtree(
             root,
             tracker,
-            AppThemeBackdrop.LiquidGlass,
+            AppThemeBackdrop.Lumen,
             _originalGlassStates,
             effectiveEnable,
             cardBg,
@@ -1101,8 +1111,8 @@ public static class WindowBackdropManager
 
     public static Brush GetFluentLayerBackgroundBrush(bool isLight) =>
         new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(204, 244, 245, 249)
-            : Microsoft.UI.ColorHelper.FromArgb(148, 34, 34, 40));
+            ? Microsoft.UI.ColorHelper.FromArgb(128, 255, 255, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(76, 58, 58, 58));
 
     public static Brush GetFluentLayerBorderBrush(bool isLight) =>
         new SolidColorBrush(isLight
@@ -1181,28 +1191,28 @@ public static class WindowBackdropManager
     private static void ApplyFluentSurfaceStylingCore(DependencyObject root, bool enable, ElementTheme theme, ActiveRootSurfaceTracker tracker)
     {
         bool isLight = IsLightElementTheme(theme);
-        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
 
         var palette = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault());
         Brush? cardBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(255, 255, 255, 255)
-                : Microsoft.UI.ColorHelper.FromArgb(212, 46, 46, 53))
+                ? Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(16, 255, 255, 255))
             : null;
         Brush? secondaryBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(224, 246, 246, 250)
-                : Microsoft.UI.ColorHelper.FromArgb(196, 38, 38, 44))
+                ? Microsoft.UI.ColorHelper.FromArgb(128, 246, 246, 246)
+                : Microsoft.UI.ColorHelper.FromArgb(10, 255, 255, 255))
             : null;
         Brush? controlBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252)
-                : Microsoft.UI.ColorHelper.FromArgb(220, 56, 56, 64))
+                ? Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(18, 255, 255, 255))
             : null;
         Brush? inputBg = effectiveEnable
             ? new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(255, 248, 249, 252)
-                : Microsoft.UI.ColorHelper.FromArgb(204, 32, 32, 38))
+                ? Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(16, 255, 255, 255))
             : null;
         Brush? cardBorder = effectiveEnable ? CreateFluentCardElevationBorderBrush(isLight) : null;
         Brush? controlBorder = effectiveEnable ? CreateFluentControlElevationBorderBrush(isLight) : null;
@@ -1239,7 +1249,7 @@ public static class WindowBackdropManager
     {
         bool isCinemaVideo = (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsVideoPlaybackActive == true;
         bool isLight = !isCinemaVideo && IsLightElementTheme(theme);
-        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
 
         var palette = ThemeHelper.GetAccentPalette((AppServices.Settings?.Current?.AccentColor).GetValueOrDefault());
         Brush? cardBg = effectiveEnable
@@ -1367,7 +1377,7 @@ public static class WindowBackdropManager
 
         bool effectivePaddingEnable = enable
             && hasSolidLayer
-            && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+            && !LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
         if (enable || AppServices.Settings?.Current?.BackdropType != AppThemeBackdrop.Fluent)
         {
             ApplyFluentPageTopPadding(root, effectivePaddingEnable);
@@ -1444,7 +1454,7 @@ public static class WindowBackdropManager
         Color? darkControlColor = null)
     {
         bool isLight = IsLightElementTheme(theme);
-        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool effectiveEnable = enable && !LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
         if (!effectiveEnable)
         {
             RestoreTrackedTargets(root, tracker);
@@ -1614,6 +1624,7 @@ public static class WindowBackdropManager
             else if (stylePageControls && node is Microsoft.UI.Xaml.Controls.Button btn && btn.Name != "ExpanderHeader")
             {
                 bool isAccentBtn =
+                    Helpers.ThemeChromePolicy.IsSolidAccentButton(btn) ||
                     (accentBtnStyle != null && ReferenceEquals(btn.Style, accentBtnStyle)) ||
                     (settingsAccentBtnStyle != null && ReferenceEquals(btn.Style, settingsAccentBtnStyle)) ||
                     (accentPlayBtnStyle != null && ReferenceEquals(btn.Style, accentPlayBtnStyle));
@@ -1632,7 +1643,7 @@ public static class WindowBackdropManager
                             accentFg);
                     }
                 }
-                else if (!(btn.Background is SolidColorBrush scb && scb.Color.A == 0) &&
+                else if (!Helpers.ThemeChromePolicy.IsChromeLessButton(btn) &&
                          (btn.ReadLocalValue(Microsoft.UI.Xaml.Controls.Control.BackgroundProperty) == DependencyProperty.UnsetValue ||
                           stateTable.TryGetValue(btn, out _)))
                 {
@@ -1720,7 +1731,7 @@ public static class WindowBackdropManager
 
     /// <summary>
     /// Attaches ViewChanged capture triggers to ScrollViewers inside a page so scrolling UI content
-    /// behind TransportBar or open popups keeps LiquidGlassUiBackdropService snapshots current.
+    /// behind TransportBar or open popups keeps LumenUiBackdropService snapshots current.
     /// </summary>
     public static void RegisterScrollViewerCapture(DependencyObject? root, Action onScrolled)
     {
@@ -1735,23 +1746,38 @@ public static class WindowBackdropManager
         {
             if (node is Microsoft.UI.Xaml.Controls.ScrollViewer sv && !_hookedScrollViewers.TryGetValue(sv, out _))
             {
-                bool isPrimaryVertical = sv.VerticalScrollMode != Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
-                if (isPrimaryVertical)
+                var disabledScroll = Microsoft.UI.Xaml.Controls.ScrollMode.Disabled;
+                bool isScrollable = sv.VerticalScrollMode != disabledScroll ||
+                                    sv.HorizontalScrollMode != disabledScroll;
+                if (isScrollable)
                 {
                     _hookedScrollViewers.Add(sv, new object());
+                    double lastH = sv.HorizontalOffset;
+                    double lastV = sv.VerticalOffset;
                     sv.ViewChanging += (_, _) =>
                     {
-                        if (LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive)
+                        if (!LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.IsThemeActive)
                         {
-                            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.NotifyInteractionMoving(isPrimaryVertical ? sv : null);
+                            return;
                         }
+                        double curH = sv.HorizontalOffset;
+                        double curV = sv.VerticalOffset;
+                        if (Math.Abs(curH - lastH) < 0.25 && Math.Abs(curV - lastV) < 0.25)
+                        {
+                            return;
+                        }
+                        lastH = curH;
+                        lastV = curV;
+                        LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.NotifyInteractionMoving(sv);
                     };
                     sv.ViewChanged += (_, args) =>
                     {
+                        lastH = sv.HorizontalOffset;
+                        lastV = sv.VerticalOffset;
                         if (!args.IsIntermediate &&
-                            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive)
+                            LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.IsThemeActive)
                         {
-                            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.NotifyScrollSettled(isPrimaryVertical ? sv : null);
+                            LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.NotifyScrollSettled(sv);
                             onScrolled();
                         }
                     };
@@ -1805,80 +1831,49 @@ public static class WindowBackdropManager
         }
     }
 
-    private static Brush CreateLiquidGlassCardBrush(bool isLight)
+    private static Brush CreateLumenCardBrush(bool isLight)
     {
-        double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
-        if (!SystemAccentProvider.IsTransparencyEnabled)
+        bool transparency = SystemAccentProvider.IsTransparencyEnabled;
+        if (!transparency)
         {
-            pass = Math.Min(pass, 0.25);
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(238, 244, 246, 250)
+                : Microsoft.UI.ColorHelper.FromArgb(232, 26, 28, 36));
         }
-        double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
-        double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
 
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0.5, 0.0),
-            EndPoint = new Windows.Foundation.Point(0.5, 1.0)
-        };
-        if (isLight)
-        {
-            byte s0 = (byte)Math.Clamp((int)Math.Round(210.0 * density + 48.0 * sheen), 26, 232);
-            byte s1 = (byte)Math.Clamp((int)Math.Round(155.0 * density + 18.0 * sheen), 16, 180);
-            byte s2 = (byte)Math.Clamp((int)Math.Round(125.0 * density), 12, 150);
-            byte s3 = (byte)Math.Clamp((int)Math.Round(175.0 * density + 26.0 * sheen), 20, 200);
-            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(s0, 255, 255, 255) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.25, Color = Microsoft.UI.ColorHelper.FromArgb(s1, 252, 253, 255) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.85, Color = Microsoft.UI.ColorHelper.FromArgb(s2, 245, 248, 255) });
-            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(s3, 255, 255, 255) });
-        }
-        else
-        {
-            byte s0 = (byte)Math.Clamp((int)Math.Round(96.0 * density + 38.0 * sheen), 26, 128);
-            byte s1 = (byte)Math.Clamp((int)Math.Round(68.0 * density + 12.0 * sheen), 18, 96);
-            byte s2 = (byte)Math.Clamp((int)Math.Round(52.0 * density), 14, 76);
-            byte s3 = (byte)Math.Clamp((int)Math.Round(76.0 * density + 20.0 * sheen), 22, 108);
-            brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Microsoft.UI.ColorHelper.FromArgb(s0, 42, 46, 62) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.22, Color = Microsoft.UI.ColorHelper.FromArgb(s1, 28, 32, 46) });
-            brush.GradientStops.Add(new GradientStop { Offset = 0.85, Color = Microsoft.UI.ColorHelper.FromArgb(s2, 22, 26, 38) });
-            brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Microsoft.UI.ColorHelper.FromArgb(s3, 38, 42, 58) });
-        }
-        return brush;
+        // Pure-zero Clear Lumen: whisper neutral tint without milky or muddy vertical gradient wash.
+        return new SolidColorBrush(isLight
+            ? Microsoft.UI.ColorHelper.FromArgb(14, 248, 251, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(12, 16, 18, 26));
     }
 
-    private static Brush CreateLiquidGlassRimBrush(bool isLight) =>
-        ThemeHelper.CreateLiquidGlassFresnelRimBrush(isLight);
+    private static Brush CreateLumenRimBrush(bool isLight) =>
+        ThemeHelper.CreateLumenFresnelRimBrush(isLight);
 
-    private static Brush CreateLiquidGlassSecondaryBrush(bool isLight)
+    private static Brush CreateLumenSecondaryBrush(bool isLight)
     {
-        double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
         if (!SystemAccentProvider.IsTransparencyEnabled)
         {
-            pass = Math.Min(pass, 0.25);
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(230, 242, 245, 250)
+                : Microsoft.UI.ColorHelper.FromArgb(224, 22, 26, 36));
         }
-        double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
-        byte alpha = isLight
-            ? (byte)Math.Clamp((int)Math.Round(156.0 * density), 14, 170)
-            : (byte)Math.Clamp((int)Math.Round(112.0 * density), 16, 132);
         return new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(alpha, 246, 249, 255)
-            : Microsoft.UI.ColorHelper.FromArgb(alpha, 24, 28, 38));
+            ? Microsoft.UI.ColorHelper.FromArgb(9, 246, 249, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(9, 16, 18, 26));
     }
 
-    private static Brush CreateLiquidGlassControlBrush(bool isLight)
+    private static Brush CreateLumenControlBrush(bool isLight)
     {
-        double pass = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
         if (!SystemAccentProvider.IsTransparencyEnabled)
         {
-            pass = Math.Min(pass, 0.25);
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(238, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(232, 40, 44, 58));
         }
-        double sheen = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.SheenFactor;
-        double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
-        byte alpha = isLight
-            ? (byte)Math.Clamp((int)Math.Round(186.0 * density + 24.0 * sheen), 22, 212)
-            : (byte)Math.Clamp((int)Math.Round(124.0 * density + 18.0 * sheen), 24, 152);
         return new SolidColorBrush(isLight
-            ? Microsoft.UI.ColorHelper.FromArgb(alpha, 255, 255, 255)
-            : Microsoft.UI.ColorHelper.FromArgb(alpha, 40, 44, 58));
+            ? Microsoft.UI.ColorHelper.FromArgb(14, 255, 255, 255)
+            : Microsoft.UI.ColorHelper.FromArgb(12, 255, 255, 255));
     }
 
     #endregion

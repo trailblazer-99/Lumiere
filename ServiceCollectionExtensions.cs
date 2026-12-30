@@ -57,7 +57,17 @@ public static class ServiceCollectionExtensions
         RegisterResilientClient(services, "LumiereMusicStreaming", TimeSpan.FromSeconds(14));
         RegisterResilientClient(services, "LumiereMusicEnrichment", TimeSpan.FromSeconds(14));
         RegisterResilientClient(services, "LumiereSignaling", TimeSpan.FromSeconds(25));
-        services.AddSingleton<DiagnosticsBundleService>();
+        RegisterResilientClient(services, "LumiereTwitchAuth", TimeSpan.FromSeconds(15));
+        RegisterResilientClient(services, "LumiereTwitchApi", TimeSpan.FromSeconds(15));
+        RegisterResilientClient(services, "LumiereYouTubeAuth", TimeSpan.FromSeconds(15));
+        RegisterResilientClient(services, "LumiereYouTubeApi", TimeSpan.FromSeconds(15));
+        RegisterResilientClient(services, "LumiereLumenArtwork", TimeSpan.FromSeconds(8));
+        RegisterResilientClient(services, "LumiereDeepLink", TimeSpan.FromSeconds(6));
+        services.AddSingleton<MemoryDiagnosticsService>();
+        services.AddSingleton<DiagnosticsBundleService>(sp => new DiagnosticsBundleService(
+            sp.GetService<ISettingsService>(),
+            logDirectory: null,
+            memoryDiagnostics: sp.GetService<MemoryDiagnosticsService>()));
 
         // ── Core Services (Singletons) ──────────────────────────────
         services.AddSingleton<ConfigService>();
@@ -101,6 +111,41 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<StreamingLibraryService>();
         services.AddSingleton<IStreamingLibraryService>(sp => sp.GetRequiredService<StreamingLibraryService>());
+
+        services.AddSingleton<TwitchAuthService>();
+        services.AddSingleton<ITwitchAuthService>(sp => sp.GetRequiredService<TwitchAuthService>());
+
+        services.AddSingleton<TwitchService>();
+        services.AddSingleton<ITwitchService>(sp => sp.GetRequiredService<TwitchService>());
+
+        services.AddSingleton<TwitchThirdPartyEmoteService>();
+
+        services.AddSingleton<TwitchChatService>();
+        services.AddSingleton<ITwitchChatService>(sp => sp.GetRequiredService<TwitchChatService>());
+
+        services.AddSingleton<TwitchLocalStore>();
+        services.AddSingleton<ITwitchLocalStore>(sp => sp.GetRequiredService<TwitchLocalStore>());
+
+        services.AddSingleton<TwitchLiveMonitorService>();
+        services.AddSingleton<ITwitchNotificationService>(sp => sp.GetRequiredService<TwitchLiveMonitorService>());
+
+        services.AddSingleton<YouTubeLocalStore>();
+        services.AddSingleton<IYouTubeLocalStore>(sp => sp.GetRequiredService<YouTubeLocalStore>());
+
+        services.AddSingleton<YouTubeQuotaTracker>();
+        services.AddSingleton<IYouTubeQuotaTracker>(sp => sp.GetRequiredService<YouTubeQuotaTracker>());
+
+        services.AddSingleton<YouTubeAuthService>(sp => new YouTubeAuthService(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<ISettingsService>(),
+            quotaTracker: sp.GetRequiredService<IYouTubeQuotaTracker>()));
+        services.AddSingleton<IYouTubeAuthService>(sp => sp.GetRequiredService<YouTubeAuthService>());
+
+        services.AddSingleton<YouTubeService>();
+        services.AddSingleton<IYouTubeService>(sp => sp.GetRequiredService<YouTubeService>());
+
+        services.AddSingleton<YouTubeLiveChatService>();
+        services.AddSingleton<IYouTubeLiveChatService>(sp => sp.GetRequiredService<YouTubeLiveChatService>());
 
         services.AddSingleton<WatchmodeSyncService>();
         services.AddSingleton<IWatchmodeSyncService>(sp => sp.GetRequiredService<WatchmodeSyncService>());
@@ -207,6 +252,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<StreamingTvShowsViewModel>();
         services.AddSingleton<StreamingMusicViewModel>();
         services.AddSingleton<StreamingSportsViewModel>();
+        services.AddSingleton<TwitchViewModel>();
+        services.AddSingleton<YouTubeViewModel>();
         // Transient per StreamingDetailsPage so chained Filmography/Similar navigations never share or cancel each other's load state.
         services.AddTransient<StreamingDetailsViewModel>();
         services.AddTransient<StreamingMusicDetailsViewModel>();

@@ -452,10 +452,10 @@ public sealed partial class MainWindow
                 MiniPlayerGrid.Visibility = Visibility.Collapsed;
                 MiniPlayerGrid.IsHitTestVisible = false;
             }
-            RefreshMiniPlayerGlassyChrome();
-            if (AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass && !IsVideoPlaybackActive)
+            RefreshMiniPlayerLumenChrome();
+            if (AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen && !IsVideoPlaybackActive)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(LiquidGlassCaptureHost, 32);
+                Services.Display.LumenUiBackdropService.Instance.ScheduleCapture(LumenCaptureHost, 32);
             }
             if (MiniOverlayControls != null)
             {

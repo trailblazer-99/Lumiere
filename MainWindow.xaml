@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Window
     x:Class="LumiereMediaPlayer.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -9,6 +9,7 @@
     xmlns:local="using:LumiereMediaPlayer"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
+    xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
     mc:Ignorable="d"
     Title="Lumière Media Player">
 
@@ -29,6 +30,15 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+
+        <!-- Base GPU canvas for Lumen Desktop (wallpaper) & Live Desktop refraction modes -->
+        <Border
+            x:Name="LumenBackgroundHost"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            Canvas.ZIndex="-2"
+            IsHitTestVisible="False"
+            Visibility="Collapsed" />
 
         <!-- Left Pane Navigation and Content Frame -->
         <NavigationView
@@ -742,6 +752,75 @@
                     PointerPressed="OnNavItemPointerPressed"
 
                     Tapped="OnStreamingNavItemTapped">
+                    <NavigationViewItem.Template>
+                        <ControlTemplate TargetType="NavigationViewItem">
+                            <Grid x:Name="NVIRootGrid">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="ItemOnNavigationViewListPositionStates">
+                                        <VisualState x:Name="OnLeftNavigation">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavigationViewItemPresenter.Style" Value="{StaticResource MUX_NavigationViewItemPresenterStyleWhenOnLeftPane}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="OnTopNavigationPrimary">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavigationViewItemPresenter.Margin" Value="{ThemeResource TopNavigationViewItemMargin}" />
+                                                <Setter Target="NavigationViewItemPresenter.Style" Value="{StaticResource MUX_NavigationViewItemPresenterStyleWhenOnTopPane}" />
+                                                <Setter Target="ChildrenFlyout.Placement" Value="BottomEdgeAlignedLeft" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="OnTopNavigationOverflow">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavigationViewItemPresenter.Style" Value="{StaticResource MUX_NavigationViewItemPresenterStyleWhenOnTopPaneOverflow}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <primitives:NavigationViewItemPresenter
+                                    x:Name="NavigationViewItemPresenter"
+                                    Icon="{TemplateBinding Icon}"
+                                    InfoBadge="{TemplateBinding InfoBadge}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    Padding="{TemplateBinding Padding}"
+                                    Foreground="{TemplateBinding Foreground}"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    UseSystemFocusVisuals="{TemplateBinding UseSystemFocusVisuals}"
+                                    VerticalAlignment="{TemplateBinding VerticalAlignment}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                                    Content="{TemplateBinding Content}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    IsTabStop="False"
+                                    Control.IsTemplateFocusTarget="True" />
+                                <!-- Eagerly realize NavigationViewItemMenuItemsHost (omitting x:Load="False") so child items
+                                     always expand reliably in Windows App SDK 2.7.2 without staying permanently unloaded. -->
+                                <ItemsRepeater
+                                    x:Name="NavigationViewItemMenuItemsHost"
+                                    Grid.Row="1"
+                                    Visibility="Collapsed">
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Orientation="Vertical" />
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
+                                <FlyoutBase.AttachedFlyout>
+                                    <Flyout x:Name="ChildrenFlyout" Placement="RightEdgeAlignedTop">
+                                        <Grid x:Name="FlyoutRootGrid">
+                                            <Grid x:Name="FlyoutContentGrid" />
+                                        </Grid>
+                                    </Flyout>
+                                </FlyoutBase.AttachedFlyout>
+                            </Grid>
+                        </ControlTemplate>
+                    </NavigationViewItem.Template>
                     <NavigationViewItem.Icon>
                         <FontIcon
                             x:Name="StreamingNavIcon"
@@ -1215,7 +1294,7 @@
                             Foreground="White"
                             PointerEntered="OnFullscreenSchemeButtonPointerEntered"
                             PointerExited="OnFullscreenSchemeButtonPointerExited"
-                            ToolTipService.ToolTip="Controls appearance (Acrylic / Transparent / Glassy)">
+                            ToolTipService.ToolTip="Controls appearance (Acrylic / Transparent • Native / Lumen)">
                             <Button.Resources>
                                 <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />

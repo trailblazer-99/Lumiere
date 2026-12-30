@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
+using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.ViewModels.Settings;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -12,7 +14,7 @@ namespace LumiereMediaPlayer.Controls;
 
 /// <summary>
 /// Standalone modular selector switching fullscreen controls strictly between
-/// Acrylic, Transparent, and Glassy across Settings and the live Fullscreen player.
+/// Acrylic, Transparent, and Lumen across Settings and the live Fullscreen player.
 /// </summary>
 public sealed partial class FullscreenSchemeControl : UserControl
 {
@@ -32,6 +34,9 @@ public sealed partial class FullscreenSchemeControl : UserControl
     public AppearanceSettingsViewModel ViewModel => AppServices.SettingsViewModel.Appearance;
 
     private PropertyChangedEventHandler? _vmChangedHandler;
+    private EventHandler? _settingsChangedHandler;
+    private EventHandler? _advancedColorChangedHandler;
+    private EventHandler<HdrStateChangedEventArgs>? _hdrStateChangedHandler;
 
     public FullscreenSchemeControl()
     {
@@ -56,6 +61,24 @@ public sealed partial class FullscreenSchemeControl : UserControl
             _vmChangedHandler = OnViewModelPropertyChanged;
             ViewModel.PropertyChanged += _vmChangedHandler;
         }
+        if (App.Services != null)
+        {
+            if (_settingsChangedHandler == null)
+            {
+                _settingsChangedHandler = (_, _) => DispatcherQueue?.TryEnqueue(SyncSelectionVisuals);
+                AppServices.Settings.SettingsChanged += _settingsChangedHandler;
+            }
+            if (_advancedColorChangedHandler == null)
+            {
+                _advancedColorChangedHandler = (_, _) => DispatcherQueue?.TryEnqueue(SyncSelectionVisuals);
+                AppServices.DisplayManager.AdvancedColorInfoChanged += _advancedColorChangedHandler;
+            }
+            if (_hdrStateChangedHandler == null && App.Services.GetService(typeof(IHdrPipelineService)) is IHdrPipelineService hdrPipeline)
+            {
+                _hdrStateChangedHandler = (_, _) => DispatcherQueue?.TryEnqueue(SyncSelectionVisuals);
+                hdrPipeline.HdrStateChanged += _hdrStateChangedHandler;
+            }
+        }
         UpdateLayoutMode();
         SyncSelectionVisuals();
     }
@@ -67,15 +90,36 @@ public sealed partial class FullscreenSchemeControl : UserControl
             ViewModel.PropertyChanged -= _vmChangedHandler;
             _vmChangedHandler = null;
         }
+        if (App.Services != null)
+        {
+            if (_settingsChangedHandler != null)
+            {
+                AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
+                _settingsChangedHandler = null;
+            }
+            if (_advancedColorChangedHandler != null)
+            {
+                AppServices.DisplayManager.AdvancedColorInfoChanged -= _advancedColorChangedHandler;
+                _advancedColorChangedHandler = null;
+            }
+            if (_hdrStateChangedHandler != null)
+            {
+                if (App.Services.GetService(typeof(IHdrPipelineService)) is IHdrPipelineService hdrPipeline)
+                {
+                    hdrPipeline.HdrStateChanged -= _hdrStateChangedHandler;
+                }
+                _hdrStateChangedHandler = null;
+            }
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppearanceSettingsViewModel.SelectedFullscreenControlsScheme)
             or nameof(AppearanceSettingsViewModel.SelectedFullscreenControlsSchemeIndex)
-            or nameof(AppearanceSettingsViewModel.SelectedGlassyPreset)
-            or nameof(AppearanceSettingsViewModel.SelectedGlassyPresetIndex)
-            or nameof(AppearanceSettingsViewModel.IsLiquidGlassParametersVisible)
+            or nameof(AppearanceSettingsViewModel.SelectedLumenPreset)
+            or nameof(AppearanceSettingsViewModel.SelectedLumenPresetIndex)
+            or nameof(AppearanceSettingsViewModel.IsLumenParametersVisible)
             or nameof(AppearanceSettingsViewModel.SelectedAccentColor)
             or nameof(AppearanceSettingsViewModel.CurrentAccentColor))
         {
@@ -102,7 +146,7 @@ public sealed partial class FullscreenSchemeControl : UserControl
         FullscreenControlsScheme next = tag switch
         {
             "Transparent" => FullscreenControlsScheme.Transparent,
-            "Glassy" => FullscreenControlsScheme.Glassy,
+            "Lumen" => FullscreenControlsScheme.Lumen,
             _ => FullscreenControlsScheme.Acrylic
         };
 
@@ -116,71 +160,35 @@ public sealed partial class FullscreenSchemeControl : UserControl
         }
     }
 
-    private void OnGlassyPresetButtonClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not FrameworkElement { Tag: string tag }) return;
-        GlassyStylePreset next = tag switch
-        {
-            "Balanced" => GlassyStylePreset.Balanced,
-            "Frosted" => GlassyStylePreset.Frosted,
-            _ => GlassyStylePreset.Crystal
-        };
-
-        if (ViewModel.SelectedGlassyPreset != next)
-        {
-            ViewModel.SelectedGlassyPreset = next;
-        }
-        else
-        {
-            SyncSelectionVisuals();
-        }
-    }
-
     public void SyncSelectionVisuals()
     {
         var scheme = ViewModel?.SelectedFullscreenControlsScheme ?? FullscreenControlsScheme.Acrylic;
 
         if (FullAcrylicButton != null) FullAcrylicButton.IsChecked = scheme == FullscreenControlsScheme.Acrylic;
         if (FullTransparentButton != null) FullTransparentButton.IsChecked = scheme == FullscreenControlsScheme.Transparent;
-        if (FullGlassyButton != null) FullGlassyButton.IsChecked = scheme == FullscreenControlsScheme.Glassy;
+        if (FullLumenButton != null) FullLumenButton.IsChecked = scheme == FullscreenControlsScheme.Lumen;
 
         if (CompactAcrylicButton != null) CompactAcrylicButton.IsChecked = scheme == FullscreenControlsScheme.Acrylic;
         if (CompactTransparentButton != null) CompactTransparentButton.IsChecked = scheme == FullscreenControlsScheme.Transparent;
-        if (CompactGlassyButton != null) CompactGlassyButton.IsChecked = scheme == FullscreenControlsScheme.Glassy;
+        if (CompactLumenButton != null) CompactLumenButton.IsChecked = scheme == FullscreenControlsScheme.Lumen;
 
         if (CompactSchemeStatusText != null)
         {
             CompactSchemeStatusText.Text = scheme switch
             {
                 FullscreenControlsScheme.Transparent => "Transparent",
-                FullscreenControlsScheme.Glassy => "Glassy",
+                FullscreenControlsScheme.Lumen => "Lumen",
                 _ => "Acrylic"
             };
         }
 
-        var preset = ViewModel?.SelectedGlassyPreset ?? GlassyStylePreset.Crystal;
-        string presetDesc = ViewModel?.SelectedGlassyPresetDescription ?? "Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen.";
-        bool showFullPreset = !CompactLayout && (ViewModel?.IsLiquidGlassParametersVisible == true);
+        string pipelineText = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            App.Services != null ? AppServices.Settings?.Current : null,
+            App.Services != null ? AppServices.DisplayManager : null,
+            App.Services?.GetService(typeof(IHdrPipelineService)) as IHdrPipelineService,
+            scheme);
 
-        if (FullGlassyPresetGrid != null)
-        {
-            FullGlassyPresetGrid.Visibility = showFullPreset ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (FullPresetCrystalButton != null) FullPresetCrystalButton.IsChecked = preset == GlassyStylePreset.Crystal;
-        if (FullPresetBalancedButton != null) FullPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
-        if (FullPresetFrostedButton != null) FullPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
-        if (FullGlassyPresetDescriptionText != null) FullGlassyPresetDescriptionText.Text = presetDesc;
-
-        if (CompactPresetCrystalButton != null) CompactPresetCrystalButton.IsChecked = preset == GlassyStylePreset.Crystal;
-        if (CompactPresetBalancedButton != null) CompactPresetBalancedButton.IsChecked = preset == GlassyStylePreset.Balanced;
-        if (CompactPresetFrostedButton != null) CompactPresetFrostedButton.IsChecked = preset == GlassyStylePreset.Frosted;
-        if (CompactGlassyPresetDescriptionText != null) CompactGlassyPresetDescriptionText.Text = presetDesc;
-
-        if (CompactPresetPanel != null)
-        {
-            CompactPresetPanel.Visibility = (CompactLayout && scheme == FullscreenControlsScheme.Glassy)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
+        if (FullPipelineStatusText != null) FullPipelineStatusText.Text = pipelineText;
+        if (CompactPipelineStatusText != null) CompactPipelineStatusText.Text = pipelineText;
     }
 }

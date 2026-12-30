@@ -10,6 +10,7 @@ namespace LumiereMediaPlayer.Pages;
 public sealed partial class LumexSettingsPage : Page
 {
     private bool _subscribed;
+    private Controls.LumenPageSceneHost? _sceneHost;
     public LumexViewModel ViewModel { get; }
 
     public LumexSettingsPage()
@@ -17,6 +18,7 @@ public sealed partial class LumexSettingsPage : Page
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => SettingsScrollViewer);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -40,6 +42,7 @@ public sealed partial class LumexSettingsPage : Page
                 _subscribed = true;
             }
             AttachRepeaters();
+            _sceneHost?.Attach();
             SettingsStatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
         }
@@ -51,6 +54,7 @@ public sealed partial class LumexSettingsPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        _sceneHost?.Detach();
         DetachRepeaters();
         if (_subscribed)
         {

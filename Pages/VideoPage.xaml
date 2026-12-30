@@ -392,12 +392,12 @@
                         </Grid>
                     </Border>
 
-                    <!-- HDR Status Badge -->
+                    <!-- HDR Status Badge (anchored top-left inside active video chrome to stay off bottom letterbox bars) -->
                     <Border
                         x:Name="HdrStatusBadge"
                         HorizontalAlignment="Left"
-                        VerticalAlignment="Bottom"
-                        Margin="16"
+                        VerticalAlignment="Top"
+                        Margin="16,58,16,16"
                         Padding="8,4"
                         CornerRadius="4"
                         Visibility="{x:Bind ViewModel.HdrBadgeVisibility, Mode=OneWay}"

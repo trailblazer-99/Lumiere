@@ -19,34 +19,34 @@ public class Phase2And3BehavioralTests
 {
     private const double Epsilon = 1e-6;
 
-    // ── GlassyPopupPolicy ───────────────────────────────────────────────────
+    // ── LumenPopupPolicy ───────────────────────────────────────────────────
 
     [TestMethod]
-    public void GlassyPopupPolicy_NonGlassyOrBypassConditions_DisablesAdaptiveGlass()
+    public void LumenPopupPolicy_NonLumenOrBypassConditions_DisablesAdaptiveGlass()
     {
-        var nonGlassyLight = GlassyPopupPolicy.Resolve(
+        var nonLumenLight = LumenPopupPolicy.Resolve(
             AppThemeBackdrop.Mica,
-            GlassyStylePreset.Balanced,
+            LumenStylePreset.Balanced,
             isFullscreenPresentationActive: false,
             isHighContrastActive: false,
             isTransparencyEnabled: true,
             appIsLight: true,
-            GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian);
+            LumenPopupPolicy.PopupBackdropMode.SmokedObsidian);
 
-        Assert.IsFalse(nonGlassyLight.UseDarkTheme);
-        Assert.IsFalse(nonGlassyLight.ForceDarkSmokedGlass);
-        Assert.AreEqual(0.0, nonGlassyLight.ReadabilityLift, Epsilon);
-        Assert.AreEqual(0.0, nonGlassyLight.MinimumBlurRadiusDip, Epsilon);
-        Assert.IsFalse(nonGlassyLight.IsAdaptiveOverride);
+        Assert.IsFalse(nonLumenLight.UseDarkTheme);
+        Assert.IsFalse(nonLumenLight.ForceDarkSmokedGlass);
+        Assert.AreEqual(0.0, nonLumenLight.ReadabilityLift, Epsilon);
+        Assert.AreEqual(0.0, nonLumenLight.MinimumBlurRadiusDip, Epsilon);
+        Assert.IsFalse(nonLumenLight.IsAdaptiveOverride);
 
-        var fullscreen = GlassyPopupPolicy.Resolve(
-            AppThemeBackdrop.LiquidGlass,
-            GlassyStylePreset.Balanced,
+        var fullscreen = LumenPopupPolicy.Resolve(
+            AppThemeBackdrop.Lumen,
+            LumenStylePreset.Balanced,
             isFullscreenPresentationActive: true,
             isHighContrastActive: false,
             isTransparencyEnabled: true,
             appIsLight: true,
-            GlassyPopupPolicy.PopupBackdropMode.TextFrost);
+            LumenPopupPolicy.PopupBackdropMode.TextFrost);
 
         Assert.IsTrue(fullscreen.UseDarkTheme, "Fullscreen popups must always resolve to dark theme.");
         Assert.IsFalse(fullscreen.ForceDarkSmokedGlass);
@@ -54,27 +54,27 @@ public class Phase2And3BehavioralTests
         Assert.AreEqual(0.0, fullscreen.MinimumBlurRadiusDip, Epsilon);
         Assert.IsFalse(fullscreen.IsAdaptiveOverride);
 
-        var highContrast = GlassyPopupPolicy.Resolve(
-            AppThemeBackdrop.LiquidGlass,
-            GlassyStylePreset.Frosted,
+        var highContrast = LumenPopupPolicy.Resolve(
+            AppThemeBackdrop.Lumen,
+            LumenStylePreset.Frosted,
             isFullscreenPresentationActive: false,
             isHighContrastActive: true,
             isTransparencyEnabled: true,
             appIsLight: false,
-            GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian);
+            LumenPopupPolicy.PopupBackdropMode.SmokedObsidian);
 
         Assert.IsTrue(highContrast.UseDarkTheme);
         Assert.AreEqual(0.0, highContrast.ReadabilityLift, Epsilon);
         Assert.AreEqual(0.0, highContrast.MinimumBlurRadiusDip, Epsilon);
 
-        var reducedTransparency = GlassyPopupPolicy.Resolve(
-            AppThemeBackdrop.LiquidGlass,
-            GlassyStylePreset.Frosted,
+        var reducedTransparency = LumenPopupPolicy.Resolve(
+            AppThemeBackdrop.Lumen,
+            LumenStylePreset.Frosted,
             isFullscreenPresentationActive: false,
             isHighContrastActive: false,
             isTransparencyEnabled: false,
             appIsLight: true,
-            GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian);
+            LumenPopupPolicy.PopupBackdropMode.SmokedObsidian);
 
         Assert.IsFalse(reducedTransparency.UseDarkTheme);
         Assert.AreEqual(0.0, reducedTransparency.ReadabilityLift, Epsilon);
@@ -84,13 +84,13 @@ public class Phase2And3BehavioralTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public void GlassyPopupPolicy_CrystalPreset_NeverAppliesLiftOrAdaptiveOverride(bool appIsLight)
+    public void LumenPopupPolicy_CrystalPreset_NeverAppliesLiftOrAdaptiveOverride(bool appIsLight)
     {
-        foreach (GlassyPopupPolicy.PopupBackdropMode mode in Enum.GetValues<GlassyPopupPolicy.PopupBackdropMode>())
+        foreach (LumenPopupPolicy.PopupBackdropMode mode in Enum.GetValues<LumenPopupPolicy.PopupBackdropMode>())
         {
-            var decision = GlassyPopupPolicy.Resolve(
-                AppThemeBackdrop.LiquidGlass,
-                GlassyStylePreset.Crystal,
+            var decision = LumenPopupPolicy.Resolve(
+                AppThemeBackdrop.Lumen,
+                LumenStylePreset.Crystal,
                 isFullscreenPresentationActive: false,
                 isHighContrastActive: false,
                 isTransparencyEnabled: true,
@@ -106,59 +106,30 @@ public class Phase2And3BehavioralTests
     }
 
     [TestMethod]
-    [DataRow(true, 0.55)]
-    [DataRow(false, 0.45)]
-    public void GlassyPopupPolicy_FrostedPreset_AppliesConstantDiffusionAndBlur(bool appIsLight, double expectedLift)
+    [DataRow(true)]
+    [DataRow(false)]
+    public void LumenPopupPolicy_PureZeroClearLumen_NeverAppliesLiftBlurOrOverride(bool appIsLight)
     {
-        foreach (GlassyPopupPolicy.PopupBackdropMode mode in Enum.GetValues<GlassyPopupPolicy.PopupBackdropMode>())
+        foreach (LumenStylePreset preset in Enum.GetValues<LumenStylePreset>())
         {
-            var decision = GlassyPopupPolicy.Resolve(
-                AppThemeBackdrop.LiquidGlass,
-                GlassyStylePreset.Frosted,
-                isFullscreenPresentationActive: false,
-                isHighContrastActive: false,
-                isTransparencyEnabled: true,
-                appIsLight,
-                mode);
+            foreach (LumenPopupPolicy.PopupBackdropMode mode in Enum.GetValues<LumenPopupPolicy.PopupBackdropMode>())
+            {
+                var decision = LumenPopupPolicy.Resolve(
+                    AppThemeBackdrop.Lumen,
+                    preset,
+                    isFullscreenPresentationActive: false,
+                    isHighContrastActive: false,
+                    isTransparencyEnabled: true,
+                    appIsLight,
+                    mode);
 
-            Assert.AreEqual(!appIsLight, decision.UseDarkTheme);
-            Assert.IsFalse(decision.ForceDarkSmokedGlass);
-            Assert.AreEqual(expectedLift, decision.ReadabilityLift, Epsilon);
-            Assert.AreEqual(16.0, decision.MinimumBlurRadiusDip, Epsilon);
-            Assert.IsFalse(decision.IsAdaptiveOverride);
+                Assert.AreEqual(!appIsLight, decision.UseDarkTheme);
+                Assert.IsFalse(decision.ForceDarkSmokedGlass);
+                Assert.AreEqual(0.0, decision.ReadabilityLift, Epsilon);
+                Assert.AreEqual(0.0, decision.MinimumBlurRadiusDip, Epsilon);
+                Assert.IsFalse(decision.IsAdaptiveOverride);
+            }
         }
-    }
-
-    [TestMethod]
-    [DataRow(true, GlassyPopupPolicy.PopupBackdropMode.ClearCrystal, false, false, 0.0, 0.0, false)]
-    [DataRow(true, GlassyPopupPolicy.PopupBackdropMode.TextFrost, false, false, 0.45, 7.5, false)]
-    [DataRow(true, GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian, true, true, 0.90, 8.0, true)]
-    [DataRow(false, GlassyPopupPolicy.PopupBackdropMode.ClearCrystal, true, false, 0.0, 0.0, false)]
-    [DataRow(false, GlassyPopupPolicy.PopupBackdropMode.TextFrost, true, false, 0.38, 7.5, false)]
-    [DataRow(false, GlassyPopupPolicy.PopupBackdropMode.SmokedObsidian, true, false, 0.65, 7.5, true)]
-    public void GlassyPopupPolicy_BalancedPreset_AdaptsAcrossLightDarkAndProbeModes(
-        bool appIsLight,
-        GlassyPopupPolicy.PopupBackdropMode probeMode,
-        bool expectedDark,
-        bool expectedForceSmoked,
-        double expectedLift,
-        double expectedMinBlur,
-        bool expectedAdaptiveOverride)
-    {
-        var decision = GlassyPopupPolicy.Resolve(
-            AppThemeBackdrop.LiquidGlass,
-            GlassyStylePreset.Balanced,
-            isFullscreenPresentationActive: false,
-            isHighContrastActive: false,
-            isTransparencyEnabled: true,
-            appIsLight,
-            probeMode);
-
-        Assert.AreEqual(expectedDark, decision.UseDarkTheme);
-        Assert.AreEqual(expectedForceSmoked, decision.ForceDarkSmokedGlass);
-        Assert.AreEqual(expectedLift, decision.ReadabilityLift, Epsilon);
-        Assert.AreEqual(expectedMinBlur, decision.MinimumBlurRadiusDip, Epsilon);
-        Assert.AreEqual(expectedAdaptiveOverride, decision.IsAdaptiveOverride);
     }
 
     // ── HoverIntentPolicy ───────────────────────────────────────────────────
@@ -210,10 +181,10 @@ public class Phase2And3BehavioralTests
         adapter.UpdateTransportBarHeightSpacing();
         adapter.RefreshMicaThemeAccentSurfaces();
         adapter.ApplyBackdrop(AppThemeBackdrop.Mica);
-        await adapter.ApplyLiquidGlassRefractionPreferenceAsync(true);
+        await adapter.ApplyLumenRefractionPreferenceAsync(true);
         adapter.ApplyFullscreenSpecularTheming(false, force: true);
         adapter.ApplyFullscreenSchemeVisuals();
-        adapter.ApplyGlassyPresetVisuals();
+        adapter.ApplyLumenPresetVisuals();
         adapter.ApplyFactoryResetChrome(new AppSettings());
         adapter.ShowBottomToast("Title", "Subtitle");
         adapter.ShowUpdateNotification(new AppUpdateInfo());
@@ -254,7 +225,7 @@ public class Phase2And3BehavioralTests
         var settings = new AppSettings
         {
             BackdropType = AppThemeBackdrop.Mica,
-            GlassyPreset = GlassyStylePreset.Balanced,
+            LumenPreset = LumenStylePreset.Balanced,
             CardOrientation = CardOrientation.Horizontal
         };
         var mockSettings = new Mock<ISettingsService>();
@@ -263,13 +234,13 @@ public class Phase2And3BehavioralTests
 
         using var vm = new AppearanceSettingsViewModel(mockSettings.Object, mockChrome.Object);
 
-        vm.SelectedBackdrop = AppThemeBackdrop.LiquidGlass;
-        mockChrome.Verify(c => c.ApplyBackdrop(AppThemeBackdrop.LiquidGlass), Times.Once);
-        mockChrome.Verify(c => c.ApplyLiquidGlassRefractionPreferenceAsync(It.IsAny<bool>()), Times.Once);
+        vm.SelectedBackdrop = AppThemeBackdrop.Lumen;
+        mockChrome.Verify(c => c.ApplyBackdrop(AppThemeBackdrop.Lumen), Times.Once);
+        mockChrome.Verify(c => c.ApplyLumenRefractionPreferenceAsync(It.IsAny<bool>()), Times.Once);
         mockChrome.Verify(c => c.RefreshTransportBarTheme(), Times.Once);
 
-        vm.SelectedGlassyPreset = GlassyStylePreset.Frosted;
-        mockChrome.Verify(c => c.ApplyGlassyPresetVisuals(), Times.Once);
+        vm.SelectedLumenPreset = LumenStylePreset.Frosted;
+        mockChrome.Verify(c => c.ApplyLumenPresetVisuals(), Times.Once);
 
         vm.SelectedCardOrientation = CardOrientation.Vertical;
         mockChrome.Verify(c => c.RefreshMiniArtworkAndDimensions(), Times.Once);

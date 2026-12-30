@@ -420,11 +420,13 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
     {
         using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         readTimeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
-        byte[] buffer = new byte[8192];
-        int total = 0;
-        while (total < buffer.Length)
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(8192);
+        try
         {
-            int n = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), readTimeoutCts.Token).ConfigureAwait(false);
+        int total = 0;
+        while (total < 8192)
+        {
+            int n = await stream.ReadAsync(buffer.AsMemory(total, 8192 - total), readTimeoutCts.Token).ConfigureAwait(false);
             if (n <= 0)
             {
                 return null;
@@ -494,6 +496,11 @@ public sealed class LoopbackRangeHttpServer : ILocalHttpStreamBridge
         }
 
         return null;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private bool IsAllowedLoopbackHost(string? hostHeader)

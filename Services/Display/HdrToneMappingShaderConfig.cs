@@ -273,14 +273,33 @@ internal static class HdrToneMappingCoordinator
         IDisplayManager? displayManager,
         IHdrPipelineService? hdrPipeline)
     {
+        bool glassActive = LumenVideoFrameService.IsLumenEnabledForVideo
+                        || LumenVideoFrameService.IsFullscreenAcrylicVideoActive;
+        return DescribeVideoPipelineCore(settings, displayManager, hdrPipeline, glassActive);
+    }
+
+    internal static string DescribeFullscreenSchemePipeline(
+        AppSettings? settings,
+        IDisplayManager? displayManager,
+        IHdrPipelineService? hdrPipeline,
+        FullscreenControlsScheme schemeOverride)
+    {
+        bool glassActive = schemeOverride != FullscreenControlsScheme.Transparent;
+        return DescribeVideoPipelineCore(settings, displayManager, hdrPipeline, glassActive);
+    }
+
+    private static string DescribeVideoPipelineCore(
+        AppSettings? settings,
+        IDisplayManager? displayManager,
+        IHdrPipelineService? hdrPipeline,
+        bool glassActive)
+    {
         if (settings == null || displayManager == null)
         {
             return "Standard Display Pipeline";
         }
 
         bool isContentHdr = hdrPipeline != null && !string.Equals(hdrPipeline.ContentFormatLabel, "SDR", StringComparison.OrdinalIgnoreCase);
-        bool glassActive = LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo
-                        || LiquidGlassVideoFrameService.IsFullscreenAcrylicVideoActive;
         bool shaderNeeded = glassActive
                          || RequiresToneMappingShaderOutsideGlass(settings, isContentHdr, displayManager.IsHdrActive || displayManager.CanStreamHdr);
 
@@ -292,12 +311,12 @@ internal static class HdrToneMappingCoordinator
                 ? $" • {curve} when HDR plays"
                 : string.Empty;
             if (displayManager.IsHdrActive)
-                return $"Native Hardware MPO • True HDR ({displayManager.MaxLuminanceInNits:F0} nits){selectedCurveNote}";
+                return $"Native • True HDR ({displayManager.MaxLuminanceInNits:F0} nits){selectedCurveNote}";
             if (displayManager.IsHdrStreamingCapableOnly)
-                return $"Native Hardware MPO • Windows HDR Video Streaming ({displayManager.MaxLuminanceInNits:F0} nits EDR){selectedCurveNote}";
+                return $"Native • Windows HDR Video Streaming ({displayManager.MaxLuminanceInNits:F0} nits EDR){selectedCurveNote}";
             if (displayManager.IsWcgActive)
-                return $"Native Hardware MPO • Wide Color Gamut{selectedCurveNote}";
-            return $"Native Hardware MPO • SDR ({displayManager.SdrWhiteLevelInNits:F0} nits){selectedCurveNote}";
+                return $"Native • Wide Color Gamut{selectedCurveNote}";
+            return $"Native • SDR ({displayManager.SdrWhiteLevelInNits:F0} nits){selectedCurveNote}";
         }
 
         bool wcgActive = displayManager.IsWcgActive;
@@ -318,7 +337,7 @@ internal static class HdrToneMappingCoordinator
 
         if (displayManager.IsHdrStreamingCapableOnly)
         {
-            return $"GPU 8-bit SDR Shader ({curve}; use Transparent + Display-Adaptive for Hardware EDR)";
+            return $"GPU 8-bit SDR Shader ({curve}; use Transparent + Display-Adaptive for Native EDR)";
         }
 
         return $"GPU 8-bit SDR Shader ({curve} → {displayManager.SdrWhiteLevelInNits:F0} nits sRGB)";

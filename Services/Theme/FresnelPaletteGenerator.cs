@@ -670,7 +670,7 @@ public static class FresnelPaletteGenerator
             if (ThemeHelper.IsFullscreenPresentationActive &&
                 ThemeHelper.GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent)
             {
-                // Fullscreen Acrylic and Glassy do not use scene-tinted XAML specular borders.
+                // Fullscreen Acrylic and Lumen do not use scene-tinted XAML specular borders.
                 return;
             }
 
@@ -698,7 +698,7 @@ public static class FresnelPaletteGenerator
 
                 string path = currentTrack.SourcePath;
                 Color? color = null;
-                if (Display.LiquidGlassVideoFrameService.Instance.TrySampleLiveSceneChromaPixels(out byte[]? liveBgra) && liveBgra != null)
+                if (Display.LumenVideoFrameService.Instance.TrySampleLiveSceneChromaPixels(out byte[]? liveBgra) && liveBgra != null)
                 {
                     color = ExtractDominantChromaFromBgra(liveBgra, 32, 18);
                 }

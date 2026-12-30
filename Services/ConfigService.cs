@@ -42,6 +42,13 @@ namespace LumiereMediaPlayer.Services
 
                         // TMDB API settings
                         if (!string.IsNullOrEmpty(loadedConfig.TmdbApiKey)) _config.TmdbApiKey = loadedConfig.TmdbApiKey;
+
+                        // Twitch Public Client settings (no client secret)
+                        if (!string.IsNullOrEmpty(loadedConfig.TwitchClientId)) _config.TwitchClientId = loadedConfig.TwitchClientId;
+                        if (!string.IsNullOrEmpty(loadedConfig.TwitchEmbedHostUrl)) _config.TwitchEmbedHostUrl = loadedConfig.TwitchEmbedHostUrl;
+
+                        // YouTube Public Embed Shim settings (no client secret / API key)
+                        if (!string.IsNullOrEmpty(loadedConfig.YouTubeEmbedHostUrl)) _config.YouTubeEmbedHostUrl = loadedConfig.YouTubeEmbedHostUrl;
                     }
                 }
             }

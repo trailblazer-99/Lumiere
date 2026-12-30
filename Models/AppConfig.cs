@@ -15,5 +15,12 @@ namespace LumiereMediaPlayer.Models
 
         // TMDB API Credentials (Optional)
         public string? TmdbApiKey { get; set; }
+
+        // Twitch Public Client Configuration (Device Code Grant — NO client secret)
+        public string? TwitchClientId { get; set; }
+        public string TwitchEmbedHostUrl { get; set; } = "https://trailblazer-99.github.io/Lumiere/embed/twitch.html";
+
+        // YouTube Public Embed Shim Configuration (NO client secret / API key committed)
+        public string YouTubeEmbedHostUrl { get; set; } = "https://trailblazer-99.github.io/Lumiere/embed/youtube.html";
     }
 }

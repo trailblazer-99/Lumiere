@@ -21,6 +21,7 @@ public sealed partial class LumexPage : Page
     private bool _isPerfFlyoutOpen;
     private DispatcherTimer? _hostTelemetryTimer;
     private EventHandler? _settingsChangedHandler;
+    private LumenPageSceneHost? _sceneHost;
 
     public LumexViewModel ViewModel { get; }
 
@@ -29,6 +30,7 @@ public sealed partial class LumexPage : Page
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        _sceneHost = new LumenPageSceneHost(this, PageGlassUnderlayHost, () => LumexScrollViewer);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -65,6 +67,7 @@ public sealed partial class LumexPage : Page
 
             AttachActiveRepeaters();
             UpdateCardOrientationLayout();
+            _sceneHost?.Attach();
             StatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
             SyncHostTelemetryTimerState();
@@ -79,6 +82,7 @@ public sealed partial class LumexPage : Page
     {
         StopHostTelemetryTimer();
         _isPerfFlyoutOpen = false;
+        _sceneHost?.Detach();
         DetachRepeaters();
         try { App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         if (_subscribed)

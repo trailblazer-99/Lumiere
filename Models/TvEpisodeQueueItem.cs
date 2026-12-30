@@ -50,10 +50,14 @@ public sealed class TvEpisodeQueueItem : INotifyPropertyChanged
         set { if (_thumbnailSource != value) { _thumbnailSource = value; OnPropertyChanged(); } }
     }
 
-    public int SeasonNumber => Track != null && Track.SeasonNumber > 0 ? Track.SeasonNumber : 1;
+    public string? BadgeOverride { get; set; }
+
+    public int SeasonNumber => Track != null && Track.SeasonNumber > 0 ? Track.SeasonNumber : 0;
     public int EpisodeNumber => Track != null && Track.EpisodeNumber > 0 ? Track.EpisodeNumber : (QueueIndex + 1);
 
-    public string SeasonEpisodeBadge => $"S{SeasonNumber:D2}:E{EpisodeNumber:D2}";
+    public string SeasonEpisodeBadge => !string.IsNullOrWhiteSpace(BadgeOverride)
+        ? BadgeOverride
+        : (SeasonNumber > 0 ? $"S{SeasonNumber:D2}:E{EpisodeNumber:D2}" : $"#{QueueIndex + 1}");
 
     public string DisplayTitle
     {

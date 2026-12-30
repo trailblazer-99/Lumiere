@@ -522,7 +522,7 @@
                         <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE7DE;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="HDR mode"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Control when HDR output is engaged. Auto enables HDR only on supported displays."/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Control when HDR output is engaged. Auto enables HDR only on supported displays. Always on (on SDR-only screens) and Always SDR switch playback to GPU shaders."/>
                         </StackPanel>
                         <ComboBox Grid.Column="2" MinWidth="195" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedHdrModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True" AutomationProperties.Name="HDR mode">
                             <ComboBoxItem Content="Auto (recommended)"/>
@@ -554,11 +554,11 @@
                         <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE793;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Tone mapping &amp; color grading"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Calibrates HDR highlights, midtone exposure, and color gamut to the display."/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Display-Adaptive keeps Native hardware playback when supported; custom curves switch to GPU shaders."/>
                             <TextBlock FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Text="{x:Bind ViewModel.ActiveVideoPipelineSummary, Mode=OneWay}"/>
                         </StackPanel>
                         <ComboBox Grid.Column="2" MinWidth="210" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedToneMappingModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True" AutomationProperties.Name="Tone mapping and color grading">
-                            <ComboBoxItem Content="Display-Adaptive (Auto)"/>
+                            <ComboBoxItem Content="Display-Adaptive (Native)"/>
                             <ComboBoxItem Content="BT.2408 (ITU Reference)"/>
                             <ComboBoxItem Content="ACES Film"/>
                             <ComboBoxItem Content="Reinhard"/>
@@ -689,7 +689,7 @@
                         <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE7B3;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Backdrop type"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Change window backdrop effect (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, or Glassy)."/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Change window backdrop effect (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, or Lumen)."/>
                         </StackPanel>
                         <ComboBox Grid.Column="2" MinWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="Backdrop type" SelectedIndex="{x:Bind ViewModel.SelectedBackdropIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
                             <ComboBoxItem Content="Mica"/>
@@ -699,7 +699,7 @@
                             <ComboBoxItem Content="Fluent"/>
                             <ComboBoxItem Content="Cinematic Adaptive"/>
                             <ComboBoxItem Content="Backdrop Studio"/>
-                            <ComboBoxItem Content="Glassy"/>
+                            <ComboBoxItem Content="Lumen"/>
                         </ComboBox>
                     </Grid>
                 </Border>
@@ -797,6 +797,108 @@
                                     <ComboBoxItem Content="Solid Surface"/>
                                 </ComboBox>
                             </Grid>
+                        </StackPanel>
+                    </Expander.Content>
+                </Expander>
+
+                <!-- Lumen Background Mode Configurator -->
+                <Expander x:Name="LumenBackgroundExpander"
+                          Style="{StaticResource SettingsExpanderStyle}"
+                          IsExpanded="True"
+                          Visibility="{x:Bind ViewModel.IsLumenBackdropSelected, Mode=OneWay}">
+                    <Expander.Header>
+                        <Grid ColumnSpacing="16" HorizontalAlignment="Stretch" Padding="0,12" MinHeight="60">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE81E;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Lumen background settings"/>
+                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Choose what shines and refracts behind the Lumen window."/>
+                            </StackPanel>
+                            <Border Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    Padding="10,4"
+                                    CornerRadius="12"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <TextBlock Text="{x:Bind ViewModel.LumenDesktopStatusDetail, Mode=OneWay}"
+                                           FontSize="11.5"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </Border>
+                        </Grid>
+                    </Expander.Header>
+                    <Expander.Content>
+                        <StackPanel Spacing="12" Padding="16,12,16,16">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Background source"/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="{x:Bind ViewModel.SelectedLumenBackgroundModeDescription, Mode=OneWay}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button Content="Refresh"
+                                            Command="{x:Bind ViewModel.RefreshWallpaperCommand}"
+                                            Visibility="{x:Bind ViewModel.IsDesktopWallpaperMode, Mode=OneWay}"
+                                            ToolTipService.ToolTip="Reload desktop wallpaper"/>
+                                    <ComboBox MinWidth="180" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="Lumen background mode" SelectedIndex="{x:Bind ViewModel.SelectedLumenBackgroundModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True">
+                                        <ComboBoxItem Content="Acrylic"/>
+                                        <ComboBoxItem Content="Desktop"/>
+                                        <ComboBoxItem Content="Live Desktop"/>
+                                        <ComboBoxItem Content="Mica"/>
+                                        <ComboBoxItem Content="Mica Alt"/>
+                                        <ComboBoxItem Content="Fluent"/>
+                                        <ComboBoxItem Content="Solid"/>
+                                        <ComboBoxItem Content="Cinematic Adaptive"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnSpacing="16" Visibility="{x:Bind ViewModel.IsLumenBackgroundSoftnessVisible, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="180"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
+                                    <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Background softness"/>
+                                    <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Softens only the base window background behind page text; floating Lumen controls stay razor-clear."/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1"
+                                           Width="40"
+                                           TextAlignment="Right"
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           Text="{x:Bind ViewModel.LumenBackgroundSoftnessText, Mode=OneWay}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <Slider Grid.Column="2" Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="Lumen background softness" Value="{x:Bind ViewModel.LumenBackgroundSoftness, Mode=TwoWay}"/>
+                            </Grid>
+
+                            <InfoBar Severity="Warning"
+                                     IsOpen="True"
+                                     IsClosable="False"
+                                     Title="Hidden from screenshots and screen-sharing"
+                                     Message="Live Desktop uses Windows capture exclusion to prevent mirror feedback. Lumière will not appear in screenshots, OBS, or screen-sharing while this mode is active."
+                                     Visibility="{x:Bind ViewModel.IsLiveDesktopWarningVisible, Mode=OneWay}"/>
+
+                            <InfoBar Severity="Informational"
+                                     IsOpen="True"
+                                     IsClosable="False"
+                                     Title="Fallback active"
+                                     Message="{x:Bind ViewModel.LumenDesktopFallbackMessage, Mode=OneWay}"
+                                     Visibility="{x:Bind ViewModel.HasLumenDesktopFallbackMessage, Mode=OneWay}">
+                                <InfoBar.ActionButton>
+                                    <Button Content="Retry"
+                                            Command="{x:Bind ViewModel.RetryLiveDesktopCommand}"
+                                            Visibility="{x:Bind ViewModel.CanRetryLiveDesktop, Mode=OneWay}"/>
+                                </InfoBar.ActionButton>
+                            </InfoBar>
                         </StackPanel>
                     </Expander.Content>
                 </Expander>
@@ -933,13 +1035,13 @@
                             <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE793;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                                 <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Transport bar options"/>
-                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Customize fullscreen Glassy refraction and streaming auto-hide behavior."/>
+                                <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" Text="Customize fullscreen Lumen refraction and streaming auto-hide behavior."/>
                             </StackPanel>
                         </Grid>
                     </Expander.Header>
                     <Expander.Content>
                         <StackPanel Spacing="16" Padding="16,12,16,16">
-                            <!-- Modular 3-Scheme Fullscreen Controls Selector (Acrylic / Transparent / Glassy) & Glassy Style Preset -->
+                            <!-- Modular 3-Scheme Fullscreen Controls Selector (Acrylic / Transparent / Lumen) & Lumen Style Preset -->
                             <controls:FullscreenSchemeControl CompactLayout="False" />
 
                             <!-- Auto-hide in Streaming -->
@@ -1407,7 +1509,7 @@
                         <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE790;" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                             <TextBlock Style="{StaticResource SettingsCardTitleTextStyle}" Text="Color blind mode"/>
-                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust colors for color vision deficiency." TextWrapping="Wrap"/>
+                            <TextBlock Style="{StaticResource SubtleCaptionTextStyle}" Text="Adjust colors for color vision deficiency. Enabling a filter switches video playback to GPU shaders." TextWrapping="Wrap"/>
                         </StackPanel>
                         <ComboBox Grid.Column="2" MinWidth="210" VerticalAlignment="Center" SelectedIndex="{x:Bind ViewModel.SelectedColorBlindModeIndex, Mode=TwoWay}" helpers:ComboBoxHelper.FollowBackdrop="True" AutomationProperties.Name="Color blind mode">
                             <ComboBoxItem Content="Off"/>

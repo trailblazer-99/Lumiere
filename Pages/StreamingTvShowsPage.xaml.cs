@@ -14,6 +14,7 @@ namespace LumiereMediaPlayer.Pages
     public sealed partial class StreamingTvShowsPage : Page
     {
         public StreamingTvShowsViewModel ViewModel { get; } = AppServices.StreamingTvShowsViewModel;
+        private LumiereMediaPlayer.Controls.LumenPageSceneHost? _sceneHost;
 
         public Visibility GetDiscoverEmptyState(bool isLoading, bool hasError) =>
             (ViewModel.TvShows != null && ViewModel.TvShows.Count == 0 && !isLoading && !hasError) ? Visibility.Visible : Visibility.Collapsed;
@@ -23,6 +24,15 @@ namespace LumiereMediaPlayer.Pages
             this.InitializeComponent();
             this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
             this.DataContext = this;
+            _sceneHost = new LumiereMediaPlayer.Controls.LumenPageSceneHost(
+                this,
+                PageGlassUnderlayHost,
+                () => (MainPivot?.SelectedItem as PivotItem)?.Header?.ToString() switch
+                {
+                    "Library" => LibraryGridView,
+                    "Trending" => TrendingGridView,
+                    _ => TvShowsGridView
+                });
             this.Loaded += (s, e) =>
             {
                 LumiereMediaPlayer.Helpers.SpringAnimationHelper.SetupStackedAccordionButtons(new[]
@@ -96,12 +106,14 @@ namespace LumiereMediaPlayer.Pages
                 {
                     EmptyStatePanel.Visibility = GetDiscoverEmptyState(ViewModel.IsLoading, ViewModel.HasError);
                 }
+                _sceneHost?.MarkDirty();
             });
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             this.Unloaded -= OnUnloaded;
+            _sceneHost?.Detach();
             ViewModel.OnSurpriseMeRequested -= OnSurpriseMePicked;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.TvShows.CollectionChanged -= OnTvShowsCollectionChanged;
@@ -142,6 +154,7 @@ namespace LumiereMediaPlayer.Pages
         {
             base.OnNavigatedFrom(e);
             ViewModel.IsActiveView = false;
+            _sceneHost?.Detach();
             _heroTimer?.Stop();
             try
             {
@@ -170,6 +183,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 base.OnNavigatedTo(e);
                 ViewModel.IsActiveView = true;
+                _sceneHost?.Attach();
 
                 _navigationCts?.Cancel();
                 _navigationCts?.Dispose();
@@ -488,6 +502,7 @@ namespace LumiereMediaPlayer.Pages
                 {
                     _heroTimer?.Stop();
                 }
+                _sceneHost?.MarkDirty();
             }
             catch (Exception ex)
             {

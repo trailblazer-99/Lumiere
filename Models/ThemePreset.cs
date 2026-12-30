@@ -72,9 +72,9 @@ public class ThemePreset
         new ThemePreset
         {
             Id = "e1a10001-0000-0000-0000-000000000006",
-            Name = "Glassy",
+            Name = "Lumen",
             Theme = AppThemeOption.Default,
-            BackdropType = AppThemeBackdrop.LiquidGlass,
+            BackdropType = AppThemeBackdrop.Lumen,
             AccentColor = AccentColorOption.SystemDefault,
             CustomAccentColorHex = null,
             IsBuiltIn = true

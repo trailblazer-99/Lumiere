@@ -10,8 +10,8 @@ using LumiereMediaPlayer.Models;
 namespace LumiereMediaPlayer.Services.Storage;
 
 /// <summary>
-/// Atomic JSON implementation of <see cref="IPlaybackHistoryStore"/> preserving the
-/// existing <c>playback_history.json</c> schema.
+/// Atomic streaming JSON implementation of <see cref="IPlaybackHistoryStore"/> preserving the
+/// existing <c>playback_history.json</c> schema without buffering whole-file UTF-16 strings on the LOH.
 /// </summary>
 public sealed class JsonPlaybackHistoryStore : IPlaybackHistoryStore
 {
@@ -30,14 +30,26 @@ public sealed class JsonPlaybackHistoryStore : IPlaybackHistoryStore
 
     public async Task<MediaItem[]> LoadAsync(CancellationToken cancellationToken = default)
     {
-        string? json = null;
         await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(_filePath))
+            if (!File.Exists(_filePath))
             {
-                json = await File.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+                return [];
             }
+
+            await using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 16 * 1024, useAsync: true);
+            if (fs.Length == 0)
+            {
+                return [];
+            }
+
+            return await JsonSerializer.DeserializeAsync<MediaItem[]>(fs, options: null, cancellationToken).ConfigureAwait(false) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            ExceptionTelemetry.LogSwallowed(ex);
+            return [];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -48,27 +60,11 @@ public sealed class JsonPlaybackHistoryStore : IPlaybackHistoryStore
         {
             _ioLock.Release();
         }
-
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return [];
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<MediaItem[]>(json) ?? [];
-        }
-        catch (JsonException ex)
-        {
-            ExceptionTelemetry.LogSwallowed(ex);
-            return [];
-        }
     }
 
     public async Task SaveAsync(IReadOnlyList<MediaItem> items, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(items);
-        string json = JsonSerializer.Serialize(items);
         string tempPath = _filePath + ".tmp";
 
         await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -80,7 +76,12 @@ public sealed class JsonPlaybackHistoryStore : IPlaybackHistoryStore
                 Directory.CreateDirectory(dir);
             }
 
-            await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 16 * 1024, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(fs, items, options: null, cancellationToken).ConfigureAwait(false);
+                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             File.Move(tempPath, _filePath, overwrite: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -107,8 +108,8 @@ public sealed class JsonPlaybackHistoryStore : IPlaybackHistoryStore
 }
 
 /// <summary>
-/// Atomic JSON implementation of <see cref="IMediaCatalogStore"/> preserving the
-/// existing <c>library_cache.json</c> schema.
+/// Atomic streaming JSON implementation of <see cref="IMediaCatalogStore"/> preserving the
+/// existing <c>library_cache.json</c> schema without buffering whole-file UTF-16 strings on the LOH.
 /// </summary>
 public sealed class JsonMediaCatalogStore : IMediaCatalogStore
 {
@@ -127,14 +128,26 @@ public sealed class JsonMediaCatalogStore : IMediaCatalogStore
 
     public async Task<List<MediaItem>> LoadAsync(CancellationToken cancellationToken = default)
     {
-        string? json = null;
         await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(_filePath))
+            if (!File.Exists(_filePath))
             {
-                json = await File.ReadAllTextAsync(_filePath, cancellationToken).ConfigureAwait(false);
+                return [];
             }
+
+            await using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 32 * 1024, useAsync: true);
+            if (fs.Length == 0)
+            {
+                return [];
+            }
+
+            return await JsonSerializer.DeserializeAsync<List<MediaItem>>(fs, options: null, cancellationToken).ConfigureAwait(false) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            ExceptionTelemetry.LogSwallowed(ex);
+            return [];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -145,27 +158,11 @@ public sealed class JsonMediaCatalogStore : IMediaCatalogStore
         {
             _ioLock.Release();
         }
-
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return [];
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<MediaItem>>(json) ?? [];
-        }
-        catch (JsonException ex)
-        {
-            ExceptionTelemetry.LogSwallowed(ex);
-            return [];
-        }
     }
 
     public async Task SaveAsync(IReadOnlyList<MediaItem> items, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(items);
-        string json = JsonSerializer.Serialize(items);
         string tempPath = _filePath + ".tmp";
 
         await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -177,7 +174,12 @@ public sealed class JsonMediaCatalogStore : IMediaCatalogStore
                 Directory.CreateDirectory(dir);
             }
 
-            await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 32 * 1024, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(fs, items, options: null, cancellationToken).ConfigureAwait(false);
+                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             File.Move(tempPath, _filePath, overwrite: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

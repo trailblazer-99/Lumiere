@@ -3,7 +3,7 @@ using System;
 namespace LumiereMediaPlayer.Helpers;
 
 /// <summary>
-/// Pure, UI-independent optical wash calculator for Glassy Option A navigation item pills.
+/// Pure, UI-independent optical wash calculator for Lumen Option A navigation item pills.
 /// Extracted from <c>MainWindow.UpdateSingleNavItemPill</c> so contrast and alpha bounds
 /// can be unit-tested without mounting WinUI visual trees.
 /// </summary>

@@ -29,11 +29,13 @@ namespace LumiereMediaPlayer.Pages
         private bool _isCleanedUp;
         private RoutedEventHandler? _pendingOnLoaded;
         private DataTemplate? _filmographyItemTemplate;
+        private Controls.LumenPageSceneHost? _sceneHost;
 
         public StreamingDetailsPage()
         {
             this.InitializeComponent();
             this.NavigationCacheMode = NavigationCacheMode.Disabled;
+            _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => DetailsScrollViewer);
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             if (EpisodesTreeView != null)
             {
@@ -1142,6 +1144,7 @@ namespace LumiereMediaPlayer.Pages
         private void OnPageLoaded(object sender, RoutedEventArgs e)
         {
             PageContent.Opacity = 1.0;
+            _sceneHost?.Attach();
         }
 
         private async void RegionDetailComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1572,6 +1575,7 @@ namespace LumiereMediaPlayer.Pages
         {
             if (_isCleanedUp) return;
             _isCleanedUp = true;
+            _sceneHost?.Detach();
 
             try
             {
@@ -1597,7 +1601,7 @@ namespace LumiereMediaPlayer.Pages
 
                 try
                 {
-                    MemoryTrimHelper.TrimWorkingSetAsync(350);
+                    MemoryTrimHelper.TrimAsync(MemoryTrimTier.Light, delayMs: 350);
                 }
                 catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }

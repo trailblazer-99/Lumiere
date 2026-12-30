@@ -11,9 +11,17 @@ using Microsoft.UI.Xaml.Media.Animation;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
+public sealed partial class HomePage : Page, ILumenOverlayRefreshable, ILumenScrollSceneSource
 {
     public HomeViewModel ViewModel { get; } = AppServices.HomeViewModel;
+
+    private readonly System.Collections.Generic.List<LumenSceneItem> _cachedSceneItems = new();
+    private bool _sceneCacheDirty = true;
+    private bool _cachedSceneIsLight;
+    private long _sceneContentRevision = 1;
+    private double _lastSceneHostW = -1.0;
+    private double _lastSceneHostH = -1.0;
+    private double _lastSceneHostOriginX = double.NaN;
 
     public HomePage()
     {
@@ -22,8 +30,22 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         StartupProfiler.Mark("HomePage.InitComp");
         AppIconHelper.RegisterBrandIcon(HomeBrandIcon);
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
-        HomeScrollViewer.ViewChanging += (s, e) => Controls.MediaCard.NotifyScrollActivity();
-        HomeScrollViewer.ViewChanged += (s, e) => Controls.MediaCard.NotifyScrollActivity();
+        HomeScrollViewer.ViewChanging += (_, _) =>
+        {
+            Controls.MediaCard.NotifyScrollActivity();
+            if (Services.Display.LumenUiBackdropService.Instance.IsThemeActive)
+            {
+                Services.Display.LumenUiBackdropService.Instance.NotifyInteractionMoving(HomeScrollViewer);
+            }
+        };
+        HomeScrollViewer.ViewChanged += (_, args) =>
+        {
+            Controls.MediaCard.NotifyScrollActivity();
+            if (Services.Display.LumenUiBackdropService.Instance.IsThemeActive && !args.IsIntermediate)
+            {
+                Services.Display.LumenUiBackdropService.Instance.NotifyScrollSettled(HomeScrollViewer);
+            }
+        };
         HomeScrollViewer.PointerWheelChanged += (s, e) => Controls.MediaCard.NotifyScrollActivity();
         this.Unloaded += OnPageUnloaded;
         this.SizeChanged += OnPageSizeChanged;
@@ -72,6 +94,8 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         HomeSelectionRibbon?.UpdateSelection(GetAllHomeItems());
 
         UpdateRecentEmptyState();
+        MarkSceneDirty();
+        Services.Display.LumenUiBackdropService.Instance.SetSceneSource(this);
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
         StartupProfiler.Mark("HomePage.NavToEnd");
     }
@@ -84,26 +108,30 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         AppServices.History.HistoryLoaded -= OnHistoryLoaded;
         AppServices.Settings.SettingsChanged -= OnSettingsChanged;
         ViewModel.RecentlyPlayed.CollectionChanged -= RecentlyPlayed_CollectionChanged;
-        ThemeHelper.UpdateHostLiquidGlassLens(FloatingOpenFileGlassHost, false);
+        Services.Display.LumenUiBackdropService.Instance.ClearSceneSource(this);
+        ThemeHelper.UpdateHostLumenLens(FloatingOpenFileGlassHost, false);
     }
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
-        ThemeHelper.UpdateHostLiquidGlassLens(FloatingOpenFileGlassHost, false);
+        Services.Display.LumenUiBackdropService.Instance.ClearSceneSource(this);
+        ThemeHelper.UpdateHostLumenLens(FloatingOpenFileGlassHost, false);
     }
 
     private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        MarkSceneDirty();
         if (FloatingOpenFileContainer?.Visibility == Visibility.Visible)
         {
-            RefreshFloatingButtonGlassyChrome();
+            RefreshFloatingButtonLumenChrome();
         }
     }
 
-    public void RefreshGlassyOverlays()
+    public void RefreshLumenOverlays()
     {
+        MarkSceneDirty();
         HomeSelectionRibbon?.RefreshBackdropTheming();
-        RefreshFloatingButtonGlassyChrome();
+        RefreshFloatingButtonLumenChrome();
     }
 
     private void RecentlyPlayed_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
@@ -127,6 +155,8 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         {
             card.ApplyOrientation(AppServices.Settings.Current.CardOrientation);
         }
+        // Defer scene rebuild until after the prepared card completes layout and binding.
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, MarkSceneDirty);
     }
 
     private void UpdateCardOrientationLayout()
@@ -150,6 +180,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
 
         RefreshVisibleCardOrientations(RecentItemsRepeater, orientation);
         RefreshVisibleCardOrientations(FavoritesItemsRepeater, orientation);
+        MarkSceneDirty();
     }
 
     private static void RefreshVisibleCardOrientations(ItemsRepeater? repeater, CardOrientation orientation)
@@ -174,7 +205,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         {
             OpenFileButton.Visibility = Visibility.Collapsed;
             FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
-            RefreshFloatingButtonGlassyChrome();
+            RefreshFloatingButtonLumenChrome();
             return;
         }
 
@@ -276,23 +307,23 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
             FloatingOpenFileContainer.Visibility = Visibility.Collapsed;
         }
 
-        RefreshFloatingButtonGlassyChrome();
+        RefreshFloatingButtonLumenChrome();
     }
 
-    private void RefreshFloatingButtonGlassyChrome()
+    private void RefreshFloatingButtonLumenChrome()
     {
         if (FloatingOpenFileContainer == null || FloatingOpenFileButton == null || FloatingOpenFileGlassHost == null) return;
 
         bool isVisible = this.IsLoaded && FloatingOpenFileContainer.Visibility == Visibility.Visible;
-        bool isLiquidGlass = isVisible && AppServices.Settings.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+        bool isLumen = isVisible && AppServices.Settings.Current.BackdropType == AppThemeBackdrop.Lumen;
 
-        ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+        ThemeHelper.ApplyWindowedFloatingSurfaceLumenChrome(
             FloatingOpenFileButton,
             FloatingOpenFileGlassHost,
-            isVisible: isLiquidGlass,
+            isVisible: isLumen,
             cornerRadius: 8.0);
 
-        if (isLiquidGlass)
+        if (isLumen)
         {
             bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
             var hoverBg = new Microsoft.UI.Xaml.Media.SolidColorBrush(
@@ -345,8 +376,239 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         UpdateRecentEmptyState();
         PageContent.Opacity = 1.0;
         RecentSection.Opacity = 1.0;
+        MarkSceneDirty();
+        Services.Display.LumenUiBackdropService.Instance.SetSceneSource(this);
         _ = ViewModel.EnrichRecentlyPlayedMetadataAsync();
         FocusPrimaryOpenFilesButton();
+    }
+
+    private bool _sceneDirtyQueued;
+
+    private void MarkSceneDirty()
+    {
+        _sceneCacheDirty = true;
+        _sceneContentRevision++;
+        if (!IsLoaded || _sceneDirtyQueued)
+        {
+            return;
+        }
+        _sceneDirtyQueued = true;
+        var dq = DispatcherQueue;
+        if (dq != null)
+        {
+            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+            {
+                _sceneDirtyQueued = false;
+                if (IsLoaded)
+                {
+                    Services.Display.LumenUiBackdropService.Instance.NotifySceneSourceDirty(this);
+                }
+            });
+        }
+        else
+        {
+            _sceneDirtyQueued = false;
+            Services.Display.LumenUiBackdropService.Instance.NotifySceneSourceDirty(this);
+        }
+    }
+
+    public void MarkLayoutDirty()
+    {
+        _sceneCacheDirty = true;
+        _sceneContentRevision++;
+    }
+
+    public bool TryBuildLumenSceneFrame(out LumenSceneFrame frame)
+    {
+        frame = default;
+        if (!IsLoaded ||
+            PageGlassUnderlayHost == null ||
+            HomeScrollViewer == null ||
+            PageContent == null ||
+            PageGlassUnderlayHost.ActualWidth < 4 ||
+            PageGlassUnderlayHost.ActualHeight < 4)
+        {
+            return false;
+        }
+
+        bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+        if (isLight != _cachedSceneIsLight)
+        {
+            _cachedSceneIsLight = isLight;
+            _sceneCacheDirty = true;
+            _sceneContentRevision++;
+        }
+
+        try
+        {
+            var hostOrigin = PageGlassUnderlayHost.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            double hostW = PageGlassUnderlayHost.ActualWidth;
+            double hostH = PageGlassUnderlayHost.ActualHeight;
+            if (Math.Abs(hostW - _lastSceneHostW) > 0.5 ||
+                Math.Abs(hostH - _lastSceneHostH) > 0.5 ||
+                double.IsNaN(_lastSceneHostOriginX) ||
+                Math.Abs(hostOrigin.X - _lastSceneHostOriginX) > 0.5)
+            {
+                _sceneCacheDirty = true;
+                _sceneContentRevision++;
+            }
+
+            if (_sceneCacheDirty)
+            {
+                _lastSceneHostW = hostW;
+                _lastSceneHostH = hostH;
+                _lastSceneHostOriginX = hostOrigin.X;
+                RebuildSceneItemsCache(isLight);
+            }
+
+            double scrollX = HomeScrollViewer.HorizontalOffset;
+            double scrollY = HomeScrollViewer.VerticalOffset;
+            var contentOrigin = PageContent.TransformToVisual(PageGlassUnderlayHost).TransformPoint(new Windows.Foundation.Point(0, 0));
+            // TransformToVisual already reflects the active scroll offset, so add it back to keep content-space origin stable.
+            double stableContentX = contentOrigin.X + scrollX;
+            double stableContentY = contentOrigin.Y + scrollY;
+
+            frame = new LumenSceneFrame(
+                hostOrigin.X,
+                hostOrigin.Y,
+                hostW,
+                hostH,
+                stableContentX,
+                stableContentY,
+                scrollX,
+                scrollY,
+                0, 0, 0, 0,
+                _cachedSceneItems,
+                _sceneContentRevision);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void RebuildSceneItemsCache(bool isLight)
+    {
+        _cachedSceneItems.Clear();
+        _sceneCacheDirty = false;
+
+        if (PageContent == null)
+        {
+            return;
+        }
+
+        byte titleR = isLight ? (byte)24 : (byte)255;
+        byte titleG = isLight ? (byte)24 : (byte)255;
+        byte titleB = isLight ? (byte)26 : (byte)255;
+        byte subR = isLight ? (byte)96 : (byte)190;
+        byte subG = isLight ? (byte)96 : (byte)194;
+        byte subB = isLight ? (byte)104 : (byte)204;
+        byte cardFillR = isLight ? (byte)230 : (byte)32;
+        byte cardFillG = isLight ? (byte)232 : (byte)34;
+        byte cardFillB = isLight ? (byte)238 : (byte)42;
+        byte strokeR = isLight ? (byte)0 : (byte)255;
+        byte strokeG = isLight ? (byte)0 : (byte)255;
+        byte strokeB = isLight ? (byte)0 : (byte)255;
+        byte strokeA = isLight ? (byte)22 : (byte)26;
+
+        void TryAddText(TextBlock? tb, float fontSize, bool semiBold, byte r, byte g, byte b, byte a)
+        {
+            if (tb == null || tb.Visibility != Visibility.Visible || string.IsNullOrWhiteSpace(tb.Text) || tb.ActualHeight <= 1)
+            {
+                return;
+            }
+            try
+            {
+                var pt = tb.TransformToVisual(PageContent).TransformPoint(new Windows.Foundation.Point(0, 0));
+                _cachedSceneItems.Add(new LumenSceneItem(
+                    LumenScenePrimitiveKind.TextLine,
+                    pt.X, pt.Y, Math.Max(4.0, tb.ActualWidth), Math.Max(12.0, tb.ActualHeight),
+                    0.0, null, null, tb.Text, fontSize, semiBold,
+                    r, g, b, a, 0, 0, 0, 0));
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        }
+
+        void TryAddRepeater(ItemsRepeater? repeater)
+        {
+            if (repeater == null || repeater.Visibility != Visibility.Visible || repeater.ItemsSourceView == null)
+            {
+                return;
+            }
+
+            int count = repeater.ItemsSourceView.Count;
+            double visTop = (HomeScrollViewer?.VerticalOffset ?? 0.0) - 400.0;
+            double visBottom = (HomeScrollViewer?.VerticalOffset ?? 0.0) + Math.Max(600.0, HomeScrollViewer?.ViewportHeight ?? 800.0) + 400.0;
+            for (int i = 0; i < count; i++)
+            {
+                if (repeater.TryGetElement(i) is not Button btn || btn.Content is not Controls.MediaCard card)
+                {
+                    continue;
+                }
+                if (card.Visibility != Visibility.Visible || card.ActualWidth <= 1 || card.ActualHeight <= 1)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var pt = card.TransformToVisual(PageContent).TransformPoint(new Windows.Foundation.Point(0, 0));
+                    double cw = card.CardWidth > 1 ? card.CardWidth : card.ActualWidth;
+                    double ch = card.CardHeight > 1 ? card.CardHeight : card.ActualHeight;
+                    if (pt.Y + ch < visTop || pt.Y > visBottom)
+                    {
+                        continue;
+                    }
+                    string? imgUri = ResolveCardImageUri(card);
+                    string? imgKey = !string.IsNullOrWhiteSpace(imgUri) ? imgUri : (card.Item?.SourcePath ?? card.Item?.FilePath ?? card.Title);
+
+                    _cachedSceneItems.Add(new LumenSceneItem(
+                        LumenScenePrimitiveKind.RoundedCard,
+                        pt.X, pt.Y, cw, ch, 8.0,
+                        imgKey, imgUri, null, 0f, false,
+                        cardFillR, cardFillG, cardFillB, 255,
+                        strokeR, strokeG, strokeB, strokeA,
+                        ImageHeight: ch));
+
+                    if (!string.IsNullOrWhiteSpace(card.Title))
+                    {
+                        _cachedSceneItems.Add(new LumenSceneItem(
+                            LumenScenePrimitiveKind.TextLine,
+                            pt.X, pt.Y + ch + 8.0, cw, 20.0, 0.0,
+                            null, null, card.Title, 14f, true,
+                            titleR, titleG, titleB, 245, 0, 0, 0, 0));
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(card.Subtitle))
+                    {
+                        _cachedSceneItems.Add(new LumenSceneItem(
+                            LumenScenePrimitiveKind.TextLine,
+                            pt.X, pt.Y + ch + 30.0, cw, 18.0, 0.0,
+                            null, null, card.Subtitle, 12f, false,
+                            subR, subG, subB, 225, 0, 0, 0, 0));
+                    }
+                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            }
+        }
+
+        TryAddText(GreetingText, 28f, true, titleR, titleG, titleB, 255);
+        TryAddRepeater(RecentItemsRepeater);
+        TryAddRepeater(FavoritesItemsRepeater);
+    }
+
+    private static string? ResolveCardImageUri(Controls.MediaCard card)
+    {
+        if (card.DisplayImage is Microsoft.UI.Xaml.Media.Imaging.BitmapImage bi && bi.UriSource != null)
+        {
+            return bi.UriSource.AbsoluteUri;
+        }
+        if (!string.IsNullOrWhiteSpace(card.PosterUrl)) return card.PosterUrl;
+        if (!string.IsNullOrWhiteSpace(card.Item?.PosterUrl)) return card.Item.PosterUrl;
+        if (!string.IsNullOrWhiteSpace(card.BackdropUrl)) return card.BackdropUrl;
+        if (!string.IsNullOrWhiteSpace(card.Item?.BackdropUrl)) return card.Item.BackdropUrl;
+        return null;
     }
 
     internal void FocusPrimaryOpenFilesButton()
@@ -395,6 +657,7 @@ public sealed partial class HomePage : Page, IGlassyOverlayRefreshable
         ClearHistoryButton.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
         RecentItemsRepeater.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
         RecentEmptyState.Visibility = hasItems ? Visibility.Collapsed : Visibility.Visible;
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, MarkSceneDirty);
     }
 
     private void OnOpenFileClick(SplitButton sender, SplitButtonClickEventArgs args)

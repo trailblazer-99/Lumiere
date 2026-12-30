@@ -27,14 +27,17 @@ public interface IShellChromeService
     void RefreshMicaThemeAccentSurfaces();
     void UpdateNavigationPaneTheming();
     void ApplyBackdrop(AppThemeBackdrop backdrop);
-    Task ApplyLiquidGlassRefractionPreferenceAsync(bool enable);
+    Task ApplyLumenRefractionPreferenceAsync(bool enable);
     Task SetVideoFrameServerModeAsync(bool enable);
     void ApplyFullscreenSpecularTheming(bool isFullscreenVideo, bool force = false);
     void ApplyFullscreenSchemeVisuals();
-    void ApplyGlassyPresetVisuals();
+    void ApplyLumenPresetVisuals();
+    void RefreshLumenBackgroundMode();
+    void InvalidateLumenBackgroundSoftness();
     void ApplyFactoryResetChrome(AppSettings settings);
     void SetSoundEffectsEnabled(bool enabled);
     void ToggleFullscreen();
     void SetFullScreenMode(bool isFullScreen);
     void NavigateToPage(Type pageType);
+    void NotifyPlaybackStopped() { }
 }

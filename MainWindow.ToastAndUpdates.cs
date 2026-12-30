@@ -13,7 +13,7 @@ public sealed partial class MainWindow
     private DispatcherTimer? _hideBottomToastTimer;
     private Microsoft.UI.Xaml.Media.ThemeShadow? _bottomToastThemeShadow;
 
-    internal void ApplyBottomToastGlassyChrome(bool isOpen)
+    internal void ApplyBottomToastLumenChrome(bool isOpen)
     {
         if (BottomToastHost == null) return;
         try
@@ -21,7 +21,7 @@ public sealed partial class MainWindow
             var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             bool enable = isOpen &&
                 BottomToastHost.Visibility == Visibility.Visible &&
-                backdrop == Models.AppThemeBackdrop.LiquidGlass;
+                backdrop == Models.AppThemeBackdrop.Lumen;
 
             if (enable)
             {
@@ -31,11 +31,11 @@ public sealed partial class MainWindow
                 double minBlurDip = 0.0;
                 if (!IsFullscreenVideoActive && !IsVideoPlaybackActive)
                 {
-                    if (!Services.Display.LiquidGlassVideoFrameService.IsHighContrastActive)
+                    if (!Services.Display.LumenVideoFrameService.IsHighContrastActive)
                     {
-                        Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(LiquidGlassCaptureHost);
+                        Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(LumenCaptureHost);
                     }
-                    Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    Helpers.ThemeHelper.ResolveWindowedLumenPopupState(
                         BottomToastHost,
                         null,
                         out effectiveTheme,
@@ -58,7 +58,7 @@ public sealed partial class MainWindow
                     effectiveTheme == ElementTheme.Light,
                     forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
                 BottomToastHost.BorderBrush = Helpers.ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(
+                Helpers.ThemeHelper.UpdateHostLumenLens(
                     BottomToastGlassHost,
                     true,
                     cornerRadius: 9.0,
@@ -69,7 +69,7 @@ public sealed partial class MainWindow
             }
             else
             {
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(BottomToastGlassHost, false);
+                Helpers.ThemeHelper.UpdateHostLumenLens(BottomToastGlassHost, false);
                 if (BottomToastHost.Shadow == null)
                 {
                     BottomToastHost.Shadow = _bottomToastThemeShadow ??= new Microsoft.UI.Xaml.Media.ThemeShadow();
@@ -122,7 +122,7 @@ public sealed partial class MainWindow
             _hideBottomToastTimer?.Stop();
             BottomToastHost.Visibility = Visibility.Visible;
             BottomToastHost.IsHitTestVisible = true;
-            ApplyBottomToastGlassyChrome(true);
+            ApplyBottomToastLumenChrome(true);
             if (!Helpers.ThemeHelper.IsAnimationEnabled)
             {
                 elementVisual.StopAnimation("Opacity");
@@ -163,7 +163,7 @@ public sealed partial class MainWindow
             if (BottomToastHost != null)
             {
                 _hideBottomToastTimer?.Stop();
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(BottomToastGlassHost, false);
+                Helpers.ThemeHelper.UpdateHostLumenLens(BottomToastGlassHost, false);
                 BottomToastHost.Visibility = Visibility.Visible;
                 BottomToastHost.Opacity = 1.0;
                 BottomToastHost.IsHitTestVisible = true;
@@ -190,7 +190,7 @@ public sealed partial class MainWindow
                 elementVisual.Opacity = 0f;
                 elementVisual.Offset = Vector3.Zero;
                 BottomToastHost.Visibility = Visibility.Collapsed;
-                ApplyBottomToastGlassyChrome(false);
+                ApplyBottomToastLumenChrome(false);
                 return;
             }
             ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
@@ -213,7 +213,7 @@ public sealed partial class MainWindow
                     if (BottomToastHost != null && !BottomToastHost.IsHitTestVisible)
                     {
                         BottomToastHost.Visibility = Visibility.Collapsed;
-                        ApplyBottomToastGlassyChrome(false);
+                        ApplyBottomToastLumenChrome(false);
                     }
                 };
             }
@@ -225,7 +225,7 @@ public sealed partial class MainWindow
             if (BottomToastHost != null)
             {
                 BottomToastHost.Visibility = Visibility.Collapsed;
-                ApplyBottomToastGlassyChrome(false);
+                ApplyBottomToastLumenChrome(false);
             }
         }
     }

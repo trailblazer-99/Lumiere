@@ -19,10 +19,11 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
     private readonly IShellChromeService _shellChrome;
     private readonly EventHandler _settingsChangedHandler;
     private readonly Action _batterySaverStatusChangedHandler;
+    private readonly Action _lumenDesktopStatusChangedHandler;
     private readonly DebounceScheduler _customAccentDebounceTimer;
-    private readonly DebounceScheduler _liquidGlassSaveDebounceTimer;
+    private readonly DebounceScheduler _lumenSaveDebounceTimer;
     private bool _hasPendingCustomAccentSave;
-    private bool _hasPendingLiquidGlassSave;
+    private bool _hasPendingLumenSave;
     private bool _isSyncing;
     private volatile bool _isDisposed;
 
@@ -34,6 +35,78 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial AppThemeBackdrop SelectedBackdrop { get; set; }
     public bool IsBackdropStudioSelected => SelectedBackdrop == AppThemeBackdrop.BackdropStudio;
+    public bool IsLumenBackdropSelected => SelectedBackdrop == AppThemeBackdrop.Lumen;
+
+    [ObservableProperty] public partial LumenBackgroundMode SelectedLumenBackgroundMode { get; set; }
+    [ObservableProperty] public partial double LumenBackgroundSoftness { get; set; }
+    [ObservableProperty] public partial string LumenDesktopFallbackMessage { get; set; } = string.Empty;
+    [ObservableProperty] public partial string LumenDesktopStatusDetail { get; set; } = "Desktop Acrylic (DWM)";
+
+    public string LumenBackgroundSoftnessText => $"{(int)Math.Round(Math.Clamp(LumenBackgroundSoftness, 0.0, 100.0))}%";
+
+    public bool IsDesktopWallpaperMode =>
+        IsLumenBackdropSelected && SelectedLumenBackgroundMode == LumenBackgroundMode.Desktop;
+
+    public bool CanRetryLiveDesktop =>
+        IsLumenBackdropSelected &&
+        SelectedLumenBackgroundMode == LumenBackgroundMode.LiveDesktop &&
+        !string.IsNullOrEmpty(LumenDesktopFallbackMessage);
+
+    [RelayCommand]
+    private void RetryLiveDesktop()
+    {
+        Services.Display.LumenDesktopBackdropService.Instance.RetryLiveDesktop();
+        SyncLumenDesktopStatusFromService();
+    }
+
+    [RelayCommand]
+    private void RefreshWallpaper()
+    {
+        Services.Display.LumenDesktopBackdropService.Instance.NotifyWallpaperChanged();
+        SyncLumenDesktopStatusFromService();
+    }
+
+    private void SyncLumenDesktopStatusFromService()
+    {
+        var svc = Services.Display.LumenDesktopBackdropService.Instance;
+        LumenDesktopFallbackMessage = svc.StatusMessage ?? string.Empty;
+        LumenDesktopStatusDetail = svc.StatusDetail;
+        OnPropertyChanged(nameof(HasLumenDesktopFallbackMessage));
+        OnPropertyChanged(nameof(CanRetryLiveDesktop));
+    }
+
+    public int SelectedLumenBackgroundModeIndex
+    {
+        get => (int)SelectedLumenBackgroundMode;
+        set
+        {
+            if (value >= 0 && value <= 7 && (int)SelectedLumenBackgroundMode != value)
+            {
+                SelectedLumenBackgroundMode = (LumenBackgroundMode)value;
+            }
+        }
+    }
+
+    public string SelectedLumenBackgroundModeDescription => SelectedLumenBackgroundMode switch
+    {
+        LumenBackgroundMode.Desktop => "Refracts your desktop wallpaper cleanly across the entire window with zero capture overhead.",
+        LumenBackgroundMode.LiveDesktop => "Refracts live desktop windows behind Lumière via DXGI Desktop Duplication.",
+        LumenBackgroundMode.Mica => "Pairs floating Lumen lenses with a native Windows 11 Mica (Base) window shell.",
+        LumenBackgroundMode.MicaAlt => "Pairs floating Lumen lenses with a deeper Mica Alt (BaseAlt) window shell.",
+        LumenBackgroundMode.Fluent => "Pairs floating Lumen lenses with a Mica Alt shell and Fluent 2 Layer 1 workspace canvas.",
+        LumenBackgroundMode.Solid => "Pairs floating Lumen lenses with a pure opaque matte Dark/Light window base.",
+        LumenBackgroundMode.CinematicAdaptive => "Uses Mica Base when idle and auto-dims into a dark cinema room during video playback.",
+        _ => "Uses Windows Desktop Acrylic so apps behind Lumière glow softly through the background."
+    };
+
+    public bool IsLiveDesktopWarningVisible =>
+        IsLumenBackdropSelected && SelectedLumenBackgroundMode == LumenBackgroundMode.LiveDesktop;
+
+    public bool IsLumenBackgroundSoftnessVisible =>
+        IsLumenBackdropSelected && Services.Display.LumenDesktopBackdropService.IsDesktopCaptureMode(SelectedLumenBackgroundMode);
+
+    public bool HasLumenDesktopFallbackMessage =>
+        IsLumenBackdropSelected && !string.IsNullOrEmpty(LumenDesktopFallbackMessage);
 
     // ── Studio Modular Properties ──────────────────────────────────
     [ObservableProperty] public partial AppThemeBackdrop StudioWindowBase { get; set; }
@@ -70,7 +143,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsCustomAccentExpanded { get; set; }
     [ObservableProperty] public partial bool AlwaysShowTransportBar { get; set; }
     [ObservableProperty] public partial FullscreenControlsScheme SelectedFullscreenControlsScheme { get; set; }
-    [ObservableProperty] public partial bool LiquidGlassRefraction { get; set; }
+    [ObservableProperty] public partial bool LumenRefraction { get; set; }
 
     public int SelectedFullscreenControlsSchemeIndex
     {
@@ -83,26 +156,26 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             }
         }
     }
-    [ObservableProperty] public partial GlassyStylePreset SelectedGlassyPreset { get; set; }
+    [ObservableProperty] public partial LumenStylePreset SelectedLumenPreset { get; set; }
     [ObservableProperty] public partial CardOrientation SelectedCardOrientation { get; set; }
 
-    public int SelectedGlassyPresetIndex
+    public int SelectedLumenPresetIndex
     {
-        get => (int)SelectedGlassyPreset;
+        get => (int)SelectedLumenPreset;
         set
         {
-            if (value >= 0 && value <= 2 && (int)SelectedGlassyPreset != value)
+            if (value >= 0 && value <= 2 && (int)SelectedLumenPreset != value)
             {
-                SelectedGlassyPreset = (GlassyStylePreset)value;
+                SelectedLumenPreset = (LumenStylePreset)value;
             }
         }
     }
 
-    public string SelectedGlassyPresetDescription => SelectedGlassyPreset switch
+    public string SelectedLumenPresetDescription => SelectedLumenPreset switch
     {
-        GlassyStylePreset.Balanced => "Crystal-clear refraction with smart adaptive legibility.",
-        GlassyStylePreset.Frosted => "Soft frosted diffusion and rich tint across glass surfaces.",
-        _ => "Pure Win2D Liquid Glass with live light bending, refraction, and specular sheen."
+        LumenStylePreset.Balanced => "Crystal-clear refraction with smart adaptive legibility.",
+        LumenStylePreset.Frosted => "Soft frosted diffusion and rich tint across glass surfaces.",
+        _ => "Pure Win2D Lumen with live light bending, refraction, and specular sheen."
     };
 
     public int SelectedCardOrientationIndex
@@ -117,10 +190,10 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool IsLiquidGlassParametersVisible =>
-        SelectedFullscreenControlsScheme == FullscreenControlsScheme.Glassy
-        || LiquidGlassRefraction
-        || SelectedBackdrop == AppThemeBackdrop.LiquidGlass;
+    public bool IsLumenParametersVisible =>
+        SelectedFullscreenControlsScheme == FullscreenControlsScheme.Lumen
+        || LumenRefraction
+        || SelectedBackdrop == AppThemeBackdrop.Lumen;
 
     [ObservableProperty] public partial bool IsBatterySaverActive { get; set; }
 
@@ -161,11 +234,11 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             },
             App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue);
 
-        _liquidGlassSaveDebounceTimer = new DebounceScheduler(
+        _lumenSaveDebounceTimer = new DebounceScheduler(
             TimeSpan.FromMilliseconds(180),
             () =>
             {
-                _hasPendingLiquidGlassSave = false;
+                _hasPendingLumenSave = false;
                 _settingsService.Save();
             },
             App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue);
@@ -191,6 +264,13 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             });
         };
         ThemeHelper.BatterySaverStatusChanged += _batterySaverStatusChangedHandler;
+
+        _lumenDesktopStatusChangedHandler = () => App.DispatchToMainUiThread(() =>
+        {
+            if (_isDisposed) return;
+            SyncLumenDesktopStatusFromService();
+        });
+        Services.Display.LumenDesktopBackdropService.Instance.StatusChanged += _lumenDesktopStatusChangedHandler;
     }
 
     public AppearanceSettingsViewModel()
@@ -203,14 +283,15 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         _isDisposed = true;
         _settingsService.SettingsChanged -= _settingsChangedHandler;
         ThemeHelper.BatterySaverStatusChanged -= _batterySaverStatusChangedHandler;
+        Services.Display.LumenDesktopBackdropService.Instance.StatusChanged -= _lumenDesktopStatusChangedHandler;
         _customAccentDebounceTimer.Cancel();
-        _liquidGlassSaveDebounceTimer.Cancel();
+        _lumenSaveDebounceTimer.Cancel();
         _customAccentDebounceTimer.Dispose();
-        _liquidGlassSaveDebounceTimer.Dispose();
-        if (_hasPendingCustomAccentSave || _hasPendingLiquidGlassSave)
+        _lumenSaveDebounceTimer.Dispose();
+        if (_hasPendingCustomAccentSave || _hasPendingLumenSave)
         {
             _hasPendingCustomAccentSave = false;
-            _hasPendingLiquidGlassSave = false;
+            _hasPendingLumenSave = false;
             _settingsService.Save();
         }
     }
@@ -255,13 +336,25 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
 
         AlwaysShowTransportBar = c.AlwaysShowTransportBar;
         SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
-        bool isGlassyScheme = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
-        LiquidGlassRefraction = isGlassyScheme;
-        c.LiquidGlassRefraction = isGlassyScheme;
-        SelectedGlassyPreset = c.GlassyPreset;
+        bool isLumenScheme = c.FullscreenControlsScheme == FullscreenControlsScheme.Lumen;
+        LumenRefraction = isLumenScheme;
+        c.LumenRefraction = isLumenScheme;
+        SelectedLumenPreset = c.LumenPreset;
+        SelectedLumenBackgroundMode = c.LumenBackgroundMode;
+        LumenBackgroundSoftness = Math.Clamp(c.LumenBackgroundSoftness, 0.0, 100.0);
+        SyncLumenDesktopStatusFromService();
         SelectedCardOrientation = c.CardOrientation;
-        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
-        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
+        OnPropertyChanged(nameof(SelectedLumenPresetIndex));
+        OnPropertyChanged(nameof(SelectedLumenPresetDescription));
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeIndex));
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeDescription));
+        OnPropertyChanged(nameof(LumenBackgroundSoftnessText));
+        OnPropertyChanged(nameof(IsLumenBackdropSelected));
+        OnPropertyChanged(nameof(IsDesktopWallpaperMode));
+        OnPropertyChanged(nameof(IsLiveDesktopWarningVisible));
+        OnPropertyChanged(nameof(IsLumenBackgroundSoftnessVisible));
+        OnPropertyChanged(nameof(HasLumenDesktopFallbackMessage));
+        OnPropertyChanged(nameof(CanRetryLiveDesktop));
         OnPropertyChanged(nameof(SelectedCardOrientationIndex));
         IsBatterySaverActive = ThemeHelper.IsBatterySaverActive;
 
@@ -295,7 +388,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedBackdropIndex));
         OnPropertyChanged(nameof(SelectedAccentColorIndex));
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
-        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(IsLumenParametersVisible));
         OnPropertyChanged(nameof(IsBackdropStudioSelected));
         OnPropertyChanged(nameof(SelectedStudioWindowBaseIndex));
         OnPropertyChanged(nameof(SelectedStudioNavRailIndex));
@@ -337,7 +430,7 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        bool wasLiquidGlass = _settingsService.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+        bool wasLumen = _settingsService.Current.BackdropType == AppThemeBackdrop.Lumen;
         _isSyncing = true;
         try
         {
@@ -399,7 +492,11 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SelectedBackdropIndex));
             OnPropertyChanged(nameof(SelectedAccentColorIndex));
             OnPropertyChanged(nameof(IsBackdropStudioSelected));
-            OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+            OnPropertyChanged(nameof(IsLumenBackdropSelected));
+            OnPropertyChanged(nameof(IsLiveDesktopWarningVisible));
+            OnPropertyChanged(nameof(IsLumenBackgroundSoftnessVisible));
+            OnPropertyChanged(nameof(HasLumenDesktopFallbackMessage));
+            OnPropertyChanged(nameof(IsLumenParametersVisible));
             OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
             OnPropertyChanged(nameof(SelectedStudioWindowBaseIndex));
             OnPropertyChanged(nameof(SelectedStudioNavRailIndex));
@@ -411,9 +508,9 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
             _isSyncing = false;
         }
 
-        if (wasLiquidGlass || value.BackdropType == AppThemeBackdrop.LiquidGlass)
+        if (wasLumen || value.BackdropType == AppThemeBackdrop.Lumen)
         {
-            _ = _shellChrome.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+            _ = _shellChrome.ApplyLumenRefractionPreferenceAsync(Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo);
         }
     }
 
@@ -562,20 +659,56 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
     partial void OnSelectedBackdropChanged(AppThemeBackdrop value)
     {
         if (_isSyncing) return;
-        bool wasLiquidGlass = _settingsService.Current.BackdropType == AppThemeBackdrop.LiquidGlass;
+        bool wasLumen = _settingsService.Current.BackdropType == AppThemeBackdrop.Lumen;
         _settingsService.Current.BackdropType = value;
         _settingsService.Save();
         _shellChrome.ApplyBackdrop(value);
-        if (wasLiquidGlass || value == AppThemeBackdrop.LiquidGlass)
+        if (wasLumen || value == AppThemeBackdrop.Lumen)
         {
-            _ = _shellChrome.ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+            _ = _shellChrome.ApplyLumenRefractionPreferenceAsync(Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo);
         }
         OnPropertyChanged(nameof(SelectedBackdropIndex));
         OnPropertyChanged(nameof(IsBackdropStudioSelected));
+        OnPropertyChanged(nameof(IsLumenBackdropSelected));
+        OnPropertyChanged(nameof(IsLiveDesktopWarningVisible));
+        OnPropertyChanged(nameof(IsLumenBackgroundSoftnessVisible));
+        OnPropertyChanged(nameof(HasLumenDesktopFallbackMessage));
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
-        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(IsLumenParametersVisible));
         _shellChrome.RefreshTransportBarTheme();
         UpdateActivePresetMatch();
+    }
+
+    partial void OnSelectedLumenBackgroundModeChanged(LumenBackgroundMode value)
+    {
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeIndex));
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeDescription));
+        OnPropertyChanged(nameof(IsDesktopWallpaperMode));
+        OnPropertyChanged(nameof(IsLiveDesktopWarningVisible));
+        OnPropertyChanged(nameof(IsLumenBackgroundSoftnessVisible));
+        if (_isSyncing) return;
+        _settingsService.Current.LumenBackgroundMode = value;
+        if (_settingsService is SettingsService concreteSettings)
+        {
+            concreteSettings.SaveImmediate();
+        }
+        else
+        {
+            _settingsService.Save();
+        }
+        _shellChrome.RefreshLumenBackgroundMode();
+        SyncLumenDesktopStatusFromService();
+    }
+
+    partial void OnLumenBackgroundSoftnessChanged(double value)
+    {
+        OnPropertyChanged(nameof(LumenBackgroundSoftnessText));
+        if (_isSyncing) return;
+        double clamped = Math.Clamp(value, 0.0, 100.0);
+        _settingsService.Current.LumenBackgroundSoftness = clamped;
+        _hasPendingLumenSave = true;
+        _lumenSaveDebounceTimer.Schedule();
+        _shellChrome.InvalidateLumenBackgroundSoftness();
     }
 
     partial void OnStudioWindowBaseChanged(AppThemeBackdrop value)
@@ -714,32 +847,32 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
         if (_isSyncing)
         {
-            OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+            OnPropertyChanged(nameof(IsLumenParametersVisible));
             return;
         }
 
         _isSyncing = true;
-        bool isGlassy = value == FullscreenControlsScheme.Glassy;
+        bool isLumen = value == FullscreenControlsScheme.Lumen;
         _settingsService.Current.FullscreenControlsScheme = value;
-        _settingsService.Current.LiquidGlassRefraction = isGlassy;
-        LiquidGlassRefraction = isGlassy;
+        _settingsService.Current.LumenRefraction = isLumen;
+        LumenRefraction = isLumen;
         _isSyncing = false;
 
-        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(IsLumenParametersVisible));
         _settingsService.Save();
         ApplyFullscreenSchemeChanges();
     }
 
-    partial void OnLiquidGlassRefractionChanged(bool value)
+    partial void OnLumenRefractionChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(IsLumenParametersVisible));
         if (!_isSyncing)
         {
             _isSyncing = true;
-            _settingsService.Current.LiquidGlassRefraction = value;
+            _settingsService.Current.LumenRefraction = value;
             var nextScheme = value
-                ? FullscreenControlsScheme.Glassy
-                : (_settingsService.Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy
+                ? FullscreenControlsScheme.Lumen
+                : (_settingsService.Current.FullscreenControlsScheme == FullscreenControlsScheme.Lumen
                     ? FullscreenControlsScheme.Acrylic
                     : _settingsService.Current.FullscreenControlsScheme);
             _settingsService.Current.FullscreenControlsScheme = nextScheme;
@@ -757,48 +890,60 @@ public partial class AppearanceSettingsViewModel : ObservableObject, IDisposable
         _shellChrome.ApplyFullscreenSchemeVisuals();
     }
 
-    private void ScheduleLiquidGlassSave()
+    private void ScheduleLumenSave()
     {
-        _hasPendingLiquidGlassSave = true;
-        _liquidGlassSaveDebounceTimer.Schedule();
+        _hasPendingLumenSave = true;
+        _lumenSaveDebounceTimer.Schedule();
     }
 
-    partial void OnSelectedGlassyPresetChanged(GlassyStylePreset value)
+    partial void OnSelectedLumenPresetChanged(LumenStylePreset value)
     {
-        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
-        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
+        OnPropertyChanged(nameof(SelectedLumenPresetIndex));
+        OnPropertyChanged(nameof(SelectedLumenPresetDescription));
         if (!_isSyncing)
         {
-            _settingsService.Current.GlassyPreset = value;
-            ScheduleLiquidGlassSave();
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(
-                Services.Display.LiquidGlassParameterChangeKind.All);
-            if (SelectedBackdrop == AppThemeBackdrop.LiquidGlass)
+            _settingsService.Current.LumenPreset = value;
+            ScheduleLumenSave();
+            Services.Display.LumenVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LumenParameterChangeKind.All);
+            if (SelectedBackdrop == AppThemeBackdrop.Lumen)
             {
-                _shellChrome.ApplyGlassyPresetVisuals();
+                _shellChrome.ApplyLumenPresetVisuals();
             }
         }
     }
 
-    public void SyncLiquidGlassFromSettings()
+    public void SyncLumenFromSettings()
     {
         _isSyncing = true;
         try
         {
             var c = _settingsService.Current;
             SelectedFullscreenControlsScheme = c.FullscreenControlsScheme;
-            bool isGlassy = c.FullscreenControlsScheme == FullscreenControlsScheme.Glassy || c.LiquidGlassRefraction;
-            LiquidGlassRefraction = isGlassy;
-            SelectedGlassyPreset = c.GlassyPreset;
+            bool isLumen = c.FullscreenControlsScheme == FullscreenControlsScheme.Lumen || c.LumenRefraction;
+            LumenRefraction = isLumen;
+            SelectedLumenPreset = c.LumenPreset;
+            SelectedLumenBackgroundMode = c.LumenBackgroundMode;
+            LumenBackgroundSoftness = Math.Clamp(c.LumenBackgroundSoftness, 0.0, 100.0);
+            SyncLumenDesktopStatusFromService();
         }
         finally
         {
             _isSyncing = false;
         }
         OnPropertyChanged(nameof(SelectedFullscreenControlsSchemeIndex));
-        OnPropertyChanged(nameof(SelectedGlassyPresetIndex));
-        OnPropertyChanged(nameof(SelectedGlassyPresetDescription));
-        OnPropertyChanged(nameof(IsLiquidGlassParametersVisible));
+        OnPropertyChanged(nameof(SelectedLumenPresetIndex));
+        OnPropertyChanged(nameof(SelectedLumenPresetDescription));
+        OnPropertyChanged(nameof(IsLumenParametersVisible));
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeIndex));
+        OnPropertyChanged(nameof(SelectedLumenBackgroundModeDescription));
+        OnPropertyChanged(nameof(LumenBackgroundSoftnessText));
+        OnPropertyChanged(nameof(IsLumenBackdropSelected));
+        OnPropertyChanged(nameof(IsDesktopWallpaperMode));
+        OnPropertyChanged(nameof(IsLiveDesktopWarningVisible));
+        OnPropertyChanged(nameof(IsLumenBackgroundSoftnessVisible));
+        OnPropertyChanged(nameof(HasLumenDesktopFallbackMessage));
+        OnPropertyChanged(nameof(CanRetryLiveDesktop));
     }
 
     partial void OnSelectedCardOrientationChanged(CardOrientation value)

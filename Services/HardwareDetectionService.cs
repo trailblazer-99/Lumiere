@@ -599,4 +599,40 @@ public static class HardwareDetectionService
 
         return GpuPreference.Auto;
     }
+
+    /// <summary>
+    /// If Windows UserGpuPreferences already grants HighPerformance (or PowerSaving) to the executable
+    /// path but is missing the packaged MSIX AUMID entry, mirrors the preference to both keys so
+    /// packaged WinUI 3 / Win2D reliably binds to the chosen GPU on launch.
+    /// </summary>
+    public static void EnsurePackagedGpuPreferenceSynced()
+    {
+        try
+        {
+            string? aumid = TryGetPackagedApplicationUserModelId();
+            if (string.IsNullOrWhiteSpace(aumid))
+            {
+                return;
+            }
+
+            GpuPreference current = GetCurrentWindowsGpuPreference();
+            if (current == GpuPreference.Auto)
+            {
+                return;
+            }
+
+            const string subKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
+            using var key = Registry.CurrentUser.OpenSubKey(subKey, writable: false);
+            string? aumidVal = key?.GetValue(aumid) as string;
+            string expectedToken = current == GpuPreference.HighPerformance ? "GpuPreference=2" : "GpuPreference=1";
+            if (aumidVal == null || !aumidVal.Contains(expectedToken, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyGpuPreferenceToWindows(current);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[HardwareDetection] Failed to sync packaged GPU preference: {ex.Message}");
+        }
+    }
 }

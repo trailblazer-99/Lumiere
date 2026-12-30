@@ -45,10 +45,10 @@ public sealed partial class TransportBar
                 double currentRate = AppServices.Playback.MediaPlayer.PlaybackRate;
                 foreach (var subItem in MenuSpeedSubItem.Items)
                 {
-                    if (subItem is RadioMenuFlyoutItem radio && radio.Tag is string s &&
+                    if (subItem is ToggleMenuFlyoutItem toggle && toggle.Tag is string s &&
                         double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double rate))
                     {
-                        radio.IsChecked = Math.Abs(rate - currentRate) < 0.05;
+                        toggle.IsChecked = Math.Abs(rate - currentRate) < 0.05;
                     }
                 }
             }
@@ -196,14 +196,14 @@ public sealed partial class TransportBar
         var playback = AppServices.PlaybackViewModel.Session;
         int activeIndex = playback.GetActiveSubtitleTrackIndex();
 
-        var offItem = new RadioMenuFlyoutItem
+        var offItem = new ToggleMenuFlyoutItem
         {
             Text = "Off",
-            GroupName = "SubtitleLanguageGroup",
             IsChecked = activeIndex < 0
         };
         offItem.Click += (_, _) =>
         {
+            SetExclusiveToggleCheck(SubtitlesMenuFlyout.Items, offItem);
             playback.SetSubtitleTrack(-1);
         };
         SubtitlesMenuFlyout.Items.Add(offItem);
@@ -218,15 +218,15 @@ public sealed partial class TransportBar
                 var track = tracks[i];
                 var name = MediaTrackFormatHelper.FormatSubtitleTrack(track, i);
 
-                var trackItem = new RadioMenuFlyoutItem
+                var trackItem = new ToggleMenuFlyoutItem
                 {
                     Text = name,
-                    GroupName = "SubtitleLanguageGroup",
                     IsChecked = (i == activeIndex)
                 };
 
                 trackItem.Click += (_, _) =>
                 {
+                    SetExclusiveToggleCheck(SubtitlesMenuFlyout.Items, trackItem);
                     playback.SetSubtitleTrack(index);
                 };
 
@@ -330,15 +330,15 @@ public sealed partial class TransportBar
         var captionThemes = WindowsCaptionHelper.GetWindowsCaptionThemes();
         foreach (var theme in captionThemes)
         {
-            var themeItem = new RadioMenuFlyoutItem
+            var themeItem = new ToggleMenuFlyoutItem
             {
                 Text = theme.Name,
-                IsChecked = theme.IsSelected,
-                GroupName = "CaptionStylesGroup"
+                IsChecked = theme.IsSelected
             };
             string themeId = theme.Id;
             themeItem.Click += (_, _) =>
             {
+                SetExclusiveToggleCheck(stylesSubItem.Items, themeItem);
                 WindowsCaptionHelper.SetWindowsCaptionTheme(themeId);
             };
             stylesSubItem.Items.Add(themeItem);

@@ -354,19 +354,45 @@ public sealed class AudioGraphDspEngine : IDisposable
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
-    public void ReleaseSource()
+    public void ReleaseSource(bool releaseGraph = false)
     {
         if (!_syncLock.Wait(250))
         {
-            ReleaseOutgoingCrossfadeInternal();
-            ReleaseActiveInputInternal();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _syncLock.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (releaseGraph) ReleaseGraphInternal();
+                        else
+                        {
+                            ReleaseOutgoingCrossfadeInternal();
+                            ReleaseActiveInputInternal();
+                        }
+                    }
+                    finally
+                    {
+                        _syncLock.Release();
+                    }
+                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            });
             return;
         }
 
         try
         {
-            ReleaseOutgoingCrossfadeInternal();
-            ReleaseActiveInputInternal();
+            if (releaseGraph)
+            {
+                ReleaseGraphInternal();
+            }
+            else
+            {
+                ReleaseOutgoingCrossfadeInternal();
+                ReleaseActiveInputInternal();
+            }
         }
         finally
         {

@@ -727,7 +727,7 @@ public static class UpdateService
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var resp = await _httpClient.GetAsync(AppInstallerUrl, cts.Token);
+            using var resp = await _httpClient.GetAsync(AppInstallerUrl, cts.Token);
             sw.Stop();
             report.PrimaryEndpointStatusCode = (int)resp.StatusCode;
             report.PrimaryEndpointResponseMs = sw.Elapsed.TotalMilliseconds;

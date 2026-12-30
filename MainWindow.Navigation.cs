@@ -77,6 +77,9 @@ public sealed partial class MainWindow
     public void NavigateToPrimeVideo(string? initialUrl = null) =>
         NavigateToEmbeddedStreamingPage(PageKeys.StreamPrimeVideo, typeof(StreamingPrimeVideoPage), initialUrl);
 
+    public void NavigateToTwitch(string? initialUrl = null) =>
+        NavigateToEmbeddedStreamingPage(PageKeys.StreamTwitch, typeof(StreamingTwitchPage), initialUrl);
+
     private void NavigateToEmbeddedStreamingPage(string navTag, Type pageType, string? initialUrl)
     {
         if (DispatcherQueue.HasThreadAccess)
@@ -165,6 +168,21 @@ public sealed partial class MainWindow
                 ContentFrame.ForwardStack.Clear();
                 _streamingHierarchy.ResetToRoot(0);
             }
+            Type? prevPageType = ContentFrame.CurrentSourcePageType;
+            bool leavingStreamingWebView = IsEmbeddedStreamingWebViewPageType(prevPageType) && !IsEmbeddedStreamingWebViewPageType(pageType);
+            if (leavingStreamingWebView)
+            {
+                // Cross-tab PiP policy: close active PiP only when entering Web mode or another WebView2 streaming tab.
+                // Leaving to Home/Library keeps 1 active PiP alive; trigger Normal trim after leaving streaming tab.
+            }
+            bool switchingBetweenStreamingTabs = IsEmbeddedStreamingWebViewPageType(prevPageType) &&
+                                                 IsEmbeddedStreamingWebViewPageType(pageType) &&
+                                                 prevPageType != pageType;
+            if (switchingBetweenStreamingTabs)
+            {
+                LumiereMediaPlayer.Pages.StreamingTwitchPage.CloseActivePipWindow();
+                LumiereMediaPlayer.Pages.StreamingYouTubePage.CloseActivePipWindow();
+            }
             if (pageType != typeof(VideoPage))
             {
                 MediaItem? mediaItem = _playback?.CurrentTrack;
@@ -172,13 +190,21 @@ public sealed partial class MainWindow
                 {
                     FloatingVideoContainer.Visibility = Visibility.Collapsed;
                 }
-                if (!_isInitializingWindow)
+                if (!_isInitializingWindow && !leavingStreamingWebView)
                 {
-                    MemoryTrimHelper.TrimWorkingSetAsync(300);
+                    MemoryTrimHelper.TrimAsync(MemoryTrimTier.Light, delayMs: 300);
                 }
             }
             LumiereDiagnosticsLogger.Log($"[MainWindow.NavigateTo] Navigating ContentFrame to {pageType.Name} with parameter '{parameter}'");
             bool navSuccess = ContentFrame.Navigate(pageType, parameter, infoOverride);
+            if (navSuccess && leavingStreamingWebView && !_isInitializingWindow)
+            {
+                MemoryTrimHelper.TrimAsync(MemoryTrimTier.Normal, delayMs: 350);
+            }
+            if (navSuccess && App.Services != null)
+            {
+                AppServices.MemoryDiagnostics.CaptureSnapshotAsync($"Nav:{pageType.Name}", includeChildProcesses: false);
+            }
             if (!navSuccess)
             {
                 _streamingHierarchy.ClearPendingRootReset();
@@ -201,6 +227,12 @@ public sealed partial class MainWindow
     private void OnNavigationItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
     {
         VideoHoverPreview?.ClosePreview();
+        if (ReferenceEquals(args.InvokedItemContainer, StreamingNavItem) &&
+            _lastStreamingChildTapTick > 0 &&
+            Environment.TickCount64 - _lastStreamingChildTapTick < 250)
+        {
+            return;
+        }
         if (args.InvokedItemContainer != StreamingNavItem)
         {
             if (RootNavigationView != null && RootNavigationView.IsPaneOpen &&
@@ -371,6 +403,8 @@ public sealed partial class MainWindow
     private long _streamingHitSeq;
     private long _streamingHandledHitSeq;
     private bool _suppressDuplicateStreamingFlyoutInFrame;
+    private bool _streamingFlyoutOpenedAfterClosing;
+    private long _lastStreamingChildTapTick;
     private AutoSuggestBox? _cachedAutoSuggestBox;
 
     private static bool IsInsideNamedElement(DependencyObject? source, DependencyObject? stopAt, string elementName)
@@ -411,6 +445,7 @@ public sealed partial class MainWindow
         _streamingHandledHitSeq = activeSeq;
         _streamingOpenPanePressSeq = 0;
         StreamingNavItem.IsExpanded = desiredExpanded;
+        SyncStreamingMenuItemsHostVisibility(desiredExpanded && RootNavigationView?.IsPaneOpen == true);
 
         long capturedSeq = activeSeq;
         DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
@@ -425,25 +460,11 @@ public sealed partial class MainWindow
             }
             if (desiredExpanded && StreamingNavItem.IsExpanded)
             {
-                var menuHost = FindVisualChild<Microsoft.UI.Xaml.Controls.ItemsRepeater>(
-                    StreamingNavItem,
-                    "NavigationViewItemMenuItemsHost");
-                if (menuHost == null || menuHost.Visibility != Visibility.Visible)
-                {
-                    StreamingNavItem.UpdateLayout();
-                    menuHost ??= FindVisualChild<Microsoft.UI.Xaml.Controls.ItemsRepeater>(
-                        StreamingNavItem,
-                        "NavigationViewItemMenuItemsHost");
-                    if (menuHost != null)
-                    {
-                        if (menuHost.Visibility != Visibility.Visible)
-                        {
-                            menuHost.Visibility = Visibility.Visible;
-                        }
-                        menuHost.InvalidateMeasure();
-                    }
-                    StreamingNavItem.InvalidateMeasure();
-                }
+                SyncStreamingMenuItemsHostVisibility(expanded: true);
+            }
+            else
+            {
+                SyncStreamingMenuItemsHostVisibility(expanded: false);
             }
         });
     }
@@ -543,6 +564,100 @@ public sealed partial class MainWindow
             new PointerEventHandler(OnStreamingNavItemHitPointerCanceled),
             handledEventsToo: true);
         _streamingNavHitHandlersHooked = true;
+        if (RootNavigationView != null)
+        {
+            RootNavigationView.Expanding += (_, args) =>
+            {
+                if (ReferenceEquals(args.ExpandingItemContainer, StreamingNavItem) || ReferenceEquals(args.ExpandingItem, StreamingNavItem))
+                {
+                    SyncStreamingMenuItemsHostVisibility(expanded: RootNavigationView.IsPaneOpen);
+                }
+            };
+            RootNavigationView.Collapsed += (_, args) =>
+            {
+                if (ReferenceEquals(args.CollapsedItemContainer, StreamingNavItem) || ReferenceEquals(args.CollapsedItem, StreamingNavItem))
+                {
+                    SyncStreamingMenuItemsHostVisibility(expanded: false);
+                }
+            };
+        }
+        StreamingNavItem.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) =>
+        {
+            bool expanded = RootNavigationView?.IsPaneOpen == true && StreamingNavItem.IsExpanded;
+            SyncStreamingMenuItemsHostVisibility(expanded);
+        });
+        EnsureStreamingMenuItemsTapFallback();
+    }
+
+    private bool _streamingChildTapFallbackHooked;
+
+    private void EnsureStreamingMenuItemsTapFallback()
+    {
+        if (_streamingChildTapFallbackHooked || StreamingNavItem == null)
+        {
+            return;
+        }
+        _streamingChildTapFallbackHooked = true;
+        foreach (var childObj in StreamingNavItem.MenuItems)
+        {
+            if (childObj is NavigationViewItem childItem)
+            {
+                childItem.Tapped -= OnStreamingChildNavItemTapped;
+                childItem.Tapped += OnStreamingChildNavItemTapped;
+            }
+        }
+    }
+
+    private void OnStreamingChildNavItemTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (sender is NavigationViewItem childItem && !_isNavigating && !_isProgrammaticSelection)
+        {
+            _lastStreamingChildTapTick = Environment.TickCount64;
+            e.Handled = true;
+            NavigateForNavItem(childItem);
+        }
+    }
+
+    private void SyncStreamingMenuItemsHostVisibility(bool expanded)
+    {
+        if (StreamingNavItem == null)
+        {
+            return;
+        }
+        var menuHost = FindVisualChild<Microsoft.UI.Xaml.Controls.ItemsRepeater>(
+            StreamingNavItem,
+            "NavigationViewItemMenuItemsHost");
+        if (menuHost == null)
+        {
+            return;
+        }
+
+        if (expanded && StreamingNavItem.MenuItems.Count > 0)
+        {
+            if (menuHost.ItemsSource == null)
+            {
+                // Windows App SDK 2.7.2 leaves NavigationViewItemMenuItemsHost.ItemsSource null when
+                // realizing an inline MenuItems child collection; bind directly and apply native nesting indent.
+                menuHost.ItemsSource = StreamingNavItem.MenuItems;
+                menuHost.Margin = new Thickness(24.0, 0.0, 0.0, 0.0);
+                EnsureStreamingMenuItemsTapFallback();
+            }
+            if (menuHost.Visibility != Visibility.Visible)
+            {
+                menuHost.Visibility = Visibility.Visible;
+            }
+            menuHost.InvalidateMeasure();
+            StreamingNavItem.InvalidateMeasure();
+        }
+        else
+        {
+            if (menuHost.Visibility != Visibility.Collapsed)
+            {
+                menuHost.Visibility = Visibility.Collapsed;
+            }
+            menuHost.InvalidateMeasure();
+            StreamingNavItem.InvalidateMeasure();
+        }
     }
 
     private void OnStreamingNavItemLoadedForHitSurface(object sender, RoutedEventArgs e)
@@ -554,6 +669,7 @@ public sealed partial class MainWindow
     private void OnStreamingCompactFlyoutClosed(object? sender, object? e)
     {
         _streamingFlyoutClosedTick = Environment.TickCount64;
+        LumiereMediaPlayer.Controls.CompositionWebViewHost.NotifyOverlayStateChanged();
     }
 
     private void OnStreamingNavItemHitPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -700,6 +816,10 @@ public sealed partial class MainWindow
         // never prematurely dismisses the popup while NavigationViewItem finishes pointer release.
         DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
         {
+            if (StreamingNavItem != null && RootNavigationView != null && !RootNavigationView.IsPaneOpen && StreamingNavItem.IsExpanded)
+            {
+                StreamingNavItem.IsExpanded = false;
+            }
             if (_streamingHandledHitSeq != pressSeq &&
                 StreamingNavItem != null &&
                 RootNavigationView != null &&
@@ -739,6 +859,7 @@ public sealed partial class MainWindow
             return;
         }
 
+        _streamingFlyoutOpenedAfterClosing = true;
         MarkStreamingFlyoutInteractionHandled();
         EnsureMenuItemsHostResolved();
         FrameworkElement placementTarget = StreamingNavItem;
@@ -792,6 +913,7 @@ public sealed partial class MainWindow
             ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
         }
         UpdateStreamingFlyoutSelection();
+        LumiereMediaPlayer.Controls.CompositionWebViewHost.NotifyOverlayStateChanged();
     }
 
     private void OnStreamingCompactFlyoutOpened(object? sender, object? e)
@@ -801,6 +923,7 @@ public sealed partial class MainWindow
             ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
             ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
             UpdateStreamingFlyoutSelection();
+            LumiereMediaPlayer.Controls.CompositionWebViewHost.NotifyOverlayStateChanged();
             StreamingCompactFlyout.DispatcherQueue?.TryEnqueue(() =>
             {
                 try
@@ -808,6 +931,7 @@ public sealed partial class MainWindow
                     ThemeHelper.ApplySystemBackdropToFlyout(StreamingCompactFlyout);
                     ThemeHelper.UpdateFlyoutPresenterInstance(StreamingCompactFlyout);
                     UpdateStreamingFlyoutSelection();
+                    LumiereMediaPlayer.Controls.CompositionWebViewHost.NotifyOverlayStateChanged();
                 }
                 catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
@@ -1613,8 +1737,14 @@ public sealed partial class MainWindow
     private void OnContentFrameNavigating(object sender, NavigatingCancelEventArgs e)
     {
         VideoHoverPreview?.ClosePreview();
+        if (e.SourcePageType != ContentFrame?.CurrentSourcePageType &&
+            Services.Display.LumenUiBackdropService.Instance.IsThemeActive)
+        {
+            Services.Display.LumenUiBackdropService.Instance.ClearSnapshot();
+        }
         if (e.SourcePageType != typeof(VideoPage))
         {
+            Services.Display.LumenUiBackdropService.Instance.SetSuppressUiCapture(false);
             TvEpisodeQueueOverlay?.Hide();
             try
             {
@@ -1650,6 +1780,17 @@ public sealed partial class MainWindow
         bool isHistoryStep = e.NavigationMode == NavigationMode.Back || e.NavigationMode == NavigationMode.Forward;
         _streamingHierarchy.OnNavigated(isHistoryStep, ContentFrame.BackStackDepth);
         VideoHoverPreview?.ClosePreview();
+        if (Helpers.LumenAppTextStyler.IsLumenTypographyActive && ContentFrame.Content is DependencyObject navPage)
+        {
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (Helpers.LumenAppTextStyler.IsLumenTypographyActive && ContentFrame?.Content is DependencyObject loadedPage)
+                {
+                    Helpers.LumenAppTextStyler.ApplyOrRestore(loadedPage, enable: true);
+                    Helpers.LumenAppTextStyler.HookScrollViewerRefresh(loadedPage);
+                }
+            });
+        }
         _isNavigating = true;
         try
         {
@@ -1771,7 +1912,7 @@ public sealed partial class MainWindow
                 StreamingCompactFlyout?.Hide();
                 if (StreamingNavItem != null && StreamingNavItem.IsExpanded)
                 {
-                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     {
                         try
                         {
@@ -1809,14 +1950,6 @@ public sealed partial class MainWindow
                 AppServices.HdrPipeline.SetVideoPageActive(videoPageActive);
             }
             catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
-            bool isVideo = ContentFrame.Content is VideoPage && (_playback.CurrentTrack?.IsVideo ?? false);
-            bool flag = ContentFrame.Content is IStreamingWebViewPage || ContentFrame.Content is StreamingDetailsPage;
-            if (isVideo | flag)
-            {
-                _ = 1;
-            }
-            else
-                _ = ContentFrame.CanGoBack;
             AppWindow appWindow = AppWindow;
             bool isFullScreen = (object)appWindow != null && appWindow.Presenter?.Kind == AppWindowPresenterKind.FullScreen;
             if (_isStreamingFullScreen || (isFullScreen && ContentFrame.Content is IStreamingWebViewPage))
@@ -1839,8 +1972,8 @@ public sealed partial class MainWindow
             {
                 UpdateNavigationViewLayoutDeferred();
             }
-            UpdateTransportBarVisibility();
             UpdateLayoutForVideoMode();
+            UpdateTransportBarVisibility();
             if (!_isInitializingWindow)
             {
                 AppThemeBackdrop backdropType = AppServices.Settings.Current.BackdropType;
@@ -1870,34 +2003,42 @@ public sealed partial class MainWindow
                     {
                         page.RequestedTheme = effectiveElementTheme;
                     }
-                    bool isLiquidGlass = backdropType == AppThemeBackdrop.LiquidGlass;
+                    bool isLumen = backdropType == AppThemeBackdrop.Lumen;
                     ThemeHelper.ApplyTextControlFocusedBrushes(ThemeHelper.GetAccentPalette(AppServices.Settings.Current.AccentColor));
                     Helpers.StartupProfiler.Mark("Navigated.PreSurface");
                     Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(page, backdropType, effectiveElementTheme);
                     Helpers.StartupProfiler.Mark("Navigated.PostSurface");
                     Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(page);
-                    if (isLiquidGlass)
+                    if (isLumen)
                     {
                         Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
-                            Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                            Services.Display.LumenUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                        Helpers.LumenAppTextStyler.ApplyOrRestore(page, enable: true);
+                        Helpers.LumenAppTextStyler.HookScrollViewerRefresh(page);
                     }
+                    HookPageLoadedLumenRefresh(page);
                     page.DispatcherQueue?.TryEnqueue(() =>
                     {
                         try
                         {
                             AccessibilityHelper.ApplyToPage(page, AppServices.Settings.Current);
                             AppThemeBackdrop activeBackdrop = AppServices.Settings.Current.BackdropType;
-                            if (activeBackdrop == AppThemeBackdrop.LiquidGlass)
+                            ElementTheme currentTheme = ThemeHelper.GetEffectiveElementTheme();
+                            Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(page, activeBackdrop, currentTheme);
+                            Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(page);
+                            if (activeBackdrop == AppThemeBackdrop.Lumen)
                             {
                                 Services.Theme.WindowBackdropManager.RegisterScrollViewerCapture(page, () =>
-                                    Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                                    Services.Display.LumenUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 28));
+                                Helpers.LumenAppTextStyler.ApplyOrRestore(page, enable: true);
+                                Helpers.LumenAppTextStyler.HookScrollViewerRefresh(page);
                             }
                             UpdateTransportBarHeightSpacing();
                         }
                         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
-                        if (Services.Display.LiquidGlassUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
+                        if (Services.Display.LumenUiBackdropService.Instance.IsThemeActive && !IsVideoPlaybackActive)
                         {
-                            Services.Display.LiquidGlassUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 24);
+                            Services.Display.LumenUiBackdropService.Instance.ScheduleCapture(ContentFrameHost, 24);
                         }
                     });
                 }
@@ -1907,13 +2048,40 @@ public sealed partial class MainWindow
                 Helpers.StartupProfiler.Mark("Navigated.DeferredAppearance");
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            ExceptionTelemetry.LogSwallowed(ex);
         }
         finally
         {
             _isNavigating = false;
         }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, object> _hookedLoadedPages = new();
+    private static readonly object _hookedLoadedPageMarker = new();
+
+    private void HookPageLoadedLumenRefresh(FrameworkElement page)
+    {
+        if (_hookedLoadedPages.TryGetValue(page, out _)) return;
+        _hookedLoadedPages.Add(page, _hookedLoadedPageMarker);
+        page.Loaded += (sender, _) =>
+        {
+            if (sender is not FrameworkElement loadedPage) return;
+            try
+            {
+                AppThemeBackdrop activeBackdrop = AppServices.Settings.Current.BackdropType;
+                ElementTheme currentTheme = ThemeHelper.GetEffectiveElementTheme();
+                Services.Theme.WindowBackdropManager.ApplyActiveSurfaceStyling(loadedPage, activeBackdrop, currentTheme);
+                Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(loadedPage);
+                if (activeBackdrop == AppThemeBackdrop.Lumen && Helpers.LumenAppTextStyler.IsLumenTypographyActive)
+                {
+                    Helpers.LumenAppTextStyler.ApplyOrRestore(loadedPage, enable: true);
+                    Helpers.LumenAppTextStyler.HookScrollViewerRefresh(loadedPage);
+                }
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        };
     }
 
     public void SelectStreamingTabForTitleType(string? type)

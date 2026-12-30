@@ -291,7 +291,9 @@ public static class AccessibilityHelper
 
         try
         {
-            ApplyFocusResourcesToDictionary(root.Resources, settings);
+            // Do not mutate FlyoutPresenter/MenuFlyoutPresenter ResourceDictionaries on open:
+            // WinUI 3 can throw 0x800F0902 or fail-fast (0xc0000409 in IMap::HasKey).
+            // Typed focus properties are applied directly on controls by ApplyToElementTree.
             bool effectiveReduceMotion = settings.ReduceMotion || !ThemeHelper.IsAnimationEnabled;
             if (ShouldWalkTreeForAccessibility(settings, effectiveReduceMotion) || _hasAppliedTreeModifications)
             {
@@ -313,14 +315,9 @@ public static class AccessibilityHelper
 
             foreach (var popup in FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xamlRoot))
             {
-                ApplyFocusResourcesToDictionary(popup.Resources, settings);
-                if (popup.Child is FrameworkElement fe)
+                if (popup.Child is FrameworkElement fe && walkTree)
                 {
-                    ApplyFocusResourcesToDictionary(fe.Resources, settings);
-                    if (walkTree)
-                    {
-                        ApplyToElementTree(fe, settings);
-                    }
+                    ApplyToElementTree(fe, settings);
                 }
             }
         }
@@ -394,13 +391,16 @@ public static class AccessibilityHelper
             }
             else
             {
+                var activeMode = Services.Playback.PlaybackChapterService.ResolveSubtitlePresentationMode(
+                    (playback as Services.PlaybackSession)?.MediaPlayer);
                 for (uint i = 0; i < item.TimedMetadataTracks.Count; i++)
                 {
                     var mode = (targetIndex >= 0 && i == (uint)targetIndex)
-                        ? TimedMetadataTrackPresentationMode.PlatformPresented
+                        ? activeMode
                         : TimedMetadataTrackPresentationMode.Disabled;
                     item.TimedMetadataTracks.SetPresentationMode(i, mode);
                 }
+                Services.Display.FrameServerPresenterController.NotifySubtitleTracksChanged();
             }
         }
         catch (Exception ex)
@@ -440,14 +440,6 @@ public static class AccessibilityHelper
             {
                 ApplyFocusResourcesToDictionary(root.Resources, settings);
             }
-            var xamlRoot = App.MainWindowContent?.XamlRoot;
-            if (xamlRoot != null)
-            {
-                foreach (var popup in FlyoutHelper.SafeGetOpenPopupsForXamlRoot(xamlRoot))
-                {
-                    ApplyFocusResourcesToDictionary(popup.Resources, settings);
-                }
-            }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
@@ -461,31 +453,17 @@ public static class AccessibilityHelper
 
         if (settings.KeyboardNavigationHighlight)
         {
-            var focusThickness = Math.Clamp(settings.FocusIndicatorThickness, 1, 5);
             bool isDark = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
             var (primary, secondary) = ResolveFocusVisualColors(settings.HighContrastMode, isDark);
 
-            try
-            {
-                dictionary["UseSystemFocusVisuals"] = true;
-                dictionary["FocusVisualPrimaryThickness"] = new Thickness(focusThickness);
-                dictionary["FocusVisualSecondaryThickness"] = new Thickness(Math.Max(0, focusThickness - 1));
-            }
-            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
-
+            // Never insert boxed bool/Thickness value types into a WinUI 3 ResourceDictionary
+            // (triggers 0x800F0902 and can corrupt native IMap lookups); ApplyToElementTree sets
+            // typed UseSystemFocusVisuals and FocusVisual*Thickness properties on Controls instead.
             UpdateBrushResource(dictionary, "SystemControlFocusVisualPrimaryBrush", primary, addIfMissing: true);
             UpdateBrushResource(dictionary, "SystemControlFocusVisualSecondaryBrush", secondary, addIfMissing: true);
         }
         else
         {
-            try
-            {
-                dictionary.Remove("UseSystemFocusVisuals");
-                dictionary.Remove("FocusVisualPrimaryThickness");
-                dictionary.Remove("FocusVisualSecondaryThickness");
-            }
-            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
-
             RemoveBrushResource(dictionary, "SystemControlFocusVisualPrimaryBrush");
             RemoveBrushResource(dictionary, "SystemControlFocusVisualSecondaryBrush");
         }
@@ -550,8 +528,8 @@ public static class AccessibilityHelper
         {
             try
             {
-                _ = App.MainWindowInstance?.ApplyLiquidGlassRefractionPreferenceAsync(
-                    Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo,
+                _ = App.MainWindowInstance?.ApplyLumenRefractionPreferenceAsync(
+                    Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo,
                     refreshUiTheming: true);
             }
             catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
@@ -1370,11 +1348,7 @@ public static class AccessibilityHelper
 
         try
         {
-            if (dictionary.TryGetValue(key, out var resource))
-            {
-                dictionary[key] = new SolidColorBrush(color);
-            }
-            else if (addIfMissing)
+            if (addIfMissing || dictionary.ContainsKey(key))
             {
                 dictionary[key] = new SolidColorBrush(color);
             }

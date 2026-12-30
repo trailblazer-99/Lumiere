@@ -13,10 +13,14 @@ public sealed partial class PlaylistsPage : Page
 {
     public PlaylistsViewModel ViewModel { get; } = AppServices.PlaylistsViewModel;
 
+    private Controls.LumenPageSceneHost? _sceneHost;
+
     public PlaylistsPage()
     {
         InitializeComponent();
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => PlaylistsScrollViewer);
+        this.Unloaded += (_, _) => _sceneHost?.Detach();
     }
 
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -34,6 +38,7 @@ public sealed partial class PlaylistsPage : Page
         base.OnNavigatedFrom(e);
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         this.KeyDown -= OnPageKeyDown;
+        _sceneHost?.Detach();
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -69,6 +74,7 @@ public sealed partial class PlaylistsPage : Page
     {
         UpdateViewStates();
         PageContent.Opacity = 1.0;
+        _sceneHost?.Attach();
     }
 
     internal bool TryCloseDetail()

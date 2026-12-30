@@ -872,9 +872,9 @@ public sealed class HdrPipelineService : IHdrPipelineService
                                string.Equals(_lastConfiguredTrackHdrFormat, currentTrack?.HdrFormat, StringComparison.OrdinalIgnoreCase);
 
         bool isSameDisplayProfile = _lastConfiguredDisplayProfile == activeProfile;
-        bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+        bool wantFrameServer = Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo;
         bool isFrameServer8Bit = wantFrameServer &&
-                                 !Display.LiquidGlassVideoFrameService.Instance.WillUseHdrFloatPipeline();
+                                 !Display.LumenVideoFrameService.Instance.WillUseHdrFloatPipeline();
         bool currentCanStreamHdr = AppServices.DisplayManager.CanStreamHdr;
         float currentPeakNits = AppServices.DisplayManager.MaxLuminanceInNits;
 
@@ -993,11 +993,11 @@ public sealed class HdrPipelineService : IHdrPipelineService
     {
         try
         {
-            bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+            bool wantFrameServer = Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo;
             if (wantFrameServer)
             {
-                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(player);
-                LogHdr("[HDR] Preserving VideoFrameServer for Liquid Glass / Frame-Server shader pipeline");
+                Display.LumenVideoFrameService.Instance.AttachMediaPlayer(player);
+                LogHdr("[HDR] Preserving VideoFrameServer for Lumen / Frame-Server shader pipeline");
             }
             else if (player.IsVideoFrameServerEnabled)
             {
@@ -1117,7 +1117,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             if (toneSummary != _lastLoggedToneMapSummary)
             {
                 _lastLoggedToneMapSummary = toneSummary;
-                LogHdr($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (operator index {toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}, 8bitFallback={isFrameServer8BitFallback}) across {item.VideoTracks.Count} video tracks");
+                LogHdr($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (mfOp={toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}, 8bitFallback={isFrameServer8BitFallback}) across {item.VideoTracks.Count} video tracks");
             }
         }
         catch (Exception ex)

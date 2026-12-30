@@ -27,11 +27,13 @@ namespace LumiereMediaPlayer.Pages
         private bool _isCleanedUp;
         private bool _isSynchronizingRegionDropdown;
         private DateTime _lastNavClickTime = DateTime.MinValue;
+        private LumenPageSceneHost? _sceneHost;
 
         public StreamingMusicDetailsPage()
         {
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Disabled;
+            _sceneHost = new LumenPageSceneHost(this, PageGlassUnderlayHost, () => MusicDetailsScrollViewer);
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
 
@@ -122,6 +124,7 @@ namespace LumiereMediaPlayer.Pages
         private void OnPageLoaded(object sender, RoutedEventArgs e)
         {
             ComboBoxHelper.ApplyBackdropToVisualTree(this);
+            _sceneHost?.Attach();
         }
 
         private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -133,6 +136,7 @@ namespace LumiereMediaPlayer.Pages
         {
             if (_isCleanedUp) return;
             _isCleanedUp = true;
+            _sceneHost?.Detach();
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             if (ArtworkImage != null) ArtworkImage.Source = null;
             if (TracklistListView != null) TracklistListView.ItemsSource = null;

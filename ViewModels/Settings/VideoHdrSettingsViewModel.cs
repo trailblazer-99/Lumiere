@@ -14,11 +14,13 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly IDisplayManager _displayManager;
+    private readonly IHdrPipelineService? _hdrPipeline;
     private readonly IUiDispatcherQueue _dispatcher;
     private readonly IPreviewOverlayController _previewOverlay;
     private readonly IVideoSettingsBridge _videoBridge;
     private readonly EventHandler _settingsChangedHandler;
     private readonly EventHandler _advancedColorChangedHandler;
+    private readonly EventHandler<HdrStateChangedEventArgs> _hdrStateChangedHandler;
     private readonly GpuPreference _launchGpuPreference;
     private bool _isSyncing;
     private bool _hasCompletedInitialSync;
@@ -66,7 +68,7 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
     public string ActiveVideoPipelineSummary => Services.Display.HdrToneMappingCoordinator.DescribeActiveVideoPipeline(
         _settingsService.Current,
         _displayManager,
-        App.Services?.GetService(typeof(IHdrPipelineService)) as IHdrPipelineService);
+        _hdrPipeline ?? (App.Services?.GetService(typeof(IHdrPipelineService)) as IHdrPipelineService));
 
     public VideoHdrSettingsViewModel(ISettingsService settingsService, IDisplayManager displayManager)
         : this(settingsService, displayManager, null)
@@ -78,10 +80,12 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         IDisplayManager displayManager,
         IUiDispatcherQueue? dispatcherQueue,
         IPreviewOverlayController? previewOverlay = null,
-        IVideoSettingsBridge? videoBridge = null)
+        IVideoSettingsBridge? videoBridge = null,
+        IHdrPipelineService? hdrPipeline = null)
     {
         _settingsService = settingsService;
         _displayManager = displayManager;
+        _hdrPipeline = hdrPipeline ?? (App.Services?.GetService(typeof(IHdrPipelineService)) as IHdrPipelineService);
         _dispatcher = dispatcherQueue ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
         _previewOverlay = previewOverlay ?? (App.Services?.GetService(typeof(IPreviewOverlayController)) as IPreviewOverlayController) ?? new Services.Shell.MainWindowShellAdapter();
         _videoBridge = videoBridge ?? (App.Services?.GetService(typeof(IVideoSettingsBridge)) as IVideoSettingsBridge) ?? new Services.Shell.MediaSettingsBridge();
@@ -113,6 +117,17 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
         };
         _displayManager.AdvancedColorInfoChanged += _advancedColorChangedHandler;
 
+        _hdrStateChangedHandler = (_, _) =>
+        {
+            Action notify = () => OnPropertyChanged(nameof(ActiveVideoPipelineSummary));
+            if (_dispatcher.HasThreadAccess) notify();
+            else _dispatcher.TryEnqueue(notify);
+        };
+        if (_hdrPipeline != null)
+        {
+            _hdrPipeline.HdrStateChanged += _hdrStateChangedHandler;
+        }
+
         _ = AnalyzeHardwareBackgroundAsync();
     }
 
@@ -130,6 +145,10 @@ public partial class VideoHdrSettingsViewModel : ObservableObject, IDisposable
     {
         _settingsService.SettingsChanged -= _settingsChangedHandler;
         _displayManager.AdvancedColorInfoChanged -= _advancedColorChangedHandler;
+        if (_hdrPipeline != null)
+        {
+            _hdrPipeline.HdrStateChanged -= _hdrStateChangedHandler;
+        }
     }
 
     public void SyncFromSettings()

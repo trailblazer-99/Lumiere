@@ -215,7 +215,7 @@ public class Phase1ObservabilityAndHttpTests
             {
                 GeminiApiKey = "SUPER_SECRET_KEY_VALUE",
                 Theme = AppThemeOption.Dark,
-                BackdropType = AppThemeBackdrop.LiquidGlass
+                BackdropType = AppThemeBackdrop.Lumen
             };
             var stubSettings = new StubSettingsService(settings);
             var svc = new DiagnosticsBundleService(stubSettings, tempDir);

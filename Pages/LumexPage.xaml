@@ -53,6 +53,7 @@
 
         <Grid x:Name="PageGlassUnderlayHost">
         <ScrollViewer
+            x:Name="LumexScrollViewer"
             Margin="0,48,0,0"
             HorizontalScrollMode="Disabled"
             HorizontalScrollBarVisibility="Disabled"
