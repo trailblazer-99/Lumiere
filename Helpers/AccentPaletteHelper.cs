@@ -110,7 +110,7 @@ internal static class AccentPaletteHelper
             SetOrCreateBrush(rootDict, "TwitchBrandBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 145, 70, byte.MaxValue));
             SetOrCreateBrush(rootDict, "HdrStatusGoldBrush", Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 230, 200, 0));
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void SetOrCreateBrush(ResourceDictionary dictionary, string key, Color color)
@@ -180,7 +180,7 @@ internal static class AccentPaletteHelper
                 dictionary[key] = value;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void UpdateBrushResource(ResourceDictionary dictionary, string key, Color color, bool addIfMissing)
@@ -196,6 +196,6 @@ internal static class AccentPaletteHelper
                 dictionary[key] = new SolidColorBrush(color);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="LumiereMediaPlayer.TwitchPipWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:LumiereMediaPlayer.Controls"
+    Title="Twitch Picture-in-Picture">
+
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.MergedDictionaries>
+                    <ResourceDictionary Source="ms-appx:///Styles/TwitchStyles.xaml" />
+                </ResourceDictionary.MergedDictionaries>
+            </ResourceDictionary>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="30" />
+            <RowDefinition Height="*" MinHeight="300" />
+        </Grid.RowDefinitions>
+
+        <!-- Thin header strictly ABOVE player (zero overlays over Twitch embed) -->
+        <Grid
+            x:Name="PipTitleBar"
+            Grid.Row="0"
+            Padding="10,0,4,0"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1"
+            ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Ellipse Grid.Column="0" Width="7" Height="7" Fill="{ThemeResource TwitchBrandDotBrush}" VerticalAlignment="Center" />
+            <TextBlock
+                x:Name="PipTitleText"
+                Grid.Column="1"
+                Text="Twitch"
+                FontSize="12"
+                FontWeight="SemiBold"
+                MaxLines="1"
+                TextTrimming="CharacterEllipsis"
+                VerticalAlignment="Center" />
+            <Button
+                Grid.Column="2"
+                Style="{StaticResource SubtleButtonStyle}"
+                Width="26"
+                Height="24"
+                Padding="0"
+                CornerRadius="6"
+                ToolTipService.ToolTip="Return to main window"
+                AutomationProperties.Name="Return to main window"
+                Click="OnRestoreClick">
+                <FontIcon Glyph="&#xE944;" FontSize="11" />
+            </Button>
+            <Button
+                Grid.Column="3"
+                Style="{StaticResource SubtleButtonStyle}"
+                Width="26"
+                Height="24"
+                Padding="0"
+                CornerRadius="6"
+                ToolTipService.ToolTip="Close Picture-in-Picture"
+                AutomationProperties.Name="Close Picture-in-Picture"
+                Click="OnCloseClick">
+                <FontIcon Glyph="&#xE711;" FontSize="11" />
+            </Button>
+        </Grid>
+
+        <!-- Unobstructed >= 400x300 official Twitch embed host -->
+        <controls:TwitchEmbedPlayerControl
+            x:Name="PipEmbedPlayer"
+            Grid.Row="1"
+            MinWidth="400"
+            MinHeight="300"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch" />
+    </Grid>
+</Window>

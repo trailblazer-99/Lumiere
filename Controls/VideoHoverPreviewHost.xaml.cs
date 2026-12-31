@@ -28,6 +28,54 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 {
     private static MediaPlayer? _sharedPlayer;
     private static readonly object _playerLock = new();
+    private RoundedVideoPreviewPresenter? _roundedPreviewPresenter;
+
+    private UIElement ActivePreviewVideoSurface =>
+        (_roundedPreviewPresenter != null && !_roundedPreviewPresenter.IsUsingFallback && PreviewVideoSwapChainPanel != null)
+            ? PreviewVideoSwapChainPanel
+            : PreviewVideoPlayer;
+
+    private void EnsureRoundedPreviewPresenter()
+    {
+        if (_roundedPreviewPresenter != null || PreviewVideoSwapChainPanel == null)
+        {
+            return;
+        }
+
+        _roundedPreviewPresenter = new RoundedVideoPreviewPresenter();
+        _roundedPreviewPresenter.AttachPanel(PreviewVideoSwapChainPanel);
+        _roundedPreviewPresenter.FirstFrameRendered += () =>
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (_waitingForVideoFrameFadeIn && IsPreviewActive)
+                {
+                    _waitingForVideoFrameFadeIn = false;
+                    FadeInVideoPlayer();
+                }
+            });
+        };
+        _roundedPreviewPresenter.FallbackRequested += () =>
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                try
+                {
+                    if (PreviewVideoSwapChainPanel != null)
+                    {
+                        PreviewVideoSwapChainPanel.Opacity = 0.0;
+                        PreviewVideoSwapChainPanel.Visibility = Visibility.Collapsed;
+                    }
+                    if (PreviewVideoPlayer != null)
+                    {
+                        PreviewVideoPlayer.Visibility = Visibility.Visible;
+                        PreviewVideoPlayer.SetMediaPlayer(GetOrCreateSharedPlayer());
+                    }
+                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            });
+        };
+    }
 
     private MediaCard? _activeSourceCard;
     private MediaItem? _activeItem;
@@ -62,6 +110,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private readonly DispatcherTimer _videoStartTimer;
     private readonly DispatcherTimer _watchdogTimer;
     private readonly DispatcherTimer _neighborHandoffTimer;
+    private readonly DispatcherTimer _idlePlayerDisposeTimer;
+    private IDisposable? _memoryTrimToken;
+    private static readonly TimeSpan IdleSharedPlayerDisposeGrace = TimeSpan.FromSeconds(10);
 
     private TimeSpan _previewStart = TimeSpan.Zero;
     private TimeSpan _previewEnd = TimeSpan.FromSeconds(8);
@@ -162,7 +213,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 {
                     parent = VisualTreeHelper.GetParent(current);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (parent == null && current is FrameworkElement fe)
                 {
@@ -185,20 +236,37 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         InitializeComponent();
         StartupProfiler.Mark("VHover.InitComp");
 
-        _loopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _loopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.LoopIntervalMs) };
         _loopTimer.Tick += OnLoopTimerTick;
 
-        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+        _exitGraceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.ExitGraceMs) };
         _exitGraceTimer.Tick += OnExitGraceTimerTick;
 
-        _videoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _videoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.VideoStartDelayMs) };
         _videoStartTimer.Tick += OnVideoStartTimerTick;
 
-        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+        _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.WatchdogIntervalMs) };
         _watchdogTimer.Tick += OnWatchdogTimerTick;
 
-        _neighborHandoffTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+        _neighborHandoffTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.NeighborHandoffDelayMs) };
         _neighborHandoffTimer.Tick += OnNeighborHandoffTimerTick;
+
+        _idlePlayerDisposeTimer = new DispatcherTimer { Interval = IdleSharedPlayerDisposeGrace };
+        _idlePlayerDisposeTimer.Tick += OnIdlePlayerDisposeTimerTick;
+
+        _memoryTrimToken = MemoryTrimHelper.RegisterTrimAction("VideoHoverPreviewHost", tier =>
+        {
+            if (tier >= MemoryTrimTier.Deep || (tier == MemoryTrimTier.Normal && !IsPreviewActive))
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!IsPreviewActive)
+                    {
+                        ReleaseIdleSharedPlayer();
+                    }
+                });
+            }
+        });
 
         _playbackViewModelPropertyChangedHandler = OnPlaybackViewModelPropertyChanged;
         AppServices.PlaybackViewModel.PropertyChanged += _playbackViewModelPropertyChangedHandler;
@@ -231,12 +299,25 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         EnsureHardwareRoundedClip();
+        EnsureRoundedPreviewPresenter();
         try
         {
             var player = GetOrCreateSharedPlayer();
-            PreviewVideoPlayer.SetMediaPlayer(player);
+            if (_roundedPreviewPresenter != null && !_roundedPreviewPresenter.IsUsingFallback)
+            {
+                _roundedPreviewPresenter.TryAttachPlayer(player);
+                _roundedPreviewPresenter.EnsureSwapChainOnUiThread();
+                if (PreviewVideoPlayer != null) PreviewVideoPlayer.Visibility = Visibility.Collapsed;
+                if (PreviewVideoSwapChainPanel != null) PreviewVideoSwapChainPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (PreviewVideoSwapChainPanel != null) PreviewVideoSwapChainPanel.Visibility = Visibility.Collapsed;
+                PreviewVideoPlayer.Visibility = Visibility.Visible;
+                PreviewVideoPlayer.SetMediaPlayer(player);
+            }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (_playbackViewModelPropertyChangedHandler == null)
         {
@@ -249,11 +330,31 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             _playbackStateChangedHandler = OnPlaybackStateChanged;
             AppServices.Playback.StateChanged += _playbackStateChangedHandler;
         }
+
+        if (_memoryTrimToken == null)
+        {
+            _memoryTrimToken = MemoryTrimHelper.RegisterTrimAction("VideoHoverPreviewHost", tier =>
+            {
+                if (tier >= MemoryTrimTier.Deep || (tier == MemoryTrimTier.Normal && !IsPreviewActive))
+                {
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        if (!IsPreviewActive)
+                        {
+                            ReleaseIdleSharedPlayer();
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         CancelNeighborHandoff();
+        _idlePlayerDisposeTimer.Stop();
+        try { _memoryTrimToken?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        _memoryTrimToken = null;
         DetachPendingBackdropBitmapHandlers();
 
         if (_playbackViewModelPropertyChangedHandler != null)
@@ -268,17 +369,49 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             _playbackStateChangedHandler = null;
         }
 
+        _idlePlayerDisposeTimer.Stop();
         ClosePreview();
+        _idlePlayerDisposeTimer.Stop();
+        _roundedPreviewPresenter?.Dispose();
+        _roundedPreviewPresenter = null;
 
         lock (_playerLock)
         {
             if (_sharedPlayer != null)
             {
                 DetachPlayerEvents(_sharedPlayer);
-                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                try { _sharedPlayer.Pause(); } catch { }
-                try { _sharedPlayer.Source = null; } catch { }
-                try { _sharedPlayer.Dispose(); } catch { }
+                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                _sharedPlayer = null;
+            }
+        }
+    }
+
+    private void OnIdlePlayerDisposeTimerTick(object? sender, object e)
+    {
+        _idlePlayerDisposeTimer.Stop();
+        if (!IsPreviewActive)
+        {
+            ReleaseIdleSharedPlayer();
+        }
+    }
+
+    private void ReleaseIdleSharedPlayer()
+    {
+        _idlePlayerDisposeTimer.Stop();
+        try { PreviewVideoPlayer?.SetMediaPlayer(null); }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        lock (_playerLock)
+        {
+            if (_sharedPlayer != null)
+            {
+                DetachPlayerEvents(_sharedPlayer);
+                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _sharedPlayer = null;
             }
         }
@@ -322,15 +455,17 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     public void DisableAndReleasePreview()
     {
         ClosePreview();
+        _roundedPreviewPresenter?.Dispose();
+        _roundedPreviewPresenter = null;
         lock (_playerLock)
         {
             if (_sharedPlayer != null)
             {
                 DetachPlayerEvents(_sharedPlayer);
-                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                try { _sharedPlayer.Pause(); } catch { }
-                try { _sharedPlayer.Source = null; } catch { }
-                try { _sharedPlayer.Dispose(); } catch { }
+                try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _sharedPlayer.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _sharedPlayer = null;
             }
         }
@@ -349,6 +484,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (AppServices.PlaybackViewModel.IsVideoPlayerActive) return;
         if (_isExpanded) return; // Stay on screen if currently in expanded modal view!
         if (!_isClosingAnimated && !_isCollapsingToCompact && ReferenceEquals(_activeItem, item) && Visibility == Visibility.Visible) return;
+        _idlePlayerDisposeTimer.Stop();
         CancelNeighborHandoff();
 
         bool wasClosing = _isClosingAnimated;
@@ -365,7 +501,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     recoverOpacity = Math.Clamp(existingVisual.Opacity, 0.25f, 0.95f);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Capture outgoing card snapshot before clearing state so Card A collapses cleanly in-place
@@ -390,7 +526,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     previewBorderVisualOp = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder)?.Opacity ?? 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool usePrimaryPoster = PreviewPosterBorder == null ||
                                     (PreviewPosterBorder.Opacity >= 0.5 && previewBorderVisualOp >= 0.5f);
@@ -423,7 +559,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var ev = ElementCompositionPreview.GetElementVisual(CardBorder);
                 if (ev != null) outgoingStartOpacity = Math.Clamp(ev.Opacity, 0.0f, 1.0f);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Cancel any active morph / closing / collapse transition before setting up the new card
@@ -443,31 +579,39 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             LoopProgressBar.Visibility = Visibility.Collapsed;
             LoopProgressBar.Value = 0;
         }
-        if (PreviewVideoPlayer != null)
+        _roundedPreviewPresenter?.ResetForNewItem();
+        _roundedPreviewPresenter?.SetActive(false);
+        var activeSurface = ActivePreviewVideoSurface;
+        if (activeSurface != null)
         {
-            PreviewVideoPlayer.Visibility = Visibility.Visible;
-            PreviewVideoPlayer.Opacity = 0.0;
+            activeSurface.Visibility = Visibility.Visible;
+            activeSurface.Opacity = 0.0;
             try
             {
-                var vpVisual = ElementCompositionPreview.GetElementVisual(PreviewVideoPlayer);
+                var vpVisual = ElementCompositionPreview.GetElementVisual(activeSurface);
                 if (vpVisual != null)
                 {
                     vpVisual.StopAnimation("Opacity");
                     vpVisual.Opacity = 0.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        }
+        if (PreviewVideoPlayer != null && !ReferenceEquals(activeSurface, PreviewVideoPlayer))
+        {
+            PreviewVideoPlayer.Opacity = 0.0;
+            PreviewVideoPlayer.Visibility = Visibility.Collapsed;
         }
 
         // Safely unhook previous source card selection listener & restore covered title visibility
         if (_activeSourceCard != null)
         {
-            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             if (!wasSameCard)
             {
-                try { _activeSourceCard.ResetHoverVisuals(); } catch { }
+                try { _activeSourceCard.ResetHoverVisuals(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
-            try { _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged; } catch { }
+            try { _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeSourceCard = null;
         }
 
@@ -475,8 +619,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         if (_sharedPlayer != null)
         {
             DetachPlayerEvents(_sharedPlayer);
-            try { _sharedPlayer.Pause(); } catch { }
-            try { _sharedPlayer.Source = null; } catch { }
+            try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         CleanupActiveSources();
@@ -484,20 +628,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         // 2. Cancel previous load safely
         var oldCts = _loadCts;
         _loadCts = new CancellationTokenSource();
-        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         _previewOpenTime = DateTime.UtcNow;
         _isPointerInsideHost = true;
         _exitGraceTimer.Stop();
         _watchdogTimer.Start();
-        _activeSourceCard = sourceCard;
-        _activeItem = item;
-        try { sourceCard.SetHoveredTitleHidden(true); } catch { }
-        UpdateHoveredSourceMask(sourceCard);
         RequestedTheme = ThemeHelper.GetEffectiveElementTheme();
         EnsureHardwareRoundedClip();
 
-        // Ensure parent and bounds are ready
+        // Ensure parent and bounds are ready before hiding/masking the source card title
         if (Parent is not FrameworkElement parent || parent.ActualWidth <= 0 || parent.ActualHeight <= 0)
         {
             return;
@@ -513,6 +653,11 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             return;
         }
+
+        _activeSourceCard = sourceCard;
+        _activeItem = item;
+        try { sourceCard.SetHoveredTitleHidden(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        UpdateHoveredSourceMask(sourceCard);
 
         double srcWidth = sourceCard.ActualWidth > 0
             ? sourceCard.ActualWidth
@@ -843,14 +988,29 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         try
         {
             var player = GetOrCreateSharedPlayer();
+            EnsureRoundedPreviewPresenter();
             try
             {
-                PreviewVideoPlayer.Visibility = Visibility.Visible;
-                PreviewVideoPlayer.SetMediaPlayer(player);
+                bool useRoundedSwapChain = _roundedPreviewPresenter != null &&
+                                           !_roundedPreviewPresenter.IsUsingFallback &&
+                                           _roundedPreviewPresenter.TryAttachPlayer(player);
+                if (useRoundedSwapChain)
+                {
+                    if (PreviewVideoPlayer != null) PreviewVideoPlayer.Visibility = Visibility.Collapsed;
+                    if (PreviewVideoSwapChainPanel != null) PreviewVideoSwapChainPanel.Visibility = Visibility.Visible;
+                    _roundedPreviewPresenter!.EnsureSwapChainOnUiThread();
+                    _roundedPreviewPresenter.SetActive(true);
+                }
+                else
+                {
+                    if (PreviewVideoSwapChainPanel != null) PreviewVideoSwapChainPanel.Visibility = Visibility.Collapsed;
+                    PreviewVideoPlayer.Visibility = Visibility.Visible;
+                    PreviewVideoPlayer.SetMediaPlayer(player);
+                }
                 player.Volume = 0.0;
                 player.IsMuted = true;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             DetachPlayerEvents(player);
             CleanupActiveSources();
@@ -860,9 +1020,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             var mediaResult = await PreviewPlaybackCoordinator.CreateMediaSourceForPathAsync(path, ct);
             if (ct.IsCancellationRequested || !IsPreviewActive || loadGen != Volatile.Read(ref _playbackLoadGeneration) || mediaResult.Source == null)
             {
-                try { mediaResult.Source?.Dispose(); } catch { }
-                try { mediaResult.RandomAccessStream?.Dispose(); } catch { }
-                try { mediaResult.FileStream?.Dispose(); } catch { }
+                try { mediaResult.Source?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { mediaResult.RandomAccessStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { mediaResult.FileStream?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 return;
             }
 
@@ -879,7 +1039,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var current = Interlocked.Exchange(ref _activeMediaOpenedHandler, null);
                 if (current != null)
                 {
-                    try { sender.MediaOpened -= current; } catch { }
+                    try { sender.MediaOpened -= current; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (ct.IsCancellationRequested || loadGen != Volatile.Read(ref _playbackLoadGeneration)) return;
@@ -900,7 +1060,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                 natW = session.NaturalVideoWidth;
                                 natH = session.NaturalVideoHeight;
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                             if (natW > 0 && natH > 0)
                             {
@@ -924,13 +1084,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                     }
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                             try
                             {
                                 session.Position = _previewStart;
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
 
                         try
@@ -940,11 +1100,29 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                             player.Play();
                             _previewPlayInitiatedUtc = DateTime.UtcNow;
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                         _isPreviewPlaybackFinished = false;
                         EnsureHardwareRoundedClip();
-                        if (_previewStart <= TimeSpan.FromMilliseconds(150))
+                        bool swapChainReady = _roundedPreviewPresenter != null &&
+                                              !_roundedPreviewPresenter.IsUsingFallback &&
+                                              _roundedPreviewPresenter.HasRenderedFirstFrame;
+                        if (_roundedPreviewPresenter != null && !_roundedPreviewPresenter.IsUsingFallback)
+                        {
+                            // Wait strictly until RoundedVideoPreviewPresenter renders a real decoded frame so
+                            // slow 4K HDR10/DV clips never expose a solid black swapchain over the poster.
+                            if (swapChainReady)
+                            {
+                                _waitingForVideoFrameFadeIn = false;
+                                FadeInVideoPlayer();
+                            }
+                            else
+                            {
+                                _waitingForVideoFrameFadeIn = true;
+                            }
+                            _loopTimer.Start();
+                        }
+                        else if (_previewStart <= TimeSpan.FromMilliseconds(150))
                         {
                             _waitingForVideoFrameFadeIn = false;
                             _loopTimer.Start();
@@ -952,8 +1130,6 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         }
                         else
                         {
-                            // Wait until Media Foundation actually finishes seeking to _previewStart before revealing
-                            // PreviewVideoPlayer over the static poster, avoiding any black decode flash on 4K/HDR clips.
                             _waitingForVideoFrameFadeIn = true;
                             _loopTimer.Start();
                         }
@@ -972,7 +1148,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 var current = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
                 if (current != null)
                 {
-                    try { sender.MediaFailed -= current; } catch { }
+                    try { sender.MediaFailed -= current; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 Debug.WriteLine($"[VideoHoverPreview] MediaPlayer error: {args.Error} ({args.ErrorMessage})");
             };
@@ -1025,6 +1201,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             var playerVisual = ElementCompositionPreview.GetElementVisual(PreviewVideoPlayer);
             if (playerVisual != null) playerVisual.Clip = null;
 
+            if (PreviewVideoSwapChainPanel != null)
+            {
+                PreviewVideoSwapChainPanel.Clip = null;
+                var scVisual = ElementCompositionPreview.GetElementVisual(PreviewVideoSwapChainPanel);
+                if (scVisual != null) scVisual.Clip = null;
+            }
+
             var posterVisual = ElementCompositionPreview.GetElementVisual(PreviewPosterBorder);
             if (posterVisual != null) posterVisual.Clip = null;
 
@@ -1064,6 +1247,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         var theme = ThemeHelper.GetEffectiveElementTheme();
         bool isLight = theme == ElementTheme.Light;
         var backdrop = AppServices.Settings.Current.BackdropType;
+        Helpers.LumenAppTextStyler.ApplyOrRestore(this, enable: backdrop == Models.AppThemeBackdrop.Lumen);
 
         Brush cardBg;
         Brush strokeBrush;
@@ -1082,16 +1266,18 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 strokeBrush = ThemeHelper.GetUnifiedAcrylicBorderBrush(resolvedPreviewBackdrop, isLight, elevatedOverVideo: false);
                 break;
 
-            case Models.AppThemeBackdrop.LiquidGlass:
-                // Liquid Glass (Glassy): Use transparent/lightweight tint underlay when UI snapshot covers the card
+            case Models.AppThemeBackdrop.Lumen:
+                // Lumen (Lumen): Use transparent/lightweight tint underlay when UI snapshot covers the card
                 // to avoid stacking compositor AcrylicBrush blur directly behind BottomGlassRefractionHost.
-                bool hasUiBackdropCoverage = App.MainWindowInstance?.IsVideoPlaybackActive != true &&
-                    (Services.Display.LiquidGlassUiBackdropService.Instance.HasUiSnapshot ||
-                     Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor >= 0.96f);
+                bool hasUiBackdropCoverage =
+                    !Services.Display.LumenVideoFrameService.IsHighContrastActive &&
+                    Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                    App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                    Services.Display.LumenUiBackdropService.Instance.HasUiSnapshot;
                 cardBg = hasUiBackdropCoverage
                     ? (_transparentCardBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
-                    : CreateLiquidGlassPreviewAcrylicBrush(isLight);
-                strokeBrush = ThemeHelper.GetFlyoutBorderBrush(Models.AppThemeBackdrop.LiquidGlass, theme);
+                    : CreateLumenPreviewAcrylicBrush(isLight);
+                strokeBrush = ThemeHelper.GetFlyoutBorderBrush(Models.AppThemeBackdrop.Lumen, theme);
                 break;
 
             case Models.AppThemeBackdrop.CinematicAdaptive:
@@ -1116,7 +1302,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
 
         ApplyHoverCornerGeometry();
-        if (backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        if (backdrop == Models.AppThemeBackdrop.Lumen)
         {
             _cardThemeShadow ??= CardBorder.Shadow as ThemeShadow;
             CardBorder.Shadow = null;
@@ -1144,47 +1330,89 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             MetadataContainerBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
-        if (EpisodesSectionBorder != null && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        if (EpisodesSectionBorder != null && backdrop == Models.AppThemeBackdrop.Lumen)
         {
             EpisodesSectionBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         }
-        UpdateBottomGlassRefractionHost(backdrop == Models.AppThemeBackdrop.LiquidGlass);
+        UpdateBottomGlassRefractionHost(backdrop == Models.AppThemeBackdrop.Lumen);
 
         // Fluent action buttons & typography theming for both Light & Dark modes
         var textPrimary = isLight
             ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(240, 20, 20, 24))
             : new SolidColorBrush(Microsoft.UI.Colors.White);
         var textSecondary = isLight
-            ? new SolidColorBrush(backdrop == Models.AppThemeBackdrop.LiquidGlass
+            ? new SolidColorBrush(backdrop == Models.AppThemeBackdrop.Lumen
                 ? Microsoft.UI.ColorHelper.FromArgb(228, 36, 40, 50)
                 : Microsoft.UI.ColorHelper.FromArgb(200, 90, 90, 95))
             : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(200, 200, 200, 200));
 
-        bool useGlassControls = backdrop == Models.AppThemeBackdrop.LiquidGlass;
+        bool useGlassControls = backdrop == Models.AppThemeBackdrop.Lumen;
         var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
+        var (muteBtnBg, muteBtnBorder) = GetPreviewMuteButtonColors(isLight);
+        var (playBtnBg, playBtnBorder) = GetPreviewPlayButtonColors(isLight);
 
         if (TitleText != null) TitleText.Foreground = textPrimary;
         if (DurationText != null) DurationText.Foreground = textSecondary;
         if (QualityPillText != null) QualityPillText.Foreground = textPrimary;
-        if (QualityPillBorder != null) QualityPillBorder.BorderBrush = actionBtnBorder;
+        if (QualityPillBorder != null)
+        {
+            QualityPillBorder.BorderBrush = useGlassControls
+                ? (isLight ? s_glassPillBorderLight ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(110, 18, 24, 34))
+                           : s_glassPillBorderDark ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(148, 255, 255, 255)))
+                : actionBtnBorder;
+        }
         if (EpisodesCountSubtitle != null) EpisodesCountSubtitle.Foreground = textSecondary;
 
-        var iconAccentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-            ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault));
+        var defaultIconBrush = GetPreviewDefaultIconBrush(isLight, useGlassControls);
+
+        ApplyPreviewButtonStyle(PlayButton, useGlassControls, isPlayButton: true);
+        if (PlayButton != null)
+        {
+            if (useGlassControls)
+            {
+                PlayButton.Background = playBtnBg;
+                PlayButton.BorderBrush = playBtnBorder;
+                PlayButton.BorderThickness = new Thickness(0);
+            }
+            else
+            {
+                PlayButton.ClearValue(Button.BackgroundProperty);
+                PlayButton.ClearValue(Button.BorderBrushProperty);
+                PlayButton.ClearValue(Button.BorderThicknessProperty);
+            }
+        }
+        if (PlayIcon != null)
+        {
+            PlayIcon.Foreground = useGlassControls
+                ? defaultIconBrush
+                : (ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
+                    ?? new SolidColorBrush(Microsoft.UI.Colors.White));
+        }
+
+        ApplyPreviewButtonStyle(WatchlistButton, useGlassControls);
+        ApplyPreviewButtonStyle(FavoriteButton, useGlassControls);
+        ApplyPreviewButtonStyle(PreviewSelectButton, useGlassControls);
+        ApplyPreviewButtonStyle(MoreOptionsButton, useGlassControls);
+        ApplyPreviewButtonStyle(LumexRemoveButton, useGlassControls);
+        ApplyPreviewButtonStyle(EpisodesDropdownButton, useGlassControls);
+        ApplyPreviewButtonStyle(CloseButton, useGlassControls);
+        ApplyPreviewButtonStyle(MuteToggleButton, useGlassControls, useSingleRimTemplate: true);
+        ApplyPreviewButtonStyle(ScrollEpisodesLeftButton, useGlassControls, useSingleRimTemplate: true);
+        ApplyPreviewButtonStyle(ScrollEpisodesRightButton, useGlassControls, useSingleRimTemplate: true);
 
         if (MoreOptionsButton != null)
         {
             MoreOptionsButton.Background = actionBtnBg;
             MoreOptionsButton.BorderBrush = actionBtnBorder;
         }
-        if (MoreOptionsIcon != null) MoreOptionsIcon.Foreground = iconAccentBrush;
+        if (MoreOptionsIcon != null) MoreOptionsIcon.Foreground = defaultIconBrush;
 
         if (LumexRemoveButton != null)
         {
             LumexRemoveButton.Background = actionBtnBg;
             LumexRemoveButton.BorderBrush = actionBtnBorder;
         }
-        if (LumexRemoveIcon != null) LumexRemoveIcon.Foreground = iconAccentBrush;
+        if (LumexRemoveIcon != null) LumexRemoveIcon.Foreground = defaultIconBrush;
 
         if (EpisodesDropdownButton != null)
         {
@@ -1193,7 +1421,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
         if (EpisodesDropdownIcon != null)
         {
-            EpisodesDropdownIcon.Foreground = iconAccentBrush;
+            EpisodesDropdownIcon.Foreground = defaultIconBrush;
             EpisodesDropdownIcon.Glyph = _isExpanded ? "\uE70E" : "\uE70D";
             EpisodesDropdownIcon.RenderTransform = null;
         }
@@ -1203,7 +1431,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             CloseButton.Background = actionBtnBg;
             CloseButton.BorderBrush = actionBtnBorder;
         }
-        if (CloseIcon != null) CloseIcon.Foreground = iconAccentBrush;
+        if (CloseIcon != null) CloseIcon.Foreground = defaultIconBrush;
 
         var targetSeries = (_activeItem?.IsSeries == true && _activeItem.Episodes?.Count > 0) ? _activeItem : _effectiveParentSeries;
         bool inWatchlist = _activeItem != null && ((targetSeries?.Episodes?.Count > 0)
@@ -1216,13 +1444,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         if (ScrollEpisodesLeftButton != null)
         {
-            ScrollEpisodesLeftButton.Background = actionBtnBg;
-            ScrollEpisodesLeftButton.BorderBrush = actionBtnBorder;
+            ScrollEpisodesLeftButton.Background = muteBtnBg;
+            ScrollEpisodesLeftButton.BorderBrush = muteBtnBorder;
         }
         if (ScrollEpisodesRightButton != null)
         {
-            ScrollEpisodesRightButton.Background = actionBtnBg;
-            ScrollEpisodesRightButton.BorderBrush = actionBtnBorder;
+            ScrollEpisodesRightButton.Background = muteBtnBg;
+            ScrollEpisodesRightButton.BorderBrush = muteBtnBorder;
         }
 
         try
@@ -1232,29 +1460,73 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 UpdateSelectionVisuals(true);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    private static SolidColorBrush? s_transparentBtnBrush;
+    private static SolidColorBrush? s_glassPillBorderLight;
+    private static SolidColorBrush? s_glassPillBorderDark;
+    private static LinearGradientBrush? s_glassFillLight;
+    private static LinearGradientBrush? s_glassFillDark;
+    private static LinearGradientBrush? s_glassBorderLight;
+    private static LinearGradientBrush? s_glassBorderDark;
+    private static LinearGradientBrush? s_glassPlayFillLight;
+    private static LinearGradientBrush? s_glassPlayFillDark;
+    private static LinearGradientBrush? s_glassLikedFill;
+    private static LinearGradientBrush? s_glassLikedBorder;
+    private static SolidColorBrush? s_glassIconLight;
+    private static SolidColorBrush? s_glassIconDark;
+    private bool _isActionButtonsClusterAttached;
+
+    private static LinearGradientBrush CreateVerticalGradient(Windows.UI.Color top, Windows.UI.Color mid, Windows.UI.Color bottom)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.5, 0.0),
+            EndPoint = new Point(0.5, 1.0)
+        };
+        brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = top });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.42, Color = mid });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = bottom });
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateFresnelRimGradient(Windows.UI.Color tl, Windows.UI.Color mid1, Windows.UI.Color mid2, Windows.UI.Color br)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0.0, 0.0),
+            EndPoint = new Point(1.0, 1.0)
+        };
+        brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = tl });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.36, Color = mid1 });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.68, Color = mid2 });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = br });
+        return brush;
+    }
+
+    private static Brush GetPreviewDefaultIconBrush(bool isLight, bool useGlassControls)
+    {
+        if (useGlassControls)
+        {
+            if (isLight)
+            {
+                return s_glassIconLight ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(238, 18, 22, 30));
+            }
+            return s_glassIconDark ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(248, 255, 255, 255));
+        }
+        return ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
+            ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault));
     }
 
     private static (Brush Bg, Brush Border) GetPreviewActionButtonColors(bool isLight)
     {
-        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
         if (useGlassControls)
         {
-            double pass = Services.Display.LiquidGlassVideoFrameService.Instance.PassThroughFactor;
-            double density = Math.Pow(Math.Clamp(1.0 - pass, 0.0, 1.0), 1.35);
-            byte bgAlpha = (byte)Math.Clamp(
-                (int)Math.Round((isLight ? 148.0 : 88.0) * density),
-                0,
-                160);
-            Brush glassBg = bgAlpha == 0
-                ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
-                : new SolidColorBrush(isLight
-                    ? Microsoft.UI.ColorHelper.FromArgb(bgAlpha, 255, 255, 255)
-                    : Microsoft.UI.ColorHelper.FromArgb(bgAlpha, 28, 32, 44));
-            Brush glassBorder = ThemeHelper.GetFlyoutBorderBrush(
-                Models.AppThemeBackdrop.LiquidGlass,
-                isLight ? ElementTheme.Light : ElementTheme.Dark);
-            return (glassBg, glassBorder);
+            // Real circular Liquid Glass optics are rendered natively by ActionButtonsGlassHost (LumenCluster.cso).
+            s_transparentBtnBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            return (s_transparentBtnBrush, s_transparentBtnBrush);
         }
 
         return (
@@ -1266,40 +1538,162 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 : Microsoft.UI.ColorHelper.FromArgb(45, 255, 255, 255)));
     }
 
-    private static Brush CreateLiquidGlassPreviewAcrylicBrush(bool isLight) =>
-        ThemeHelper.CreateLiquidGlassAcrylicBrush(isLight);
+    private static (Brush Bg, Brush Border) GetPreviewMuteButtonColors(bool isLight)
+    {
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
+        if (useGlassControls)
+        {
+            if (isLight)
+            {
+                s_glassFillLight ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(108, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(46, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(28, 16, 24, 36));
+                s_glassBorderLight ??= CreateFresnelRimGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(244, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(98, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(62, 20, 28, 40),
+                    Microsoft.UI.ColorHelper.FromArgb(196, 255, 255, 255));
+                return (s_glassFillLight, s_glassBorderLight);
+            }
+
+            s_glassFillDark ??= CreateVerticalGradient(
+                Microsoft.UI.ColorHelper.FromArgb(74, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(28, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(52, 0, 0, 0));
+            s_glassBorderDark ??= CreateFresnelRimGradient(
+                Microsoft.UI.ColorHelper.FromArgb(236, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(96, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(56, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(182, 255, 255, 255));
+            return (s_glassFillDark, s_glassBorderDark);
+        }
+
+        return GetPreviewActionButtonColors(isLight);
+    }
+
+    private static (Brush Bg, Brush Border) GetPreviewPlayButtonColors(bool isLight)
+    {
+        s_transparentBtnBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        // Subtle crystal veil lets LumenCluster.cso refraction shine through while designating Play as primary.
+        if (isLight)
+        {
+            s_glassPlayFillLight ??= CreateVerticalGradient(
+                Microsoft.UI.ColorHelper.FromArgb(68, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(28, 255, 255, 255),
+                Microsoft.UI.ColorHelper.FromArgb(14, 16, 24, 36));
+            return (s_glassPlayFillLight, s_transparentBtnBrush);
+        }
+
+        s_glassPlayFillDark ??= CreateVerticalGradient(
+            Microsoft.UI.ColorHelper.FromArgb(56, 255, 255, 255),
+            Microsoft.UI.ColorHelper.FromArgb(22, 255, 255, 255),
+            Microsoft.UI.ColorHelper.FromArgb(14, 255, 255, 255));
+        return (s_glassPlayFillDark, s_transparentBtnBrush);
+    }
+
+    private static (Brush Bg, Brush Border) GetPreviewActiveAccentGlassColors()
+    {
+        var accent = ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault);
+        var bg = CreateVerticalGradient(
+            Microsoft.UI.ColorHelper.FromArgb(152, accent.R, accent.G, accent.B),
+            Microsoft.UI.ColorHelper.FromArgb(98, accent.R, accent.G, accent.B),
+            Microsoft.UI.ColorHelper.FromArgb(124, accent.R, accent.G, accent.B));
+        var border = CreateFresnelRimGradient(
+            Microsoft.UI.ColorHelper.FromArgb(220, 255, 255, 255),
+            Microsoft.UI.ColorHelper.FromArgb(150, accent.R, accent.G, accent.B),
+            Microsoft.UI.ColorHelper.FromArgb(110, accent.R, accent.G, accent.B),
+            Microsoft.UI.ColorHelper.FromArgb(190, 255, 255, 255));
+        return (bg, border);
+    }
+
+    private void ApplyPreviewButtonStyle(Button? button, bool useGlassControls, bool isPlayButton = false, bool useSingleRimTemplate = false)
+    {
+        if (button == null) return;
+        Style? targetStyle = useGlassControls
+            ? Resources[useSingleRimTemplate ? "LumenPreviewMuteGlassButtonStyle" : "LumenPreviewGlassButtonStyle"] as Style
+            : (isPlayButton ? Application.Current.Resources["AccentButtonStyle"] as Style : null);
+        if (!ReferenceEquals(button.Style, targetStyle))
+        {
+            button.Style = targetStyle;
+        }
+    }
+
+    private void EnsureActionButtonsClusterAttached()
+    {
+        if (_isActionButtonsClusterAttached || ActionButtonsGlassHost == null || ActionButtonsRowGrid == null)
+        {
+            return;
+        }
+
+        var slots = new List<ClusterSlotConfig>(8);
+        if (PlayButton != null) slots.Add(new ClusterSlotConfig(PlayButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (WatchlistButton != null) slots.Add(new ClusterSlotConfig(WatchlistButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (FavoriteButton != null) slots.Add(new ClusterSlotConfig(FavoriteButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (PreviewSelectButton != null) slots.Add(new ClusterSlotConfig(PreviewSelectButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (LumexRemoveButton != null) slots.Add(new ClusterSlotConfig(LumexRemoveButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (MoreOptionsButton != null) slots.Add(new ClusterSlotConfig(MoreOptionsButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (EpisodesDropdownButton != null) slots.Add(new ClusterSlotConfig(EpisodesDropdownButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+        if (CloseButton != null) slots.Add(new ClusterSlotConfig(CloseButton, CornerRadius: 16.0, SemanticTintWeight: 0.0));
+
+        ActionButtonsGlassHost.AttachScope(ActionButtonsRowGrid, slots);
+        _isActionButtonsClusterAttached = true;
+    }
+
+    private static Brush CreateLumenPreviewAcrylicBrush(bool isLight) =>
+        ThemeHelper.CreateLumenAcrylicBrush(isLight);
 
     private void ApplyHoverCornerGeometry()
     {
-        bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
-        double outerBottomRadius = isLiquidGlass ? 12.0 : 0.0;
-        double innerBottomRadius = isLiquidGlass ? Helpers.LiquidGlassGeometry.ComputeConcentricRadius(outerBottomRadius, 1.0) : 0.0;
+        bool isLumen = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
+        double outerRadius = isLumen ? 12.0 : 8.0;
+        double innerRadius = Helpers.LumenGeometry.ComputeConcentricRadius(outerRadius, 1.0);
 
-        var outerBottomCorners = new CornerRadius(0.0, 0.0, outerBottomRadius, outerBottomRadius);
-        var innerBottomCorners = new CornerRadius(0.0, 0.0, innerBottomRadius, innerBottomRadius);
+        var outerCorners = new CornerRadius(outerRadius);
+        var topInnerCorners = new CornerRadius(innerRadius, innerRadius, 0.0, 0.0);
+        var bottomInnerCorners = new CornerRadius(0.0, 0.0, innerRadius, innerRadius);
         bool episodesOpen = EpisodesSectionBorder != null && EpisodesSectionBorder.Visibility == Visibility.Visible;
 
-        CardBorder.CornerRadius = outerBottomCorners;
+        CardBorder.CornerRadius = outerCorners;
         if (CardOuterStrokeBorder != null)
         {
-            CardOuterStrokeBorder.CornerRadius = outerBottomCorners;
+            CardOuterStrokeBorder.CornerRadius = outerCorners;
+        }
+        if (MediaContainerBorder != null)
+        {
+            MediaContainerBorder.CornerRadius = topInnerCorners;
+        }
+        if (PreviousPosterBorder != null)
+        {
+            PreviousPosterBorder.CornerRadius = topInnerCorners;
+        }
+        if (PreviewPosterBorder != null)
+        {
+            PreviewPosterBorder.CornerRadius = topInnerCorners;
+        }
+        if (TopScrimBorder != null)
+        {
+            TopScrimBorder.CornerRadius = topInnerCorners;
+        }
+        if (OutgoingPosterHost != null)
+        {
+            OutgoingPosterHost.CornerRadius = topInnerCorners;
         }
         if (BottomGlassRefractionHost != null)
         {
-            BottomGlassRefractionHost.CornerRadius = innerBottomCorners;
+            BottomGlassRefractionHost.CornerRadius = bottomInnerCorners;
         }
         if (MetadataContainerBorder != null)
         {
-            MetadataContainerBorder.CornerRadius = (!episodesOpen && isLiquidGlass)
-                ? innerBottomCorners
+            MetadataContainerBorder.CornerRadius = !episodesOpen
+                ? bottomInnerCorners
                 : new CornerRadius(0.0);
         }
         if (EpisodesSectionBorder != null)
         {
-            EpisodesSectionBorder.CornerRadius = isLiquidGlass
-                ? innerBottomCorners
-                : new CornerRadius(0.0);
+            EpisodesSectionBorder.CornerRadius = bottomInnerCorners;
         }
+        _roundedPreviewPresenter?.SetTopCornerRadius((float)innerRadius);
     }
 
     private void UpdateBottomGlassRefractionHost(bool enable)
@@ -1310,22 +1704,22 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
             }
-            double bottomRadius = Helpers.LiquidGlassGeometry.ComputeConcentricRadius(12.0, 1.0);
+            double bottomRadius = Helpers.LumenGeometry.ComputeConcentricRadius(12.0, 1.0);
             CornerRadius bottomCorners = new(0.0, 0.0, bottomRadius, bottomRadius);
             BottomGlassRefractionHost.Margin = CardOuterStrokeBorder != null
                 ? new Thickness(1.0, 0.0, 1.0, 1.0)
                 : new Thickness(0.0);
             BottomGlassRefractionHost.CornerRadius = bottomCorners;
             Helpers.LensBevelEdges bottomBevel = Helpers.LensBevelEdges.Left | Helpers.LensBevelEdges.Right | Helpers.LensBevelEdges.Bottom;
-            if (BottomGlassRefractionHost.Child is not LiquidGlassRefractionLens lens)
+            if (BottomGlassRefractionHost.Child is not LumenRefractionLens lens)
             {
-                lens = new LiquidGlassRefractionLens
+                lens = new LumenRefractionLens
                 {
                     AutoActivateFullscreen = true,
                     MaterializeOnActivate = true,
-                    Variant = Helpers.LiquidGlassVariant.Regular,
+                    Variant = Helpers.LumenVariant.Clear,
                     LensCornerRadius = bottomRadius,
                     CustomCornerRadius = bottomCorners,
                     BevelEdges = bottomBevel,
@@ -1340,7 +1734,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             else
             {
                 lens.MaterializeOnActivate = true;
-                lens.Variant = Helpers.LiquidGlassVariant.Regular;
+                lens.Variant = Helpers.LumenVariant.Clear;
                 lens.LensCornerRadius = bottomRadius;
                 lens.CustomCornerRadius = bottomCorners;
                 lens.BevelEdges = bottomBevel;
@@ -1352,24 +1746,41 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
             BottomGlassRefractionHost.Visibility = Visibility.Visible;
             lens.SetActive(true);
+            if (ActionButtonsGlassHost != null)
+            {
+                EnsureActionButtonsClusterAttached();
+                ActionButtonsGlassHost.Variant = Helpers.LumenVariant.Clear;
+                ActionButtonsGlassHost.UseCircularSlots = true;
+                ActionButtonsGlassHost.MaterializeOnActivate = false;
+                ActionButtonsGlassHost.ReadabilityLift = 0.0;
+                ActionButtonsGlassHost.MinimumBlurRadiusDip = 0.0;
+                ActionButtonsGlassHost.SemanticAccentTint = Microsoft.UI.Colors.Transparent;
+                ActionButtonsGlassHost.InvalidateOriginCache();
+                ActionButtonsGlassHost.SetActive(true);
+                ActionButtonsGlassHost.Invalidate();
+            }
         }
         else
         {
-            if (BottomGlassRefractionHost.Child is LiquidGlassRefractionLens existingLens)
+            if (BottomGlassRefractionHost.Child is LumenRefractionLens existingLens)
             {
                 existingLens.SetActive(false);
             }
             BottomGlassRefractionHost.Visibility = Visibility.Collapsed;
+            if (ActionButtonsGlassHost != null)
+            {
+                ActionButtonsGlassHost.SetActive(false);
+            }
         }
     }
 
     private static void UpdateHoveredSourceMask(MediaCard? sourceCard)
     {
         if (sourceCard == null ||
-            AppServices.Settings?.Current?.BackdropType != Models.AppThemeBackdrop.LiquidGlass ||
+            AppServices.Settings?.Current?.BackdropType != Models.AppThemeBackdrop.Lumen ||
             App.MainWindowInstance?.IsVideoPlaybackActive == true)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+            Services.Display.LumenUiBackdropService.Instance.SetActiveMaskRect(null);
             return;
         }
 
@@ -1379,13 +1790,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             if (titleEl != null && titleEl.IsLoaded && titleEl.ActualWidth > 1 && titleEl.ActualHeight > 1)
             {
                 var rect = titleEl.TransformToVisual(null).TransformBounds(new Rect(0, 0, titleEl.ActualWidth, titleEl.ActualHeight));
-                Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(rect);
+                Services.Display.LumenUiBackdropService.Instance.SetActiveMaskRect(rect);
                 return;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+        Services.Display.LumenUiBackdropService.Instance.SetActiveMaskRect(null);
     }
 
     private sealed class CardMorphSpec
@@ -1501,10 +1912,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
     {
         if (targetVisual != null && clipSlot != null && ReferenceEquals(targetVisual.Clip, clipSlot))
         {
-            try { targetVisual.Clip = null; } catch { }
+            try { targetVisual.Clip = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
-        try { geomSlot?.Dispose(); } catch { }
-        try { clipSlot?.Dispose(); } catch { }
+        try { geomSlot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { clipSlot?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         geomSlot = null;
         clipSlot = null;
     }
@@ -1659,7 +2070,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
                 RootContainer.UpdateLayout();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         cardVisual.CenterPoint = spec.CenterPoint;
@@ -1753,10 +2164,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     spec.OnCompleted?.Invoke();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         };
         batch.End();
@@ -1779,12 +2190,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 if (_backdropOpenedHandler != null) bmp.ImageOpened -= _backdropOpenedHandler;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             try
             {
                 if (_backdropFailedHandler != null) bmp.ImageFailed -= _backdropFailedHandler;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         _backdropOpenedHandler = null;
         _backdropFailedHandler = null;
@@ -1802,7 +2213,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 pv.Opacity = (float)opacity;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         PreviewPosterBorder.Opacity = opacity;
     }
 
@@ -1851,10 +2262,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         if (PreviousPosterBrush != null) PreviousPosterBrush.ImageSource = null;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
-                    try { batch.Dispose(); } catch { }
+                    try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -1917,7 +2328,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     PreviewPosterBrush.AlignmentY = AlignmentY.Center;
                     PreviewPosterBrush.ImageSource = backdropBmp;
                 }
-                ResetPosterBorderOpacity(0.0);
+                // Never drop PreviewPosterBorder to 0 when no previous instantSource exists, avoiding a black flash.
+                ResetPosterBorderOpacity(instantSource != null ? 0.0 : 1.0);
 
                 _pendingBackdropBitmap = backdropBmp;
                 _backdropOpenedHandler = (_, _) =>
@@ -2065,7 +2477,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
             });
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     internal static int SelectNextGhostSlotIndex(bool primaryActive, bool secondaryActive, ref int roundRobinCursor) =>
@@ -2210,7 +2622,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             slot.Root.Visibility = Visibility.Collapsed;
             slot.PosterBrush.ImageSource = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ClearGhostOverlay()
@@ -2269,9 +2681,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
 
             bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
-            bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
-            slot.Root.Background = isLiquidGlass
-                ? CreateLiquidGlassPreviewAcrylicBrush(isLight)
+            bool isLumen = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
+            slot.Root.Background = isLumen
+                ? CreateLumenPreviewAcrylicBrush(isLight)
                 : (oldBg ?? new SolidColorBrush(isLight ? Microsoft.UI.ColorHelper.FromArgb(245, 248, 248, 250) : Microsoft.UI.ColorHelper.FromArgb(245, 28, 28, 32)));
             slot.Root.BorderBrush = oldStroke;
             slot.Root.CornerRadius = oldRadius;
@@ -2280,7 +2692,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             slot.Root.Margin = new Thickness(oldLeft, oldTop, 0, 0);
             slot.Root.Visibility = Visibility.Visible;
 
-            try { RootContainer.UpdateLayout(); } catch { }
+            try { RootContainer.UpdateLayout(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var ghostVisual = ElementCompositionPreview.GetElementVisual(slot.Root);
             if (ghostVisual == null)
@@ -2372,10 +2784,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         ClearGhostSlot(slot);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
-                    try { batch.Dispose(); } catch { }
+                    try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -2388,14 +2800,15 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     private void FadeInVideoPlayer()
     {
+        var surface = ActivePreviewVideoSurface;
         try
         {
             EnsureHardwareRoundedClip();
-            PreviewVideoPlayer.Visibility = Visibility.Visible;
-            PreviewVideoPlayer.Opacity = 1.0;
+            surface.Visibility = Visibility.Visible;
+            surface.Opacity = 1.0;
             LoopProgressBar.Visibility = Visibility.Visible;
 
-            var visual = ElementCompositionPreview.GetElementVisual(PreviewVideoPlayer);
+            var visual = ElementCompositionPreview.GetElementVisual(surface);
             if (visual == null) return;
             var compositor = visual.Compositor;
 
@@ -2411,9 +2824,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 try
                 {
                     visual.Opacity = 1.0f;
-                    PreviewVideoPlayer.Opacity = 1.0;
+                    surface.Opacity = 1.0;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
                     batch.Dispose();
@@ -2423,8 +2836,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         }
         catch
         {
-            PreviewVideoPlayer.Visibility = Visibility.Visible;
-            PreviewVideoPlayer.Opacity = 1.0;
+            surface.Visibility = Visibility.Visible;
+            surface.Opacity = 1.0;
             LoopProgressBar.Visibility = Visibility.Visible;
         }
     }
@@ -2556,7 +2969,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     return true;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         return false;
@@ -2603,7 +3016,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                                     return card;
                                 }
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                         break;
                     }
@@ -2611,7 +3024,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -2656,7 +3069,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 return;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         CancelNeighborHandoff();
         _isPointerInsideHost = false;
@@ -2791,13 +3204,16 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
     private bool IsCursorOverHostOrSourceCard()
     {
-        if (Visibility != Visibility.Visible || _isClosingAnimated) return false;
-        if (_isFlyoutOpen || _isExpanded || _isCollapsingToCompact) return true;
-
-        // Grace window: cover only the entrance morph duration before watchdog checks pointer bounds
-        if ((DateTime.UtcNow - _previewOpenTime).TotalMilliseconds < 260)
+        var retention = HoverIntentPolicy.EvaluateRetentionBeforeHitTest(
+            isVisible: Visibility == Visibility.Visible,
+            isClosingAnimated: _isClosingAnimated,
+            isFlyoutOpen: _isFlyoutOpen,
+            isExpanded: _isExpanded,
+            isCollapsingToCompact: _isCollapsingToCompact,
+            elapsedSinceOpenMs: (DateTime.UtcNow - _previewOpenTime).TotalMilliseconds);
+        if (retention.HasValue)
         {
-            return true;
+            return retention.Value;
         }
 
         try
@@ -2900,12 +3316,13 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 _sharedPlayer?.Pause();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             EnsureHardwareRoundedClip();
             PreviewPosterBorder.Opacity = 1.0;
+            var surface = ActivePreviewVideoSurface;
 
-            var visual = ElementCompositionPreview.GetElementVisual(PreviewVideoPlayer);
+            var visual = ElementCompositionPreview.GetElementVisual(surface);
             if (visual != null && visual.Compositor != null)
             {
                 var fadeAnim = visual.Compositor.CreateScalarKeyFrameAnimation();
@@ -2916,12 +3333,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             }
             else
             {
-                PreviewVideoPlayer.Opacity = 0.0;
+                surface.Opacity = 0.0;
             }
         }
         catch
         {
-            PreviewVideoPlayer.Opacity = 0.0;
+            ActivePreviewVideoSurface.Opacity = 0.0;
             PreviewPosterBorder.Opacity = 1.0;
         }
     }
@@ -2937,7 +3354,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 player.MediaOpened -= opened;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             var failed = Interlocked.Exchange(ref _activeMediaFailedHandler, null);
@@ -2946,12 +3363,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 player.MediaFailed -= failed;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             player.MediaEnded -= OnPlayerMediaEnded;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void CleanupActiveSources()
@@ -2961,26 +3378,26 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         {
             if (_sharedPlayer != null)
             {
-                try { _sharedPlayer.Source = null; } catch { }
+                try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
-            try { _activeMediaSource?.Dispose(); } catch { }
+            try { _activeMediaSource?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeMediaSource = null;
 
             if (_activeRandomAccessStream != null)
             {
-                try { _activeRandomAccessStream.Dispose(); } catch { }
+                try { _activeRandomAccessStream.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _activeRandomAccessStream = null;
             }
 
             if (_activeFileStream != null)
             {
-                try { _activeFileStream.Dispose(); } catch { }
+                try { _activeFileStream.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _activeFileStream = null;
             }
             _currentlyLoadedPath = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void HidePreview() => ClosePreview();
@@ -3015,9 +3432,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             var oldCts = _loadCts;
             _loadCts = null;
-            try { oldCts?.Cancel(); } catch { }
+            try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-            try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+            try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _pendingHoverEpisode = null;
 
             _videoStartTimer.Stop();
@@ -3029,7 +3446,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             {
                 if (_sharedPlayer != null)
                 {
-                    try { _sharedPlayer.Pause(); } catch { }
+                    try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             if (LoopProgressBar != null)
@@ -3039,9 +3456,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             if (_activeSourceCard != null)
             {
-                try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+                try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
-            Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+            Services.Display.LumenUiBackdropService.Instance.SetActiveMaskRect(null);
 
             double curW = CardBorder.ActualWidth > 0 ? CardBorder.ActualWidth : (!double.IsNaN(CardBorder.Width) && CardBorder.Width > 0 ? CardBorder.Width : 320.0);
             double curH = CardBorder.ActualHeight > 0 ? CardBorder.ActualHeight : (!double.IsNaN(CardBorder.Height) && CardBorder.Height > 0 ? CardBorder.Height : 296.0);
@@ -3162,9 +3579,9 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         var oldCts = _loadCts;
         _loadCts = null;
-        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+        try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pendingHoverEpisode = null;
         _currentlyLoadedPath = null;
 
@@ -3175,10 +3592,10 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         if (_activeSourceCard != null)
         {
-            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch { }
+            try { _activeSourceCard.SetHoveredTitleHidden(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _activeSourceCard.SelectionChanged -= OnSourceCardSelectionChanged;
         }
-        Services.Display.LiquidGlassUiBackdropService.Instance.SetActiveMaskRect(null);
+        Services.Display.LumenUiBackdropService.Instance.SetActiveMaskRect(null);
         _isFlyoutOpen = false;
         _isPreviewPlaybackFinished = false;
 
@@ -3216,7 +3633,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         ClearEpisodesList();
         ApplyHoverCornerGeometry();
@@ -3232,7 +3649,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     metaVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (MediaRowDefinition != null) MediaRowDefinition.Height = new GridLength(180);
         if (TitleText != null) TitleText.FontSize = 13;
@@ -3254,7 +3671,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     bdVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -3271,18 +3688,28 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
         try
         {
-            PreviewVideoPlayer.Visibility = Visibility.Visible;
+            _roundedPreviewPresenter?.SetActive(false);
+            var activeSurface = ActivePreviewVideoSurface;
+            if (ReferenceEquals(activeSurface, PreviewVideoPlayer))
+            {
+                PreviewVideoPlayer.Visibility = Visibility.Visible;
+            }
+            else if (PreviewVideoPlayer != null)
+            {
+                PreviewVideoPlayer.Visibility = Visibility.Collapsed;
+            }
             lock (_playerLock)
             {
                 if (_sharedPlayer != null)
                 {
                     DetachPlayerEvents(_sharedPlayer);
-                    try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch { }
-                    try { _sharedPlayer.Pause(); } catch { }
-                    try { _sharedPlayer.Source = null; } catch { }
+                    try { _sharedPlayer.MediaEnded -= OnPlayerMediaEnded; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { _sharedPlayer.Pause(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { _sharedPlayer.Source = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
-            PreviewVideoPlayer.Opacity = 0.0;
+            if (PreviewVideoPlayer != null) PreviewVideoPlayer.Opacity = 0.0;
+            if (PreviewVideoSwapChainPanel != null) PreviewVideoSwapChainPanel.Opacity = 0.0;
             PreviewPosterBrush.ImageSource = null;
             PreviousPosterBrush.ImageSource = null;
             PreviousPosterBorder.Opacity = 0.0;
@@ -3302,15 +3729,20 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     visual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             UpdateSelectionVisuals(false);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         CleanupActiveSources();
         UpdateBottomGlassRefractionHost(false);
 
         Visibility = Visibility.Collapsed;
+        if (_sharedPlayer != null)
+        {
+            _idlePlayerDisposeTimer.Stop();
+            _idlePlayerDisposeTimer.Start();
+        }
     }
 
     private void OnLoopTimerTick(object? sender, object e)
@@ -3331,12 +3763,18 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             var pos = session.Position;
             if (_waitingForVideoFrameFadeIn &&
-                session.PlaybackState == MediaPlaybackState.Playing &&
-                (pos >= (_previewStart - TimeSpan.FromMilliseconds(250)) ||
-                 (DateTime.UtcNow - _previewPlayInitiatedUtc).TotalMilliseconds >= 650))
+                session.PlaybackState == MediaPlaybackState.Playing)
             {
-                _waitingForVideoFrameFadeIn = false;
-                FadeInVideoPlayer();
+                bool useSwapChain = _roundedPreviewPresenter != null && !_roundedPreviewPresenter.IsUsingFallback;
+                bool ready = useSwapChain
+                    ? _roundedPreviewPresenter!.HasRenderedFirstFrame
+                    : (pos >= (_previewStart - TimeSpan.FromMilliseconds(250)) ||
+                       (DateTime.UtcNow - _previewPlayInitiatedUtc).TotalMilliseconds >= 650);
+                if (ready)
+                {
+                    _waitingForVideoFrameFadeIn = false;
+                    FadeInVideoPlayer();
+                }
             }
 
             var loopDuration = (_previewEnd - _previewStart).TotalSeconds;
@@ -3361,7 +3799,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     {
                         session.Position = _previewStart;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -3538,18 +3976,25 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             double expandedHeight;
             double videoExpandedHeight;
 
-            bool isLight = RequestedTheme == ElementTheme.Light;
-            bool isLiquidGlass = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.LiquidGlass;
-            Brush modalCardBg = isLiquidGlass
-                ? CreateLiquidGlassPreviewAcrylicBrush(isLight)
+            bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+            bool isLumen = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
+            bool modalHasUiSnapshot = isLumen &&
+                !Services.Display.LumenVideoFrameService.IsHighContrastActive &&
+                Services.Theme.SystemAccentProvider.IsTransparencyEnabled &&
+                App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                Services.Display.LumenUiBackdropService.Instance.HasUiSnapshot;
+            Brush modalCardBg = isLumen
+                ? (modalHasUiSnapshot
+                    ? (_transparentCardBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
+                    : CreateLumenPreviewAcrylicBrush(isLight))
                 : new SolidColorBrush(isLight
                     ? Microsoft.UI.ColorHelper.FromArgb(255, 252, 252, 254)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 24, 24, 28));
-            Brush modalSectionBg = isLiquidGlass
+            Brush modalSectionBg = isLumen
                 ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)
                 : modalCardBg;
             CardBorder.Background = modalCardBg;
-            UpdateBottomGlassRefractionHost(isLiquidGlass);
+            UpdateBottomGlassRefractionHost(isLumen);
 
             if (hasEpisodes && seriesItem?.Episodes != null && seriesItem.Episodes.Count > 0)
             {
@@ -3603,7 +4048,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 {
                     PopulateEpisodesList(seriesItem);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 App.MainDispatcher?.TryEnqueue(() => UpdateEpisodeScrollButtons());
             }
@@ -3694,7 +4139,8 @@ public sealed partial class VideoHoverPreviewHost : UserControl
 
             // Ensure preview video playback is running in the expanded modal
             _isPreviewPlaybackFinished = false;
-            if (PreviewVideoPlayer != null) PreviewVideoPlayer.Visibility = Visibility.Visible;
+            var activeSurface = ActivePreviewVideoSurface;
+            if (activeSurface != null) activeSurface.Visibility = Visibility.Visible;
             _videoStartTimer.Stop();
             var targetForPlayback = _activePreviewEpisode ?? displayItem;
             if (targetForPlayback != null)
@@ -3725,7 +4171,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                         EnsureHardwareRoundedClip();
                         FadeInVideoPlayer();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -3810,7 +4256,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     bdVisual.Opacity = 1.0f;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         CardBorder.HorizontalAlignment = HorizontalAlignment.Left;
@@ -3845,12 +4291,12 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                     EpisodesSectionBorder.Translation = System.Numerics.Vector3.Zero;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         ApplyBackdropTheming();
         EnsureHardwareRoundedClip();
-        try { CardBorder.UpdateLayout(); } catch { }
+        try { CardBorder.UpdateLayout(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (MetadataContainerBorder != null)
         {
@@ -4024,13 +4470,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 OnCompleted = () =>
                 {
                     EnsureHardwareRoundedClip();
-                    if (PreviewVideoPlayer != null)
+                    var activeSurface = ActivePreviewVideoSurface;
+                    if (activeSurface != null)
                     {
-                        PreviewVideoPlayer.Visibility = Visibility.Visible;
+                        activeSurface.Visibility = Visibility.Visible;
                         if (_sharedPlayer != null && (_sharedPlayer.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing || _sharedPlayer.Source != null))
                         {
-                            PreviewVideoPlayer.Opacity = 1.0;
-                            var vpVisual = ElementCompositionPreview.GetElementVisual(PreviewVideoPlayer);
+                            activeSurface.Opacity = 1.0;
+                            var vpVisual = ElementCompositionPreview.GetElementVisual(activeSurface);
                             if (vpVisual != null) vpVisual.Opacity = 1.0f;
                         }
                     }
@@ -4268,14 +4715,14 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 EpisodesListPanel.Children.Add(card);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void ClearEpisodesList()
     {
-        try { _episodesThumbnailCts?.Cancel(); } catch { }
+        try { _episodesThumbnailCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _episodesThumbnailCts = null;
-        try { _episodeHoverDebounceTimer?.Stop(); } catch { }
+        try { _episodeHoverDebounceTimer?.Stop(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pendingHoverEpisode = null;
 
         if (EpisodesListPanel != null)
@@ -4510,7 +4957,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         _pendingHoverEpisode = episode;
         if (_episodeHoverDebounceTimer == null)
         {
-            _episodeHoverDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _episodeHoverDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HoverIntentPolicy.EpisodeHoverDebounceMs) };
             _episodeHoverDebounceTimer.Tick += (s, e) =>
             {
                 _episodeHoverDebounceTimer.Stop();
@@ -4673,25 +5120,37 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
         MuteIcon.Glyph = _isMuted ? "\uE74F" : "\uE767";
 
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
         if (!_isMuted)
         {
-            var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
             if (MuteToggleButton != null)
             {
-                MuteToggleButton.Background = accentBrush;
-                MuteToggleButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+                if (useGlassControls)
+                {
+                    var (activeBg, activeBorder) = GetPreviewActiveAccentGlassColors();
+                    MuteToggleButton.Background = activeBg;
+                    MuteToggleButton.BorderBrush = activeBorder;
+                }
+                else
+                {
+                    var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
+                        ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault));
+                    MuteToggleButton.Background = accentBrush;
+                    MuteToggleButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+                }
             }
-            MuteIcon.Foreground = ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
-                ?? new SolidColorBrush(Microsoft.UI.Colors.White);
+            MuteIcon.Foreground = useGlassControls
+                ? new SolidColorBrush(Microsoft.UI.Colors.White)
+                : (ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
+                    ?? new SolidColorBrush(Microsoft.UI.Colors.White));
         }
         else
         {
             if (MuteToggleButton != null)
             {
-                var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
-                MuteToggleButton.Background = actionBtnBg;
-                MuteToggleButton.BorderBrush = actionBtnBorder;
+                var (muteBtnBg, muteBtnBorder) = GetPreviewMuteButtonColors(isLight);
+                MuteToggleButton.Background = muteBtnBg;
+                MuteToggleButton.BorderBrush = muteBtnBorder;
             }
             MuteIcon.Foreground = ThemeResourceHelper.GetThemeBrush("SystemFillColorCriticalBrush")
                 ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 77, 77));
@@ -4763,15 +5222,27 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
         var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
         if (inWatchlist)
         {
-            var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
-            WatchlistButton.Background = accentBrush;
-            WatchlistButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+            if (useGlassControls)
+            {
+                var (activeBg, activeBorder) = GetPreviewActiveAccentGlassColors();
+                WatchlistButton.Background = activeBg;
+                WatchlistButton.BorderBrush = activeBorder;
+            }
+            else
+            {
+                var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
+                    ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault));
+                WatchlistButton.Background = accentBrush;
+                WatchlistButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+            }
             WatchlistIcon.Glyph = "\uE73E"; // CheckMark
-            WatchlistIcon.Foreground = ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
-                ?? new SolidColorBrush(Microsoft.UI.Colors.White);
+            WatchlistIcon.Foreground = useGlassControls
+                ? new SolidColorBrush(Microsoft.UI.Colors.White)
+                : (ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
+                    ?? new SolidColorBrush(Microsoft.UI.Colors.White));
             ToolTipService.SetToolTip(WatchlistButton, "In Watchlist (Click to remove)");
         }
         else
@@ -4779,8 +5250,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             WatchlistButton.Background = actionBtnBg;
             WatchlistButton.BorderBrush = actionBtnBorder;
             WatchlistIcon.Glyph = "\uE710"; // Plus
-            WatchlistIcon.Foreground = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
+            WatchlistIcon.Foreground = GetPreviewDefaultIconBrush(isLight, useGlassControls);
             ToolTipService.SetToolTip(WatchlistButton, "Add to Watchlist");
         }
     }
@@ -4832,12 +5302,30 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
         var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
         if (isFavorite)
         {
-            FavoriteButton.Background = new SolidColorBrush(isLight
-                ? Microsoft.UI.ColorHelper.FromArgb(45, 255, 68, 68)
-                : Microsoft.UI.ColorHelper.FromArgb(70, 255, 68, 68));
-            FavoriteButton.BorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(140, 255, 68, 68));
+            if (useGlassControls)
+            {
+                s_glassLikedFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(108, 255, 72, 72),
+                    Microsoft.UI.ColorHelper.FromArgb(56, 255, 48, 48),
+                    Microsoft.UI.ColorHelper.FromArgb(44, 140, 20, 20));
+                s_glassLikedBorder ??= CreateFresnelRimGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(230, 255, 160, 160),
+                    Microsoft.UI.ColorHelper.FromArgb(148, 255, 72, 72),
+                    Microsoft.UI.ColorHelper.FromArgb(118, 200, 40, 40),
+                    Microsoft.UI.ColorHelper.FromArgb(190, 255, 128, 128));
+                FavoriteButton.Background = s_glassLikedFill;
+                FavoriteButton.BorderBrush = s_glassLikedBorder;
+            }
+            else
+            {
+                FavoriteButton.Background = new SolidColorBrush(isLight
+                    ? Microsoft.UI.ColorHelper.FromArgb(45, 255, 68, 68)
+                    : Microsoft.UI.ColorHelper.FromArgb(70, 255, 68, 68));
+                FavoriteButton.BorderBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(140, 255, 68, 68));
+            }
             FavoriteIcon.Glyph = "\uEB52"; // Filled heart
             FavoriteIcon.Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 255, 75, 75));
             ToolTipService.SetToolTip(FavoriteButton, "Liked (Click to unlike)");
@@ -4847,8 +5335,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             FavoriteButton.Background = actionBtnBg;
             FavoriteButton.BorderBrush = actionBtnBorder;
             FavoriteIcon.Glyph = "\uEB51"; // Outline heart
-            FavoriteIcon.Foreground = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
+            FavoriteIcon.Foreground = GetPreviewDefaultIconBrush(isLight, useGlassControls);
             ToolTipService.SetToolTip(FavoriteButton, "Like");
         }
     }
@@ -4918,7 +5405,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
                 });
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void UpdateSelectionVisuals(bool isSelected)
@@ -4927,15 +5414,27 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
         var (actionBtnBg, actionBtnBorder) = GetPreviewActionButtonColors(isLight);
 
+        bool useGlassControls = AppServices.Settings?.Current?.BackdropType == Models.AppThemeBackdrop.Lumen;
         if (isSelected)
         {
-            var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
-            PreviewSelectButton.Background = accentBrush;
-            PreviewSelectButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+            if (useGlassControls)
+            {
+                var (activeBg, activeBorder) = GetPreviewActiveAccentGlassColors();
+                PreviewSelectButton.Background = activeBg;
+                PreviewSelectButton.BorderBrush = activeBorder;
+            }
+            else
+            {
+                var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
+                    ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings?.Current?.AccentColor ?? Models.AccentColorOption.SystemDefault));
+                PreviewSelectButton.Background = accentBrush;
+                PreviewSelectButton.BorderBrush = ThemeResourceHelper.GetThemeBrush("AccentControlElevationBorderBrush") ?? accentBrush;
+            }
             PreviewSelectIcon.Glyph = "\uE73E"; // Fluent CheckMark glyph
-            PreviewSelectIcon.Foreground = ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
-                ?? new SolidColorBrush(Microsoft.UI.Colors.White);
+            PreviewSelectIcon.Foreground = useGlassControls
+                ? new SolidColorBrush(Microsoft.UI.Colors.White)
+                : (ThemeResourceHelper.GetThemeBrush("TextOnAccentFillColorPrimaryBrush")
+                    ?? new SolidColorBrush(Microsoft.UI.Colors.White));
             ToolTipService.SetToolTip(PreviewSelectButton, "Selected (Click to deselect)");
         }
         else
@@ -4943,8 +5442,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
             PreviewSelectButton.Background = actionBtnBg;
             PreviewSelectButton.BorderBrush = actionBtnBorder;
             PreviewSelectIcon.Glyph = "\uE762"; // Fluent MultiSelect checklist glyph
-            PreviewSelectIcon.Foreground = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
-                ?? new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
+            PreviewSelectIcon.Foreground = GetPreviewDefaultIconBrush(isLight, useGlassControls);
             ToolTipService.SetToolTip(PreviewSelectButton, "Select");
         }
     }
@@ -4968,7 +5466,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         EventHandler<object>? onClosed = null;
         onClosed = (s, args) =>
         {
-            try { flyout.Closed -= onClosed; } catch { }
+            try { flyout.Closed -= onClosed; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _isFlyoutOpen = false;
         };
         flyout.Closed += onClosed;
@@ -4994,7 +5492,7 @@ public sealed partial class VideoHoverPreviewHost : UserControl
         EventHandler<object>? onRightClosed = null;
         onRightClosed = (s, args) =>
         {
-            try { flyout.Closed -= onRightClosed; } catch { }
+            try { flyout.Closed -= onRightClosed; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _isFlyoutOpen = false;
         };
         flyout.Closed += onRightClosed;

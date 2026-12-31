@@ -516,10 +516,28 @@ namespace LumiereMediaPlayer.Models.Streaming
         public int EpisodeCount { get; set; }
     }
 
+    public class TmdbCollectionRef
+    {
+        [JsonPropertyName("id")]
+        public int Id { get; set; }
+
+        [JsonPropertyName("name")]
+        public string? Name { get; set; }
+
+        [JsonPropertyName("poster_path")]
+        public string? PosterPath { get; set; }
+
+        [JsonPropertyName("backdrop_path")]
+        public string? BackdropPath { get; set; }
+    }
+
     public class TmdbMovieDetails
     {
         [JsonPropertyName("id")]
         public int Id { get; set; }
+
+        [JsonPropertyName("belongs_to_collection")]
+        public TmdbCollectionRef? BelongsToCollection { get; set; }
 
         [JsonPropertyName("title")]
         public string? Title { get; set; }

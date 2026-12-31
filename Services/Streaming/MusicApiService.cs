@@ -100,9 +100,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return svc;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return fallback();
         }
 
@@ -559,7 +557,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                         hero[0].MusicVideoUrl ??= mvMatches[0].TrackViewUrl;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             var grid = new List<MusicApiTrack>();
@@ -1078,7 +1076,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                         track.ExternalUrls.AppleMusic ??= hit.TrackViewUrl;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
                     gate.Release();
@@ -1691,9 +1689,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private static bool TitleArtistLooksConsistent(string targetTitle, string targetArtist, string candidateTitle, string candidateArtist, string type)

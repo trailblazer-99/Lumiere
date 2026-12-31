@@ -181,6 +181,102 @@ public static class TvShowHelper
         return new TvEpisodeInfo(cleanSeries, Math.Max(1, season), Math.Max(1, episode), cleanEpTitle);
     }
 
+    /// <summary>
+    /// Returns true strictly when an item has real TV series/episode identity.
+    /// Never trusts a bare SeasonNumber == 1 default on standalone films.
+    /// </summary>
+    public static bool IsSeriesEpisode(MediaItem? item)
+    {
+        if (item == null || !item.IsVideo) return false;
+        return item.IsSeries ||
+               !string.IsNullOrWhiteSpace(item.SeriesTitle) ||
+               ExtractTvEpisodeInfo(item) != null;
+    }
+
+    /// <summary>
+    /// Returns chronologically ordered local films belonging to the same TMDB collection
+    /// (duology / trilogy / saga) when the user owns at least 2 films in that collection.
+    /// </summary>
+    public static List<MediaItem> GetCollectionPeers(MediaItem? currentTrack, IEnumerable<MediaItem>? libraryVideos)
+    {
+        if (currentTrack == null || !currentTrack.IsVideo || IsSeriesEpisode(currentTrack) || libraryVideos == null)
+        {
+            return new List<MediaItem>();
+        }
+
+        int? targetCollectionId = currentTrack.CollectionId is > 0 ? currentTrack.CollectionId : null;
+        string? targetCollectionName = !string.IsNullOrWhiteSpace(currentTrack.CollectionName)
+            ? currentTrack.CollectionName.Trim()
+            : null;
+        if (!targetCollectionId.HasValue && targetCollectionName == null)
+        {
+            return new List<MediaItem>();
+        }
+
+        var matches = new List<MediaItem>();
+        foreach (var candidate in libraryVideos)
+        {
+            if (candidate == null || !candidate.IsVideo || candidate.IsSeries || IsSeriesEpisode(candidate))
+            {
+                continue;
+            }
+            bool sameId = targetCollectionId.HasValue && candidate.CollectionId == targetCollectionId;
+            bool sameName = !sameId &&
+                            targetCollectionName != null &&
+                            !string.IsNullOrWhiteSpace(candidate.CollectionName) &&
+                            string.Equals(candidate.CollectionName.Trim(), targetCollectionName, StringComparison.OrdinalIgnoreCase);
+            if (sameId || sameName)
+            {
+                matches.Add(candidate);
+            }
+        }
+
+        if (!matches.Any(m => IsSameMediaItem(m, currentTrack)))
+        {
+            matches.Add(currentTrack);
+        }
+
+        var distinct = matches
+            .DistinctBy(m => !string.IsNullOrEmpty(m.SourcePath) ? m.SourcePath.ToLowerInvariant() : (!string.IsNullOrEmpty(m.Id) ? m.Id : m.Title.ToLowerInvariant()))
+            .OrderBy(ParseSortableYear)
+            .ThenBy(m => m.Title, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return distinct.Count >= 2 ? distinct : new List<MediaItem>();
+    }
+
+    public static bool AreFromSameFolder(IReadOnlyList<MediaItem>? items)
+    {
+        if (items == null || items.Count < 2) return false;
+        string? folder = null;
+        foreach (var item in items)
+        {
+            if (string.IsNullOrWhiteSpace(item.SourcePath)) return false;
+            string? dir = Path.GetDirectoryName(item.SourcePath);
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            if (folder == null) folder = dir;
+            else if (!string.Equals(folder, dir, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return folder != null;
+    }
+
+    private static bool IsSameMediaItem(MediaItem a, MediaItem b) =>
+        ReferenceEquals(a, b) ||
+        (!string.IsNullOrEmpty(a.Id) && string.Equals(a.Id, b.Id, StringComparison.Ordinal)) ||
+        (!string.IsNullOrEmpty(a.SourcePath) && string.Equals(a.SourcePath, b.SourcePath, StringComparison.OrdinalIgnoreCase));
+
+    private static int ParseSortableYear(MediaItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.ReleaseYear) &&
+            item.ReleaseYear.Length >= 4 &&
+            int.TryParse(item.ReleaseYear.AsSpan(0, 4), out int y) &&
+            y >= 1888 && y <= 2200)
+        {
+            return y;
+        }
+        return int.MaxValue;
+    }
+
     private static List<MediaItem>? _cachedConsolidated;
     private static int _cachedSourceCount = -1;
 

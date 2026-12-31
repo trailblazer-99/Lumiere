@@ -266,6 +266,55 @@ try {
     }
 
     # -------------------------------------------------------------------------
+    # Scenario 6B: Memory Snapshot & Strict Descendant WebView2 Audit
+    # -------------------------------------------------------------------------
+    Write-Host "[+] Scenario 6B: Memory Snapshot & Descendant WebView2 Audit" -ForegroundColor White
+    try {
+        $proc.Refresh()
+        $memPrivMb = [math]::Round($proc.PrivateMemorySize64 / 1MB, 2)
+        $memWsMb = [math]::Round($proc.WorkingSet64 / 1MB, 2)
+        $memHandles = $proc.HandleCount
+
+        $allProcs = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name -ErrorAction SilentlyContinue
+        $childrenByParent = @{}
+        $nameByPid = @{}
+        foreach ($p in $allProcs) {
+            $nameByPid[$p.ProcessId] = $p.Name
+            if (-not $childrenByParent.ContainsKey($p.ParentProcessId)) {
+                $childrenByParent[$p.ParentProcessId] = [System.Collections.Generic.List[int]]::new()
+            }
+            $childrenByParent[$p.ParentProcessId].Add($p.ProcessId)
+        }
+        $q = [System.Collections.Generic.Queue[int]]::new()
+        $seen = [System.Collections.Generic.HashSet[int]]::new()
+        $q.Enqueue($proc.Id); [void]$seen.Add($proc.Id)
+        $wv2Count = 0; $wv2PrivMb = 0.0
+        while ($q.Count -gt 0) {
+            $cur = $q.Dequeue()
+            if ($childrenByParent.ContainsKey($cur)) {
+                foreach ($cid in $childrenByParent[$cur]) {
+                    if ($seen.Add($cid)) {
+                        $q.Enqueue($cid)
+                        if ($nameByPid[$cid] -eq "msedgewebview2.exe") {
+                            $gp = Get-Process -Id $cid -ErrorAction SilentlyContinue
+                            if ($gp) { $wv2Count++; $wv2PrivMb += $gp.PrivateMemorySize64 / 1MB }
+                        }
+                    }
+                }
+            }
+        }
+        $wv2PrivMb = [math]::Round($wv2PrivMb, 2)
+        $memDetail = "Private: ${memPrivMb} MB, WS: ${memWsMb} MB, Handles: ${memHandles}, Child WebView2: ${wv2Count} (${wv2PrivMb} MB)"
+        if ($memPrivMb -lt 900) {
+            Record-Step "Memory Footprint Audit" "PASS" $memDetail
+        } else {
+            Record-Step "Memory Footprint Audit" "WARN" "Elevated private bytes: $memDetail"
+        }
+    } catch {
+        Record-Step "Memory Footprint Audit" "WARN" "Unable to collect memory metrics: $($_.Exception.Message)"
+    }
+
+    # -------------------------------------------------------------------------
     # Scenario 7: Graceful Window Shutdown
     # -------------------------------------------------------------------------
     Write-Host "[+] Scenario 7: Graceful Teardown & Process Exit" -ForegroundColor White

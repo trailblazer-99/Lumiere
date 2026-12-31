@@ -1,0 +1,78 @@
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.TwitchEmbedPlayerControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:helpers="using:LumiereMediaPlayer.Helpers"
+    MinWidth="400"
+    MinHeight="300">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Styles/TwitchStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid Background="Transparent" MinWidth="400" MinHeight="300">
+        <!-- Official unmodified Twitch Embed WebView2 host (zero overlays when active) -->
+        <Grid x:Name="EmbedHostGrid" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" SizeChanged="OnHostSizeChanged" />
+
+        <!-- Loading indicator (collapsed immediately once player loads so video is unobstructed) -->
+        <Border
+            x:Name="LoadingPanel"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                <Border
+                    Width="52"
+                    Height="52"
+                    CornerRadius="14"
+                    Background="{ThemeResource TwitchSoftBadgeFillBrush}"
+                    BorderBrush="{ThemeResource TwitchBorderTintBrush}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center">
+                    <ProgressRing
+                        IsActive="True"
+                        Width="26"
+                        Height="26"
+                        Foreground="{StaticResource TwitchBrandBrush}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center" />
+                </Border>
+                <TextBlock
+                    Text="Loading official Twitch player..."
+                    Style="{StaticResource CaptionTextStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <!-- Error fallback (collapsed when video loads) -->
+        <Border
+            x:Name="ErrorPanel"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            Visibility="Collapsed">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="340">
+                <FontIcon Glyph="&#xE783;" FontSize="28" Foreground="{StaticResource TwitchBrandBrush}" HorizontalAlignment="Center" />
+                <TextBlock
+                    x:Name="ErrorText"
+                    Text="Unable to load the Twitch player."
+                    Style="{StaticResource BodyStrongTextStyle}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Button
+                    Content="Retry"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Height="32"
+                    Padding="18,0"
+                    CornerRadius="10"
+                    AutomationProperties.Name="Retry loading Twitch player"
+                    helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                    helpers:SpringAnimationHelper.HoverScale="1.04"
+                    HorizontalAlignment="Center"
+                    Click="OnRetryClick" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

@@ -75,12 +75,12 @@ public class Wave4SettingsRemediationTests
     }
 
     [TestMethod]
-    public void AppearanceSettingsViewModel_CustomAccentAndLiquidGlassLatchBehaviors()
+    public void AppearanceSettingsViewModel_CustomAccentAndLumenLatchBehaviors()
     {
         var settings = new AppSettings
         {
             FullscreenControlsScheme = FullscreenControlsScheme.Acrylic,
-            LiquidGlassRefraction = true // Legacy stale latch
+            LumenRefraction = true // Legacy stale latch
         };
         var mockService = new Mock<ISettingsService>();
         mockService.SetupGet(s => s.Current).Returns(settings);
@@ -89,8 +89,8 @@ public class Wave4SettingsRemediationTests
         try
         {
             // Legacy latch must not leak under Acrylic scheme
-            Assert.IsFalse(vm.LiquidGlassRefraction);
-            Assert.IsFalse(vm.IsLiquidGlassParametersVisible);
+            Assert.IsFalse(vm.LumenRefraction);
+            Assert.IsFalse(vm.IsLumenParametersVisible);
 
             // Choosing Custom with empty hex initializes CustomAccentColorHex
             vm.SelectedAccentColor = AccentColorOption.Custom;

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.Services;
 
@@ -345,7 +346,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 foreach (var p in am) p.Dispose();
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         try
         {
@@ -359,7 +360,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 foreach (var p in it) p.Dispose();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return false;
     }
@@ -412,7 +413,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 _trackingCts?.Cancel();
                 _trackingCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             _trackingCts = new CancellationTokenSource();
             long sessionId = Interlocked.Increment(ref _trackingSessionId);
@@ -427,7 +428,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
     {
         try
         {
-            AntiGravityLogger.Log("[AppleTvLifecycle] Initiated Apple TV launch detection session.");
+            LumiereDiagnosticsLogger.Log("[AppleTvLifecycle] Initiated Apple TV launch detection session.");
             bool processEverSeen = false;
             var startTime = DateTime.UtcNow;
             var spinUpTimeout = TimeSpan.FromSeconds(30);
@@ -438,7 +439,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 if (IsAppleTvRunningWithWindow() || IsAppleTvProcessAlive())
                 {
                     processEverSeen = true;
-                    AntiGravityLogger.Log("[AppleTvLifecycle] Apple TV process detected. Active window monitoring started.");
+                    LumiereDiagnosticsLogger.Log("[AppleTvLifecycle] Apple TV process detected. Active window monitoring started.");
                     break;
                 }
 
@@ -448,7 +449,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
 
             if (!processEverSeen)
             {
-                AntiGravityLogger.Log("[AppleTvLifecycle] Apple TV was not detected within spin-up window. Checking for orphaned agents...");
+                LumiereDiagnosticsLogger.Log("[AppleTvLifecycle] Apple TV was not detected within spin-up window. Checking for orphaned agents...");
                 CleanupIfOrphaned();
                 _isTrackingActive = false;
                 return;
@@ -471,7 +472,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                     // Require 2 consecutive polling cycles (~4s) to ensure sustained closure
                     if (consecutiveClosedCount >= 2)
                     {
-                        AntiGravityLogger.Log("[AppleTvLifecycle] Apple TV window closed or process exited. Initiating remnant disposal...");
+                        LumiereDiagnosticsLogger.Log("[AppleTvLifecycle] Apple TV window closed or process exited. Initiating remnant disposal...");
                         CleanupAppleTvRemnants(force: false);
                         _isTrackingActive = false;
                         break;
@@ -489,7 +490,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
         }
         catch (Exception ex)
         {
-            AntiGravityLogger.Log($"[AppleTvLifecycle] MonitorSessionAsync error: {ex.Message}");
+            LumiereDiagnosticsLogger.Log($"[AppleTvLifecycle] MonitorSessionAsync error: {ex.Message}");
         }
         finally
         {
@@ -551,7 +552,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                                 }
 
                                 long workingSet = 0;
-                                try { workingSet = proc.WorkingSet64; } catch { }
+                                try { workingSet = proc.WorkingSet64; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                                 try
                                 {
@@ -566,7 +567,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                                 totalReclaimedBytes += workingSet;
                                 killedCount++;
                             }
-                            catch { }
+                            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         }
                     }
                     finally
@@ -577,13 +578,13 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                         }
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
 
             if (killedCount > 0)
             {
                 double reclaimedMb = totalReclaimedBytes / (1024.0 * 1024.0);
-                AntiGravityLogger.Log($"[AppleTvLifecycle] Terminated {killedCount} Apple TV remnant process(es). Reclaimed {reclaimedMb:F1} MB RAM.");
+                LumiereDiagnosticsLogger.Log($"[AppleTvLifecycle] Terminated {killedCount} Apple TV remnant process(es). Reclaimed {reclaimedMb:F1} MB RAM.");
             }
 
             return totalReclaimedBytes;
@@ -655,7 +656,7 @@ public sealed class AppleTvLifecycleService : IAppleTvLifecycleService
                 _trackingCts?.Dispose();
                 _trackingCts = null;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             _isTrackingActive = false;
         }

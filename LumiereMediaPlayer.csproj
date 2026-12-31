@@ -13,9 +13,10 @@
     <WinUISDKReferences>false</WinUISDKReferences>
     <EnableMsixTooling>true</EnableMsixTooling>
     <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**;Lumiere.Domain.Streaming\**;Lumiere.Application.Streaming\**;Lumiere.Infrastructure.Streaming\**;website\**;web\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);LumiereProxy\**;Tests\**;Lumiere.Core.Playback\**;Lumiere.Domain.Streaming\**;Lumiere.Application.Streaming\**;Lumiere.Infrastructure.Streaming\**;website\**;web\**</DefaultItemExcludes>
     <Version>1.0.1.0</Version>
     <ApplicationVersion>1.0.1.0</ApplicationVersion>
     <ApplicationDisplayVersion>1.0.1.0</ApplicationDisplayVersion>
@@ -115,12 +116,14 @@
     <Content Include="Assets\Icons\Lumiere_Light_Orange_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Red_small.png" />
     <Content Include="Assets\Icons\Lumiere_Light_Pink_small.png" />
+    <Content Include="Assets\TwitchEmbed\twitch.html" />
+    <Content Include="Assets\YouTubeEmbed\youtube.html" />
     <Content Include="LICENSE" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Shaders\LiquidGlass.cso" />
-    <EmbeddedResource Include="Shaders\LiquidGlassCluster.cso" />
+    <EmbeddedResource Include="Shaders\Lumen.cso" />
+    <EmbeddedResource Include="Shaders\LumenCluster.cso" />
     <EmbeddedResource Include="Shaders\HdrToneMapping.cso" />
   </ItemGroup>
 
@@ -145,6 +148,7 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
@@ -199,6 +203,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="Lumiere.Core.Playback\Lumiere.Core.Playback.csproj" />
     <ProjectReference Include="Lumiere.Domain.Streaming\Lumiere.Domain.Streaming.csproj" />
     <ProjectReference Include="Lumiere.Application.Streaming\Lumiere.Application.Streaming.csproj" />
     <ProjectReference Include="Lumiere.Infrastructure.Streaming\Lumiere.Infrastructure.Streaming.csproj" />

@@ -14,6 +14,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
@@ -28,11 +29,13 @@ namespace LumiereMediaPlayer.Pages
         private bool _isCleanedUp;
         private RoutedEventHandler? _pendingOnLoaded;
         private DataTemplate? _filmographyItemTemplate;
+        private Controls.LumenPageSceneHost? _sceneHost;
 
         public StreamingDetailsPage()
         {
             this.InitializeComponent();
             this.NavigationCacheMode = NavigationCacheMode.Disabled;
+            _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => DetailsScrollViewer);
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             if (EpisodesTreeView != null)
             {
@@ -52,7 +55,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                     catch (Exception ex)
                     {
-                        AntiGravityLogger.Log($"[StreamingDetailsPage.OnViewModelPropertyChanged] Error: {ex}");
+                        LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.OnViewModelPropertyChanged] Error: {ex}");
                     }
                 });
             }
@@ -66,7 +69,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                     catch (Exception ex)
                     {
-                        AntiGravityLogger.Log($"[StreamingDetailsPage.OnViewModelPropertyChanged] Error: {ex}");
+                        LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.OnViewModelPropertyChanged] Error: {ex}");
                     }
                 });
             }
@@ -93,7 +96,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                     catch (Exception ex)
                     {
-                        AntiGravityLogger.Log($"[StreamingDetailsPage.OnNavigatedTo] CleanupIfOrphaned error: {ex}");
+                        LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.OnNavigatedTo] CleanupIfOrphaned error: {ex}");
                     }
                 });
 
@@ -185,7 +188,7 @@ namespace LumiereMediaPlayer.Pages
                             }
                             catch (Exception ex)
                             {
-                                AntiGravityLogger.Log($"[StreamingDetailsPage.onLoaded] Error: {ex}");
+                                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.onLoaded] Error: {ex}");
                             }
                         };
                         this.Loaded += _pendingOnLoaded;
@@ -202,7 +205,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage.OnNavigatedTo] Exception: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.OnNavigatedTo] Exception: {ex}");
                 System.Diagnostics.Debug.WriteLine($"Exception in OnNavigatedTo: {ex.Message}");
                 if (LoadingOverlay != null) LoadingOverlay.Visibility = Visibility.Collapsed;
             }
@@ -212,11 +215,11 @@ namespace LumiereMediaPlayer.Pages
         {
             try
             {
-                AntiGravityLogger.Log("[StreamingDetailsPage] ApplyViewModelToUI started");
+                LumiereDiagnosticsLogger.Log("[StreamingDetailsPage] ApplyViewModelToUI started");
                 var details = ViewModel.Details;
                 if (details == null)
                 {
-                    AntiGravityLogger.Log($"[StreamingDetailsPage] ApplyViewModelToUI aborted: Details is null (ErrorMessage={ViewModel.ErrorMessage ?? "none"})");
+                    LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage] ApplyViewModelToUI aborted: Details is null (ErrorMessage={ViewModel.ErrorMessage ?? "none"})");
                     TitleText.Text = ViewModel.ErrorMessage ?? "Failed to load details.";
                     TypeText.Text = string.Empty;
                     YearText.Text = string.Empty;
@@ -336,11 +339,11 @@ namespace LumiereMediaPlayer.Pages
                     UpdateSelectorBarPanels(DetailsSelectorBar.SelectedItem);
                 }
 
-                AntiGravityLogger.Log("[StreamingDetailsPage] ApplyViewModelToUI completed successfully");
+                LumiereDiagnosticsLogger.Log("[StreamingDetailsPage] ApplyViewModelToUI completed successfully");
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage] ApplyViewModelToUI Exception: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage] ApplyViewModelToUI Exception: {ex}");
             }
         }
 
@@ -372,7 +375,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage.UpdateSelectorBarPanels] Warning: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.UpdateSelectorBarPanels] Warning: {ex.Message}");
             }
         }
 
@@ -514,7 +517,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage] BuildProvidersSection Exception: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage] BuildProvidersSection Exception: {ex}");
             }
         }
 
@@ -588,7 +591,7 @@ namespace LumiereMediaPlayer.Pages
                 }
                 catch (Exception ex)
                 {
-                    AntiGravityLogger.Log($"[BuildLocalMediaCard.Click] Error: {ex.Message}");
+                    LumiereDiagnosticsLogger.Log($"[BuildLocalMediaCard.Click] Error: {ex.Message}");
                 }
             }
 
@@ -730,13 +733,13 @@ namespace LumiereMediaPlayer.Pages
                         try
                         {
                             var nativeUri = StreamingRouter.GetNativeUri(cleanUrl);
-                            AntiGravityLogger.Log($"Launching provider URI (Native): {nativeUri}, Fallback: {cleanUrl}");
+                            LumiereDiagnosticsLogger.Log($"Launching provider URI (Native): {nativeUri}, Fallback: {cleanUrl}");
 
                             await StreamingRouter.LaunchStreamUriAsync(nativeUri, cleanUrl);
                         }
                         catch (Exception ex)
                         {
-                            AntiGravityLogger.Log($"Failed to launch URI: {ex.Message}");
+                            LumiereDiagnosticsLogger.Log($"Failed to launch URI: {ex.Message}");
                             try
                             {
                                 if (cleanUrl.Contains("tv.apple.com", StringComparison.OrdinalIgnoreCase) ||
@@ -753,13 +756,13 @@ namespace LumiereMediaPlayer.Pages
                             }
                             catch (Exception fallbackEx)
                             {
-                                AntiGravityLogger.Log($"Failed fallback launch URI: {fallbackEx.Message}");
+                                LumiereDiagnosticsLogger.Log($"Failed fallback launch URI: {fallbackEx.Message}");
                             }
                         }
                     }
                     catch (Exception outerEx)
                     {
-                        AntiGravityLogger.Log($"Provider click error: {outerEx.Message}");
+                        LumiereDiagnosticsLogger.Log($"Provider click error: {outerEx.Message}");
                     }
                     finally
                     {
@@ -774,7 +777,7 @@ namespace LumiereMediaPlayer.Pages
                     {
                         await LaunchProviderAsync(s);
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 };
 
                 panel.Children.Add(btn);
@@ -811,7 +814,7 @@ namespace LumiereMediaPlayer.Pages
                     : AppleTvDeepLinkHelper.GetCurrentRegion();
                 string mediaType = (CurrentTitleType?.Equals("movie", StringComparison.OrdinalIgnoreCase) == true) ? "movie" : "tvShow";
                 cleanUrl = await AppleTvDeepLinkHelper.ResolveAppleTvUrlAsync(ViewModel.Details?.Title ?? "", mediaType, cleanUrl, targetRegion);
-                AntiGravityLogger.Log($"Apple TV URL resolved to canonical deep link: {cleanUrl}");
+                LumiereDiagnosticsLogger.Log($"Apple TV URL resolved to canonical deep link: {cleanUrl}");
             }
 
             return cleanUrl;
@@ -870,7 +873,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[PopulateEpisodesTree] Exception: {ex}");
+                LumiereDiagnosticsLogger.Log($"[PopulateEpisodesTree] Exception: {ex}");
             }
         }
 
@@ -899,7 +902,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[EpisodesTreeView_Expanding] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[EpisodesTreeView_Expanding] Error: {ex.Message}");
             }
         }
 
@@ -936,7 +939,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[EpisodesTreeView_ItemInvoked] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[EpisodesTreeView_ItemInvoked] Error: {ex.Message}");
             }
         }
 
@@ -1032,7 +1035,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[ShowEpisodeDetailsDialogAsync] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[ShowEpisodeDetailsDialogAsync] Error: {ex.Message}");
             }
         }
 
@@ -1133,7 +1136,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingDetailsPage.OnTrailerButtonClick] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingDetailsPage.OnTrailerButtonClick] Error: {ex.Message}");
                 System.Diagnostics.Debug.WriteLine($"Exception in OnTrailerButtonClick: {ex.Message}");
             }
         }
@@ -1141,6 +1144,7 @@ namespace LumiereMediaPlayer.Pages
         private void OnPageLoaded(object sender, RoutedEventArgs e)
         {
             PageContent.Opacity = 1.0;
+            _sceneHost?.Attach();
         }
 
         private async void RegionDetailComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1188,7 +1192,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 _protectedCursorProp?.SetValue(element, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand));
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private void OnPersonCardLoaded(object sender, RoutedEventArgs e)
@@ -1205,13 +1209,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (sender is FrameworkElement fe && fe.DataContext is WatchmodeCastCrew person)
                 {
-                    AntiGravityLogger.Log($"[OnPersonCardClicked] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
+                    LumiereDiagnosticsLogger.Log($"[OnPersonCardClicked] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
                     await ShowPersonFilmographyDialogAsync(person);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[OnPersonCardClicked] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[OnPersonCardClicked] Error: {ex.Message}");
             }
         }
 
@@ -1221,13 +1225,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (sender is FrameworkElement fe && fe.DataContext is WatchmodeCastCrew person)
                 {
-                    AntiGravityLogger.Log($"[OnPersonCardTapped] Person tapped: {person.FullName} (PersonId: {person.PersonId})");
+                    LumiereDiagnosticsLogger.Log($"[OnPersonCardTapped] Person tapped: {person.FullName} (PersonId: {person.PersonId})");
                     await ShowPersonFilmographyDialogAsync(person);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[OnPersonCardTapped] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[OnPersonCardTapped] Error: {ex.Message}");
             }
         }
 
@@ -1245,13 +1249,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (sender is FrameworkElement fe && fe.DataContext is WatchmodeTitle clickedTitle)
                 {
-                    AntiGravityLogger.Log($"[OnSimilarCardClicked] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    LumiereDiagnosticsLogger.Log($"[OnSimilarCardClicked] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
                     NavigateToTitle(clickedTitle);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[OnSimilarCardClicked] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[OnSimilarCardClicked] Error: {ex.Message}");
             }
         }
 
@@ -1261,13 +1265,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (sender is FrameworkElement fe && fe.DataContext is WatchmodeTitle clickedTitle)
                 {
-                    AntiGravityLogger.Log($"[OnSimilarCardTapped] Title tapped: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    LumiereDiagnosticsLogger.Log($"[OnSimilarCardTapped] Title tapped: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
                     NavigateToTitle(clickedTitle);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[OnSimilarCardTapped] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[OnSimilarCardTapped] Error: {ex.Message}");
             }
         }
 
@@ -1279,7 +1283,7 @@ namespace LumiereMediaPlayer.Pages
             if ((DateTime.UtcNow - _lastSimilarClickTime).TotalMilliseconds < 500) return;
             _lastSimilarClickTime = DateTime.UtcNow;
 
-            AntiGravityLogger.Log($"[NavigateToTitle] Navigating to title: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id}, TmdbId: {clickedTitle.TmdbId})");
+            LumiereDiagnosticsLogger.Log($"[NavigateToTitle] Navigating to title: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id}, TmdbId: {clickedTitle.TmdbId})");
             string hint = (clickedTitle.Type is "tv" or "tv_series" or "tv_miniseries") ? "tv" : "movie";
             if (clickedTitle.TmdbId.HasValue && clickedTitle.TmdbId.Value > 0 &&
                 (clickedTitle.Id == 0 || clickedTitle.Id == clickedTitle.TmdbId.Value))
@@ -1304,13 +1308,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (e.ClickedItem is WatchmodeTitle clickedTitle)
                 {
-                    AntiGravityLogger.Log($"[SimilarTitlesGridView_ItemClick] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
+                    LumiereDiagnosticsLogger.Log($"[SimilarTitlesGridView_ItemClick] Title clicked: {clickedTitle.DisplayTitle} (Id: {clickedTitle.Id})");
                     NavigateToTitle(clickedTitle);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[SimilarTitlesGridView_ItemClick] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[SimilarTitlesGridView_ItemClick] Error: {ex.Message}");
             }
         }
 
@@ -1320,13 +1324,13 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (e.ClickedItem is WatchmodeCastCrew person)
                 {
-                    AntiGravityLogger.Log($"[CastGridView_ItemClick] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
+                    LumiereDiagnosticsLogger.Log($"[CastGridView_ItemClick] Person clicked: {person.FullName} (PersonId: {person.PersonId})");
                     await ShowPersonFilmographyDialogAsync(person);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[CastGridView_ItemClick] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[CastGridView_ItemClick] Error: {ex.Message}");
             }
         }
 
@@ -1346,7 +1350,7 @@ namespace LumiereMediaPlayer.Pages
                 _isPersonDialogOpen = true;
                 acquiredLock = true;
 
-                AntiGravityLogger.Log($"[ShowPersonFilmographyDialogAsync] Opening filmography dialog for {person.FullName} (PersonId: {person.PersonId})");
+                LumiereDiagnosticsLogger.Log($"[ShowPersonFilmographyDialogAsync] Opening filmography dialog for {person.FullName} (PersonId: {person.PersonId})");
 
                 var progressRing = new ProgressRing { IsActive = true, HorizontalAlignment = HorizontalAlignment.Center, Width = 36, Height = 36, Margin = new Thickness(0, 24, 0, 24) };
                 var container = new StackPanel { Spacing = 12 };
@@ -1505,7 +1509,7 @@ namespace LumiereMediaPlayer.Pages
                                         }
                                         catch (Exception navEx)
                                         {
-                                            AntiGravityLogger.Log($"[CastGridView_ItemClick.FilmographyNavigate] Error: {navEx.Message}");
+                                            LumiereDiagnosticsLogger.Log($"[CastGridView_ItemClick.FilmographyNavigate] Error: {navEx.Message}");
                                         }
                                     };
 
@@ -1523,7 +1527,7 @@ namespace LumiereMediaPlayer.Pages
                                 }
                                 ThemeHelper.ApplyThemeToContentDialog(dialog);
                             }
-                            catch { }
+                            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         });
                     }
                     catch (Exception ex)
@@ -1571,6 +1575,7 @@ namespace LumiereMediaPlayer.Pages
         {
             if (_isCleanedUp) return;
             _isCleanedUp = true;
+            _sceneHost?.Detach();
 
             try
             {
@@ -1596,9 +1601,9 @@ namespace LumiereMediaPlayer.Pages
 
                 try
                 {
-                    MemoryTrimHelper.TrimWorkingSetAsync(350);
+                    MemoryTrimHelper.TrimAsync(MemoryTrimTier.Light, delayMs: 350);
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
             catch (Exception ex)
             {

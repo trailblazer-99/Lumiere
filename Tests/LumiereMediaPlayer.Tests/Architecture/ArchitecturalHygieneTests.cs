@@ -436,21 +436,24 @@ public class ArchitecturalHygieneTests
                       !videoPageXaml.Contains("CornerRadius=\"{StaticResource CardCornerRadiusFull}\""),
             "VideoPlayerContainer, VideoPlayerHost, and VideoListBorder must use sharp 0px corners to match cleanly without hardware MPO bleed.");
 
+        string roundedPresenterCs = File.ReadAllText(Path.Combine(root, "Controls", "RoundedVideoPreviewPresenter.cs"));
         Assert.IsTrue(hoverPreviewXaml.Contains("x:Name=\"CardBorder\"") &&
                       hoverPreviewXaml.Contains("x:Name=\"MediaContainerBorder\"") &&
                       hoverPreviewXaml.Contains("x:Name=\"PreviewVideoPlayer\"") &&
+                      hoverPreviewXaml.Contains("x:Name=\"PreviewVideoSwapChainPanel\"") &&
                       hoverPreviewXaml.Contains("x:Name=\"CardOuterStrokeBorder\"") &&
-                      !hoverPreviewXaml.Contains("CornerRadius=\"7,7,0,0\"") &&
-                      !hoverPreviewXaml.Contains("CornerRadius=\"0,0,7,7\"") &&
                       hoverPreviewCs.Contains("ApplyHoverCornerGeometry();") &&
-                      hoverPreviewCs.Contains("double outerBottomRadius = isLiquidGlass ? 12.0 : 0.0;") &&
-                      hoverPreviewCs.Contains("new CornerRadius(0.0, 0.0, outerBottomRadius, outerBottomRadius)") &&
-                      !hoverPreviewCs.Contains("new CornerRadius(0, 0, 7, 7)") &&
+                      hoverPreviewCs.Contains("double outerRadius = isLumen ? 12.0 : 8.0;") &&
+                      hoverPreviewCs.Contains("_roundedPreviewPresenter?.SetTopCornerRadius((float)innerRadius);") &&
+                      roundedPresenterCs.Contains("CanvasAlphaMode.Premultiplied") &&
+                      roundedPresenterCs.Contains("CreateTopRoundedRectGeometry(") &&
+                      roundedPresenterCs.Contains("ds.CreateLayer(1.0f, _clipGeometry)") &&
+                      roundedPresenterCs.Contains("IsVideoFrameServerEnabled = true") &&
                       hoverPreviewCs.Contains("resolvedPreviewBackdrop") &&
                       hoverPreviewCs.Contains("? Models.AppThemeBackdrop.MicaAlt") &&
                       !hoverPreviewCs.Contains("GetUnifiedAcrylicSurfaceBrush(Models.AppThemeBackdrop.Fluent") &&
                       !hoverPreviewCs.Contains("useElevatedShadow = backdrop == Models.AppThemeBackdrop.Fluent"),
-            "VideoHoverPreviewHost must keep sharp 0px top/video corners, apply bottom-only curves strictly in Glassy mode, and use MicaAlt frosted acrylic without Fluent opaque tint/shadow.");
+            "VideoHoverPreviewHost must GPU-clip rounded top video corners via RoundedVideoPreviewPresenter matching concentric card radii (12px Lumen, 8px Fluent), while preserving MicaAlt frosted acrylic without Fluent opaque tint/shadow.");
 
         Assert.IsTrue(videoPageCs.Contains("VideoPlayerContainer.CornerRadius = new CornerRadius(0);") &&
                       videoPageCs.Contains("VideoPlayerHost.CornerRadius = new CornerRadius(0);") &&
@@ -505,6 +508,78 @@ public class ArchitecturalHygieneTests
             Assert.IsFalse(settingsXaml.Contains(forbidden, StringComparison.OrdinalIgnoreCase),
                 $"SettingsPage.xaml must never expose music key '{forbidden}' to the user.");
         }
+    }
+
+    [TestMethod]
+    public void ArchitectureDebtRatchet_NeverRegresses()
+    {
+        var root = GetProjectRoot();
+        // Baseline ratcheted down after Wave E — only ever ratchet these DOWN.
+        const int MaxMainWindowInViewModels = 0;
+        const int MaxMainWindowInServices = 22;
+        const int MaxAppServicesInViewModels = 13;
+        const int MaxWinUiInViewModels = 11;
+        const int MaxWinUiInServices = 98;
+        const int MaxEmptyCatchesInProd = 85;
+        const int MaxNewHttpClientsInProd = 4;
+
+        AssertRegexCountAtMost(root, "ViewModels", @"App\.MainWindowInstance", MaxMainWindowInViewModels, "Use shell interfaces / IUiDispatcherQueue instead of App.MainWindowInstance in ViewModels.");
+        AssertRegexCountAtMost(root, "Services", @"App\.MainWindowInstance", MaxMainWindowInServices, "Use IShellChromeService / App.MainDispatcher instead of App.MainWindowInstance in Services.");
+        AssertRegexCountAtMost(root, "ViewModels", @"AppServices\.", MaxAppServicesInViewModels, "Use constructor injection instead of AppServices in ViewModels.");
+        AssertRegexCountAtMost(root, "ViewModels", @"Microsoft\.UI\.Xaml", MaxWinUiInViewModels, "Keep WinUI XAML types out of ViewModels.");
+        AssertRegexCountAtMost(root, "Services", @"Microsoft\.UI\.Xaml", MaxWinUiInServices, "Keep WinUI XAML types out of Services.");
+        AssertRegexCountAtMost(root, ".", @"catch\s*(\([^)]*\))?\s*\{\s*\}", MaxEmptyCatchesInProd, "Use ExceptionTelemetry.LogSwallowed or handle explicitly instead of empty catch {}.", excludeTestsAndBuild: true);
+        AssertRegexCountAtMost(root, ".", @"\bnew\s+HttpClient\b", MaxNewHttpClientsInProd, "Use IHttpClientFactory with ResilientHttpHandler instead of new HttpClient.", excludeTestsAndBuild: true);
+    }
+
+    private static void AssertRegexCountAtMost(
+        string root,
+        string relativeSubDir,
+        string pattern,
+        int maxAllowed,
+        string guidance,
+        bool excludeTestsAndBuild = false)
+    {
+        string targetDir = Path.Combine(root, relativeSubDir);
+        Assert.IsTrue(Directory.Exists(targetDir), $"Directory not found: {targetDir}");
+
+        var regex = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.Compiled);
+        int count = 0;
+
+        foreach (string file in Directory.EnumerateFiles(targetDir, "*.cs", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (rel.StartsWith("bin/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("obj/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase) ||
+                rel.Contains("/AppX/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("web/", StringComparison.OrdinalIgnoreCase) ||
+                rel.StartsWith("website/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (excludeTestsAndBuild && rel.StartsWith("Tests/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (string line in File.ReadLines(file))
+            {
+                string trimmed = line.TrimStart();
+                if (trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (regex.IsMatch(line))
+                {
+                    count++;
+                }
+            }
+        }
+
+        Assert.IsTrue(count <= maxAllowed,
+            $"Architecture ratchet regression in '{relativeSubDir}' for /{pattern}/: found {count}, max allowed is {maxAllowed}. {guidance}");
     }
 
     private static string GetProjectRoot()

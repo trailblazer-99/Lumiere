@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Net.Http;
 using System.Text;
@@ -8,7 +9,7 @@ namespace LumiereMediaPlayer.Services.Streaming
 {
     public static class AntiGravityLocationEngine
     {
-        private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+        private static readonly HttpClient HttpClient = Services.Networking.SharedHttpClients.Resolve("LumiereLocation", TimeSpan.FromSeconds(5));
         private static string? _cachedCountryCode;
         private static long _cacheExpirationTicks;
 
@@ -67,7 +68,7 @@ namespace LumiereMediaPlayer.Services.Streaming
                     return osRegion;
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             return "US"; // Fallback
         }

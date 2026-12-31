@@ -13,6 +13,7 @@ using Lumiere.Application.Streaming.Mesh;
 using Lumiere.Application.Streaming.Ports;
 using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
+using Lumiere.Infrastructure.Streaming.Storage;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
@@ -251,7 +252,11 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     private Task? _initializationTask;
     private bool _isRefreshingUi;
     private bool _refreshRequestedWhileRefreshing;
+    private bool _suppressAdaptiveCacheSave;
+    private CancellationTokenSource? _preOptimizeCts;
     private bool _disposed;
+
+    private static readonly int[] AdaptiveCacheCapGbOptions = [10, 25, 50, 100, 0];
 
     public ObservableCollection<PooledItemCardModel> FilteredPooledItems { get; } = new();
     public ObservableCollection<ShareRootDisplayModel> ShareRoots { get; } = new();
@@ -330,6 +335,30 @@ public partial class LumexViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool AllowLiveTranscoding { get; set; } = true;
     partial void OnAllowLiveTranscodingChanged(bool value) => PersistAndApplyHostPolicy();
 
+    // Optional local adaptive copy cache (managed inside +1 LumexSettingsPage)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AdaptiveCacheDisplayPath))]
+    public partial string AdaptiveCachePath { get; set; } = string.Empty;
+
+    public string AdaptiveCacheDisplayPath =>
+        string.IsNullOrWhiteSpace(AdaptiveCachePath)
+            ? LocalAdaptiveSegmentCache.GetDefaultCacheRoot()
+            : AdaptiveCachePath;
+
+    [ObservableProperty] public partial int AdaptiveCacheMaxGbIndex { get; set; } = 1; // 25 GB default
+    partial void OnAdaptiveCacheMaxGbIndexChanged(int value)
+    {
+        if (!_suppressAdaptiveCacheSave)
+        {
+            ApplyAdaptiveCacheSettings(saveSettings: true);
+        }
+    }
+
+    [ObservableProperty] public partial string AdaptiveCacheUsageText { get; set; } = "0 B used across 0 titles";
+    [ObservableProperty] public partial bool IsPreOptimizing { get; set; }
+    [ObservableProperty] public partial double PreOptimizeProgress { get; set; }
+    [ObservableProperty] public partial string PreOptimizeStatusText { get; set; } = string.Empty;
+
     // Pairing
     [ObservableProperty] public partial string ActiveInviteCode { get; set; } = string.Empty;
     [ObservableProperty] public partial string JoinInviteCode { get; set; } = string.Empty;
@@ -406,6 +435,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
                     ? $"Hardware GPU Encoder: {caps.PreferredEncoderName}"
                     : $"Software Encoder: {caps.PreferredEncoderName}";
 
+                RefreshAdaptiveCacheUsage();
                 RefreshCollectionsOnUiThread();
             }).ConfigureAwait(false);
         }
@@ -840,7 +870,7 @@ public partial class LumexViewModel : ObservableObject, IDisposable
             {
                 break;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 
@@ -859,11 +889,23 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         MaxConcurrentPeers = Math.Clamp(cur.LumexMaxConcurrentPeers, 1, 8);
         MaxUploadMbps = Math.Max(0, cur.LumexMaxUploadMbps);
         AllowLiveTranscoding = cur.LumexAllowLiveTranscoding;
+        _suppressAdaptiveCacheSave = true;
+        try
+        {
+            AdaptiveCachePath = cur.LumexAdaptiveCachePath ?? string.Empty;
+            AdaptiveCacheMaxGbIndex = MaxGbToIndex(cur.LumexAdaptiveCacheMaxGb);
+        }
+        finally
+        {
+            _suppressAdaptiveCacheSave = false;
+        }
         StunServersText = cur.LumexStunServers;
         CustomTurnUrl = cur.LumexCustomTurnUrl;
         CustomTurnUsername = cur.LumexCustomTurnUsername;
         CustomTurnCredential = cur.LumexTurnCredential;
 
+        ApplyAdaptiveCacheSettings(saveSettings: false);
+        RefreshAdaptiveCacheUsage();
         ApplyNetworkEndpointsFromFields();
         PersistAndApplyHostPolicy(saveSettings: false);
     }
@@ -907,6 +949,277 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         cur.LumexMaxUploadMbps = MaxUploadMbps;
         cur.LumexAllowLiveTranscoding = AllowLiveTranscoding;
         _settings.Save();
+    }
+
+    private static int MaxGbToIndex(int maxGb)
+    {
+        for (int i = 0; i < AdaptiveCacheCapGbOptions.Length; i++)
+        {
+            if (AdaptiveCacheCapGbOptions[i] == maxGb)
+            {
+                return i;
+            }
+        }
+
+        return 1; // 25 GB
+    }
+
+    private static int IndexToMaxGb(int index)
+        => index >= 0 && index < AdaptiveCacheCapGbOptions.Length ? AdaptiveCacheCapGbOptions[index] : 25;
+
+    private void ApplyAdaptiveCacheSettings(bool saveSettings)
+    {
+        int maxGb = IndexToMaxGb(AdaptiveCacheMaxGbIndex);
+        long capBytes = maxGb <= 0 ? 0L : (long)maxGb * 1024L * 1024L * 1024L;
+        string normalizedPath = string.IsNullOrWhiteSpace(AdaptiveCachePath) ? string.Empty : AdaptiveCachePath.Trim();
+
+        _mesh.Host.AdaptiveCache?.UpdateSettings(normalizedPath, capBytes);
+        if (saveSettings)
+        {
+            var cur = _settings.Current;
+            cur.LumexAdaptiveCachePath = normalizedPath;
+            cur.LumexAdaptiveCacheMaxGb = maxGb;
+            _settings.Save();
+        }
+
+        RefreshAdaptiveCacheUsage();
+    }
+
+    public void RefreshAdaptiveCacheUsage()
+    {
+        var cache = _mesh.Host.AdaptiveCache;
+        if (cache == null)
+        {
+            AdaptiveCacheUsageText = "Adaptive cache unavailable";
+            return;
+        }
+
+        var usage = cache.GetUsageSnapshot();
+        string capLabel = usage.CapBytes <= 0 ? "Unlimited" : FormatBytes(usage.CapBytes);
+        string titleWord = usage.CachedTitleCount == 1 ? "title" : "titles";
+        AdaptiveCacheUsageText = $"{FormatBytes(usage.TotalBytes)} used across {usage.CachedTitleCount} {titleWord} (Cap: {capLabel})";
+    }
+
+    public IReadOnlyList<string> GetCachedProfileIds(PooledItemCardModel card)
+    {
+        var cache = _mesh.Host.AdaptiveCache;
+        if (cache == null || card.LocalVirtualMediaId == Guid.Empty)
+        {
+            return Array.Empty<string>();
+        }
+
+        string? path = _localShares.TryGetLocalFilePath(card.LocalVirtualMediaId);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return Array.Empty<string>();
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return Array.Empty<string>();
+            }
+
+            return cache.GetCachedProfileIds(
+                card.LocalVirtualMediaId,
+                info.Length,
+                new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    public AdaptiveCacheUsage? GetAdaptiveCacheUsage() => _mesh.Host.AdaptiveCache?.GetUsageSnapshot();
+
+    [RelayCommand]
+    private async Task PickAdaptiveCacheFolderAsync()
+    {
+        string? folder = await _filePickers.PickSingleFolderPathAsync(PickerLocationId.VideosLibrary);
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return;
+        }
+
+        AdaptiveCachePath = folder.Trim();
+        ApplyAdaptiveCacheSettings(saveSettings: true);
+        StatusMessage = $"Adaptive cache folder updated to {AdaptiveCacheDisplayPath}.";
+    }
+
+    [RelayCommand]
+    private void ResetAdaptiveCacheFolder()
+    {
+        AdaptiveCachePath = string.Empty;
+        ApplyAdaptiveCacheSettings(saveSettings: true);
+        StatusMessage = "Adaptive cache folder reset to default location.";
+    }
+
+    [RelayCommand]
+    private async Task ClearAdaptiveCacheAsync()
+    {
+        var cache = _mesh.Host.AdaptiveCache;
+        if (cache == null)
+        {
+            return;
+        }
+
+        if (IsPreOptimizing)
+        {
+            CancelPreOptimize();
+        }
+
+        await cache.ClearCacheAsync().ConfigureAwait(false);
+        await _dispatcher.EnqueueAsync(() =>
+        {
+            RefreshAdaptiveCacheUsage();
+            StatusMessage = "Cleared all pre-optimized adaptive copies from disk.";
+        }).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    private void CancelPreOptimize()
+    {
+        try { _preOptimizeCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    public async Task DeleteOptimizedCopyAsync(PooledItemCardModel card)
+    {
+        var cache = _mesh.Host.AdaptiveCache;
+        if (cache == null || card.LocalVirtualMediaId == Guid.Empty)
+        {
+            return;
+        }
+
+        await cache.DeleteOptimizedCopyAsync(card.LocalVirtualMediaId).ConfigureAwait(false);
+        await _dispatcher.EnqueueAsync(() =>
+        {
+            RefreshAdaptiveCacheUsage();
+            StatusMessage = $"Removed pre-optimized adaptive copy for '{card.Title}'.";
+        }).ConfigureAwait(false);
+    }
+
+    public async Task PreOptimizeMediaAsync(PooledItemCardModel card, IReadOnlyList<AbrProfile> profiles)
+    {
+        var cache = _mesh.Host.AdaptiveCache;
+        if (cache == null)
+        {
+            StatusMessage = "Adaptive cache is unavailable.";
+            return;
+        }
+
+        if (IsPreOptimizing)
+        {
+            StatusMessage = "Another adaptive copy preparation is already running.";
+            return;
+        }
+
+        if (card.LocalVirtualMediaId == Guid.Empty || profiles.Count == 0)
+        {
+            return;
+        }
+
+        string? sourcePath = _localShares.TryGetLocalFilePath(card.LocalVirtualMediaId);
+        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+        {
+            StatusMessage = $"Could not locate original file for '{card.Title}'.";
+            return;
+        }
+
+        FileInfo info;
+        try
+        {
+            info = new FileInfo(sourcePath);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not inspect '{card.Title}': {ex.Message}";
+            return;
+        }
+
+        var localItem = card.Entry.Sources.FirstOrDefault(s => s.IsLocal && s.Item.VirtualMediaId == card.LocalVirtualMediaId)?.Item
+                        ?? card.Entry.PrimaryItem;
+
+        _preOptimizeCts?.Cancel();
+        _preOptimizeCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _preOptimizeCts = cts;
+
+        IsPreOptimizing = true;
+        PreOptimizeProgress = 0;
+        PreOptimizeStatusText = $"Preparing adaptive copy for '{card.Title}' ({profiles.Count} {(profiles.Count == 1 ? "profile" : "profiles")})…";
+
+        var progress = new Progress<double>(ratio =>
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                PreOptimizeProgress = Math.Clamp(ratio * 100.0, 0.0, 100.0);
+                PreOptimizeStatusText = $"Preparing '{card.Title}' — {PreOptimizeProgress:F0}%";
+            });
+        });
+
+        try
+        {
+            var result = await Task.Run(() => cache.PreOptimizeAsync(
+                card.LocalVirtualMediaId,
+                info.FullName,
+                info.Length,
+                new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+                localItem.Height,
+                profiles,
+                progress,
+                cts.Token), cts.Token).ConfigureAwait(false);
+
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                RefreshAdaptiveCacheUsage();
+                if (result.BuiltProfileIds.Count > 0)
+                {
+                    string builtNames = string.Join(", ", result.BuiltProfileIds);
+                    string skipSuffix = result.SkippedProfileMessages.Count > 0
+                        ? $" (Skipped: {string.Join("; ", result.SkippedProfileMessages)})"
+                        : string.Empty;
+                    StatusMessage = $"Prepared adaptive copy for '{card.Title}' [{builtNames}].{skipSuffix}";
+                }
+                else
+                {
+                    StatusMessage = $"No adaptive copies were created for '{card.Title}'. {string.Join("; ", result.SkippedProfileMessages)}";
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                RefreshAdaptiveCacheUsage();
+                StatusMessage = $"Cancelled adaptive copy preparation for '{card.Title}'.";
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                RefreshAdaptiveCacheUsage();
+                StatusMessage = $"Adaptive copy preparation failed for '{card.Title}': {ex.Message}";
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await _dispatcher.EnqueueAsync(() =>
+            {
+                IsPreOptimizing = false;
+                PreOptimizeProgress = 0;
+                PreOptimizeStatusText = string.Empty;
+            }).ConfigureAwait(false);
+
+            if (ReferenceEquals(_preOptimizeCts, cts))
+            {
+                _preOptimizeCts = null;
+            }
+            cts.Dispose();
+        }
     }
 
     private void DispatchRefresh()
@@ -1499,10 +1812,10 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
             foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - maxFiles + 1))
             {
-                try { old.Delete(); } catch { }
+                try { old.Delete(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private string? ResolveReleaseYear(PooledMediaEntry entry, PooledMediaSource? localSource)
@@ -1607,12 +1920,41 @@ public partial class LumexViewModel : ObservableObject, IDisposable
 
                 try
                 {
-                    if (App.Services != null && AppServices.LumexTelemetryViewModel.IsStreamingRemote)
+                    if (App.Services != null)
                     {
-                        AppServices.LumexTelemetryViewModel.RefreshPooledQueue();
+                        bool historyUpdated = false;
+                        var historyService = App.Services?.GetService(typeof(IHistoryService)) as IHistoryService;
+                        if (historyService != null)
+                        {
+                            foreach (var h in historyService.RecentlyPlayed)
+                            {
+                                if (h.IsLumexStream && h.LumexVirtualMediaId == virtualMediaId)
+                                {
+                                    if (string.IsNullOrWhiteSpace(h.PosterUrl))
+                                    {
+                                        h.PosterUrl = filePath;
+                                        historyUpdated = true;
+                                    }
+                                    if (string.IsNullOrWhiteSpace(h.BackdropUrl))
+                                    {
+                                        h.BackdropUrl = filePath;
+                                        historyUpdated = true;
+                                    }
+                                }
+                            }
+                            if (historyUpdated)
+                            {
+                                _ = historyService.SaveHistoryAsync();
+                            }
+                        }
+                        var telemetryVm = App.Services?.GetService(typeof(LumexTelemetryOverlayViewModel)) as LumexTelemetryOverlayViewModel;
+                        if (telemetryVm?.IsStreamingRemote == true)
+                        {
+                            telemetryVm.RefreshPooledQueue();
+                        }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }).ConfigureAwait(false);
         }
         catch
@@ -1662,7 +2004,9 @@ public partial class LumexViewModel : ObservableObject, IDisposable
         _mesh.MeshStateChanged -= _meshChangedHandler;
         _localShares.SharesUpdated -= _sharesChangedHandler;
         _mesh.Host.ActiveViewersChanged -= _viewersChangedHandler;
-        try { _pairPollCts?.Cancel(); } catch { }
+        try { _pairPollCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _pairPollCts?.Dispose();
+        try { _preOptimizeCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        _preOptimizeCts?.Dispose();
     }
 }

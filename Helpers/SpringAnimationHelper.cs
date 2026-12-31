@@ -246,7 +246,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void AnimateElementAndCompanion(
@@ -281,7 +281,60 @@ public static class SpringAnimationHelper
             visual.StopAnimation("Scale");
             visual.Scale = Vector3.One;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    /// <summary>
+    /// Glides a shared indicator smoothly from its previous Canvas coordinates to its new resting
+    /// position using a GPU-composited Translation spring (zero XAML layout thrash), independent
+    /// of hover Scale animations.
+    /// </summary>
+    public static void AnimateGlideTranslation(
+        FrameworkElement indicator,
+        float startDeltaX,
+        float startDeltaY,
+        float dampingRatio = 0.86f,
+        int periodMilliseconds = 58)
+    {
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(indicator, true);
+            var visual = ElementCompositionPreview.GetElementVisual(indicator);
+            if (visual == null) return;
+            var compositor = visual.Compositor;
+            if (compositor == null) return;
+
+            if (!ThemeHelper.IsAnimationEnabled ||
+                !float.IsFinite(startDeltaX) || !float.IsFinite(startDeltaY) ||
+                (MathF.Abs(startDeltaX) < 0.5f && MathF.Abs(startDeltaY) < 0.5f))
+            {
+                visual.StopAnimation("Translation");
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                return;
+            }
+
+            var spring = compositor.CreateSpringVector3Animation();
+            spring.Target = "Translation";
+            spring.InitialValue = new Vector3(startDeltaX, startDeltaY, 0f);
+            spring.FinalValue = Vector3.Zero;
+            spring.DampingRatio = Math.Clamp(dampingRatio, 0.5f, 1.0f);
+            spring.Period = TimeSpan.FromMilliseconds(Math.Clamp(periodMilliseconds, 25, 250));
+            visual.StartAnimation("Translation", spring);
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    public static void ResetVisualTranslationImmediate(FrameworkElement element)
+    {
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            if (visual == null) return;
+            visual.StopAnimation("Translation");
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnElementPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -326,7 +379,7 @@ public static class SpringAnimationHelper
                 var pt = e.GetCurrentPoint(element).Position;
                 isInside = pt.X >= 0 && pt.X <= element.ActualWidth && pt.Y >= 0 && pt.Y <= element.ActualHeight;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             float targetScale = isInside ? ResolveHoverPopScale(element, (float)GetHoverScale(element)) : 1.0f;
             float damping = isInside ? (float)GetDampingRatio(element) : MathF.Max((float)GetDampingRatio(element), 0.70f);
@@ -424,7 +477,7 @@ public static class SpringAnimationHelper
                         var pt = e.GetCurrentPoint(fe).Position;
                         isInside = pt.X >= 0 && pt.X <= fe.ActualWidth && pt.Y >= 0 && pt.Y <= fe.ActualHeight;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 float hoverScale = ResolveHoverPopScale(icon, (float)GetHoverScale(parent));
@@ -497,7 +550,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }
@@ -539,7 +592,7 @@ public static class SpringAnimationHelper
 
             visual.StartAnimation("Scale", springAnimation);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static void AttachInverseScaleExpression(UIElement target, UIElement source)
@@ -557,7 +610,7 @@ public static class SpringAnimationHelper
 
             targetVisual.StartAnimation("Scale", expressionAnim);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -657,7 +710,7 @@ public static class SpringAnimationHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public static Brush GetAiCheckedIconBrush()

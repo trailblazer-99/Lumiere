@@ -124,6 +124,29 @@ public interface IChunkFileReader
     Task<int> ReadAsync(string canonicalPath, long offset, Memory<byte> destination, CancellationToken ct);
 }
 
+public sealed record EmbeddedSubtitleDescriptor(
+    Guid VirtualMediaId,
+    string CanonicalMediaPath,
+    int TrackNumber,
+    string Format,
+    long FileSizeBytes,
+    DateTimeOffset LastModifiedUtc);
+
+/// <summary>
+/// Lazily extracts embedded text subtitle tracks (e.g. MKV S_TEXT/UTF8, ASS, SSA) to disk cache on demand.
+/// </summary>
+public interface IEmbeddedSubtitleExtractor
+{
+    Task<string?> GetOrExtractSubtitlePathAsync(
+        Guid virtualMediaId,
+        string canonicalMediaPath,
+        int trackNumber,
+        string format,
+        long fileSize,
+        DateTimeOffset lastModifiedUtc,
+        CancellationToken ct);
+}
+
 /// <summary>
 /// Resolves opaque virtual media IDs to canonical paths while blocking directory traversal and symlink escapes.
 /// </summary>
@@ -132,6 +155,11 @@ public interface ICanonicalShareResolver
     void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers);
     bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved);
     bool TryResolveSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out string canonicalPath, out string format);
+    bool TryResolveEmbeddedSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out EmbeddedSubtitleDescriptor descriptor)
+    {
+        descriptor = null!;
+        return false;
+    }
 }
 
 public interface IMediaPosterProvider
@@ -152,7 +180,8 @@ public sealed record TranscodeRequest(
     double StartPositionSeconds,
     AbrProfile TargetProfile,
     bool VideoCopyOnly,
-    double SegmentDurationSeconds = 2.0);
+    double SegmentDurationSeconds = 2.0,
+    bool AllowHdr10Output = false);
 
 public interface ITranscodeSession : IAsyncDisposable
 {
@@ -161,6 +190,7 @@ public interface ITranscodeSession : IAsyncDisposable
     double SegmentDurationSeconds { get; }
     string? CompatibilityWarning { get; }
     bool OutputIsHdr => false;
+    string? DiagnosticDetails => null;
 
     Task<ReadOnlyMemory<byte>> GetInitializationSegmentAsync(CancellationToken ct);
     Task<ReadOnlyMemory<byte>> GetMediaSegmentAsync(int sequenceNumber, CancellationToken ct);
@@ -225,4 +255,50 @@ public interface IBandwidthLimiter
 {
     void SetLimitBitsPerSecond(long bitsPerSecond);
     ValueTask WaitForBudgetAsync(int byteCount, CancellationToken ct);
+}
+
+public sealed record AdaptiveCacheUsage(
+    long TotalBytes,
+    int CachedTitleCount,
+    int CachedProfileCount,
+    long CapBytes);
+
+public sealed record CachedProfileMetadata(
+    string ProfileId,
+    double SegmentDurationSeconds,
+    int TotalSegments,
+    long TotalBytes,
+    long SourceFileSizeBytes,
+    DateTimeOffset SourceLastModifiedUtc,
+    bool OutputIsHdr = false);
+
+public sealed record PreOptimizeResult(
+    IReadOnlyList<string> BuiltProfileIds,
+    IReadOnlyList<string> SkippedProfileMessages);
+
+/// <summary>
+/// Optional, host-controlled local disk cache for pre-optimized adaptive fMP4 copies.
+/// Zero external binaries; Full Quality Direct always reads the untouched original file.
+/// </summary>
+public interface IAdaptiveSegmentCache
+{
+    string CacheRoot { get; }
+    long CapBytes { get; }
+    void UpdateSettings(string? cacheRoot, long capBytes);
+    bool TryGetCachedProfile(Guid virtualMediaId, string profileId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out CachedProfileMetadata metadata);
+    bool TryGetCachedInit(Guid virtualMediaId, string profileId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out ReadOnlyMemory<byte> initBytes);
+    bool TryGetCachedSegment(Guid virtualMediaId, string profileId, int sequenceNumber, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc, out ReadOnlyMemory<byte> segmentBytes);
+    IReadOnlyList<string> GetCachedProfileIds(Guid virtualMediaId, long sourceFileSizeBytes, DateTimeOffset sourceLastModifiedUtc);
+    Task<PreOptimizeResult> PreOptimizeAsync(
+        Guid virtualMediaId,
+        string sourceCanonicalPath,
+        long sourceFileSizeBytes,
+        DateTimeOffset sourceLastModifiedUtc,
+        int sourceHeight,
+        IReadOnlyList<AbrProfile> profiles,
+        IProgress<double>? progress,
+        CancellationToken ct);
+    Task DeleteOptimizedCopyAsync(Guid virtualMediaId, CancellationToken ct = default);
+    Task ClearCacheAsync(CancellationToken ct = default);
+    AdaptiveCacheUsage GetUsageSnapshot();
 }

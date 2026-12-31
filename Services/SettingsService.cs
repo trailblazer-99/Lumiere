@@ -1,3 +1,5 @@
+using LumiereMediaPlayer.Helpers;
+using System;
 using LumiereMediaPlayer.Models;
 using System.IO;
 using System.Threading.Tasks;
@@ -49,11 +51,10 @@ public sealed class SettingsService : ISettingsService
     private const string CustomThemePresetsKey = "CustomThemePresets";
     private const string AlwaysShowTransportBarKey = "AlwaysShowTransportBar";
     private const string FullscreenControlsSchemeKey = "FullscreenControlsScheme";
-    private const string LiquidGlassRefractionKey = "LiquidGlassRefraction";
-    private const string LiquidGlassBlurAmountKey = "LiquidGlassBlurAmount";
-    private const string LiquidGlassRefractionAmountKey = "LiquidGlassRefractionAmount";
-    private const string LiquidGlassPassThroughAmountKey = "LiquidGlassPassThroughAmount";
-    private const string LiquidGlassSheenAmountKey = "LiquidGlassSheenAmount";
+    private const string LumenRefractionKey = "LumenRefraction";
+    private const string LumenPresetKey = "LumenPreset";
+    private const string LumenBackgroundModeKey = "LumenBackgroundMode";
+    private const string LumenBackgroundSoftnessKey = "LumenBackgroundSoftness";
     private const string AutoHideTransportBarInStreamingKey = "AutoHideTransportBarInStreaming";
     private const string CardOrientationKey = "CardOrientation";
 
@@ -117,6 +118,34 @@ public sealed class SettingsService : ISettingsService
     private const string UpdateChannelKey = "UpdateChannel";
     private const string FavoriteSportsLeaguesKey = "FavoriteSportsLeagues";
     private const string FavoriteSportsTeamsKey = "FavoriteSportsTeams";
+    private const string TwitchPreferredModeKey = "TwitchPreferredMode";
+    private const string TwitchDockChatInWebModeKey = "TwitchDockChatInWebMode";
+    private const string TwitchUserClientIdKey = "TwitchUserClientId";
+    private const string TwitchChatShowTimestampsKey = "TwitchChatShowTimestamps";
+    private const string TwitchChatShowBadgesKey = "TwitchChatShowBadges";
+    private const string TwitchStreamLanguageKey = "TwitchStreamLanguage";
+    private const string TwitchSearchLiveOnlyKey = "TwitchSearchLiveOnly";
+    private const string TwitchCompactCardsKey = "TwitchCompactCards";
+    private const string TwitchAutoRefreshSecondsKey = "TwitchAutoRefreshSeconds";
+    private const string TwitchChatFontSizeKey = "TwitchChatFontSize";
+    private const string TwitchRecentSearchesKey = "TwitchRecentSearches";
+    private const string TwitchChatPauseOnHoverKey = "TwitchChatPauseOnHover";
+    private const string TwitchChatShowDeletedMessagesKey = "TwitchChatShowDeletedMessages";
+    private const string TwitchFollowedRailExpandedKey = "TwitchFollowedRailExpanded";
+    private const string TwitchGoLiveNotificationsEnabledKey = "TwitchGoLiveNotificationsEnabled";
+    private const string TwitchGoLivePollSecondsKey = "TwitchGoLivePollSeconds";
+    private const string TwitchAccountFirstHomeKey = "TwitchAccountFirstHome";
+    private const string TwitchNotifyPinnedOnlyKey = "TwitchNotifyPinnedOnly";
+    private const string TwitchHideBlockedUsersInChatKey = "TwitchHideBlockedUsersInChat";
+    private const string YouTubePreferredModeKey = "YouTubePreferredMode";
+    private const string YouTubeRegionCodeKey = "YouTubeRegionCode";
+    private const string YouTubeUserClientIdKey = "YouTubeUserClientId";
+    private const string YouTubeGuideExpandedKey = "YouTubeGuideExpanded";
+    private const string YouTubeCompactCardsKey = "YouTubeCompactCards";
+    private const string YouTubeAutoplayNextKey = "YouTubeAutoplayNext";
+    private const string YouTubeTheaterDefaultKey = "YouTubeTheaterDefault";
+    private const string YouTubeSubsFeedChannelCapKey = "YouTubeSubsFeedChannelCap";
+    private const string YouTubeEnableWriteScopeKey = "YouTubeEnableWriteScope";
     private const string LumexDisplayNameKey = "LumexDisplayName";
     private const string LumexSharingEnabledKey = "LumexSharingEnabled";
     private const string LumexMaxConcurrentPeersKey = "LumexMaxConcurrentPeers";
@@ -180,8 +209,8 @@ public sealed class SettingsService : ISettingsService
 
         FullscreenControlsScheme loadedScheme = settingsValues.ContainsKey(FullscreenControlsSchemeKey)
             ? ParseFullscreenControlsScheme(settingsValues, FullscreenControlsSchemeKey, FullscreenControlsScheme.Acrylic)
-            : (ReadBool(settingsValues, LiquidGlassRefractionKey, false)
-                ? FullscreenControlsScheme.Glassy
+            : ((ReadBool(settingsValues, LumenRefractionKey, false) || ReadBool(settingsValues, "LiquidGlassRefraction", false))
+                ? FullscreenControlsScheme.Lumen
                 : FullscreenControlsScheme.Acrylic);
 
         Current = new AppSettings
@@ -218,7 +247,7 @@ public sealed class SettingsService : ISettingsService
             ShowHdrBadge = ReadBool(settingsValues, ShowHdrBadgeKey, true),
 
             // Appearance
-            BackdropType = ParseEnum(settingsValues, BackdropTypeKey, AppThemeBackdrop.Mica),
+            BackdropType = ParseBackdropType(settingsValues, BackdropTypeKey, AppThemeBackdrop.Mica),
             StudioWindowBase = ParseEnum(settingsValues, StudioWindowBaseKey, AppThemeBackdrop.Mica),
             StudioNavRail = ParseEnum(settingsValues, StudioNavRailKey, StudioNavRailStyle.MicaAltTint),
             StudioCanvas = ParseEnum(settingsValues, StudioCanvasKey, StudioCanvasStyle.SolidLayer),
@@ -231,11 +260,10 @@ public sealed class SettingsService : ISettingsService
                 : [],
             AlwaysShowTransportBar = ReadBool(settingsValues, AlwaysShowTransportBarKey, false),
             FullscreenControlsScheme = loadedScheme,
-            LiquidGlassRefraction = loadedScheme == FullscreenControlsScheme.Glassy,
-            LiquidGlassBlurAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassBlurAmountKey, Display.LiquidGlassVideoFrameService.DefaultBlurAmount), 0.0, 100.0),
-            LiquidGlassRefractionAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassRefractionAmountKey, Display.LiquidGlassVideoFrameService.DefaultRefractionAmount), 0.0, 100.0),
-            LiquidGlassPassThroughAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassPassThroughAmountKey, Display.LiquidGlassVideoFrameService.DefaultPassThroughAmount), 0.0, 100.0),
-            LiquidGlassSheenAmount = Math.Clamp(ReadDouble(settingsValues, LiquidGlassSheenAmountKey, Display.LiquidGlassVideoFrameService.DefaultSheenAmount), 0.0, 100.0),
+            LumenRefraction = loadedScheme == FullscreenControlsScheme.Lumen,
+            LumenPreset = ParseLumenPreset(settingsValues, LumenPresetKey, LumenStylePreset.Crystal),
+            LumenBackgroundMode = ParseEnum(settingsValues, LumenBackgroundModeKey, LumenBackgroundMode.Acrylic),
+            LumenBackgroundSoftness = Math.Clamp(ReadDouble(settingsValues, LumenBackgroundSoftnessKey, 0.0), 0.0, 100.0),
             AutoHideTransportBarInStreaming = ReadBool(settingsValues, AutoHideTransportBarInStreamingKey, true),
             CardOrientation = ParseEnum(settingsValues, CardOrientationKey, CardOrientation.Vertical),
 
@@ -304,6 +332,34 @@ public sealed class SettingsService : ISettingsService
             UpdateChannel = settingsValues.TryGetValue(UpdateChannelKey, out var uch) && uch is string sUch ? sUch : string.Empty,
             FavoriteSportsLeagues = settingsValues.TryGetValue(FavoriteSportsLeaguesKey, out var fsl) && fsl is string sFsl ? DeserializeFolders(sFsl) : [],
             FavoriteSportsTeams = settingsValues.TryGetValue(FavoriteSportsTeamsKey, out var fst) && fst is string sFst ? DeserializeFolders(sFst) : [],
+            TwitchPreferredMode = ParseEnum(settingsValues, TwitchPreferredModeKey, TwitchViewMode.Native),
+            TwitchDockChatInWebMode = ReadBool(settingsValues, TwitchDockChatInWebModeKey, false),
+            TwitchUserClientId = settingsValues.TryGetValue(TwitchUserClientIdKey, out var tcid) && tcid is string sTcid ? sTcid.Trim() : string.Empty,
+            TwitchChatShowTimestamps = ReadBool(settingsValues, TwitchChatShowTimestampsKey, true),
+            TwitchChatShowBadges = ReadBool(settingsValues, TwitchChatShowBadgesKey, true),
+            TwitchStreamLanguage = settingsValues.TryGetValue(TwitchStreamLanguageKey, out var tLang) && tLang is string sTLang ? sTLang.Trim() : string.Empty,
+            TwitchSearchLiveOnly = ReadBool(settingsValues, TwitchSearchLiveOnlyKey, false),
+            TwitchCompactCards = ReadBool(settingsValues, TwitchCompactCardsKey, false),
+            TwitchAutoRefreshSeconds = ReadInt(settingsValues, TwitchAutoRefreshSecondsKey, 60),
+            TwitchChatFontSize = Math.Clamp(ReadDouble(settingsValues, TwitchChatFontSizeKey, 13.0), 11.0, 18.0),
+            TwitchRecentSearches = settingsValues.TryGetValue(TwitchRecentSearchesKey, out var trs) && trs is string sTrs ? DeserializeFolders(sTrs) : [],
+            TwitchChatPauseOnHover = ReadBool(settingsValues, TwitchChatPauseOnHoverKey, false),
+            TwitchChatShowDeletedMessages = ReadBool(settingsValues, TwitchChatShowDeletedMessagesKey, true),
+            TwitchFollowedRailExpanded = ReadBool(settingsValues, TwitchFollowedRailExpandedKey, false),
+            TwitchGoLiveNotificationsEnabled = ReadBool(settingsValues, TwitchGoLiveNotificationsEnabledKey, false),
+            TwitchGoLivePollSeconds = Math.Clamp(ReadInt(settingsValues, TwitchGoLivePollSecondsKey, 180), 120, 600),
+            TwitchAccountFirstHome = ReadBool(settingsValues, TwitchAccountFirstHomeKey, true),
+            TwitchNotifyPinnedOnly = ReadBool(settingsValues, TwitchNotifyPinnedOnlyKey, false),
+            TwitchHideBlockedUsersInChat = ReadBool(settingsValues, TwitchHideBlockedUsersInChatKey, true),
+            YouTubePreferredMode = ParseEnum(settingsValues, YouTubePreferredModeKey, YouTubeViewMode.Native),
+            YouTubeRegionCode = settingsValues.TryGetValue(YouTubeRegionCodeKey, out var ytr) && ytr is string sYtr && !string.IsNullOrWhiteSpace(sYtr) ? sYtr.Trim() : "auto",
+            YouTubeUserClientId = settingsValues.TryGetValue(YouTubeUserClientIdKey, out var ytcid) && ytcid is string sYtcid ? sYtcid.Trim() : string.Empty,
+            YouTubeGuideExpanded = ReadBool(settingsValues, YouTubeGuideExpandedKey, false),
+            YouTubeCompactCards = ReadBool(settingsValues, YouTubeCompactCardsKey, false),
+            YouTubeAutoplayNext = ReadBool(settingsValues, YouTubeAutoplayNextKey, true),
+            YouTubeTheaterDefault = ReadBool(settingsValues, YouTubeTheaterDefaultKey, false),
+            YouTubeSubsFeedChannelCap = Math.Clamp(ReadInt(settingsValues, YouTubeSubsFeedChannelCapKey, 15), 5, 50),
+            YouTubeEnableWriteScope = ReadBool(settingsValues, YouTubeEnableWriteScopeKey, false),
             LumexDisplayName = settingsValues.TryGetValue(LumexDisplayNameKey, out var ldn) && ldn is string sLdn ? sLdn : string.Empty,
             LumexSharingEnabled = ReadBool(settingsValues, LumexSharingEnabledKey, true),
             LumexMaxConcurrentPeers = ReadInt(settingsValues, LumexMaxConcurrentPeersKey, 3),
@@ -562,11 +618,10 @@ public sealed class SettingsService : ISettingsService
         values[CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets);
         values[AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar;
         values[FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString();
-        values[LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy;
-        values[LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount;
-        values[LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount;
-        values[LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount;
-        values[LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount;
+        values[LumenRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Lumen;
+        values[LumenPresetKey] = Current.LumenPreset.ToString();
+        values[LumenBackgroundModeKey] = Current.LumenBackgroundMode.ToString();
+        values[LumenBackgroundSoftnessKey] = Math.Clamp(Current.LumenBackgroundSoftness, 0.0, 100.0);
         values[AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming;
         values[CardOrientationKey] = Current.CardOrientation.ToString();
 
@@ -630,6 +685,34 @@ public sealed class SettingsService : ISettingsService
         values[UpdateChannelKey] = Current.UpdateChannel ?? string.Empty;
         values[FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues);
         values[FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams);
+        values[TwitchPreferredModeKey] = Current.TwitchPreferredMode.ToString();
+        values[TwitchDockChatInWebModeKey] = Current.TwitchDockChatInWebMode;
+        values[TwitchUserClientIdKey] = Current.TwitchUserClientId?.Trim() ?? string.Empty;
+        values[TwitchChatShowTimestampsKey] = Current.TwitchChatShowTimestamps;
+        values[TwitchChatShowBadgesKey] = Current.TwitchChatShowBadges;
+        values[TwitchStreamLanguageKey] = Current.TwitchStreamLanguage ?? string.Empty;
+        values[TwitchSearchLiveOnlyKey] = Current.TwitchSearchLiveOnly;
+        values[TwitchCompactCardsKey] = Current.TwitchCompactCards;
+        values[TwitchAutoRefreshSecondsKey] = Current.TwitchAutoRefreshSeconds;
+        values[TwitchChatFontSizeKey] = Math.Clamp(Current.TwitchChatFontSize, 11.0, 18.0);
+        values[TwitchRecentSearchesKey] = System.Text.Json.JsonSerializer.Serialize(Current.TwitchRecentSearches);
+        values[TwitchChatPauseOnHoverKey] = Current.TwitchChatPauseOnHover;
+        values[TwitchChatShowDeletedMessagesKey] = Current.TwitchChatShowDeletedMessages;
+        values[TwitchFollowedRailExpandedKey] = Current.TwitchFollowedRailExpanded;
+        values[TwitchGoLiveNotificationsEnabledKey] = Current.TwitchGoLiveNotificationsEnabled;
+        values[TwitchGoLivePollSecondsKey] = Math.Clamp(Current.TwitchGoLivePollSeconds, 120, 600);
+        values[TwitchAccountFirstHomeKey] = Current.TwitchAccountFirstHome;
+        values[TwitchNotifyPinnedOnlyKey] = Current.TwitchNotifyPinnedOnly;
+        values[TwitchHideBlockedUsersInChatKey] = Current.TwitchHideBlockedUsersInChat;
+        values[YouTubePreferredModeKey] = Current.YouTubePreferredMode.ToString();
+        values[YouTubeRegionCodeKey] = Current.YouTubeRegionCode ?? "auto";
+        values[YouTubeUserClientIdKey] = Current.YouTubeUserClientId?.Trim() ?? string.Empty;
+        values[YouTubeGuideExpandedKey] = Current.YouTubeGuideExpanded;
+        values[YouTubeCompactCardsKey] = Current.YouTubeCompactCards;
+        values[YouTubeAutoplayNextKey] = Current.YouTubeAutoplayNext;
+        values[YouTubeTheaterDefaultKey] = Current.YouTubeTheaterDefault;
+        values[YouTubeSubsFeedChannelCapKey] = Math.Clamp(Current.YouTubeSubsFeedChannelCap, 5, 50);
+        values[YouTubeEnableWriteScopeKey] = Current.YouTubeEnableWriteScope;
         values[LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty;
         values[LumexSharingEnabledKey] = Current.LumexSharingEnabled;
         values[LumexMaxConcurrentPeersKey] = Current.LumexMaxConcurrentPeers;
@@ -687,11 +770,10 @@ public sealed class SettingsService : ISettingsService
                 [CustomThemePresetsKey] = System.Text.Json.JsonSerializer.Serialize(Current.CustomThemePresets),
                 [AlwaysShowTransportBarKey] = Current.AlwaysShowTransportBar,
                 [FullscreenControlsSchemeKey] = Current.FullscreenControlsScheme.ToString(),
-                [LiquidGlassRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Glassy,
-                [LiquidGlassBlurAmountKey] = Current.LiquidGlassBlurAmount,
-                [LiquidGlassRefractionAmountKey] = Current.LiquidGlassRefractionAmount,
-                [LiquidGlassPassThroughAmountKey] = Current.LiquidGlassPassThroughAmount,
-                [LiquidGlassSheenAmountKey] = Current.LiquidGlassSheenAmount,
+                [LumenRefractionKey] = Current.FullscreenControlsScheme == FullscreenControlsScheme.Lumen,
+                [LumenPresetKey] = Current.LumenPreset.ToString(),
+                [LumenBackgroundModeKey] = Current.LumenBackgroundMode.ToString(),
+                [LumenBackgroundSoftnessKey] = Math.Clamp(Current.LumenBackgroundSoftness, 0.0, 100.0),
                 [AutoHideTransportBarInStreamingKey] = Current.AutoHideTransportBarInStreaming,
                 [CardOrientationKey] = Current.CardOrientation.ToString(),
 
@@ -754,6 +836,34 @@ public sealed class SettingsService : ISettingsService
                 [UpdateChannelKey] = Current.UpdateChannel ?? string.Empty,
                 [FavoriteSportsLeaguesKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsLeagues),
                 [FavoriteSportsTeamsKey] = System.Text.Json.JsonSerializer.Serialize(Current.FavoriteSportsTeams),
+                [TwitchPreferredModeKey] = Current.TwitchPreferredMode.ToString(),
+                [TwitchDockChatInWebModeKey] = Current.TwitchDockChatInWebMode,
+                [TwitchUserClientIdKey] = Current.TwitchUserClientId?.Trim() ?? string.Empty,
+                [TwitchChatShowTimestampsKey] = Current.TwitchChatShowTimestamps,
+                [TwitchChatShowBadgesKey] = Current.TwitchChatShowBadges,
+                [TwitchStreamLanguageKey] = Current.TwitchStreamLanguage ?? string.Empty,
+                [TwitchSearchLiveOnlyKey] = Current.TwitchSearchLiveOnly,
+                [TwitchCompactCardsKey] = Current.TwitchCompactCards,
+                [TwitchAutoRefreshSecondsKey] = Current.TwitchAutoRefreshSeconds,
+                [TwitchChatFontSizeKey] = Math.Clamp(Current.TwitchChatFontSize, 11.0, 18.0),
+                [TwitchRecentSearchesKey] = System.Text.Json.JsonSerializer.Serialize(Current.TwitchRecentSearches),
+                [TwitchChatPauseOnHoverKey] = Current.TwitchChatPauseOnHover,
+                [TwitchChatShowDeletedMessagesKey] = Current.TwitchChatShowDeletedMessages,
+                [TwitchFollowedRailExpandedKey] = Current.TwitchFollowedRailExpanded,
+                [TwitchGoLiveNotificationsEnabledKey] = Current.TwitchGoLiveNotificationsEnabled,
+                [TwitchGoLivePollSecondsKey] = Math.Clamp(Current.TwitchGoLivePollSeconds, 120, 600),
+                [TwitchAccountFirstHomeKey] = Current.TwitchAccountFirstHome,
+                [TwitchNotifyPinnedOnlyKey] = Current.TwitchNotifyPinnedOnly,
+                [TwitchHideBlockedUsersInChatKey] = Current.TwitchHideBlockedUsersInChat,
+                [YouTubePreferredModeKey] = Current.YouTubePreferredMode.ToString(),
+                [YouTubeRegionCodeKey] = Current.YouTubeRegionCode ?? "auto",
+                [YouTubeUserClientIdKey] = Current.YouTubeUserClientId?.Trim() ?? string.Empty,
+                [YouTubeGuideExpandedKey] = Current.YouTubeGuideExpanded,
+                [YouTubeCompactCardsKey] = Current.YouTubeCompactCards,
+                [YouTubeAutoplayNextKey] = Current.YouTubeAutoplayNext,
+                [YouTubeTheaterDefaultKey] = Current.YouTubeTheaterDefault,
+                [YouTubeSubsFeedChannelCapKey] = Math.Clamp(Current.YouTubeSubsFeedChannelCap, 5, 50),
+                [YouTubeEnableWriteScopeKey] = Current.YouTubeEnableWriteScope,
                 [LumexDisplayNameKey] = Current.LumexDisplayName ?? string.Empty,
                 [LumexSharingEnabledKey] = Current.LumexSharingEnabled,
                 [LumexMaxConcurrentPeersKey] = Current.LumexMaxConcurrentPeers,
@@ -852,7 +962,7 @@ public sealed class SettingsService : ISettingsService
                     HdrModeKey, AutoBoostHdrBrightnessKey, ToneMappingModeKey, LegacyPeakBrightnessNitsKey, ShowHdrBadgeKey,
                     BackdropTypeKey, StudioWindowBaseKey, StudioNavRailKey, StudioCanvasKey, StudioTransportBarKey,
                     AccentColorKey, CustomAccentColorHexKey, ActiveThemePresetIdKey, CustomThemePresetsKey,
-                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LiquidGlassRefractionKey, LiquidGlassBlurAmountKey, LiquidGlassRefractionAmountKey, LiquidGlassPassThroughAmountKey, LiquidGlassSheenAmountKey, AutoHideTransportBarInStreamingKey, CardOrientationKey,
+                    AlwaysShowTransportBarKey, "AcrylicTransportBar", "GlobalAcrylicDefaultMigratedV1", FullscreenControlsSchemeKey, LumenRefractionKey, LumenPresetKey, LumenBackgroundModeKey, LumenBackgroundSoftnessKey, "LumenBlurAmount", "LumenRefractionAmount", "LumenPassThroughAmount", "LumenSheenAmount", AutoHideTransportBarInStreamingKey, CardOrientationKey,
                     ShowOpenFilesOnHomeKey, OpenFilePositionCornerKey,
                     EnableSoundEffectsKey, AutomaticLibraryScanKey,
                     RememberPlaybackPositionPerTrackKey, EnableAppLockKey, AppLockWhenMinimizedKey,
@@ -866,6 +976,12 @@ public sealed class SettingsService : ISettingsService
                     SleepTimerMinutesKey, SleepAtEndOfTrackKey, CustomEqualizerGainsKey, SavedCustomEqualizerGainsKey, SelectedReverbPresetKey,
                     PreferredGpuKey, PreferredStreamingRegionKey, UseLocationForRegionKey, EnableSwipeNavigationKey,
                     CreateShellShortcutsKey, AutoCheckForUpdatesKey, FavoriteSportsLeaguesKey, FavoriteSportsTeamsKey,
+                    TwitchPreferredModeKey, TwitchDockChatInWebModeKey, TwitchUserClientIdKey, TwitchChatShowTimestampsKey, TwitchChatShowBadgesKey,
+                    TwitchStreamLanguageKey, TwitchSearchLiveOnlyKey, TwitchCompactCardsKey, TwitchAutoRefreshSecondsKey, TwitchChatFontSizeKey, TwitchRecentSearchesKey,
+                    TwitchChatPauseOnHoverKey, TwitchChatShowDeletedMessagesKey, TwitchFollowedRailExpandedKey, TwitchGoLiveNotificationsEnabledKey, TwitchGoLivePollSecondsKey,
+                    TwitchAccountFirstHomeKey, TwitchNotifyPinnedOnlyKey, TwitchHideBlockedUsersInChatKey,
+                    YouTubePreferredModeKey, YouTubeRegionCodeKey, YouTubeUserClientIdKey, YouTubeGuideExpandedKey, YouTubeCompactCardsKey,
+                    YouTubeAutoplayNextKey, YouTubeTheaterDefaultKey, YouTubeSubsFeedChannelCapKey, YouTubeEnableWriteScopeKey,
                     LumexDisplayNameKey, LumexSharingEnabledKey, LumexMaxConcurrentPeersKey, LumexMaxUploadMbpsKey,
                     LumexAllowLiveTranscodingKey, LumexStunServersKey, LumexCustomTurnUrlKey, LumexCustomTurnUsernameKey
                 ];
@@ -899,8 +1015,8 @@ public sealed class SettingsService : ISettingsService
         }
 
         Services.Search.SearchHistoryService.ClearHistory();
-        try { if (AppServices.HistoryService != null) _ = AppServices.HistoryService.ClearHistoryAsync(); } catch { }
-        try { Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear(); } catch { }
+        try { if (AppServices.HistoryService != null) _ = AppServices.HistoryService.ClearHistoryAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         Helpers.SecureStorageHelper.DeleteSecret("GeminiApiKey");
         _lastSavedGeminiKey = string.Empty;
@@ -911,7 +1027,7 @@ public sealed class SettingsService : ISettingsService
         {
             if (File.Exists(FallbackSettingsPath))
             {
-                try { File.Delete(FallbackSettingsPath); } catch { }
+                try { File.Delete(FallbackSettingsPath); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -929,15 +1045,15 @@ public sealed class SettingsService : ISettingsService
             var files = await tempFolder.GetFilesAsync();
             foreach (var file in files)
             {
-                try { await file.DeleteAsync(); } catch { }
+                try { await file.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             var folders = await tempFolder.GetFoldersAsync();
             foreach (var folder in folders)
             {
-                try { await folder.DeleteAsync(); } catch { }
+                try { await folder.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -945,15 +1061,15 @@ public sealed class SettingsService : ISettingsService
             var files = await cacheFolder.GetFilesAsync();
             foreach (var file in files)
             {
-                try { await file.DeleteAsync(); } catch { }
+                try { await file.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             var folders = await cacheFolder.GetFoldersAsync();
             foreach (var folder in folders)
             {
-                try { await folder.DeleteAsync(); } catch { }
+                try { await folder.DeleteAsync(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -973,7 +1089,7 @@ public sealed class SettingsService : ISettingsService
                 localSettings.Values.Remove(key);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -982,13 +1098,13 @@ public sealed class SettingsService : ISettingsService
                 await AppServices.HistoryService.ClearHistoryAsync();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
             Windows.Storage.AccessCache.StorageApplicationPermissions.MostRecentlyUsedList.Clear();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -1014,8 +1130,32 @@ public sealed class SettingsService : ISettingsService
 
     private static T ParseEnum<T>(System.Collections.Generic.IDictionary<string, object> s, string key, T defaultValue) where T : struct, Enum
     {
-        if (s.TryGetValue(key, out var v) && v is string str && Enum.TryParse<T>(str, out var result))
+        if (s.TryGetValue(key, out var v) && v is string str && Enum.TryParse<T>(str, ignoreCase: true, out var result) && Enum.IsDefined(result))
             return result;
+        return defaultValue;
+    }
+
+    private static LumenStylePreset ParseLumenPreset(
+        System.Collections.Generic.IDictionary<string, object> s,
+        string key,
+        LumenStylePreset defaultValue) =>
+        ParseLumenPresetValue(s.TryGetValue(key, out var v) ? v : null, defaultValue);
+
+    internal static LumenStylePreset ParseLumenPresetValue(
+        object? v,
+        LumenStylePreset defaultValue)
+    {
+        if (v is string str)
+        {
+            if (string.Equals(str, "PureCrystal", StringComparison.OrdinalIgnoreCase))
+            {
+                return LumenStylePreset.Crystal;
+            }
+            if (Enum.TryParse<LumenStylePreset>(str, ignoreCase: true, out var result))
+            {
+                return result;
+            }
+        }
         return defaultValue;
     }
 
@@ -1025,24 +1165,61 @@ public sealed class SettingsService : ISettingsService
         FullscreenControlsScheme defaultValue) =>
         ParseFullscreenControlsSchemeValue(s.TryGetValue(key, out var v) ? v : null, defaultValue);
 
+    private static AppThemeBackdrop ParseBackdropType(
+        System.Collections.Generic.IDictionary<string, object> s,
+        string key,
+        AppThemeBackdrop defaultValue)
+    {
+        if (s.TryGetValue(key, out var v))
+        {
+            if (v is string str)
+            {
+                if (string.Equals(str, "LiquidGlass", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(str, "Glassy", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(str, "Liquid", StringComparison.OrdinalIgnoreCase))
+                {
+                    return AppThemeBackdrop.Lumen;
+                }
+                if (Enum.TryParse<AppThemeBackdrop>(str, ignoreCase: true, out var result))
+                {
+                    return result;
+                }
+            }
+            else if (v is int intVal && Enum.IsDefined(typeof(AppThemeBackdrop), intVal))
+            {
+                return (AppThemeBackdrop)intVal;
+            }
+        }
+        return defaultValue;
+    }
+
     internal static FullscreenControlsScheme ParseFullscreenControlsSchemeValue(
         object? v,
         FullscreenControlsScheme defaultValue)
     {
         if (v is string str)
         {
-            if (string.Equals(str, "Win2D", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(str, "Win2D", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(str, "Glassy", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(str, "Liquid", StringComparison.OrdinalIgnoreCase))
             {
-                return FullscreenControlsScheme.Glassy;
+                return FullscreenControlsScheme.Lumen;
             }
             if (Enum.TryParse<FullscreenControlsScheme>(str, ignoreCase: true, out var result))
             {
                 return result;
             }
         }
-        else if (v is int intVal && Enum.IsDefined(typeof(FullscreenControlsScheme), intVal))
+        else if (v is int intVal)
         {
-            return (FullscreenControlsScheme)intVal;
+            if (intVal == 3)
+            {
+                return FullscreenControlsScheme.Lumen;
+            }
+            if (Enum.IsDefined(typeof(FullscreenControlsScheme), intVal))
+            {
+                return (FullscreenControlsScheme)intVal;
+            }
         }
         return defaultValue;
     }

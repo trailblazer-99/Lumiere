@@ -11,6 +11,8 @@ namespace LumiereMediaPlayer.Controls;
 /// </summary>
 public sealed class WrapPanel : Panel
 {
+    private const double WrapEpsilon = 0.6;
+
     public static readonly DependencyProperty HorizontalSpacingProperty =
         DependencyProperty.Register(
             nameof(HorizontalSpacing),
@@ -73,7 +75,7 @@ public sealed class WrapPanel : Panel
             double dh = double.IsFinite(desired.Height) ? Math.Max(0, desired.Height) : 0;
             double nextX = rowHasItems ? rowWidth + hSpacing + dw : dw;
 
-            if (rowHasItems && nextX > maxWidth)
+            if (rowHasItems && nextX > maxWidth + WrapEpsilon)
             {
                 totalWidth = Math.Max(totalWidth, rowWidth);
                 totalHeight += rowHeight + vSpacing;
@@ -118,20 +120,22 @@ public sealed class WrapPanel : Panel
             }
 
             var desired = child.DesiredSize;
-            double nextX = rowHasItems ? rowWidth + hSpacing + desired.Width : desired.Width;
+            double dw = double.IsFinite(desired.Width) ? Math.Max(0, desired.Width) : 0;
+            double dh = double.IsFinite(desired.Height) ? Math.Max(0, desired.Height) : 0;
+            double nextX = rowHasItems ? rowWidth + hSpacing + dw : dw;
 
-            if (rowHasItems && nextX > maxWidth)
+            if (rowHasItems && nextX > maxWidth + WrapEpsilon)
             {
                 ArrangeRow(rowStart, i, rowY, rowHeight, hSpacing);
                 rowY += rowHeight + vSpacing;
                 rowStart = i;
-                rowWidth = desired.Width;
-                rowHeight = desired.Height;
+                rowWidth = dw;
+                rowHeight = dh;
             }
             else
             {
                 rowWidth = nextX;
-                rowHeight = Math.Max(rowHeight, desired.Height);
+                rowHeight = Math.Max(rowHeight, dh);
                 rowHasItems = true;
             }
         }

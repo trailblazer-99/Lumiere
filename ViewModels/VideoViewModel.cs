@@ -23,6 +23,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     private readonly ISettingsService _settings;
     private readonly ITmdbService _tmdbService;
     private readonly IFilePickerService _filePickers;
+    private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IPreviewOverlayController _previewOverlay;
+    private readonly IHistoryService? _history;
     private static readonly System.Threading.SemaphoreSlim _tmdbSemaphore = new(3, 3);
     private List<MediaItem> _rawVideos = new();
     public IReadOnlyList<MediaItem> RawVideos => _rawVideos;
@@ -31,6 +34,8 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     private readonly System.ComponentModel.PropertyChangedEventHandler _playbackPropertyChangedHandler;
     private readonly EventHandler _libraryChangedHandler;
     private readonly EventHandler _settingsChangedHandler;
+    private readonly EventHandler _historyLoadedHandler;
+    private readonly System.Collections.Specialized.NotifyCollectionChangedEventHandler _historyChangedHandler;
     private int _searchVersion;
 
     [ObservableProperty] public partial ObservableCollection<MediaItem> FilteredVideos { get; set; } = new();
@@ -108,13 +113,18 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         IHdrPipelineService hdrPipeline,
         ISettingsService settings,
         ITmdbService? tmdbService = null,
-        IFilePickerService? filePickers = null)
+        IFilePickerService? filePickers = null,
+        IUiDispatcherQueue? dispatcher = null,
+        IPreviewOverlayController? previewOverlay = null)
     {
         _playback = playback;
         _hdrPipeline = hdrPipeline;
         _settings = settings;
         _tmdbService = tmdbService ?? (App.Services?.GetService(typeof(ITmdbService)) as ITmdbService) ?? new TmdbService();
         _filePickers = filePickers ?? (App.Services?.GetService(typeof(IFilePickerService)) as IFilePickerService) ?? new FilePickerService();
+        _dispatcher = dispatcher ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _previewOverlay = previewOverlay ?? (App.Services?.GetService(typeof(IPreviewOverlayController)) as IPreviewOverlayController) ?? new Services.Shell.MainWindowShellAdapter();
+        _history = App.Services?.GetService(typeof(IHistoryService)) as IHistoryService;
 
         _sessionStateChangedHandler = (_, _) => SyncFromPlayback();
         _playback.Session.StateChanged += _sessionStateChangedHandler;
@@ -138,10 +148,9 @@ public partial class VideoViewModel : ObservableObject, IDisposable
                 ShowHdrBadge = _settings.Current.ShowHdrBadge;
                 OnPropertyChanged(nameof(HdrBadgeVisibility));
             }
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(UpdateBadge);
+                _dispatcher.TryEnqueue(UpdateBadge);
             }
             else
             {
@@ -165,6 +174,14 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         };
         MediaLibraryService.LibraryChanged += _libraryChangedHandler;
 
+        _historyLoadedHandler = (_, _) => ApplySortAndFilter();
+        _historyChangedHandler = (_, _) => ApplySortAndFilter();
+        if (_history != null)
+        {
+            _history.HistoryLoaded += _historyLoadedHandler;
+            _history.RecentlyPlayed.CollectionChanged += _historyChangedHandler;
+        }
+
         lock (_rawVideos)
         {
             _rawVideos = MediaLibraryService.VideoTracks.ToList();
@@ -180,6 +197,11 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         _hdrPipeline.HdrStateChanged -= OnHdrStateChanged;
         _settings.SettingsChanged -= _settingsChangedHandler;
         MediaLibraryService.LibraryChanged -= _libraryChangedHandler;
+        if (_history != null)
+        {
+            _history.HistoryLoaded -= _historyLoadedHandler;
+            _history.RecentlyPlayed.CollectionChanged -= _historyChangedHandler;
+        }
     }
 
     public VideoViewModel(PlaybackViewModel playback)
@@ -326,6 +348,24 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         {
             snapshot = _rawVideos.ToList();
         }
+        if (_history != null)
+        {
+            var localTitles = new HashSet<string>(
+                snapshot.Select(v => (v.Title ?? string.Empty).Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var h in _history.RecentlyPlayed.ToList())
+            {
+                if (!h.IsLumexStream || h.Kind != MediaKind.Video) continue;
+                bool alreadyPresent = snapshot.Any(v =>
+                    (!string.IsNullOrEmpty(v.Id) && string.Equals(v.Id, h.Id, StringComparison.OrdinalIgnoreCase)) ||
+                    (v.LumexVirtualMediaId.HasValue && h.LumexVirtualMediaId.HasValue && v.LumexVirtualMediaId == h.LumexVirtualMediaId) ||
+                    (localTitles.Contains((h.Title ?? string.Empty).Trim()) && v.FileSize > 0 && h.FileSize > 0 && v.FileSize == h.FileSize));
+                if (!alreadyPresent)
+                {
+                    snapshot.Add(h);
+                }
+            }
+        }
         var consolidated = TvShowHelper.ConsolidateVideoLibrary(snapshot);
         var filtered = consolidated.AsEnumerable();
 
@@ -394,6 +434,24 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         lock (_rawVideos)
         {
             snapshot = _rawVideos.ToList();
+        }
+        if (_history != null)
+        {
+            var localTitles = new HashSet<string>(
+                snapshot.Select(v => (v.Title ?? string.Empty).Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var h in _history.RecentlyPlayed.ToList())
+            {
+                if (!h.IsLumexStream || h.Kind != MediaKind.Video) continue;
+                bool alreadyPresent = snapshot.Any(v =>
+                    (!string.IsNullOrEmpty(v.Id) && string.Equals(v.Id, h.Id, StringComparison.OrdinalIgnoreCase)) ||
+                    (v.LumexVirtualMediaId.HasValue && h.LumexVirtualMediaId.HasValue && v.LumexVirtualMediaId == h.LumexVirtualMediaId) ||
+                    (localTitles.Contains((h.Title ?? string.Empty).Trim()) && v.FileSize > 0 && h.FileSize > 0 && v.FileSize == h.FileSize));
+                if (!alreadyPresent)
+                {
+                    snapshot.Add(h);
+                }
+            }
         }
         var consolidated = TvShowHelper.ConsolidateVideoLibrary(snapshot);
 
@@ -536,7 +594,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         var folder = await picker.PickSingleFolderAsync();
         if (folder != null)
         {
-            AppServices.Settings.AddLibraryFolder(folder.Path);
+            _settings.AddLibraryFolder(folder.Path);
             MediaLibraryService.StartWatchingDirectory(folder.Path);
             await MediaLibraryService.ScanFolderAsync(folder);
         }
@@ -570,7 +628,13 @@ public partial class VideoViewModel : ObservableObject, IDisposable
     public void PlayVideo(MediaItem? video)
     {
         if (video is null) return;
-        App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+        _previewOverlay.ClosePreview();
+
+        if (video.IsLumexStream)
+        {
+            _ = PlayLumexVideoAsync(video);
+            return;
+        }
 
         // Capture multi-selection before clearing IsSelected for player mode
         var selected = FilteredVideos.Where(v => v.IsSelected && !v.IsSeries).ToList();
@@ -635,12 +699,27 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         RefreshUpNextQueue();
     }
 
+    private static async Task PlayLumexVideoAsync(MediaItem video)
+    {
+        try
+        {
+            var lumexPlayback = App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter)) as LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter;
+            if (lumexPlayback != null)
+            {
+                await lumexPlayback.TryPlayHistoryItemAsync(video);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[VideoViewModel] PlayLumexVideoAsync error: {ex.Message}");
+        }
+    }
+
     public void RefreshUpNextQueue()
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(RefreshUpNextQueue);
+            _dispatcher.TryEnqueue(RefreshUpNextQueue);
             return;
         }
 
@@ -654,7 +733,7 @@ public partial class VideoViewModel : ObservableObject, IDisposable
             itemsToDisplay = currentQueue.Where(q => q.IsVideo).ToList();
             if (itemsToDisplay.Count == 0) itemsToDisplay = currentQueue.ToList();
         }
-        else if (current != null && (current.IsSeries || current.SeasonNumber > 0 || !string.IsNullOrWhiteSpace(current.SeriesTitle)))
+        else if (current != null && TvShowHelper.IsSeriesEpisode(current))
         {
             // Playing a TV series: find series episodes
             var parentSeries = FilteredVideos.FirstOrDefault(s => s.IsSeries && s.Episodes?.Any(e =>
@@ -662,6 +741,10 @@ public partial class VideoViewModel : ObservableObject, IDisposable
                 (!string.IsNullOrEmpty(e.Id) && string.Equals(e.Id, current.Id, StringComparison.Ordinal)) ||
                 (!string.IsNullOrEmpty(e.SourcePath) && string.Equals(e.SourcePath, current.SourcePath, StringComparison.OrdinalIgnoreCase))) == true);
             itemsToDisplay = parentSeries?.Episodes?.ToList() ?? new List<MediaItem> { current };
+        }
+        else if (current != null && TvShowHelper.GetCollectionPeers(current, _rawVideos) is { Count: >= 2 } collectionPeers)
+        {
+            itemsToDisplay = collectionPeers;
         }
         else
         {
@@ -733,16 +816,15 @@ public partial class VideoViewModel : ObservableObject, IDisposable
         void UpdateState()
         {
             IsHdrActive = e.IsHdrActive;
-            HdrContentLabel = AppServices.HdrPipeline.ContentFormatLabel;
-            DisplayCapabilityLabel = AppServices.HdrPipeline.DisplayCapabilityLabel;
-            ShowHdrBadge = AppServices.Settings.Current.ShowHdrBadge;
+            HdrContentLabel = _hdrPipeline.ContentFormatLabel;
+            DisplayCapabilityLabel = _hdrPipeline.DisplayCapabilityLabel;
+            ShowHdrBadge = _settings.Current.ShowHdrBadge;
             OnPropertyChanged(nameof(HdrBadgeVisibility));
         }
 
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(UpdateState);
+            _dispatcher.TryEnqueue(UpdateState);
         }
         else
         {

@@ -9,7 +9,9 @@ using Lumiere.Domain.Streaming.Models;
 using Lumiere.Domain.Streaming.Policies;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.Services.Lumex;
 
@@ -81,7 +83,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     }
 
     private static void OnMeshDiagnosticLogged(object? sender, string message) =>
-        AntiGravityLogger.Log($"[Lumex] {message}");
+        LumiereDiagnosticsLogger.Log($"[Lumex] {message}");
 
     private void OnPlaybackSessionStateChanged(object? sender, EventArgs e)
     {
@@ -274,9 +276,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                         var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, localMatch, source.Item.VirtualMediaId);
                         _playbackSession.ReorderQueue(updatedQueue);
                     }
-                    if (localMatch.IsVideo && App.MainWindowInstance != null)
+                    if (localMatch.IsVideo)
                     {
-                        App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                        (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.NavigateToPage(typeof(Pages.VideoPage));
                     }
                 }).ConfigureAwait(false);
             }
@@ -396,8 +398,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
 
         CancellationTokenSource nextCts = new();
         CancellationTokenSource? prevCts = Interlocked.Exchange(ref _variableSeekCts, nextCts);
-        try { prevCts?.Cancel(); } catch { }
-        try { prevCts?.Dispose(); } catch { }
+        try { prevCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { prevCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         _ = Task.Run(async () =>
         {
@@ -409,7 +411,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[Lumex] Variable stream seek failed (target={targetMovieSeconds:F1}s): {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[Lumex] Variable stream seek failed (target={targetMovieSeconds:F1}s): {ex.Message}");
             }
         });
     }
@@ -436,16 +438,22 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                     prepared.Media,
                     new[] { new PooledMediaSource(prepared.OwnerPeerId, prepared.PeerDisplayName, false, true, TransportLinkType.WanStunDirectP2P, prepared.Media) }));
 
+            var (cleanedMovieTitle, extractedYear, _) = VideoMetadataHelper.CleanTitleAndExtractYear(prepared.Media.Title, null);
             string displayTitle = epInfo != null
                 ? LumexLibraryConsolidator.FormatEpisodeDisplayTitle(epInfo)
-                : prepared.Media.Title;
+                : (!string.IsNullOrWhiteSpace(cleanedMovieTitle) ? cleanedMovieTitle : prepared.Media.Title);
+
+            string? resolvedYear = !string.IsNullOrWhiteSpace(prepared.Media.ReleaseYear) &&
+                                   prepared.Media.ReleaseYear.Length == 4
+                ? prepared.Media.ReleaseYear
+                : extractedYear?.ToString();
 
             string effectiveHdrFormat = prepared.InitialTier == ActivePlaybackTier.DirectByteRange || prepared.OutputPreservesHdr
                 ? prepared.Media.HdrFormat
                 : "SDR";
             string effectiveCodec = prepared.InitialTier == ActivePlaybackTier.VariableSegmented
-                ? "H.264"
-                : prepared.Media.VideoCodec;
+                ? (prepared.OutputPreservesHdr ? "HEVC (H.265)" : "H.264")
+                : FormatCodecLabel(prepared.Media.VideoCodec);
 
             double? resumeOverride = prepared.InitialTier == ActivePlaybackTier.DirectByteRange
                 ? (seekSeconds > 0 ? seekSeconds : (double?)null)
@@ -468,7 +476,7 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 posterUrl: resolvedPoster,
                 backdropUrl: resolvedBackdrop,
                 logoUrl: resolvedLogo,
-                releaseYear: prepared.Media.ReleaseYear,
+                releaseYear: resolvedYear,
                 lumexPeerId: !prepared.OwnerPeerId.IsEmpty ? prepared.OwnerPeerId.Value : null,
                 lumexVirtualMediaId: prepared.Media.VirtualMediaId,
                 seriesTitle: epInfo?.SeriesTitle,
@@ -478,6 +486,29 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 resumePositionOverrideSeconds: resumeOverride,
                 streamStartOffsetSeconds: streamStartOffset);
 
+            var activeTrack = _playbackSession.CurrentTrack;
+            if (activeTrack != null && activeTrack.IsLumexStream)
+            {
+                var mostRecent = AppServices.History.RecentlyPlayed.FirstOrDefault();
+                bool alreadyAtTop = mostRecent != null &&
+                                    mostRecent.IsLumexStream &&
+                                    ((activeTrack.LumexVirtualMediaId.HasValue && mostRecent.LumexVirtualMediaId == activeTrack.LumexVirtualMediaId) ||
+                                     string.Equals(mostRecent.Id, activeTrack.Id, StringComparison.OrdinalIgnoreCase));
+                if (!alreadyAtTop)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try { await AppServices.History.AddToHistoryAsync(activeTrack).ConfigureAwait(false); }
+                        catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[Lumex] AddToHistoryAsync failed: {ex.Message}"); }
+                    });
+                }
+
+                if (string.IsNullOrWhiteSpace(activeTrack.PosterUrl) || string.IsNullOrWhiteSpace(activeTrack.BackdropUrl) || string.IsNullOrWhiteSpace(activeTrack.Description))
+                {
+                    _ = EnrichActivePeerTrackAsync(activeTrack, prepared.OwnerPeerId, prepared.Media.VirtualMediaId);
+                }
+            }
+
             if (seriesQueue is { Count: > 1 } && _playbackSession.CurrentTrack != null)
             {
                 var updatedQueue = ReplaceMatchingQueueItem(seriesQueue, _playbackSession.CurrentTrack, prepared.Media.VirtualMediaId);
@@ -485,9 +516,9 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
                 _playbackSession.ReorderQueue(updatedQueue);
             }
 
-            if (prepared.Media.IsVideo && App.MainWindowInstance != null)
+            if (prepared.Media.IsVideo)
             {
-                App.MainWindowInstance.NavigateTo(typeof(Pages.VideoPage));
+                (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.NavigateToPage(typeof(Pages.VideoPage));
             }
         }).ConfigureAwait(false);
     }
@@ -520,6 +551,75 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
             MaxDecodeWidth = 3840,
             MaxDecodeHeight = 2160
         };
+    }
+
+    public static string FormatCodecLabel(string? rawCodec)
+    {
+        if (string.IsNullOrWhiteSpace(rawCodec)) return "Unknown";
+        string lower = rawCodec.Trim().ToLowerInvariant();
+        if (lower.Contains("hevc") || lower.Contains("h265") || lower.Contains("h.265") || lower.Contains("hev1") || lower.Contains("hvc1")) return "HEVC (H.265)";
+        if (lower.Contains("avc") || lower.Contains("h264") || lower.Contains("h.264")) return "H.264 (AVC)";
+        if (lower.Contains("av1") || lower.Contains("av01")) return "AV1";
+        if (lower.Contains("vp9")) return "VP9";
+        if (lower.Contains("vp8")) return "VP8";
+        return rawCodec.Trim();
+    }
+
+    private async Task EnrichActivePeerTrackAsync(MediaItem activeTrack, PeerId ownerPeerId, Guid virtualMediaId)
+    {
+        try
+        {
+            string cachedPoster = System.IO.Path.Combine(_localShares.PeerPostersCacheDirectory, $"{virtualMediaId:N}.jpg");
+            if (!System.IO.File.Exists(cachedPoster) && !ownerPeerId.IsEmpty)
+            {
+                byte[]? bytes = await _mesh.FetchPeerPosterAsync(ownerPeerId, virtualMediaId).ConfigureAwait(false);
+                if (bytes is { Length: > 0 and <= 512 * 1024 })
+                {
+                    System.IO.Directory.CreateDirectory(_localShares.PeerPostersCacheDirectory);
+                    await System.IO.File.WriteAllBytesAsync(cachedPoster, bytes).ConfigureAwait(false);
+                }
+            }
+
+            if (System.IO.File.Exists(cachedPoster))
+            {
+                _dispatcher.TryEnqueue(() =>
+                {
+                    if (string.IsNullOrWhiteSpace(activeTrack.PosterUrl)) activeTrack.PosterUrl = cachedPoster;
+                    if (string.IsNullOrWhiteSpace(activeTrack.BackdropUrl)) activeTrack.BackdropUrl = cachedPoster;
+                });
+            }
+
+            bool enriched = await VideoMetadataHelper.PopulateTmdbDataAsync(activeTrack).ConfigureAwait(false);
+            if (enriched || System.IO.File.Exists(cachedPoster))
+            {
+                BackfillHistoryItemFromTrack(activeTrack);
+                await AppServices.History.SaveHistoryAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    private void BackfillHistoryItemFromTrack(MediaItem track)
+    {
+        _dispatcher.TryEnqueue(() =>
+        {
+            foreach (var h in AppServices.History.RecentlyPlayed)
+            {
+                if (!h.IsLumexStream) continue;
+                bool match = (track.LumexVirtualMediaId.HasValue && h.LumexVirtualMediaId == track.LumexVirtualMediaId) ||
+                             (!string.IsNullOrEmpty(track.Id) && string.Equals(h.Id, track.Id, StringComparison.OrdinalIgnoreCase));
+                if (!match) continue;
+                if (!string.IsNullOrWhiteSpace(track.PosterUrl)) h.PosterUrl = track.PosterUrl;
+                if (!string.IsNullOrWhiteSpace(track.BackdropUrl)) h.BackdropUrl = track.BackdropUrl;
+                if (!string.IsNullOrWhiteSpace(track.LogoUrl)) h.LogoUrl = track.LogoUrl;
+                if (!string.IsNullOrWhiteSpace(track.ReleaseYear) && track.ReleaseYear.Length == 4) h.ReleaseYear = track.ReleaseYear;
+                if (!string.IsNullOrWhiteSpace(track.OfficialTitle)) h.OfficialTitle = track.OfficialTitle;
+                if (!string.IsNullOrWhiteSpace(track.Description)) h.Description = track.Description;
+                if (!string.IsNullOrWhiteSpace(track.Director)) h.Director = track.Director;
+                if (!string.IsNullOrWhiteSpace(track.Genre)) h.Genre = track.Genre;
+                if (!string.IsNullOrWhiteSpace(track.Codec)) h.Codec = track.Codec;
+            }
+        });
     }
 
     private string? ResolvePosterForPlayback(VirtualMediaItem media)
@@ -594,8 +694,8 @@ public sealed class PeerPlaybackAdapter : IPeerPlaybackAdapter
     {
         if (_disposed) return;
         _disposed = true;
-        try { _variableSeekCts?.Cancel(); } catch { }
-        try { _variableSeekCts?.Dispose(); } catch { }
+        try { _variableSeekCts?.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        try { _variableSeekCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _mesh.DiagnosticLogged -= OnMeshDiagnosticLogged;
         _mesh.Viewer.StreamReloadRequested -= OnStreamReloadRequested;
         _playbackSession.StateChanged -= OnPlaybackSessionStateChanged;

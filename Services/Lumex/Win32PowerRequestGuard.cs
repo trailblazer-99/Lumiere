@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -23,7 +24,7 @@ public sealed class Win32PowerRequestGuard : IHostPowerGuard
     {
         if (Interlocked.Increment(ref _activeLockCount) == 1)
         {
-            try { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); } catch { }
+            try { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         return new LockScope(this);
@@ -34,7 +35,7 @@ public sealed class Win32PowerRequestGuard : IHostPowerGuard
         if (Interlocked.Decrement(ref _activeLockCount) <= 0)
         {
             Interlocked.Exchange(ref _activeLockCount, 0);
-            try { SetThreadExecutionState(ES_CONTINUOUS); } catch { }
+            try { SetThreadExecutionState(ES_CONTINUOUS); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 

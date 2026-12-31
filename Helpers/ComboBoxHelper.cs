@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -27,6 +28,64 @@ namespace LumiereMediaPlayer.Helpers;
 public static class ComboBoxHelper
 {
     private sealed record BoxedDouble(double Value);
+
+    private static SolidColorBrush? s_twitchDropDownBg;
+    private static SolidColorBrush? s_twitchDropDownBorder;
+    private static SolidColorBrush? s_twitchItemHoverBg;
+    private static SolidColorBrush? s_twitchItemSelectedBg;
+    private static SolidColorBrush? s_twitchItemWhiteFg;
+    private static readonly Windows.UI.Color TwitchGlassTintColor = Windows.UI.Color.FromArgb(179, 145, 70, 255); // #B39146FF
+    private static readonly Windows.UI.Color YouTubeGlassTintColor = Windows.UI.Color.FromArgb(179, 255, 0, 0); // #B3FF0000
+
+    private static SolidColorBrush? s_youtubeDropDownBg;
+    private static SolidColorBrush? s_youtubeDropDownBorder;
+    private static SolidColorBrush? s_youtubeItemHoverBg;
+    private static SolidColorBrush? s_youtubeItemSelectedBg;
+
+    private static SolidColorBrush TwitchDropDownBg => s_twitchDropDownBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(196, 76, 29, 149)); // #C44C1D95
+    private static SolidColorBrush TwitchDropDownBorder => s_twitchDropDownBorder ??= new SolidColorBrush(Windows.UI.Color.FromArgb(153, 191, 148, 255)); // #99BF94FF
+    private static SolidColorBrush TwitchItemHoverBg => s_twitchItemHoverBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(110, 145, 70, 255));
+    private static SolidColorBrush TwitchItemSelectedBg => s_twitchItemSelectedBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(148, 145, 70, 255));
+    private static SolidColorBrush TwitchItemWhiteFg => s_twitchItemWhiteFg ??= new SolidColorBrush(Microsoft.UI.Colors.White);
+
+    private static SolidColorBrush YouTubeDropDownBg => s_youtubeDropDownBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(216, 198, 16, 16)); // #D8C61010
+    private static SolidColorBrush YouTubeDropDownBorder => s_youtubeDropDownBorder ??= new SolidColorBrush(Windows.UI.Color.FromArgb(153, 255, 148, 148)); // #99FF9494
+    private static SolidColorBrush YouTubeItemHoverBg => s_youtubeItemHoverBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(128, 255, 42, 42));
+    private static SolidColorBrush YouTubeItemSelectedBg => s_youtubeItemSelectedBg ??= new SolidColorBrush(Windows.UI.Color.FromArgb(172, 230, 0, 0));
+
+    private static bool TryResolveProviderTintedPalette(
+        DependencyObject? node,
+        out Windows.UI.Color glassTint,
+        out SolidColorBrush dropDownBg,
+        out SolidColorBrush dropDownBorder,
+        out SolidColorBrush itemHoverBg,
+        out SolidColorBrush itemSelectedBg)
+    {
+        if (node != null && ThemeChromePolicy.IsInsideYouTubeTintedSection(node))
+        {
+            glassTint = YouTubeGlassTintColor;
+            dropDownBg = YouTubeDropDownBg;
+            dropDownBorder = YouTubeDropDownBorder;
+            itemHoverBg = YouTubeItemHoverBg;
+            itemSelectedBg = YouTubeItemSelectedBg;
+            return true;
+        }
+        if (node != null && ThemeChromePolicy.IsInsideTwitchTintedSection(node))
+        {
+            glassTint = TwitchGlassTintColor;
+            dropDownBg = TwitchDropDownBg;
+            dropDownBorder = TwitchDropDownBorder;
+            itemHoverBg = TwitchItemHoverBg;
+            itemSelectedBg = TwitchItemSelectedBg;
+            return true;
+        }
+        glassTint = Microsoft.UI.Colors.Transparent;
+        dropDownBg = TwitchDropDownBg;
+        dropDownBorder = TwitchDropDownBorder;
+        itemHoverBg = TwitchItemHoverBg;
+        itemSelectedBg = TwitchItemSelectedBg;
+        return false;
+    }
 
     private static readonly List<WeakReference<ComboBox>> _activeComboBoxes = new();
     private static readonly List<WeakReference<AutoSuggestBox>> _activeAutoSuggestBoxes = new();
@@ -161,11 +220,11 @@ public static class ComboBoxHelper
 
         foreach (var cb in comboSnapshot)
         {
-            try { ApplyBackdropThemeToComboBox(cb); } catch { }
+            try { ApplyBackdropThemeToComboBox(cb); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         foreach (var asb in suggestSnapshot)
         {
-            try { ApplyBackdropThemeToAutoSuggestBox(asb); } catch { }
+            try { ApplyBackdropThemeToAutoSuggestBox(asb); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // 4. Directly update any currently open popups across the window
@@ -194,7 +253,7 @@ public static class ComboBoxHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -224,7 +283,7 @@ public static class ComboBoxHelper
                 ApplyBackdropToVisualTree(child);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnFollowBackdropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -332,7 +391,7 @@ public static class ComboBoxHelper
                 TryHookPopupOpened(asb);
                 ApplyBackdropThemeToAutoSuggestBox(asb);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         });
     }
 
@@ -351,17 +410,17 @@ public static class ComboBoxHelper
                 popup.Opened += OnPopupOpened;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void OnPopupOpened(object? sender, object e)
     {
         if (sender is Popup popup)
         {
-            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.Lumen &&
                 App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
             }
             ThemeHelper.ApplySystemBackdropToPopup(popup);
             ApplyThemeToPopupChild(popup);
@@ -372,7 +431,7 @@ public static class ComboBoxHelper
                     ThemeHelper.ApplySystemBackdropToPopup(popup);
                     ApplyThemeToPopupChild(popup);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
     }
@@ -382,10 +441,10 @@ public static class ComboBoxHelper
         if (sender is ComboBox cb)
         {
             LockComboBoxWidthWhileOpen(cb);
-            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+            if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.Lumen &&
                 App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
             }
             TryHookPopupOpened(cb);
 
@@ -400,7 +459,7 @@ public static class ComboBoxHelper
                     TryHookPopupOpened(cb);
                     ApplyBackdropThemeToComboBox(cb);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
 
             // Deferred pass 2: Low-priority queue to run after layout animations and storyboard initialization
@@ -411,7 +470,7 @@ public static class ComboBoxHelper
                     TryHookPopupOpened(cb);
                     ApplyBackdropThemeToComboBox(cb);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
         }
     }
@@ -434,6 +493,15 @@ public static class ComboBoxHelper
         try
         {
             var (_, theme, bgBrush, borderBrush) = ResolveActivePopupTheme();
+            bool isHighContrast = Services.Display.LumenVideoFrameService.IsHighContrastActive ||
+                                  AppServices.Settings?.Current?.HighContrastMode == true;
+            bool inProviderTinted = TryResolveProviderTintedPalette(comboBox, out _, out var provBg, out var provBorder, out _, out _) && !isHighContrast;
+            if (inProviderTinted)
+            {
+                theme = ElementTheme.Dark;
+                bgBrush = provBg;
+                borderBrush = provBorder;
+            }
 
             // Inject Brush instances (not value-type structs) so frame-0 SplitOpenThemeAnimation already sees
             // the active backdrop surface/border before realized PopupBorder styling runs.
@@ -442,6 +510,10 @@ public static class ComboBoxHelper
             // with E_INVALIDARG (0x80070057) when the ComboBox template inflates.
             comboBox.Resources["ComboBoxDropDownBackground"] = bgBrush;
             comboBox.Resources["ComboBoxDropDownBorderBrush"] = borderBrush;
+
+            bool isFullscreenCombo = false;
+            bool isLumenCombo = !inProviderTinted && ThemeChromePolicy.ShouldStyleComboBoxWithLumen(comboBox, out isFullscreenCombo);
+            LumenAppTextStyler.ApplyLumenControlChrome(comboBox, isLumenCombo, isFullscreenCombo);
 
             // Direct style any currently open or realized popup borders on the Border control directly.
             StyleAllPopupBordersForControl(comboBox, comboBox.XamlRoot, bgBrush, borderBrush, theme);
@@ -505,7 +577,7 @@ public static class ComboBoxHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         // Strategy 2: Control visual tree
@@ -541,7 +613,7 @@ public static class ComboBoxHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -555,6 +627,15 @@ public static class ComboBoxHelper
         var bgBrush = ThemeHelper.GetComboBoxDropDownBackground(backdrop, theme);
         var borderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, theme);
         var anchor = FindPopupAnchorControl(popup);
+        bool isHighContrast = Services.Display.LumenVideoFrameService.IsHighContrastActive ||
+                              AppServices.Settings?.Current?.HighContrastMode == true;
+        if (!isHighContrast && anchor != null &&
+            TryResolveProviderTintedPalette(anchor, out _, out var pBg, out var pBorder, out _, out _))
+        {
+            theme = ElementTheme.Dark;
+            bgBrush = pBg;
+            borderBrush = pBorder;
+        }
 
         if (popup.Child != null)
         {
@@ -627,7 +708,7 @@ public static class ComboBoxHelper
                 list.AddRange(FindAllBordersRecursively(child));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -649,7 +730,7 @@ public static class ComboBoxHelper
                 list.AddRange(FindAllVisualChildren<T>(child));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -660,36 +741,61 @@ public static class ComboBoxHelper
     {
         var backdrop = AppServices.Settings.Current.BackdropType;
         bool isFullscreen = ThemeHelper.IsFullscreenPresentationActive;
-        bool enableLiquidGlass = isFullscreen
-            ? Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent
-            : backdrop == Models.AppThemeBackdrop.LiquidGlass;
+        bool enableLumen = isFullscreen
+            ? Services.Display.LumenVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent
+            : backdrop == Models.AppThemeBackdrop.Lumen;
 
         if (anchor != null)
         {
             _popupAnchorMap.AddOrUpdate(border, new WeakReference<FrameworkElement>(anchor));
         }
+        else if (_popupAnchorMap.TryGetValue(border, out var mappedAnchorRef) && mappedAnchorRef.TryGetTarget(out var mappedAnchor))
+        {
+            anchor = mappedAnchor;
+        }
 
-        ElementTheme effectiveTheme = theme;
-        Brush effectiveBgBrush = bgBrush;
-        Brush effectiveBorderBrush = borderBrush;
+        bool isHighContrast = Services.Display.LumenVideoFrameService.IsHighContrastActive ||
+                              AppServices.Settings?.Current?.HighContrastMode == true;
+        bool inProviderTinted = TryResolveProviderTintedPalette(anchor, out var provTint, out var provBg, out var provBorder, out var provHover, out var provSelected) && !isHighContrast;
+        Windows.UI.Color lumenTintColor = inProviderTinted ? provTint : Microsoft.UI.Colors.Transparent;
+        ElementTheme effectiveTheme = inProviderTinted ? ElementTheme.Dark : theme;
+        Brush effectiveBgBrush = inProviderTinted ? provBg : bgBrush;
+        Brush effectiveBorderBrush = inProviderTinted ? provBorder : borderBrush;
         bool forceDarkSmokedGlass = false;
         double readabilityLift = 0.0;
+        double minBlurDip = 0.0;
 
-        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.Lumen)
         {
             border.SizeChanged -= OnPopupBorderSizeChanged;
             border.SizeChanged += OnPopupBorderSizeChanged;
 
-            ThemeHelper.ResolveWindowedLiquidGlassPopupState(
-                border,
-                anchor,
-                out effectiveTheme,
-                out forceDarkSmokedGlass,
-                out readabilityLift);
-            effectiveBgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
-                effectiveTheme == ElementTheme.Light,
-                forceDarkSmokedGlass || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
-            effectiveBorderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, effectiveTheme);
+            if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mainWindow &&
+                !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+            {
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mainWindow.LumenCaptureHost);
+            }
+
+            if (inProviderTinted)
+            {
+                effectiveTheme = ElementTheme.Dark;
+                effectiveBgBrush = provBg;
+                effectiveBorderBrush = provBorder;
+            }
+            else
+            {
+                ThemeHelper.ResolveWindowedLumenPopupState(
+                    border,
+                    anchor,
+                    out effectiveTheme,
+                    out forceDarkSmokedGlass,
+                    out readabilityLift,
+                    out minBlurDip);
+                effectiveBgBrush = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                    effectiveTheme == ElementTheme.Light,
+                    forceDarkSmokedGlass || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                effectiveBorderBrush = ThemeHelper.GetComboBoxDropDownBorderBrush(backdrop, effectiveTheme);
+            }
         }
         else
         {
@@ -708,10 +814,12 @@ public static class ComboBoxHelper
         {
             border.BorderBrush = effectiveBorderBrush;
         }
-        border.BorderThickness = isFullscreen ? ThemeHelper.GetFullscreenControlsBorderThickness() : new Thickness(1);
+        border.BorderThickness = isFullscreen
+            ? ThemeHelper.GetFullscreenControlsBorderThickness()
+            : (backdrop == Models.AppThemeBackdrop.Lumen ? ThemeHelper.GetLumenBorderThickness() : new Thickness(1));
         border.CornerRadius = new CornerRadius(8);
 
-        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.LiquidGlass)
+        if (!isFullscreen && backdrop == Models.AppThemeBackdrop.Lumen)
         {
             try
             {
@@ -721,16 +829,38 @@ public static class ComboBoxHelper
                     {
                         cbItem.RequestedTheme = effectiveTheme;
                     }
+                    if (inProviderTinted)
+                    {
+                        cbItem.Foreground = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemForeground"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemForegroundPointerOver"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemForegroundSelected"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemForegroundSelectedPointerOver"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemForegroundPressed"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemPillFillBrush"] = TwitchItemWhiteFg;
+                        cbItem.Resources["ComboBoxItemBackgroundPointerOver"] = provHover;
+                        cbItem.Resources["ComboBoxItemBackgroundSelected"] = provSelected;
+                        cbItem.Resources["ComboBoxItemBackgroundSelectedPointerOver"] = provSelected;
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        }
+        StyleComboBoxPopupItems(border, isFullscreen && ThemeHelper.IsFullscreenLumenActive);
+        if (enableLumen && !inProviderTinted)
+        {
+            LumenAppTextStyler.ApplyOrRestore(border, enable: true);
+        }
+        else
+        {
+            LumenAppTextStyler.ApplyOrRestore(border, enable: false);
         }
 
         try
         {
-            UpdateComboBoxPopupLiquidGlassHost(border, enableLiquidGlass, forceDarkSmokedGlass, readabilityLift);
+            UpdateComboBoxPopupLumenHost(border, enableLumen, forceDarkSmokedGlass, readabilityLift, minBlurDip, lumenTintColor, inProviderTinted ? provBg : null);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -740,11 +870,11 @@ public static class ComboBoxHelper
                 sv.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
-            if (isFullscreen || backdrop != Models.AppThemeBackdrop.LiquidGlass)
+            if (isFullscreen || backdrop != Models.AppThemeBackdrop.Lumen)
             {
                 border.Shadow ??= new ThemeShadow();
                 border.Translation = new System.Numerics.Vector3(0, 0, 16);
@@ -755,35 +885,53 @@ public static class ComboBoxHelper
                 border.Translation = System.Numerics.Vector3.Zero;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
-    private static void UpdateComboBoxPopupLiquidGlassHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0)
+    private static void UpdateComboBoxPopupLumenHost(Border popupBorder, bool enable, bool forceDarkSmokedGlass = false, double readabilityLift = 0.0, double minBlurDip = 0.0, Windows.UI.Color lumenTintColor = default, Brush? providerDropDownBg = null)
     {
-        if (popupBorder.Child is Grid existingGrid && existingGrid.Tag as string == "ComboBoxLiquidGlassGrid")
+        if (popupBorder.Child is Grid existingGrid && existingGrid.Tag as string == "ComboBoxLumenGrid")
         {
             if (existingGrid.Children.Count > 0 &&
                 existingGrid.Children[0] is Border existingHost &&
-                existingHost.Child is Controls.LiquidGlassRefractionLens existingLens)
+                existingHost.Child is Controls.LumenRefractionLens existingLens)
             {
-                if (enable && AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+                if (enable && AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.Lumen &&
                     App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
                 {
-                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                    Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
                 }
-                LiquidGlassVariant comboVariant = ThemeHelper.IsFullscreenPresentationActive
-                    ? (Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
-                        ? LiquidGlassVariant.Acrylic
-                        : LiquidGlassVariant.Clear)
-                    : LiquidGlassVariant.Regular;
+                LumenVariant comboVariant = (ThemeHelper.IsFullscreenPresentationActive &&
+                    Services.Display.LumenVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic)
+                    ? LumenVariant.Acrylic
+                    : LumenVariant.Clear;
+                bool existingFsLumen = ThemeHelper.IsFullscreenLumenActive;
+                double existingOuterRadius = existingFsLumen ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8.0;
+                double existingBorderInset = existingFsLumen
+                    ? ThemeHelper.GetFullscreenControlsBorderThickness().Left
+                    : ThemeHelper.GetLumenBorderThickness().Left;
+                double comboInnerRadius = LumenGeometry.ComputeConcentricRadius(existingOuterRadius, existingBorderInset);
+                popupBorder.CornerRadius = new CornerRadius(existingOuterRadius);
+                existingGrid.CornerRadius = new CornerRadius(comboInnerRadius);
+                existingHost.CornerRadius = new CornerRadius(comboInnerRadius);
+                existingLens.LensCornerRadius = comboInnerRadius;
                 existingLens.Variant = comboVariant;
-                existingLens.RefractionScale = comboVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
-                existingLens.MaterializeOnActivate = comboVariant != LiquidGlassVariant.Acrylic;
-                existingLens.ForceDarkSmokedGlass = comboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass;
-                existingLens.ReadabilityLift = comboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0;
+                existingLens.RefractionScale = comboVariant == LumenVariant.Acrylic ? 0.0 : 1.0;
+                existingLens.MaterializeOnActivate = comboVariant != LumenVariant.Acrylic && !ThemeHelper.IsFullscreenPresentationActive;
+                existingLens.ForceDarkSmokedGlass = false;
+                existingLens.ReadabilityLift = 0.0;
                 existingLens.MinimumBlurRadiusDip = 0.0;
+                existingLens.SemanticTintColor = lumenTintColor;
                 existingHost.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
                 existingLens.SetActive(enable);
+                if (existingGrid.Children.Count > 1 && existingGrid.Children[1] is Border existingClip)
+                {
+                    existingClip.CornerRadius = new CornerRadius(comboInnerRadius);
+                    existingClip.Padding = existingFsLumen ? new Thickness(6, 4, 6, 4) : new Thickness(0);
+                    existingClip.Background = providerDropDownBg
+                        ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                }
+                StyleComboBoxPopupItems(popupBorder, existingFsLumen);
             }
             return;
         }
@@ -793,32 +941,38 @@ public static class ComboBoxHelper
             return;
         }
 
-        if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.LiquidGlass &&
+        if (AppServices.Settings.Current.BackdropType == Models.AppThemeBackdrop.Lumen &&
             App.MainWindowInstance is { IsVideoPlaybackActive: false } mainWin)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mainWin.LiquidGlassCaptureHost);
+            Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mainWin.LumenCaptureHost);
         }
 
         var originalContent = popupBorder.Child;
         popupBorder.Child = null;
 
-        double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0);
-        LiquidGlassVariant initialComboVariant = ThemeHelper.IsFullscreenPresentationActive
-            ? (Services.Display.LiquidGlassVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic
-                ? LiquidGlassVariant.Acrylic
-                : LiquidGlassVariant.Clear)
-            : LiquidGlassVariant.Regular;
-        var lens = new Controls.LiquidGlassRefractionLens
+        bool isFsComboLumen = ThemeHelper.IsFullscreenLumenActive;
+        double comboOuterRadius = isFsComboLumen ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8.0;
+        double comboBorderInset = isFsComboLumen
+            ? ThemeHelper.GetFullscreenControlsBorderThickness().Left
+            : ThemeHelper.GetLumenBorderThickness().Left;
+        double concentricRadius = LumenGeometry.ComputeConcentricRadius(comboOuterRadius, comboBorderInset);
+        popupBorder.CornerRadius = new CornerRadius(comboOuterRadius);
+        LumenVariant initialComboVariant = (ThemeHelper.IsFullscreenPresentationActive &&
+            Services.Display.LumenVideoFrameService.EffectiveFullscreenScheme == Models.FullscreenControlsScheme.Acrylic)
+            ? LumenVariant.Acrylic
+            : LumenVariant.Clear;
+        var lens = new Controls.LumenRefractionLens
         {
             AutoActivateFullscreen = true,
-            MaterializeOnActivate = initialComboVariant != LiquidGlassVariant.Acrylic,
+            MaterializeOnActivate = initialComboVariant != LumenVariant.Acrylic && !ThemeHelper.IsFullscreenPresentationActive,
             Variant = initialComboVariant,
             LensCornerRadius = concentricRadius,
             BlurScale = 1.0,
-            RefractionScale = initialComboVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0,
-            ForceDarkSmokedGlass = initialComboVariant == LiquidGlassVariant.Regular && forceDarkSmokedGlass,
-            ReadabilityLift = initialComboVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0,
-            MinimumBlurRadiusDip = 0.0
+            RefractionScale = initialComboVariant == LumenVariant.Acrylic ? 0.0 : 1.0,
+            ForceDarkSmokedGlass = false,
+            ReadabilityLift = 0.0,
+            MinimumBlurRadiusDip = 0.0,
+            SemanticTintColor = lumenTintColor
         };
         var glassHost = new Border
         {
@@ -826,15 +980,95 @@ public static class ComboBoxHelper
             CornerRadius = new CornerRadius(concentricRadius),
             Child = lens
         };
+        var contentClip = new Border
+        {
+            CornerRadius = new CornerRadius(concentricRadius),
+            Padding = isFsComboLumen ? new Thickness(6, 4, 6, 4) : new Thickness(0),
+            Background = providerDropDownBg
+                ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = originalContent
+        };
         var wrapperGrid = new Grid
         {
-            Tag = "ComboBoxLiquidGlassGrid",
-            CornerRadius = new CornerRadius(7)
+            Tag = "ComboBoxLumenGrid",
+            CornerRadius = new CornerRadius(concentricRadius)
         };
         wrapperGrid.Children.Add(glassHost);
-        wrapperGrid.Children.Add(originalContent);
+        wrapperGrid.Children.Add(contentClip);
         popupBorder.Child = wrapperGrid;
         lens.SetActive(true);
+        StyleComboBoxPopupItems(popupBorder, isFsComboLumen);
+    }
+
+    private static SolidColorBrush? s_fsComboItemHoverBg;
+    private static SolidColorBrush? s_fsComboItemSelectedBg;
+    private static SolidColorBrush? s_fsComboItemSelectedHoverBg;
+    private static SolidColorBrush? s_fsComboItemTransparent;
+
+    private static void StyleComboBoxPopupItems(Border popupBorder, bool isFullscreenLumen)
+    {
+        try
+        {
+            var items = FindAllVisualChildren<ComboBoxItem>(popupBorder);
+            if (items.Count == 0) return;
+
+            var transparent = s_fsComboItemTransparent ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            var hoverBg = s_fsComboItemHoverBg ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(46, 255, 255, 255));
+            var selectedBg = s_fsComboItemSelectedBg ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(34, 255, 255, 255));
+            var selectedHoverBg = s_fsComboItemSelectedHoverBg ??= new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(56, 255, 255, 255));
+            var concentricPill = new CornerRadius(13.0);
+
+            foreach (var cbItem in items)
+            {
+                if (isFullscreenLumen)
+                {
+                    cbItem.CornerRadius = concentricPill;
+                    cbItem.Padding = new Thickness(14, 6, 14, 6);
+                    cbItem.Margin = new Thickness(0, 1, 0, 1);
+                    cbItem.Resources["ComboBoxItemBackgroundPointerOver"] = hoverBg;
+                    cbItem.Resources["ComboBoxItemBackgroundPressed"] = selectedHoverBg;
+                    cbItem.Resources["ComboBoxItemBackgroundSelected"] = selectedBg;
+                    cbItem.Resources["ComboBoxItemBackgroundSelectedUnfocused"] = selectedBg;
+                    cbItem.Resources["ComboBoxItemBackgroundSelectedPointerOver"] = selectedHoverBg;
+                    cbItem.Resources["ComboBoxItemBackgroundSelectedPressed"] = selectedHoverBg;
+                    cbItem.Resources["ComboBoxItemPillFillBrush"] = transparent;
+                    if (FindVisualChild<Border>(cbItem) is { } rootBorder &&
+                        string.Equals(rootBorder.Name, "LayoutRoot", StringComparison.Ordinal))
+                    {
+                        rootBorder.CornerRadius = concentricPill;
+                    }
+                    // Hide default left vertical pill indicator that crowds curved stadium-oval corners.
+                    foreach (var rect in FindAllVisualChildren<Microsoft.UI.Xaml.Shapes.Rectangle>(cbItem))
+                    {
+                        if (string.Equals(rect.Name, "Pill", StringComparison.Ordinal))
+                        {
+                            rect.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                }
+                else
+                {
+                    cbItem.ClearValue(Control.CornerRadiusProperty);
+                    cbItem.ClearValue(Control.PaddingProperty);
+                    cbItem.ClearValue(FrameworkElement.MarginProperty);
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundPointerOver");
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundPressed");
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundSelected");
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundSelectedUnfocused");
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundSelectedPointerOver");
+                    cbItem.Resources.Remove("ComboBoxItemBackgroundSelectedPressed");
+                    cbItem.Resources.Remove("ComboBoxItemPillFillBrush");
+                    foreach (var rect in FindAllVisualChildren<Microsoft.UI.Xaml.Shapes.Rectangle>(cbItem))
+                    {
+                        if (string.Equals(rect.Name, "Pill", StringComparison.Ordinal))
+                        {
+                            rect.Visibility = Visibility.Visible;
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
@@ -851,7 +1085,7 @@ public static class ComboBoxHelper
                 if (desc != null) return desc;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 }

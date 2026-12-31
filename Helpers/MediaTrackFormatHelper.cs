@@ -42,8 +42,54 @@ public class ContainerTrackInfo
 /// </summary>
 public static class MediaTrackFormatHelper
 {
+    private const int MaxContainerCacheEntries = 200;
+    private static readonly TimeSpan ContainerCacheTtl = TimeSpan.FromMinutes(30);
     private static readonly Dictionary<string, (DateTime Loaded, List<ContainerTrackInfo> Tracks)> ContainerCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object CacheLock = new();
+    private static readonly IDisposable ContainerCacheTrimToken = MemoryTrimHelper.RegisterTrimAction(
+        "MediaTrackFormatHelper.ContainerCache",
+        tier =>
+        {
+            if (tier >= MemoryTrimTier.Deep) ClearCache();
+            else TrimExpired();
+        });
+
+    public static void TrimExpired()
+    {
+        lock (CacheLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            var expired = ContainerCache
+                .Where(kvp => (now - kvp.Value.Loaded) >= ContainerCacheTtl)
+                .Select(kvp => kvp.Key)
+                .ToList();
+            for (int i = 0; i < expired.Count; i++)
+            {
+                ContainerCache.Remove(expired[i]);
+            }
+        }
+    }
+
+    public static void ClearCache()
+    {
+        lock (CacheLock)
+        {
+            ContainerCache.Clear();
+        }
+    }
+
+    public static (int EntryCount, long EstimatedBytes) GetCacheStats()
+    {
+        lock (CacheLock)
+        {
+            long est = 0;
+            foreach (var kvp in ContainerCache)
+            {
+                est += 128 + (kvp.Key.Length * 2L) + (kvp.Value.Tracks.Count * 160L);
+            }
+            return (ContainerCache.Count, est);
+        }
+    }
 
     private static readonly Dictionary<string, string> IsoLanguageMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -107,13 +153,14 @@ public static class MediaTrackFormatHelper
 
         lock (CacheLock)
         {
-            if (ContainerCache.Count >= 200)
+            _ = ContainerCacheTrimToken;
+            if (ContainerCache.Count >= MaxContainerCacheEntries)
             {
                 var now = DateTime.UtcNow;
-                var expired = ContainerCache.Where(kvp => (now - kvp.Value.Loaded).TotalMinutes >= 30).Select(kvp => kvp.Key).ToList();
+                var expired = ContainerCache.Where(kvp => (now - kvp.Value.Loaded) >= ContainerCacheTtl).Select(kvp => kvp.Key).ToList();
                 foreach (var k in expired) ContainerCache.Remove(k);
 
-                while (ContainerCache.Count >= 200)
+                while (ContainerCache.Count >= MaxContainerCacheEntries)
                 {
                     var oldestKey = ContainerCache.OrderBy(kvp => kvp.Value.Loaded).Select(kvp => kvp.Key).FirstOrDefault();
                     if (oldestKey != null) ContainerCache.Remove(oldestKey);
@@ -176,7 +223,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return list;
     }
@@ -229,7 +276,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return list;
     }
@@ -333,7 +380,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         // Check for commentary or description
         bool isCommentary = (cTrack?.IsCommentary ?? false) || label.Contains("Commentary", StringComparison.OrdinalIgnoreCase);
@@ -625,7 +672,7 @@ public static class MediaTrackFormatHelper
                 System.Buffers.ArrayPool<byte>.Shared.Return(buf);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -1071,7 +1118,7 @@ public static class MediaTrackFormatHelper
                 System.Buffers.ArrayPool<byte>.Shared.Return(buf);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return list;
     }
 
@@ -1315,7 +1362,7 @@ public static class MediaTrackFormatHelper
                 return culture.EnglishName;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return clean.Length <= 3 ? clean.ToUpperInvariant() : clean;
     }
@@ -1450,7 +1497,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ParseHevcSps(byte[] buf, int offset, int length, ContainerTrackInfo t)
@@ -1599,7 +1646,7 @@ public static class MediaTrackFormatHelper
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // Resilient fallback pattern scan in RBSP
             for (int i = 0; i <= rbsp.Length - 3; i++)
@@ -1616,7 +1663,7 @@ public static class MediaTrackFormatHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ApplyHdrColorMetadata(ContainerTrackInfo t, int primaries, int transfer, int matrix)

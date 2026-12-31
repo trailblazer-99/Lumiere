@@ -324,11 +324,13 @@ public sealed class MediaItem : INotifyPropertyChanged, IEquatable<MediaItem>
     [System.Text.Json.Serialization.JsonIgnore]
     public List<MediaItem>? Episodes { get; set; }
 
-    public int SeasonNumber { get; set; } = 1;
-    public int EpisodeNumber { get; set; } = 1;
+    public int SeasonNumber { get; set; } = 0;
+    public int EpisodeNumber { get; set; } = 0;
     public string? SeriesTitle { get; set; }
     public string? EpisodeTitle { get; set; }
     public string? EpisodeStillUrl { get; set; }
+    public int? CollectionId { get; set; }
+    public string? CollectionName { get; set; }
     public string? LumexPeerId { get; set; }
     public Guid? LumexVirtualMediaId { get; set; }
 

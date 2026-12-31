@@ -77,12 +77,12 @@ public class ThemePresetTests
         Assert.AreEqual(AppThemeBackdrop.Mica, emeraldTwilight.BackdropType);
         Assert.IsNotNull(emeraldTwilight.CustomAccentColorHex);
 
-        // 6. Glassy
-        var liquidGlassPreset = presets.FirstOrDefault(p => p.Name == "Glassy");
-        Assert.IsNotNull(liquidGlassPreset);
-        Assert.AreEqual(AppThemeOption.Default, liquidGlassPreset.Theme);
-        Assert.AreEqual(AppThemeBackdrop.LiquidGlass, liquidGlassPreset.BackdropType);
-        Assert.AreEqual(AccentColorOption.SystemDefault, liquidGlassPreset.AccentColor);
+        // 6. Lumen
+        var lumenPreset = presets.FirstOrDefault(p => p.Name == "Lumen");
+        Assert.IsNotNull(lumenPreset);
+        Assert.AreEqual(AppThemeOption.Default, lumenPreset.Theme);
+        Assert.AreEqual(AppThemeBackdrop.Lumen, lumenPreset.BackdropType);
+        Assert.AreEqual(AccentColorOption.SystemDefault, lumenPreset.AccentColor);
     }
 
     [TestMethod]

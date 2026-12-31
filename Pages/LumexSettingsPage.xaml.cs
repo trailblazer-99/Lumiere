@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.ComponentModel;
 using LumiereMediaPlayer.ViewModels.Lumex;
@@ -9,6 +10,7 @@ namespace LumiereMediaPlayer.Pages;
 public sealed partial class LumexSettingsPage : Page
 {
     private bool _subscribed;
+    private Controls.LumenPageSceneHost? _sceneHost;
     public LumexViewModel ViewModel { get; }
 
     public LumexSettingsPage()
@@ -16,6 +18,7 @@ public sealed partial class LumexSettingsPage : Page
         ViewModel = AppServices.LumexViewModel;
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => SettingsScrollViewer);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -39,6 +42,7 @@ public sealed partial class LumexSettingsPage : Page
                 _subscribed = true;
             }
             AttachRepeaters();
+            _sceneHost?.Attach();
             SettingsStatusInfoBar.IsOpen = !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             await ViewModel.EnsureInitializedAsync();
         }
@@ -50,6 +54,7 @@ public sealed partial class LumexSettingsPage : Page
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        _sceneHost?.Detach();
         DetachRepeaters();
         if (_subscribed)
         {
@@ -75,7 +80,7 @@ public sealed partial class LumexSettingsPage : Page
                 SettingsActiveViewersRepeater.ItemsSource = ViewModel.ActiveViewers;
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void DetachRepeaters()
@@ -86,7 +91,7 @@ public sealed partial class LumexSettingsPage : Page
             if (SettingsTrustedPeersRepeater != null) SettingsTrustedPeersRepeater.ItemsSource = null;
             if (SettingsActiveViewersRepeater != null) SettingsActiveViewersRepeater.ItemsSource = null;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnBackToLumexClick(object sender, RoutedEventArgs e)
@@ -174,6 +179,25 @@ public sealed partial class LumexSettingsPage : Page
 
                 await ViewModel.RevokePeerCommand.ExecuteAsync(peer.PeerId);
             }
+        }
+        catch (Exception ex)
+        {
+            ViewModel.StatusMessage = ex.Message;
+        }
+    }
+
+    private async void OnClearAdaptiveCacheClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            bool confirmed = await Helpers.MediaFlyoutHelper.ConfirmDestructiveAsync(
+                this.XamlRoot,
+                "Clear adaptive cache?",
+                "Delete all pre-optimized adaptive video copies from disk? Original shared files will not be touched.",
+                "Clear Cache");
+            if (!confirmed) return;
+
+            await ViewModel.ClearAdaptiveCacheCommand.ExecuteAsync(null);
         }
         catch (Exception ex)
         {

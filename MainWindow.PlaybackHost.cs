@@ -44,6 +44,8 @@ public sealed partial class MainWindow
 
     internal void ResetFloatingVideoContainerToCollapsed()
     {
+        Services.Display.LumenVideoFrameService.Instance.IsMiniPlayerDocked = false;
+        Services.Display.LumenVideoFrameService.Instance.MiniPlayerCornerRadius = 0f;
         if (FloatingVideoContainer == null)
         {
             return;
@@ -83,7 +85,7 @@ public sealed partial class MainWindow
         {
             return;
         }
-        if (Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo)
+        if (Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo)
         {
             return;
         }
@@ -108,7 +110,7 @@ public sealed partial class MainWindow
                 rebindGen != Volatile.Read(ref _mpoRebindGeneration) ||
                 _isFullscreenTransitioning ||
                 _isPipTransitioning ||
-                Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo)
+                Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo)
             {
                 return;
             }
@@ -176,7 +178,7 @@ public sealed partial class MainWindow
             {
                 GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         ResetFloatingVideoContainerToCollapsed();
@@ -252,9 +254,7 @@ public sealed partial class MainWindow
                 _isCursorHidden = true;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void NotifyActivityInFullscreen()
@@ -498,7 +498,7 @@ public sealed partial class MainWindow
                         PlaybackInfoBadge.Visibility = Visibility.Collapsed;
                     }
                 }
-                if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.CinematicAdaptive)
+                if (IsCinematicAdaptiveActive())
                 {
                     SyncCinematicAdaptiveTransition();
                 }
@@ -511,9 +511,7 @@ public sealed partial class MainWindow
                 {
                     Bindings.Update();
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (e.PropertyName == "CurrentTrack")
             {
@@ -551,7 +549,7 @@ public sealed partial class MainWindow
             if (e.PropertyName == "CurrentTrack" || e.PropertyName == "IsVideoPlayerActive" || e.PropertyName == "VideoStretch" || e.PropertyName == "SelectedAspectRatio")
             {
                 UpdateLayoutForVideoMode();
-                if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.CinematicAdaptive)
+                if (IsCinematicAdaptiveActive())
                 {
                     SyncCinematicAdaptiveTransition();
                 }
@@ -633,9 +631,7 @@ public sealed partial class MainWindow
                         _lastPositionSaveTime = utcNow;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (currentTrack.IsVideo && (IsFullscreenVideoActive || TransportControls?.IsFullscreenPresentation == true))
             {
@@ -763,9 +759,7 @@ public sealed partial class MainWindow
             {
                 GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -804,9 +798,7 @@ public sealed partial class MainWindow
                         {
                             GlobalVideoPlayer.SetMediaPlayer(_playback.Session.MediaPlayer);
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     if (FloatingVideoContainer != null)
                     {
@@ -863,7 +855,7 @@ public sealed partial class MainWindow
                     ApplyFullscreenSpecularOverlays(isFullscreenVideo: true);
                     TransportControls?.RefreshTheme();
                     TvEpisodeQueueOverlay?.UpdateTheming();
-                    _ = ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+                    _ = ApplyLumenRefractionPreferenceAsync(Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo);
                     return;
                 }
                 AppServices.HdrPipeline.SetFullscreenState(isFullscreen: false);
@@ -939,7 +931,7 @@ public sealed partial class MainWindow
                     ApplyFullscreenSpecularOverlays(isFullscreenVideo: false);
                     TransportControls?.RefreshTheme();
                     TvEpisodeQueueOverlay?.UpdateTheming();
-                    _ = ApplyLiquidGlassRefractionPreferenceAsync(Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo);
+                    _ = ApplyLumenRefractionPreferenceAsync(Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo);
                 }
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                 {
@@ -1076,14 +1068,18 @@ public sealed partial class MainWindow
             TransportControls.HorizontalAlignment = HorizontalAlignment.Stretch;
             TransportControls.VerticalAlignment = VerticalAlignment.Bottom;
             TransportControls.Visibility = Visibility.Visible;
+            _targetOpacities[TransportControls] = 1.0;
             TransportControls.Opacity = 1.0;
+            TransportControls.IsHitTestVisible = true;
             TransportControls.SetBorderThickness(new Thickness(0.0));
             TransportControls.SetFullscreenPresentation(isFullscreen: true);
             TransportControls.ClearValue(Control.BackgroundProperty);
             Canvas.SetZIndex(TransportControls, 70);
             if (ContentFrameHost != null) ContentFrameHost.Margin = new Thickness(0);
             if (SettingsNavItem != null) SettingsNavItem.Margin = new Thickness(0);
-            ElementCompositionPreview.GetElementVisual(TransportControls).Opacity = 1f;
+            Visual fsTransportVisual = ElementCompositionPreview.GetElementVisual(TransportControls);
+            fsTransportVisual.StopAnimation("Opacity");
+            fsTransportVisual.Opacity = 1f;
             if (TvEpisodeQueueOverlay != null)
             {
                 Grid.SetRow(TvEpisodeQueueOverlay, 0);
@@ -1124,13 +1120,18 @@ public sealed partial class MainWindow
             Grid.SetRowSpan(TransportControls, 1);
             TransportControls.HorizontalAlignment = HorizontalAlignment.Stretch;
             TransportControls.VerticalAlignment = VerticalAlignment.Stretch;
-            UpdateTransportBarVisibility();
+            _targetOpacities[TransportControls] = 1.0;
             TransportControls.Opacity = 1.0;
+            TransportControls.IsHitTestVisible = true;
+            Visual normalTransportVisual = ElementCompositionPreview.GetElementVisual(TransportControls);
+            normalTransportVisual.StopAnimation("Opacity");
+            normalTransportVisual.Opacity = 1f;
+            UpdateTransportBarVisibility();
             TransportControls.SetBorderThickness(new Thickness(0.0, 1.0, 0.0, 0.0));
             TransportControls.ClearValue(Control.BackgroundProperty);
             Canvas.SetZIndex(TransportControls, 590);
             UpdateTransportBarHeightSpacing();
-            ElementCompositionPreview.GetElementVisual(TransportControls).Opacity = 1f;
+            TransportControls.RefreshResponsiveLayout();
             if (TvEpisodeQueueOverlay != null)
             {
                 Grid.SetRow(TvEpisodeQueueOverlay, 0);
@@ -1359,23 +1360,17 @@ public sealed partial class MainWindow
                             }
                             RefreshFullscreenOverlayGlassActivity();
                         }
-                        catch
-                        {
-                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 finally
                 {
                     try
                     {
                         batch.Dispose();
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             };
             batch.End();
@@ -1487,13 +1482,13 @@ public sealed partial class MainWindow
                         }
                         RefreshFullscreenOverlayGlassActivity();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 });
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         };
         batch.End();
@@ -1533,6 +1528,18 @@ public sealed partial class MainWindow
         {
             bool flag = (isExplicitVisible.HasValue ? isExplicitVisible.Value : (AppServices.Settings.Current.AlwaysShowTransportBar || _playback.CurrentTrack != null));
             TransportControls.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
+            if (flag && !_isFullscreenTransitioning)
+            {
+                _targetOpacities[TransportControls] = 1.0;
+                TransportControls.Opacity = 1.0;
+                TransportControls.IsHitTestVisible = true;
+                Visual transportVisual = ElementCompositionPreview.GetElementVisual(TransportControls);
+                if (transportVisual != null)
+                {
+                    transportVisual.StopAnimation("Opacity");
+                    transportVisual.Opacity = 1f;
+                }
+            }
         }
         UpdateTransportBarHeightSpacing();
         if (!wasVisible &&

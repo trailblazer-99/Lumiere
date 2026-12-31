@@ -7,8 +7,23 @@ namespace LumiereMediaPlayer.Helpers;
 
 public static class ColorHelper
 {
-    private static readonly Dictionary<string, SolidColorBrush> _brushCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxBrushCacheCount = 128;
+    private static readonly Dictionary<string, (SolidColorBrush Brush, LinkedListNode<string> Node)> _brushCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> _lru = new();
     private static readonly object _brushLock = new();
+    private static readonly IDisposable _trimToken = MemoryTrimHelper.RegisterTrimAction(
+        "ColorHelper.BrushCache",
+        tier =>
+        {
+            if (tier >= MemoryTrimTier.Deep)
+            {
+                ClearCache();
+            }
+            else if (tier == MemoryTrimTier.Normal)
+            {
+                TrimTo(MaxBrushCacheCount / 2);
+            }
+        });
 
     public static Color FromHex(string hex)
     {
@@ -45,15 +60,54 @@ public static class ColorHelper
         string key = string.IsNullOrWhiteSpace(hex) ? defaultHex : hex;
         lock (_brushLock)
         {
+            _ = _trimToken;
             if (_brushCache.TryGetValue(key, out var cached))
             {
-                return cached;
+                _lru.Remove(cached.Node);
+                _lru.AddFirst(cached.Node);
+                return cached.Brush;
+            }
+
+            if (_brushCache.Count >= MaxBrushCacheCount && _lru.Last != null)
+            {
+                var tail = _lru.Last;
+                _lru.RemoveLast();
+                _brushCache.Remove(tail.Value);
             }
 
             var color = FromHex(key);
             var brush = new SolidColorBrush(color);
-            _brushCache[key] = brush;
+            var node = _lru.AddFirst(key);
+            _brushCache[key] = (brush, node);
             return brush;
+        }
+    }
+
+    public static int CacheCount
+    {
+        get { lock (_brushLock) { return _brushCache.Count; } }
+    }
+
+    public static void TrimTo(int maxEntries)
+    {
+        lock (_brushLock)
+        {
+            int target = Math.Max(0, maxEntries);
+            while (_brushCache.Count > target && _lru.Last != null)
+            {
+                var tail = _lru.Last;
+                _lru.RemoveLast();
+                _brushCache.Remove(tail.Value);
+            }
+        }
+    }
+
+    public static void ClearCache()
+    {
+        lock (_brushLock)
+        {
+            _brushCache.Clear();
+            _lru.Clear();
         }
     }
 }

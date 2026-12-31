@@ -24,7 +24,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (IsActiveFullscreenVideo)
         {
@@ -45,14 +45,14 @@ public sealed partial class TransportBar
                 double currentRate = AppServices.Playback.MediaPlayer.PlaybackRate;
                 foreach (var subItem in MenuSpeedSubItem.Items)
                 {
-                    if (subItem is RadioMenuFlyoutItem radio && radio.Tag is string s &&
+                    if (subItem is ToggleMenuFlyoutItem toggle && toggle.Tag is string s &&
                         double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double rate))
                     {
-                        radio.IsChecked = Math.Abs(rate - currentRate) < 0.05;
+                        toggle.IsChecked = Math.Abs(rate - currentRate) < 0.05;
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (MenuSleepTimerSubItem != null) MenuSleepTimerSubItem.IsEnabled = hasMedia;
         if (MenuCastItem != null) MenuCastItem.IsEnabled = hasMedia;
@@ -90,7 +90,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         var targetMf = sender as MenuFlyout ?? MoreButton?.Flyout as MenuFlyout ?? MoreMenuFlyout;
         if (IsActiveFullscreenVideo)
@@ -182,7 +182,7 @@ public sealed partial class TransportBar
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (SubtitlesMenuFlyout == null) return;
 
@@ -196,14 +196,14 @@ public sealed partial class TransportBar
         var playback = AppServices.PlaybackViewModel.Session;
         int activeIndex = playback.GetActiveSubtitleTrackIndex();
 
-        var offItem = new RadioMenuFlyoutItem
+        var offItem = new ToggleMenuFlyoutItem
         {
             Text = "Off",
-            GroupName = "SubtitleLanguageGroup",
             IsChecked = activeIndex < 0
         };
         offItem.Click += (_, _) =>
         {
+            SetExclusiveToggleCheck(SubtitlesMenuFlyout.Items, offItem);
             playback.SetSubtitleTrack(-1);
         };
         SubtitlesMenuFlyout.Items.Add(offItem);
@@ -218,15 +218,15 @@ public sealed partial class TransportBar
                 var track = tracks[i];
                 var name = MediaTrackFormatHelper.FormatSubtitleTrack(track, i);
 
-                var trackItem = new RadioMenuFlyoutItem
+                var trackItem = new ToggleMenuFlyoutItem
                 {
                     Text = name,
-                    GroupName = "SubtitleLanguageGroup",
                     IsChecked = (i == activeIndex)
                 };
 
                 trackItem.Click += (_, _) =>
                 {
+                    SetExclusiveToggleCheck(SubtitlesMenuFlyout.Items, trackItem);
                     playback.SetSubtitleTrack(index);
                 };
 
@@ -252,16 +252,20 @@ public sealed partial class TransportBar
                     {
                         try
                         {
-                            var storageFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(extSub.FilePath);
-                            var timedTextSource = Windows.Media.Core.TimedTextSource.CreateFromStream(await storageFile.OpenReadAsync());
-                            playbackItem.Source.ExternalTimedTextSources.Add(timedTextSource);
-                            await Task.Delay(200);
-                            if (playbackItem.TimedMetadataTracks.Count > 0)
-                            {
-                                playback.SetSubtitleTrack(playbackItem.TimedMetadataTracks.Count - 1);
-                            }
+                            var fileStream = System.IO.File.OpenRead(extSub.FilePath);
+                            var subStream = System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(fileStream);
+                            string videoStem = System.IO.Path.GetFileNameWithoutExtension(currentPath ?? string.Empty);
+                            string subStem = System.IO.Path.GetFileNameWithoutExtension(extSub.FilePath);
+                            string lang = Services.Playback.PlaybackChapterService.InferSubtitleLanguage(subStem, videoStem);
+                            await Services.Playback.PlaybackChapterService.LoadAndActivateExternalSubtitleAsync(
+                                playbackItem,
+                                subStream,
+                                fileStream,
+                                System.IO.Path.GetFileName(extSub.FilePath),
+                                lang,
+                                playback.SetSubtitleTrack);
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     };
                     SubtitlesMenuFlyout.Items.Add(extItem);
                 }
@@ -326,15 +330,15 @@ public sealed partial class TransportBar
         var captionThemes = WindowsCaptionHelper.GetWindowsCaptionThemes();
         foreach (var theme in captionThemes)
         {
-            var themeItem = new RadioMenuFlyoutItem
+            var themeItem = new ToggleMenuFlyoutItem
             {
                 Text = theme.Name,
-                IsChecked = theme.IsSelected,
-                GroupName = "CaptionStylesGroup"
+                IsChecked = theme.IsSelected
             };
             string themeId = theme.Id;
             themeItem.Click += (_, _) =>
             {
+                SetExclusiveToggleCheck(stylesSubItem.Items, themeItem);
                 WindowsCaptionHelper.SetWindowsCaptionTheme(themeId);
             };
             stylesSubItem.Items.Add(themeItem);
@@ -394,15 +398,17 @@ public sealed partial class TransportBar
                 var playback = AppServices.PlaybackViewModel.Session;
                 if (playback.MediaPlayer.Source is MediaPlaybackItem playbackItem)
                 {
-                    var timedTextSource = Windows.Media.Core.TimedTextSource.CreateFromStream(await file.OpenReadAsync());
-                    playbackItem.Source.ExternalTimedTextSources.Add(timedTextSource);
-
-                    await Task.Delay(250);
-                    var tracks = playbackItem.TimedMetadataTracks;
-                    if (tracks.Count > 0)
-                    {
-                        playback.SetSubtitleTrack(tracks.Count - 1);
-                    }
+                    var subStream = await file.OpenReadAsync();
+                    string lang = Services.Playback.PlaybackChapterService.InferSubtitleLanguage(
+                        System.IO.Path.GetFileNameWithoutExtension(file.Name),
+                        System.IO.Path.GetFileNameWithoutExtension(AppServices.PlaybackViewModel.CurrentTrack?.SourcePath ?? string.Empty));
+                    await Services.Playback.PlaybackChapterService.LoadAndActivateExternalSubtitleAsync(
+                        playbackItem,
+                        subStream,
+                        extraDisposable: null,
+                        file.Name,
+                        lang,
+                        playback.SetSubtitleTrack);
                 }
             }
         }
@@ -438,7 +444,7 @@ public sealed partial class TransportBar
             Sleep60Item.IsChecked = settings.SleepTimerMinutes == 60;
             SleepEndItem.IsChecked = settings.SleepAtEndOfTrack;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private void OnSleepTimerItemClick(object sender, RoutedEventArgs e)

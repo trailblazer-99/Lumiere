@@ -12,6 +12,7 @@ using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Display;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Theme;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Tests.Services;
@@ -319,9 +320,9 @@ public class RemediationRegressionTests
         Assert.IsTrue(themeHelperCs.Contains("CalculateSubMenuPlacementX(") &&
                       themeHelperCs.Contains("ownerPopup.HorizontalOffset += deltaX") &&
                       themeHelperCs.Contains("shiftedPresenters") &&
-                      themeHelperCs.Contains("const double smallSubMenuGap = 2.0;") &&
+                      themeHelperCs.Contains("double smallSubMenuGap = IsFullscreenLumenActive ? 8.0 : 2.0;") &&
                       themeHelperCs.Contains("if (!presenterShiftedThisPass)"),
-            "AdjustCascadingSubMenuGaps must cascade colliding submenus with a tight 2px gap and settle only after offsets verify cleanly on Pass 1.");
+            "AdjustCascadingSubMenuGaps must use a tight 2px gap on non-Lumen menus, 8px breathable gap on fullscreen Lumen capsules, and settle only after offsets verify cleanly on Pass 1.");
         Assert.IsTrue(themeHelperCs.Contains("ShouldConstrainFlyoutToRootBounds()") &&
                       themeHelperCs.Contains("_configuredFlyouts") &&
                       !themeHelperCs.Contains("content.ActualWidth >= 560.0"),
@@ -429,7 +430,7 @@ public class RemediationRegressionTests
                       themeHelperCs.Contains("AlwaysUseFallback = false") &&
                       themeHelperCs.Contains("TintOpacity = isLight ? 0.42 : 0.22"),
             "FlyoutHelper and ThemeHelper must keep popups in-tree using unified calibrated Gaussian AcrylicBrush.");
-        Assert.IsTrue(comboBoxHelperCs.Contains("if (isFullscreen || backdrop != Models.AppThemeBackdrop.LiquidGlass)") &&
+        Assert.IsTrue(comboBoxHelperCs.Contains("if (isFullscreen || backdrop != Models.AppThemeBackdrop.Lumen)") &&
                       comboBoxHelperCs.Contains("border.Shadow ??= new ThemeShadow();") &&
                       comboBoxHelperCs.Contains("border.Translation = new System.Numerics.Vector3(0, 0, 16);"),
             "ComboBoxHelper must apply ThemeShadow elevation consistently for Acrylic and fullscreen dropdown popups.");
@@ -438,9 +439,9 @@ public class RemediationRegressionTests
         Assert.IsTrue(transportCs.Contains("SyncMicaPlayPauseAccentRing(isLight, enable: true);") &&
                       transportCs.Contains("AppServices.Settings.Current.BackdropType == AppThemeBackdrop.Mica && !IsActiveFullscreenVideo"),
             "TransportBar must keep its Fluent 2 hairline divider and accent Play/Pause outer ring scoped strictly to Mica.");
-        Assert.IsTrue(mainWindowCs.Contains("bool enablePill = isLiquidGlass && (isSelected || isHovered);") &&
-                      mainWindowCs.Contains("ApplyNavigationIndicatorResources(isLiquidGlassNav, nativeIndicatorColor);"),
-            "MainWindow navigation rail must keep NavItemGlassPill strictly scoped to LiquidGlass so Mica uses native Fluent 2 selection pills without double-layering.");
+        Assert.IsTrue(mainWindowCs.Contains("bool enablePill = isLumen && (isSelected || isHovered);") &&
+                      mainWindowCs.Contains("ApplyNavigationIndicatorResources(isLumenNav, nativeIndicatorColor);"),
+            "MainWindow navigation rail must keep NavItemGlassPill strictly scoped to Lumen so Mica uses native Fluent 2 selection pills without double-layering.");
         Assert.IsTrue(mainWindowCs.Contains("WindowBackdropManager.ApplyActiveSurfaceStyling(RootGrid, backdropType") &&
                       mainWindowCs.Contains("WindowBackdropManager.ApplyActiveSurfaceStyling(page, backdropType") &&
                       mainWindowCs.Contains("RefreshMicaThemeAccentSurfaces()"),
@@ -812,7 +813,7 @@ public class RemediationRegressionTests
                       transportCs.Contains("ApplyStudioFrostedAcrylicPolish(studioBase, isLight, effectiveTheme);"),
             "TransportBar must configure FrostedAcrylic with genuine AppThemeBackdrop.Acrylic, accent chrome, and calibrated Studio frost polish.");
         Assert.IsTrue(transportCs.Contains("or AppThemeBackdrop.BackdropStudio && !IsActiveFullscreenVideo") &&
-                      appearanceVmCs.Contains("App.MainWindowInstance?.UpdateTransportBarHeightSpacing();") &&
+                      appearanceVmCs.Contains("_shellChrome.UpdateTransportBarHeightSpacing();") &&
                       hoverPreviewCs.Contains("var studioKind = Services.Theme.WindowBackdropManager.ResolveStudioWindowBase();"),
             "TransportBar, AppearanceSettingsViewModel, and VideoHoverPreviewHost must align FrostedAcrylic blur spacing, Play/Pause accent ring, and preview surfaces for BackdropStudio.");
 
@@ -826,7 +827,7 @@ public class RemediationRegressionTests
     }
 
     [TestMethod]
-    public void CrossThemeIsolation_StreamingSpacing_NavRailParity_MiniPreviewAndLazyGlassy_AreConsistent()
+    public void CrossThemeIsolation_StreamingSpacing_NavRailParity_MiniPreviewAndLazyLumen_AreConsistent()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
@@ -839,8 +840,8 @@ public class RemediationRegressionTests
         string mainWindowXaml = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml"));
         string appXaml = File.ReadAllText(Path.Combine(dir.FullName, "App.xaml"));
         string transportCs = string.Concat(Directory.GetFiles(Path.Combine(dir.FullName, "Controls"), "TransportBar*.cs").Select(File.ReadAllText));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
-        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassContainerCanvas.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
+        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenContainerCanvas.cs"));
         string videoPageXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "VideoPage.xaml"));
         string videoPageCs = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "VideoPage.xaml.cs"));
 
@@ -850,14 +851,14 @@ public class RemediationRegressionTests
                       mainWindowCs.Contains("UpdateTransportBarHeightSpacing();"),
             "MainWindow must compute zero bottom clearance when TransportControls is collapsed and re-sync spacing on visibility changes.");
 
-        // 2. Nav rail indicator is not globally hidden in App.xaml/MainWindow.xaml and NavItemGlassPill is LiquidGlass-only
+        // 2. Nav rail indicator is not globally hidden in App.xaml/MainWindow.xaml and NavItemGlassPill is Lumen-only
         Assert.IsFalse(appXaml.Contains("NavigationViewSelectionIndicatorForeground"),
             "App.xaml must not globally hide NavigationViewSelectionIndicatorForeground across all themes.");
         Assert.IsFalse(mainWindowXaml.Contains("NavigationViewSelectionIndicatorForeground"),
             "MainWindow.xaml must not globally hide NavigationViewSelectionIndicatorForeground across all themes.");
-        Assert.IsTrue(mainWindowCs.Contains("s_liquidGlassNavItemBgKeys") &&
-                      mainWindowCs.Contains("bool enablePill = isLiquidGlass && (isSelected || isHovered);"),
-            "MainWindow must suppress native nav item fills only in LiquidGlass and avoid injecting NavItemGlassPill on Fluent themes.");
+        Assert.IsTrue(mainWindowCs.Contains("s_lumenNavItemBgKeys") &&
+                      mainWindowCs.Contains("bool enablePill = isLumen && (isSelected || isHovered);"),
+            "MainWindow must suppress native nav item fills only in Lumen and avoid injecting NavItemGlassPill on Fluent themes.");
 
         // 3. Mini video preview uses 16:9 widescreen dimensions synced on MiniPlayerHost.SizeChanged, and opened video posters match CardOrientation
         Assert.IsTrue(transportCs.Contains("RefreshMiniArtDimensions()") &&
@@ -866,14 +867,14 @@ public class RemediationRegressionTests
                       mainWindowCs.Contains("TransportControls.MiniPlayerHost.SizeChanged +="),
             "TransportBar and MainWindow must keep live mini preview 16:9 aligned and match opened video poster shape to CardOrientation.");
 
-        // 4. Glassy pipelines initialize lazily and gate auto-activation / scroll capture / windowed overlays cleanly
-        Assert.IsTrue(lensCs.Contains("EnsureGlassyPipelineInitialized()") &&
-                      lensCs.Contains("LiquidGlassVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent") &&
-                      lensCs.Contains("LiquidGlassVariant.Acrylic") &&
-                      containerCs.Contains("EnsureGlassyPipelineInitialized()") &&
+        // 4. Lumen pipelines initialize lazily and gate auto-activation / scroll capture / windowed overlays cleanly
+        Assert.IsTrue(lensCs.Contains("EnsureLumenPipelineInitialized()") &&
+                      lensCs.Contains("LumenVideoFrameService.EffectiveFullscreenScheme != Models.FullscreenControlsScheme.Transparent") &&
+                      lensCs.Contains("LumenVariant.Acrylic") &&
+                      containerCs.Contains("EnsureLumenPipelineInitialized()") &&
                       !videoPageXaml.Contains("SpecularRimBorderBrush") &&
                       !videoPageCs.Contains("MetadataOverlay.BorderBrush = ThemeHelper.CreateFullscreenSpecularBorderBrush()"),
-            "Glassy glass controls must initialize lazily only when activated and windowed overlays must respect the active backdrop theme.");
+            "Lumen glass controls must initialize lazily only when activated and windowed overlays must respect the active backdrop theme.");
     }
 
     [TestMethod]
@@ -926,7 +927,7 @@ public class RemediationRegressionTests
         string mainWindowCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
         string windowChromeCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.WindowChrome.cs"));
         string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
         string accessibilityCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "AccessibilityHelper.cs"));
 
         // 1. MainWindow.IsFullscreenVideoActive must short-circuit off-UI-thread calls via volatile cache
@@ -936,13 +937,13 @@ public class RemediationRegressionTests
                       windowChromeCs.Contains("RefreshFullscreenStateCaches();"),
             "MainWindow.IsFullscreenVideoActive must guard WinRT AppWindow/UIElement access off the UI thread and refresh caches on presenter transitions.");
 
-        // 2. ThemeHelper.IsFullscreenPresentationActive and LiquidGlassVideoFrameService must guard non-UI thread access
+        // 2. ThemeHelper.IsFullscreenPresentationActive and LumenVideoFrameService must guard non-UI thread access
         Assert.IsTrue(appCs.Contains("MainUiThreadId") &&
                       appCs.Contains("DispatchToMainUiThread") &&
                       themeHelperCs.Contains("_cachedFullscreenPresentationActive") &&
                       themeHelperCs.Contains("if (!App.IsOnMainUiThread)") &&
                       frameServiceCs.Contains("App.IsOnMainUiThread"),
-            "ThemeHelper and LiquidGlassVideoFrameService must guard non-UI thread calls so Media Foundation frame callbacks never trigger RPC_E_WRONG_THREAD (0x8001010E).");
+            "ThemeHelper and LumenVideoFrameService must guard non-UI thread calls so Media Foundation frame callbacks never trigger RPC_E_WRONG_THREAD (0x8001010E).");
 
         // 3. AccessibilityHelper must dispatch resource updates to main UI thread when triggered from background workers
         Assert.IsTrue(accessibilityCs.Contains("if (!App.IsOnMainUiThread)") &&
@@ -956,10 +957,10 @@ public class RemediationRegressionTests
             try
             {
                 _ = global::LumiereMediaPlayer.Helpers.ThemeHelper.IsFullscreenPresentationActive;
-                _ = global::LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo;
-                _ = global::LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsFullscreenAcrylicVideoActive;
-                _ = global::LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
-                _ = global::LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.Instance.IsEnabled;
+                _ = global::LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsLumenEnabledForVideo;
+                _ = global::LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsFullscreenAcrylicVideoActive;
+                _ = global::LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo;
+                _ = global::LumiereMediaPlayer.Services.Display.LumenVideoFrameService.Instance.IsEnabled;
             }
             catch (Exception ex)
             {
@@ -982,9 +983,9 @@ public class RemediationRegressionTests
         }
         Assert.IsNotNull(dir, "Project root must be located.");
 
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
-        string uiBackdropCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassUiBackdropService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
+        string uiBackdropCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenUiBackdropService.cs"));
 
         Assert.IsTrue(frameServiceCs.Contains("EnsureD3D11MultithreadProtected") &&
                       frameServiceCs.Contains("9B7E4E00-342C-4106-A19F-4F2704F689F0") &&
@@ -993,9 +994,9 @@ public class RemediationRegressionTests
                       frameServiceCs.Contains("HasActiveFrostedConsumers") &&
                       lensCs.Contains("EnsureD3D11MultithreadProtected(sender.Device)") &&
                       uiBackdropCs.Contains("EnsureD3D11MultithreadProtected(device)"),
-            "All shared Glassy CanvasDevice consumers must enable D3D11 multithread protection and pre-render frosted frames cleanly.");
+            "All shared Lumen CanvasDevice consumers must enable D3D11 multithread protection and pre-render frosted frames cleanly.");
 
-        bool? runtimeResult = global::LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.TryEnsureSharedDeviceD3D11MultithreadProtected();
+        bool? runtimeResult = global::LumiereMediaPlayer.Services.Display.LumenVideoFrameService.TryEnsureSharedDeviceD3D11MultithreadProtected();
         if (runtimeResult.HasValue)
         {
             Assert.IsTrue(runtimeResult.Value, "Shared CanvasDevice must report ID3D11Multithread::GetMultithreadProtected() == TRUE after EnsureD3D11MultithreadProtected.");
@@ -1012,8 +1013,8 @@ public class RemediationRegressionTests
         }
         Assert.IsNotNull(dir, "Project root must be located.");
 
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
         string fresnelCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "FresnelPaletteGenerator.cs"));
         string flyoutHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "FlyoutHelper.cs"));
         string transportCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs"));
@@ -1046,7 +1047,7 @@ public class RemediationRegressionTests
     }
 
     [TestMethod]
-    public void GlassyFullscreen_GpuProfileAndHdrToneMapping_ResolveCleanlyWithoutStutterPaths()
+    public void LumenFullscreen_GpuProfileAndHdrToneMapping_ResolveCleanlyWithoutStutterPaths()
     {
         var discrete4kEnv = new GpuEnvironmentInfo
         {
@@ -1064,27 +1065,27 @@ public class RemediationRegressionTests
             ]
         };
 
-        var ultra4k = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var ultra4k = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             discrete4kEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 3840);
-        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Ultra, ultra4k.Tier);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Ultra, ultra4k.Tier);
         Assert.AreEqual(3840, ultra4k.MaxCaptureWidth);
         Assert.AreEqual(1280, ultra4k.MaxFrostedWidth);
         Assert.IsTrue(ultra4k.PreferBalancedBlur);
         Assert.AreEqual(0L, ultra4k.MinFrostedIntervalMs);
 
-        var ultra1080 = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var ultra1080 = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             discrete4kEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 1920);
         Assert.AreEqual(2560, ultra1080.MaxCaptureWidth);
 
-        var balanced = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var balanced = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             integratedOnlyEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 3840);
-        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Balanced, balanced.Tier);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Balanced, balanced.Tier);
         Assert.AreEqual(1920, balanced.MaxCaptureWidth);
         Assert.IsFalse(balanced.PreferBalancedBlur);
 
-        var efficiency = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var efficiency = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             discrete4kEnv, GpuPreference.Auto, batterySaverActive: true, videoWidth: 3840);
-        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Efficiency, efficiency.Tier);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Efficiency, efficiency.Tier);
         Assert.AreEqual(1280, efficiency.MaxCaptureWidth);
         Assert.AreEqual(48, efficiency.MaxSamplerOffsetCap);
         Assert.IsTrue(efficiency.MinFrostedIntervalMs >= 33);
@@ -1107,23 +1108,23 @@ public class RemediationRegressionTests
         }
         Assert.IsNotNull(dir, "Project root must be located.");
 
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
         string mainWindowCs = string.Concat(Directory.GetFiles(dir.FullName, "MainWindow*.cs").Select(File.ReadAllText))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerPresenterController.cs"))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerModeSwitchCoordinator.cs"));
         string playbackHostCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.PlaybackHost.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
-        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassContainerCanvas.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
+        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenContainerCanvas.cs"));
         string scrubberCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.Scrubber.cs"));
-        string lensHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.hlsl"));
-        string clusterHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlassCluster.hlsl"));
+        string lensHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
 
         Assert.IsTrue(frameServiceCs.Contains("R16G16B16A16Float") &&
                       frameServiceCs.Contains("TryConfigureSwapChainColorSpace") &&
                       frameServiceCs.Contains("SetFullscreenOverlaysVisible") &&
                       mainWindowCs.Contains("_frameServerVideoSwapChain") &&
                       playbackHostCs.Contains("RefreshFullscreenOverlayGlassActivity()"),
-            "Fullscreen Glassy pipeline must support FP16 HDR swapchain presentation and idle overlay gating.");
+            "Fullscreen Lumen pipeline must support FP16 HDR swapchain presentation and idle overlay gating.");
         Assert.IsTrue(lensCs.Contains("_cachedOriginInMainRoot") &&
                       lensCs.Contains("HdrWhiteScale") &&
                       containerCs.Contains("_cachedOriginInMainRoot") &&
@@ -1131,11 +1132,11 @@ public class RemediationRegressionTests
                       scrubberCs.Contains("_hoverPopupStyleDirty") &&
                       lensHlsl.Contains("HdrWhiteScale") &&
                       clusterHlsl.Contains("HdrWhiteScale"),
-            "Glassy lenses, clusters, scrubber, and compiled HLSL shaders must cache root origins, compress scRGB HDR highlights, and avoid redundant hover allocations.");
+            "Lumen lenses, clusters, scrubber, and compiled HLSL shaders must cache root origins, compress scRGB HDR highlights, and avoid redundant hover allocations.");
     }
 
     [TestMethod]
-    public void GlassyFullscreen_LiveSchemeSwitch_BridgesFreezeFrameAndUpdatesUiImmediately()
+    public void LumenFullscreen_LiveSchemeSwitch_BridgesFreezeFrameAndUpdatesUiImmediately()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
@@ -1149,7 +1150,7 @@ public class RemediationRegressionTests
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerModeSwitchCoordinator.cs"));
         string mainWindowXaml = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml"));
         string playbackCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "PlaybackSession.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
 
         Assert.IsTrue(playbackCs.Contains("PrepareModeSwitchSourceAsync") &&
                       playbackCs.Contains("CommitPreparedFrameServerSwitch"),
@@ -1159,12 +1160,12 @@ public class RemediationRegressionTests
                       mainWindowCs.Contains("CaptureAndAttachTransitionFreezeAsync") &&
                       mainWindowCs.Contains("PrewarmCurrentFullscreenFrostedFrame") &&
                       mainWindowCs.Contains("SetSwitchingControlsIndicatorVisible"),
-            "MainWindow must apply UI scheme visuals immediately, pre-warm Acrylic/Glassy frosted buffers, bridge Transparent <-> FrameServer transitions with a freeze frame, and show a non-intrusive status indicator if delayed.");
+            "MainWindow must apply UI scheme visuals immediately, pre-warm Acrylic/Lumen frosted buffers, bridge Transparent <-> FrameServer transitions with a freeze frame, and show a non-intrusive status indicator if delayed.");
 
         Assert.IsTrue(mainWindowXaml.Contains("x:Name=\"SwitchingControlsBadge\"") &&
                       mainWindowXaml.Contains("Switching controls") &&
                       frameServiceCs.Contains("public void PrewarmCurrentFullscreenFrostedFrame()"),
-            "MainWindow.xaml must declare SwitchingControlsBadge with ProgressRing fallback and LiquidGlassVideoFrameService must expose frosted pre-warming.");
+            "MainWindow.xaml must declare SwitchingControlsBadge with ProgressRing fallback and LumenVideoFrameService must expose frosted pre-warming.");
     }
 
     [TestMethod]
@@ -1229,17 +1230,23 @@ public class RemediationRegressionTests
         var activeIgpu = new ActiveDxgiAdapterInfo("AMD Radeon(TM) Graphics", 0x1002, 496, IsSoftwareAdapter: false, IsLowVramOrIntegrated: true);
         var activeDgpu = new ActiveDxgiAdapterInfo("NVIDIA GeForce GTX 1650 Ti", 0x10DE, 3935, IsSoftwareAdapter: false, IsLowVramOrIntegrated: false);
 
-        var iGpuProfile = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var iGpuProfile = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             hybridEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 3840, activeAdapter: activeIgpu, displayPixelWidth: 1920);
-        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Balanced, iGpuProfile.Tier);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Balanced, iGpuProfile.Tier);
         Assert.AreEqual(1920, iGpuProfile.MaxCaptureWidth);
         Assert.IsFalse(iGpuProfile.PreferBalancedBlur);
         Assert.AreEqual(33L, iGpuProfile.MinFrostedIntervalMs);
 
-        var dGpuProfile = LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var dGpuProfile = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
             hybridEnv, GpuPreference.HighPerformance, batterySaverActive: false, videoWidth: 3840, activeAdapter: activeDgpu, displayPixelWidth: 1920);
-        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LiquidGlassVideoFrameService.LiquidGlassGpuQualityTier.Ultra, dGpuProfile.Tier);
-        Assert.AreEqual(3840, dGpuProfile.MaxCaptureWidth);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Ultra, dGpuProfile.Tier);
+        // Capped to displayPixelWidth (1920) on <= 4.2 GB VRAM / 1080p panel for 4x VRAM & bandwidth savings.
+        Assert.AreEqual(1920, dGpuProfile.MaxCaptureWidth);
+
+        var dGpu4kProfile = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.ResolveGpuProfile(
+            hybridEnv, GpuPreference.HighPerformance, batterySaverActive: false, videoWidth: 3840, activeAdapter: activeDgpu, displayPixelWidth: 3840);
+        Assert.AreEqual(LumiereMediaPlayer.Services.Display.LumenVideoFrameService.LumenGpuQualityTier.Ultra, dGpu4kProfile.Tier);
+        Assert.AreEqual(3840, dGpu4kProfile.MaxCaptureWidth);
 
         // 2. Structural EBML parser must locate MKV Tracks after a large Void/SeekHead without loading Clusters into RAM
         string tempDir = Path.Combine(Path.GetTempPath(), "Lumiere_MkvEbmlTest_" + Guid.NewGuid().ToString("N"));
@@ -1308,7 +1315,7 @@ public class RemediationRegressionTests
 
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerPresenterController.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
         string hardwareCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "HardwareDetectionService.cs"));
         string fresnelCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "FresnelPaletteGenerator.cs"));
         string brightnessCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "BrightnessOverrideHelper.cs"));
@@ -1320,7 +1327,7 @@ public class RemediationRegressionTests
         Assert.IsFalse(mainCs.Contains(".Present(0)"),
             "MainWindow must not bypass VSync pacing with Present(0) on the UI thread.");
         Assert.IsTrue(frameServiceCs.Contains("TryDrawLatestPresenterFrame") && frameServiceCs.Contains("DetectActiveCanvasDeviceGpu"),
-            "LiquidGlassVideoFrameService must pin presenter frames cleanly and query active DXGI adapter capabilities.");
+            "LumenVideoFrameService must pin presenter frames cleanly and query active DXGI adapter capabilities.");
         Assert.IsTrue(hardwareCs.Contains("TryGetPackagedApplicationUserModelId") && hardwareCs.Contains("DetectActiveCanvasDeviceGpu"),
             "HardwareDetectionService must write packaged MSIX AUMID GPU preferences and inspect real DXGI adapters.");
         Assert.IsTrue(fresnelCs.Contains("playbackVm?.IsPlaying != true"),
@@ -1387,21 +1394,21 @@ public class RemediationRegressionTests
         Assert.IsNotNull(dir, "Project root must be located.");
 
         string playbackCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "PlaybackSession.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerPresenterController.cs"))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerModeSwitchCoordinator.cs"));
 
         Assert.IsTrue(playbackCs.Contains("internal bool TryToggleFrameServerInline(bool enabled)"),
             "PlaybackSession must support inline IsVideoFrameServerEnabled toggling without resetting MediaSource.");
-        int applyIdx = playbackCs.IndexOf("public async System.Threading.Tasks.Task ApplyLiquidGlassRefractionModeAsync", StringComparison.Ordinal);
+        int applyIdx = playbackCs.IndexOf("public async System.Threading.Tasks.Task ApplyLumenRefractionModeAsync", StringComparison.Ordinal);
         int inlineCallIdx = playbackCs.IndexOf("if (TryToggleFrameServerInline(enabled))", applyIdx, StringComparison.Ordinal);
         int prepCallIdx = playbackCs.IndexOf("PrepareModeSwitchSourceAsync(track)", applyIdx, StringComparison.Ordinal);
         Assert.IsTrue(applyIdx >= 0 && inlineCallIdx > applyIdx && prepCallIdx > inlineCallIdx,
-            "ApplyLiquidGlassRefractionModeAsync must attempt inline FrameServer switch before falling back to full MediaSource reload.");
+            "ApplyLumenRefractionModeAsync must attempt inline FrameServer switch before falling back to full MediaSource reload.");
 
         Assert.IsTrue(frameServiceCs.Contains("internal bool HasReadyPresenterFrame"),
-            "LiquidGlassVideoFrameService must expose HasReadyPresenterFrame for zero-flash inline switches.");
+            "LumenVideoFrameService must expose HasReadyPresenterFrame for zero-flash inline switches.");
 
         Assert.IsTrue(mainCs.Contains("TrySwitchToFrameServerInlineAsync") &&
                       mainCs.Contains("RebindMpoVideoSurface") &&
@@ -1413,12 +1420,12 @@ public class RemediationRegressionTests
     public void Wave1PerformanceOptimizations_BehaviorAndInvariants_Verified()
     {
         // 1. Overlap rect math cleanly separates disjoint vs overlapping video rects
-        Assert.IsTrue(LiquidGlassGeometry.IsRectOverlapping(100, 100, 400, 225, 490, 320, 80, 40, 2.0));
-        Assert.IsFalse(LiquidGlassGeometry.IsRectOverlapping(100, 100, 400, 225, 600, 400, 80, 40, 2.0));
-        Assert.IsFalse(LiquidGlassGeometry.IsRectOverlapping(0, 0, 0, 0, 100, 100, 80, 40, 2.0));
+        Assert.IsTrue(LumenGeometry.IsRectOverlapping(100, 100, 400, 225, 490, 320, 80, 40, 2.0));
+        Assert.IsFalse(LumenGeometry.IsRectOverlapping(100, 100, 400, 225, 600, 400, 80, 40, 2.0));
+        Assert.IsFalse(LumenGeometry.IsRectOverlapping(0, 0, 0, 0, 100, 100, 80, 40, 2.0));
 
         // 2. ActiveGpuProfile caches resolved profile instance once async GPU probe settles and caps windowed frosted blur >= 16ms
-        var frameService = LiquidGlassVideoFrameService.Instance;
+        var frameService = LumenVideoFrameService.Instance;
         var profileA = frameService.ActiveGpuProfile;
         for (int attempt = 0; attempt < 10; attempt++)
         {
@@ -1454,8 +1461,8 @@ public class RemediationRegressionTests
         string settingsCs = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "SettingsPage.xaml.cs"));
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"))
             + File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerPresenterController.cs"));
-        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.hlsl"));
-        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlassCluster.hlsl"));
+        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
 
         Assert.IsTrue(backdropMgrCs.Contains("ApplyActiveSurfaceStyling(") &&
                       backdropMgrCs.Contains("RestoreTrackedTargets(") &&
@@ -1473,7 +1480,7 @@ public class RemediationRegressionTests
             "MainWindow must decouple host metric snapshots from the swapchain render lock and use non-blocking UI fallbacks.");
         Assert.IsTrue(hlslSingle.Contains("if (shapeAlpha <= 0.001f)") &&
                       hlslCluster.Contains("if (shapeAlpha <= 0.001f)"),
-            "LiquidGlass shaders must early-out fully transparent exterior pixels before dispersion and tone mapping.");
+            "Lumen shaders must early-out fully transparent exterior pixels before dispersion and tone mapping.");
     }
 
     [TestMethod]
@@ -1524,7 +1531,7 @@ public class RemediationRegressionTests
             + File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.ToastAndUpdates.cs"));
         string playbackHostCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.PlaybackHost.cs"));
         string videoPageCs = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "VideoPage.xaml.cs"));
-        string glassContainerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "GlassContainer.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
         string mediaCardCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "MediaCard.xaml.cs"));
         string flyoutHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "FlyoutHelper.cs"));
         string transportCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs"));
@@ -1543,10 +1550,9 @@ public class RemediationRegressionTests
                       videoPageCs.Contains("batch.Dispose();") &&
                       flyoutHelperCs.Contains("batch.Dispose();"),
             "VideoPage and FlyoutHelper must auto-detach settled LayoutUpdated handlers and dispose CompositionScopedBatch instances.");
-        Assert.IsTrue(glassContainerCs.Contains("using var factory = _compositor.CreateEffectFactory(") &&
-                      glassContainerCs.Contains("DisposeVisualClip(") &&
+        Assert.IsTrue(lensCs.Contains("DisposeResources();") &&
                       mediaCardCs.Contains("DisposeCompositionObject("),
-            "GlassContainer and MediaCard must deterministically dispose effect factories, clips, and shadow animations.");
+            "LumenRefractionLens and MediaCard must deterministically dispose GPU resources, clips, and shadow animations.");
         Assert.IsTrue(transportCs.Contains("_iconDecayStates") &&
                       !transportCs.Contains("_iconDecayTimers") &&
                       brightnessCs.Contains("s_wmiUnsupported = true;"),
@@ -1575,6 +1581,31 @@ public class RemediationRegressionTests
         Assert.AreEqual(WindowBoundsPersistenceService.MaxHeight, clampedPlan.Height);
         Assert.AreEqual(2400, clampedPlan.X);
         Assert.AreEqual(180, clampedPlan.Y);
+
+        // 1b. Close-time SaveWindowBounds executes before _isClosingAnimated blocks it, and RestoreWindowBounds seeds normal rect before Maximize().
+        var testRoot = new DirectoryInfo(AppContext.BaseDirectory);
+        while (testRoot != null && !File.Exists(Path.Combine(testRoot.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            testRoot = testRoot.Parent;
+        }
+        Assert.IsNotNull(testRoot);
+        string mainWindowCs = File.ReadAllText(Path.Combine(testRoot.FullName, "MainWindow.xaml.cs"));
+        int shutdownPos = mainWindowCs.IndexOf("private void BeginDeferredShutdown()", StringComparison.Ordinal);
+        Assert.IsTrue(shutdownPos >= 0);
+        string shutdownSlice = mainWindowCs.Substring(shutdownPos, Math.Min(400, mainWindowCs.Length - shutdownPos));
+        int saveIdx = shutdownSlice.IndexOf("SaveWindowBounds();", StringComparison.Ordinal);
+        int animIdx = shutdownSlice.IndexOf("_isClosingAnimated = true;", StringComparison.Ordinal);
+        Assert.IsTrue(saveIdx >= 0 && animIdx > saveIdx,
+            "BeginDeferredShutdown must call SaveWindowBounds() BEFORE setting _isClosingAnimated = true.");
+
+        string boundsCs = File.ReadAllText(Path.Combine(testRoot.FullName, "Services", "WindowBoundsPersistenceService.cs"));
+        int restorePos = boundsCs.IndexOf("internal static void RestoreWindowBounds(", StringComparison.Ordinal);
+        Assert.IsTrue(restorePos >= 0);
+        string restoreSlice = boundsCs.Substring(restorePos, Math.Min(1500, boundsCs.Length - restorePos));
+        int resizeIdx = restoreSlice.IndexOf("MoveAndResize", StringComparison.Ordinal);
+        int maxIdx = restoreSlice.IndexOf("overlappedPresenter.Maximize();", StringComparison.Ordinal);
+        Assert.IsTrue(resizeIdx >= 0 && maxIdx > resizeIdx,
+            "RestoreWindowBounds must apply saved normal bounds before calling Maximize().");
 
         // 2. ViewModels route file/folder pickers through injectable IFilePickerService contract
         var mockPicker = new Mock<IFilePickerService>();
@@ -1640,37 +1671,37 @@ public class RemediationRegressionTests
     }
 
     [TestMethod]
-    public void Wave4LiquidGlassOptimizationSuite_BehaviorAndInvariants_Verified()
+    public void Wave4LumenOptimizationSuite_BehaviorAndInvariants_Verified()
     {
-        // 1. Selective LiquidGlass parameter notification invalidates frosted blur strictly for Blur/Refraction/SystemPolicy
-        var frameService = LiquidGlassVideoFrameService.Instance;
+        // 1. Selective Lumen parameter notification invalidates frosted blur strictly for Blur/Refraction/SystemPolicy
+        var frameService = LumenVideoFrameService.Instance;
         long initialBlurInvalidations = frameService.FrostedBlurInvalidationCount;
 
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.PassThrough);
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.Sheen);
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.PassThrough | LiquidGlassParameterChangeKind.Sheen);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.PassThrough);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.Sheen);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.PassThrough | LumenParameterChangeKind.Sheen);
         Assert.AreEqual(initialBlurInvalidations, frameService.FrostedBlurInvalidationCount,
             "PassThrough and Sheen slider updates must not invalidate pre-blurred frosted frame targets.");
 
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.Blur);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.Blur);
         Assert.AreEqual(initialBlurInvalidations + 1, frameService.FrostedBlurInvalidationCount,
             "Blur changes must invalidate frosted targets.");
 
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.Refraction);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.Refraction);
         Assert.AreEqual(initialBlurInvalidations + 2, frameService.FrostedBlurInvalidationCount,
             "Refraction changes must invalidate frosted saturation targets.");
 
-        frameService.NotifyParametersChanged(LiquidGlassParameterChangeKind.SystemPolicy);
+        frameService.NotifyParametersChanged(LumenParameterChangeKind.SystemPolicy);
         Assert.AreEqual(initialBlurInvalidations + 3, frameService.FrostedBlurInvalidationCount,
             "OS High Contrast / Transparency policy changes must invalidate frosted targets.");
 
         // 2. Cached AccessibilitySettings access must succeed cleanly without re-instantiating per call
-        bool hc1 = LiquidGlassVideoFrameService.IsHighContrastActive;
+        bool hc1 = LumenVideoFrameService.IsHighContrastActive;
         bool hc2 = LumiereMediaPlayer.Services.Theme.SystemAccentProvider.IsHighContrastEnabled;
         Assert.AreEqual(hc1, hc2);
 
         // 3. UI backdrop consumer ref-counting tracks active lenses symmetrically
-        var uiBackdropService = LiquidGlassUiBackdropService.Instance;
+        var uiBackdropService = LumenUiBackdropService.Instance;
         Assert.IsFalse(uiBackdropService.HasActiveUiConsumers, "No active UI glass lenses should be registered initially.");
         uiBackdropService.IncrementUiConsumer();
         Assert.IsTrue(uiBackdropService.HasActiveUiConsumers);
@@ -1686,52 +1717,53 @@ public class RemediationRegressionTests
         Assert.IsNotNull(dir, "Project root must be located.");
 
         string accentProviderCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "SystemAccentProvider.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
-        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassUiBackdropService.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
-        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassContainerCanvas.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
+        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenUiBackdropService.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
+        string containerCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenContainerCanvas.cs"));
         string transportAudioCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.AudioRouting.cs"));
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
         string backdropMgrCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "WindowBackdropManager.cs"));
         string hoverCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "VideoHoverPreviewHost.xaml.cs"));
         string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
-        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.hlsl"));
-        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlassCluster.hlsl"));
+        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
 
         Assert.IsTrue(accentProviderCs.Contains("HighContrastChanged") &&
                       !frameServiceCs.Contains("new Windows.UI.ViewManagement.AccessibilitySettings()"),
             "IsHighContrastActive must reuse cached SystemAccentProvider state without per-frame WinRT COM allocations.");
-        Assert.IsTrue(frameServiceCs.Contains("ILiquidGlassViewportObserver") &&
+        Assert.IsTrue(frameServiceCs.Contains("ILumenViewportObserver") &&
                       frameServiceCs.Contains("_anyObserverMayOverlapVideo") &&
                       frameServiceCs.Contains("TryComputeWindowedOverlapRoiPixels") &&
                       frameServiceCs.Contains("TableTransferEffect"),
-            "LiquidGlassVideoFrameService must gate windowed UI dispatches by overlap, crop windowed ROI blurs, and encode HDR frosted targets as BGRA8.");
+            "LumenVideoFrameService must gate windowed UI dispatches by overlap, crop windowed ROI blurs, and encode HDR frosted targets as BGRA8.");
         Assert.IsTrue(uiServiceCs.Contains("HasActiveUiConsumers") &&
                       uiServiceCs.Contains("EnsureFrostedUiSnapshotRendered") &&
                       uiServiceCs.Contains("_uiBlurEffect = null") &&
                       uiServiceCs.Contains("_rtb = null"),
-            "LiquidGlassUiBackdropService must gate idle RTB captures, pre-blur off OnCanvasDraw, and release RTB/effect nodes in ClearSnapshot.");
-        Assert.IsTrue(transportAudioCs.Contains("_liquidGlassNotifyCoalesceTimer") &&
+            "LumenUiBackdropService must gate idle RTB captures, pre-blur off OnCanvasDraw, and release RTB/effect nodes in ClearSnapshot.");
+        Assert.IsTrue(transportAudioCs.Contains("OnLumenPresetTuneClick") &&
+                      transportAudioCs.Contains("SaveImmediate()") &&
                       mainCs.Contains("ParametersChangedDetailed") &&
-                      mainCs.Contains("_liquidGlassUiCaptureSettleTimer"),
-            "Slider drags and MainWindow refresh hooks must coalesce notifications and skip full tree styling when only Blur/Refraction change.");
-        Assert.IsTrue(backdropMgrCs.Contains("_cachedLiquidGlassBrushSet") &&
+                      mainCs.Contains("_lumenUiCaptureSettleTimer"),
+            "Preset changes and MainWindow refresh hooks must persist immediately and coalesce UI capture refreshes.");
+        Assert.IsTrue(backdropMgrCs.Contains("_cachedLumenBrushSet") &&
                       lensCs.Contains("_cachedFallbackWashBrush") &&
                       lensCs.Contains("_cachedFallbackGlowBrush") &&
-                      containerCs.Contains("ILiquidGlassViewportObserver") &&
+                      containerCs.Contains("ILumenViewportObserver") &&
                       hoverCs.Contains("_cardThemeShadow") &&
                       themeHelperCs.Contains("lensWillCover"),
             "XAML/Win2D glass brushes must be cached and hover/overlay cards must eliminate redundant shadow and Acrylic double-blurring.");
         Assert.IsTrue(hlslSingle.Contains("if (dispSpread > 1e-4f)") &&
                       hlslCluster.Contains("if (dispSpread > 1e-4f)"),
-            "Both LiquidGlass shaders must short-circuit dispersion samples when RefractAmount is effectively zero.");
+            "Both Lumen shaders must short-circuit dispersion samples when RefractAmount is effectively zero.");
     }
 
     [TestMethod]
-    public void Wave5LiquidGlassScrollMaskAndLegibility_BehaviorAndInvariants_Verified()
+    public void Wave5LumenScrollMaskAndLegibility_BehaviorAndInvariants_Verified()
     {
         // 1. Hover-preview exclusion mask state toggles and normalizes degenerate bounds cleanly
-        var uiBackdropService = LiquidGlassUiBackdropService.Instance;
+        var uiBackdropService = LumenUiBackdropService.Instance;
         Assert.IsFalse(uiBackdropService.HasActiveMaskRect, "No exclusion mask should be active initially.");
         uiBackdropService.SetActiveMaskRect(new Windows.Foundation.Rect(16, 24, 240, 180));
         Assert.IsTrue(uiBackdropService.HasActiveMaskRect, "Valid card bounds must activate the UI backdrop mask.");
@@ -1759,13 +1791,13 @@ public class RemediationRegressionTests
                 mixedTreeAndLightBgra[o] = 232; mixedTreeAndLightBgra[o + 1] = 224; mixedTreeAndLightBgra[o + 2] = 218; mixedTreeAndLightBgra[o + 3] = 255;
             }
         }
-        Assert.IsFalse(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(cleanLightBgra, isLightUi: true),
-            "Clean bright Light UI must keep ultra-clear Light Liquid Glass with black text.");
-        Assert.IsTrue(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(mixedTreeAndLightBgra, isLightUi: true),
+        Assert.IsFalse(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(cleanLightBgra, isLightUi: true),
+            "Clean bright Light UI must keep ultra-clear Light Lumen with black text.");
+        Assert.IsTrue(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(mixedTreeAndLightBgra, isLightUi: true),
             "Mixed dark poster + light footer overlap must trigger Smoked Obsidian Crystal in Light mode.");
-        Assert.IsTrue(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(cleanLightBgra, isLightUi: false),
+        Assert.IsTrue(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(cleanLightBgra, isLightUi: false),
             "Bright light backgrounds behind Dark-mode popups must enable obsidian brightness protection.");
-        Assert.IsFalse(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(transparentBgra, isLightUi: true),
+        Assert.IsFalse(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(transparentBgra, isLightUi: true),
             "Fully transparent buffers must not activate smoked glass.");
 
         // 2. Locate project root and verify Wave 5 shaders, bytecode, scroll sync, card masking, and Adaptive Smoked Crystal contracts
@@ -1776,34 +1808,37 @@ public class RemediationRegressionTests
         }
         Assert.IsNotNull(dir, "Project root must be located.");
 
-        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.hlsl"));
-        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlassCluster.hlsl"));
-        byte[] singleCso = File.ReadAllBytes(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.cso"));
-        byte[] clusterCso = File.ReadAllBytes(Path.Combine(dir.FullName, "Shaders", "LiquidGlassCluster.cso"));
+        string hlslSingle = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string hlslCluster = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
+        byte[] singleCso = File.ReadAllBytes(Path.Combine(dir.FullName, "Shaders", "Lumen.cso"));
+        byte[] clusterCso = File.ReadAllBytes(Path.Combine(dir.FullName, "Shaders", "LumenCluster.cso"));
 
         Assert.IsTrue(singleCso.Length > 1024 && singleCso[0] == (byte)'D' && singleCso[1] == (byte)'X' && singleCso[2] == (byte)'B' && singleCso[3] == (byte)'C',
-            "LiquidGlass.cso must be a valid compiled DXBC shader binary.");
+            "Lumen.cso must be a valid compiled DXBC shader binary.");
         Assert.IsTrue(clusterCso.Length > 1024 && clusterCso[0] == (byte)'D' && clusterCso[1] == (byte)'X' && clusterCso[2] == (byte)'B' && clusterCso[3] == (byte)'C',
-            "LiquidGlassCluster.cso must be a valid compiled DXBC shader binary.");
-        Assert.IsTrue(hlslSingle.Contains("float ReadabilityLift;") &&
+            "LumenCluster.cso must be a valid compiled DXBC shader binary.");
+        Assert.IsTrue(!hlslSingle.Contains("float ReadabilityLift;") &&
                       hlslSingle.Contains("circularFactor") &&
-                      hlslSingle.Contains("stripHeightDampen") &&
-                      hlslSingle.Contains("smokedMode") &&
-                      hlslSingle.Contains("smokedBase") &&
-                      hlslSingle.Contains("smokedBrightGuard") &&
-                      hlslSingle.Contains("lumBrightAdapt"),
-            "LiquidGlass.hlsl must guard wide capsules via circularFactor, preserve crystal-clear Light UI, and render Smoked Obsidian Crystal on adaptive pop-ups.");
-        Assert.IsTrue(hlslCluster.Contains("lumBrightAdapt") &&
-                      hlslCluster.Contains("lumaProtect") &&
-                      hlslCluster.Contains("(1.0f - IsVideoBackdrop)"),
-            "LiquidGlassCluster.hlsl must preserve crystal-clear Light droplets while protecting Dark-mode/video highlights.");
+                      hlslSingle.Contains("EvalSquircleBox4Grad") &&
+                      hlslSingle.Contains("baseTintAlpha = 0.015f") &&
+                      hlslSingle.Contains("innerCaustic") &&
+                      hlslSingle.Contains("dispSpread") &&
+                      !hlslSingle.Contains("smokedMode") &&
+                      !hlslSingle.Contains("smokedBase"),
+            "Lumen.hlsl must guard wide capsules via circularFactor and render pure-zero Clear Lumen without unused ReadabilityLift or smoked wash.");
+        Assert.IsTrue(hlslCluster.Contains("PolySmin") &&
+                      hlslCluster.Contains("baseTintAlpha = 0.015f") &&
+                      hlslCluster.Contains("innerCaustic") &&
+                      hlslCluster.Contains("dispSpread") &&
+                      !hlslCluster.Contains("smokedMode"),
+            "LumenCluster.hlsl must render pure-zero Clear Lumen droplets without smoked wash.");
 
-        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassUiBackdropService.cs"));
+        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenUiBackdropService.cs"));
         string backdropMgrCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "WindowBackdropManager.cs"));
         string backdropFactoryCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "SystemBackdropFactory.cs"));
         string mediaCardCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "MediaCard.xaml.cs"));
         string hoverCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "VideoHoverPreviewHost.xaml.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
         string comboCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ComboBoxHelper.cs"));
         string flyoutCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "FlyoutHelper.cs"));
         string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
@@ -1811,46 +1846,49 @@ public class RemediationRegressionTests
         string settingsXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "SettingsPage.xaml"));
         string presetCs = File.ReadAllText(Path.Combine(dir.FullName, "Models", "ThemePreset.cs"));
 
-        Assert.IsTrue(backdropMgrCs.Contains("isPrimaryVertical ? sv : null"),
-            "WindowBackdropManager must track only primary vertical ScrollViewers for live GPU offset synchronization.");
-        Assert.IsTrue(uiServiceCs.Contains("LiveScrollCaptureIntervalMs = 45") &&
+        Assert.IsTrue(backdropMgrCs.Contains("NotifyInteractionMoving(sv)") &&
+                      backdropMgrCs.Contains("NotifyScrollSettled(sv)") &&
+                      backdropMgrCs.Contains("HorizontalScrollMode != disabledScroll"),
+            "WindowBackdropManager must track both vertical and horizontal scrollable ScrollViewers for live GPU offset synchronization.");
+        Assert.IsTrue(uiServiceCs.Contains("CaptureScaleFactor = 1.0") &&
+                      uiServiceCs.Contains("MaxCaptureWidth = 1920.0") &&
+                      !uiServiceCs.Contains("LiveScrollCaptureIntervalMs") &&
                       uiServiceCs.Contains("GetLiveScrollAdjustedRect") &&
                       uiServiceCs.Contains("SetActiveMaskRect") &&
                       uiServiceCs.Contains("ShouldUseSmokedGlassForRect") &&
-                      uiServiceCs.Contains("_lumaProbeTarget") &&
                       uiServiceCs.Contains("CanvasBlend.Copy"),
-            "LiquidGlassUiBackdropService must combine 45ms live captures, GPU scroll offset compensation, card masking, and popup luminance probing.");
+            "LumenUiBackdropService must pause mid-scroll RTB captures, keep native-res settled snapshots, GPU scroll offset compensation, card masking, and popup luminance probing.");
         Assert.IsTrue(mediaCardCs.Contains("TitleContainerElement") &&
                       mediaCardCs.Contains("SetHoveredTitleHidden"),
             "MediaCard must expose deterministic title hiding while covered by VideoHoverPreviewHost.");
         Assert.IsTrue(hoverCs.Contains("UpdateHoveredSourceMask") &&
                       hoverCs.Contains("_activeSourceCard.SetHoveredTitleHidden(false)") &&
                       hoverCs.Contains("ApplyHoverCornerGeometry") &&
-                      hoverCs.Contains("new CornerRadius(0.0, 0.0, outerBottomRadius, outerBottomRadius)") &&
+                      hoverCs.Contains("double outerRadius = isLumen ? 12.0 : 8.0;") &&
                       hoverCs.Contains("MinimumBlurRadiusDip = 0.0") &&
                       hoverCs.Contains("ReadabilityLift = 0.0") &&
                       hoverCs.Contains("ForceDarkSmokedGlass = false"),
-            "VideoHoverPreviewHost must curve only bottom edges in Glassy mode, hide covered card titles, and preserve pure crystal-clear Liquid Glass.");
-        Assert.IsTrue(settingsXaml.Contains("<ComboBoxItem Content=\"Glassy\"/>") &&
-                      presetCs.Contains("Name = \"Glassy\"") &&
-                      !settingsXaml.Contains("Liquid Glass (Glassy)"),
-            "Settings backdrop dropdown and preset must display the Glassy label cleanly.");
+            "VideoHoverPreviewHost must apply rounded concentric corners matching GPU-clipped video, hide covered card titles, and preserve pure crystal-clear Lumen.");
+        Assert.IsTrue(settingsXaml.Contains("<ComboBoxItem Content=\"Lumen\"/>") &&
+                      presetCs.Contains("Name = \"Lumen\"") &&
+                      !settingsXaml.Contains("Lumen (Lumen)"),
+            "Settings backdrop dropdown and preset must display the Lumen label cleanly.");
         Assert.IsTrue(lensCs.Contains("ForceDarkSmokedGlass") &&
-                      lensCs.Contains("props[\"ReadabilityLift\"]") &&
+                      !lensCs.Contains("props[\"ReadabilityLift\"]") &&
                       backdropFactoryCs.Contains("GetPopupGlassUnderlayBrush") &&
                       comboCs.Contains("OnPopupBorderSizeChanged") &&
-                      flyoutCs.Contains("ResolveWindowedLiquidGlassPopupState") &&
-                      themeHelperCs.Contains("ResolveWindowedLiquidGlassPopupState") &&
+                      flyoutCs.Contains("ResolveWindowedLumenPopupState") &&
+                      themeHelperCs.Contains("ResolveWindowedLumenPopupState") &&
                       themeHelperCs.Contains("OnWindowedPopupPresenterSizeChanged") &&
                       mainCs.Contains("MinimumBlurRadiusDip = 0.0"),
             "Menus and ComboBox pop-ups must adapt via Smoked Obsidian Crystal without Acrylic double-blur, while Nav Pane stays crystal clear.");
     }
 
     [TestMethod]
-    public void Wave6GlassyFloatingOverlays_BehaviorAndInvariants_Verified()
+    public void Wave6LumenFloatingOverlays_BehaviorAndInvariants_Verified()
     {
-        // 1. Runtime verification: LiquidGlassUiBackdropService in-page modal capture pause ref-counting
-        var uiBackdrop = LiquidGlassUiBackdropService.Instance;
+        // 1. Runtime verification: LumenUiBackdropService in-page modal capture pause ref-counting
+        var uiBackdrop = LumenUiBackdropService.Instance;
         uiBackdrop.ClearSnapshot();
         Assert.IsFalse(uiBackdrop.HasOpenInPageModal,
             "ClearSnapshot must reset HasOpenInPageModal to false.");
@@ -1871,7 +1909,7 @@ public class RemediationRegressionTests
         Assert.IsFalse(uiBackdrop.HasOpenInPageModal,
             "ClearSnapshot must clear modal pause depth on theme/backdrop reset.");
 
-        // 2. Structural & lifecycle verification across all Wave 6 Glassy overlays and pages
+        // 2. Structural & lifecycle verification across all Wave 6 Lumen overlays and pages
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
         {
@@ -1880,7 +1918,7 @@ public class RemediationRegressionTests
         Assert.IsNotNull(dir, "Project root must be located.");
 
         string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
-        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassUiBackdropService.cs"));
+        string uiServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenUiBackdropService.cs"));
         string mainXaml = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml"));
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
         string toastCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.ToastAndUpdates.cs"));
@@ -1898,11 +1936,11 @@ public class RemediationRegressionTests
         string sportsXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "StreamingSportsPage.xaml"));
         string sportsCs = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "StreamingSportsPage.xaml.cs"));
 
-        Assert.IsTrue(themeHelperCs.Contains("internal interface IGlassyOverlayRefreshable") &&
-                      themeHelperCs.Contains("ApplyWindowedFloatingSurfaceGlassyChrome") &&
+        Assert.IsTrue(themeHelperCs.Contains("internal interface ILumenOverlayRefreshable") &&
+                      themeHelperCs.Contains("ApplyWindowedFloatingSurfaceLumenChrome") &&
                       uiServiceCs.Contains("HasOpenInPageModal") &&
                       uiServiceCs.Contains("IncrementInPageModalOpen"),
-            "ThemeHelper and LiquidGlassUiBackdropService must expose shared Glassy chrome & modal pause primitives.");
+            "ThemeHelper and LumenUiBackdropService must expose shared Lumen chrome & modal pause primitives.");
 
         Assert.IsTrue(mainXaml.Contains("x:Name=\"BottomToastGlassHost\"") &&
                       mainXaml.Contains("x:Name=\"AppLockCardBorder\"") &&
@@ -1916,56 +1954,56 @@ public class RemediationRegressionTests
                       mainXaml.Contains("x:Name=\"MiniPlayPauseGlassHost\"") &&
                       mainXaml.Contains("x:Name=\"MiniNextGlassHost\"") &&
                       mainXaml.Contains("x:Name=\"MiniVolumeGlassHost\""),
-            "MainWindow.xaml must declare all Glassy overlay & PiP button lens hosts.");
+            "MainWindow.xaml must declare all Lumen overlay & PiP button lens hosts.");
 
-        Assert.IsTrue(mainCs.Contains("RefreshFullscreenSeekAndBadgeGlassyChrome()") &&
-                      mainCs.Contains("RefreshMiniPlayerGlassyChrome()") &&
-                      mainCs.Contains("ApplyVideoBackButtonGlassyChrome()") &&
-                      mainCs.Contains("RefreshAllGlassyOverlayChrome()") &&
+        Assert.IsTrue(mainCs.Contains("RefreshFullscreenSeekAndBadgeLumenChrome()") &&
+                      mainCs.Contains("RefreshMiniPlayerLumenChrome()") &&
+                      mainCs.Contains("ApplyVideoBackButtonLumenChrome()") &&
+                      mainCs.Contains("RefreshAllLumenOverlayChrome()") &&
                       mainCs.Contains("MiniAudioHost") &&
                       mainCs.Contains("PageGlassUnderlayHost") &&
-                      toastCs.Contains("ApplyBottomToastGlassyChrome") &&
-                      securityCs.Contains("ApplyAppLockCardGlassyChrome") &&
-                      pipCs.Contains("RefreshMiniPlayerGlassyChrome()"),
-            "MainWindow partials must manage Glassy overlays, PiP transport, seek overlays, toast, and lock card cleanly.");
+                      toastCs.Contains("ApplyBottomToastLumenChrome") &&
+                      securityCs.Contains("ApplyAppLockCardLumenChrome") &&
+                      pipCs.Contains("RefreshMiniPlayerLumenChrome()"),
+            "MainWindow partials must manage Lumen overlays, PiP transport, seek overlays, toast, and lock card cleanly.");
 
         Assert.IsTrue(ribbonXaml.Contains("x:Name=\"RibbonGlassHost\"") &&
-                      ribbonCs.Contains("UpdateHostLiquidGlassLens") &&
+                      ribbonCs.Contains("UpdateHostLumenLens") &&
                       ribbonCs.Contains("RibbonGlassHost"),
             "SelectionRibbon must render and clean up RibbonGlassHost.");
 
         Assert.IsTrue(homeXaml.Contains("x:Name=\"PageGlassUnderlayHost\"") &&
                       homeXaml.Contains("x:Name=\"FloatingOpenFileContainer\"") &&
                       homeXaml.Contains("x:Name=\"FloatingOpenFileGlassHost\"") &&
-                      homeCs.Contains("IGlassyOverlayRefreshable") &&
-                      homeCs.Contains("RefreshFloatingButtonGlassyChrome"),
-            "HomePage must separate PageGlassUnderlayHost from FloatingOpenFileContainer and refresh Glassy chrome.");
+                      homeCs.Contains("ILumenOverlayRefreshable") &&
+                      homeCs.Contains("RefreshFloatingButtonLumenChrome"),
+            "HomePage must separate PageGlassUnderlayHost from FloatingOpenFileContainer and refresh Lumen chrome.");
 
         Assert.IsTrue(musicXaml.Contains("x:Name=\"PageGlassUnderlayHost\"") &&
                       nowPlayingXaml.Contains("x:Name=\"NowPlayingMetadataGlassHost\"") &&
-                      nowPlayingCs.Contains("IGlassyOverlayRefreshable") &&
+                      nowPlayingCs.Contains("ILumenOverlayRefreshable") &&
                       nowPlayingCs.Contains("SetMetadataModalTracked"),
-            "MusicLibraryPage and NowPlayingPage must wire underlay & Glassy metadata overlay lifecycle safely.");
+            "MusicLibraryPage and NowPlayingPage must wire underlay & Lumen metadata overlay lifecycle safely.");
 
         Assert.IsTrue(videoXaml.Contains("x:Name=\"PageGlassUnderlayHost\"") &&
                       videoXaml.Contains("x:Name=\"QueueToggleGlassHost\"") &&
                       videoXaml.Contains("x:Name=\"VideoMetadataGlassHost\"") &&
-                      videoCs.Contains("IGlassyOverlayRefreshable") &&
-                      videoCs.Contains("RefreshQueueToggleGlassyChrome"),
-            "VideoPage must wire Glassy Queue toggle and MetadataOverlay lenses cleanly.");
+                      videoCs.Contains("ILumenOverlayRefreshable") &&
+                      videoCs.Contains("RefreshQueueToggleLumenChrome"),
+            "VideoPage must wire Lumen Queue toggle and MetadataOverlay lenses cleanly.");
 
         Assert.IsTrue(sportsXaml.Contains("x:Name=\"PageGlassUnderlayHost\"") &&
                       sportsXaml.Contains("x:Name=\"DetailsSheetBorder\"") &&
                       sportsXaml.Contains("x:Name=\"DetailsPanelGlassHost\"") &&
-                      sportsCs.Contains("IGlassyOverlayRefreshable") &&
-                      sportsCs.Contains("RefreshDetailsOverlayGlassyChrome"),
+                      sportsCs.Contains("ILumenOverlayRefreshable") &&
+                      sportsCs.Contains("RefreshDetailsOverlayLumenChrome"),
             "StreamingSportsPage must separate PageGlassUnderlayHost from DetailsOverlay and wire DetailsPanelGlassHost.");
 
         // 3. Guardrails: keep YouTube/Twitch/MediaCard untouched
         string mediaCardXaml = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "MediaCard.xaml"));
         string ytXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "StreamingYouTubePage.xaml"));
         string twitchXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "StreamingTwitchPage.xaml"));
-        Assert.IsFalse(mediaCardXaml.Contains("LiquidGlassRefractionLens") || mediaCardXaml.Contains("GlassHost"),
+        Assert.IsFalse(mediaCardXaml.Contains("LumenRefractionLens") || mediaCardXaml.Contains("GlassHost"),
             "Grid MediaCards must never host per-card CanvasControl lenses.");
         Assert.IsFalse(ytXaml.Contains("GlassHost") || twitchXaml.Contains("GlassHost"),
             "StreamingYouTubePage and StreamingTwitchPage must remain excluded.");
@@ -1993,7 +2031,7 @@ public class RemediationRegressionTests
 
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
         string navCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.Navigation.cs"));
-        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LiquidGlassRefractionLens.cs"));
+        string lensCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "LumenRefractionLens.cs"));
 
         Assert.IsTrue(mainCs.Contains("var unifiedRadius = new CornerRadius(8.0);") &&
                       mainCs.Contains("presenter?.ApplyTemplate();") &&
@@ -2010,17 +2048,17 @@ public class RemediationRegressionTests
             "Navigation selection must keep StreamingNavItem selected across Streaming pages and pane collapse/expand mutations.");
 
         Assert.IsTrue(mainCs.Contains("ApplyNavPaneLensAppearance(") &&
-                      mainCs.Contains("lens.ForceDarkSmokedGlass = !isLight;") &&
-                      mainCs.Contains("lens.MinimumBlurRadiusDip = 18.0;") &&
+                      mainCs.Contains("lens.ForceDarkSmokedGlass = false;") &&
+                      mainCs.Contains("lens.ReadabilityLift = 0.0;") &&
                       mainCs.Contains("lens.MinimumBlurRadiusDip = 0.0;") &&
                       mainCs.Contains("s_scrimGlassDarkBrush = new(Microsoft.UI.ColorHelper.FromArgb(96, 0, 0, 0))") &&
-                      lensCs.Contains("(baseBlur > 0.05f || MinimumBlurRadiusDip > 0.05)") &&
-                      lensCs.Contains("effectiveTargetBlur > 0.05f"),
-            "Overlay navigation drawer must use Smoked Obsidian / frosted blur floor & scrim for legibility while keeping docked rail at 0.0 min blur.");
+                      lensCs.Contains("bool sampleRaw = true;") &&
+                      !lensCs.Contains("float frostedModeF"),
+            "Overlay navigation drawer must keep pure-zero Clear Lumen lens settings with dark backdrop scrim for legibility.");
     }
 
     [TestMethod]
-    public void Wave8DarkModeGlassyParity_BehaviorAndInvariants_Verified()
+    public void Wave8DarkModeLumenParity_BehaviorAndInvariants_Verified()
     {
         // 1. Runtime verification: Dark-mode Smoked Crystal adaptive trigger activates over bright regions (and stays clear over dark ones)
         byte[] darkPixels = new byte[16];
@@ -2028,18 +2066,18 @@ public class RemediationRegressionTests
         {
             darkPixels[i] = 18; darkPixels[i + 1] = 20; darkPixels[i + 2] = 28; darkPixels[i + 3] = 255;
         }
-        Assert.IsFalse(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(darkPixels, isLightUi: false),
-            "Dark UI Glassy overlays must stay obsidian-clear over dark UI backgrounds.");
+        Assert.IsFalse(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(darkPixels, isLightUi: false),
+            "Dark UI Lumen overlays must stay obsidian-clear over dark UI backgrounds.");
 
         byte[] brightPixels = new byte[16];
         for (int i = 0; i < brightPixels.Length; i += 4)
         {
             brightPixels[i] = 235; brightPixels[i + 1] = 240; brightPixels[i + 2] = 248; brightPixels[i + 3] = 255;
         }
-        Assert.IsTrue(LiquidGlassUiBackdropService.EvaluateShouldUseSmokedGlass(brightPixels, isLightUi: false),
-            "Dark UI Glassy overlays must engage readability lift over bright UI/artwork backgrounds.");
+        Assert.IsTrue(LumenUiBackdropService.EvaluateShouldUseSmokedGlass(brightPixels, isLightUi: false),
+            "Dark UI Lumen overlays must engage readability lift over bright UI/artwork backgrounds.");
 
-        // 2. Structural & Dark-mode Glassy parity across ContentDialog, TvEpisodeQueueOverlay, shaders, palettes, and hover preview
+        // 2. Structural & Dark-mode Lumen parity across ContentDialog, TvEpisodeQueueOverlay, shaders, palettes, and hover preview
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
         {
@@ -2049,27 +2087,190 @@ public class RemediationRegressionTests
 
         string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
         string queueOverlayCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TvEpisodeQueueOverlay.xaml.cs"));
-        string shaderHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LiquidGlass.hlsl"));
-        string stylesXaml = File.ReadAllText(Path.Combine(dir.FullName, "Styles", "LiquidGlassStyles.xaml"));
+        string shaderHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string stylesXaml = File.ReadAllText(Path.Combine(dir.FullName, "Styles", "LumenStyles.xaml"));
 
         Assert.IsTrue(themeHelperCs.Contains("ResolveContentDialogGlassState(") &&
                       themeHelperCs.Contains("SystemBackdropFactory.GetPopupGlassUnderlayBrush(") &&
-                      themeHelperCs.Contains("forceDarkSmokedGlass: dialogVariant == LiquidGlassVariant.Regular && forceSmoked") &&
-                      themeHelperCs.Contains("readabilityLift: dialogVariant == LiquidGlassVariant.Regular ? readabilityLift : 0.0") &&
+                      themeHelperCs.Contains("forceDarkSmokedGlass: dialogVariant == LumenVariant.Regular && forceSmoked") &&
+                      themeHelperCs.Contains("readabilityLift: dialogVariant == LumenVariant.Regular ? readabilityLift : 0.0") &&
                       themeHelperCs.Contains("Canvas.SetZIndex(glassHost, -1)"),
-            "Windowed ContentDialogs in Glassy mode must resolve readability lift/smoked crystal state without double-stacking Acrylic behind the lens.");
+            "Windowed ContentDialogs in Lumen mode must resolve readability lift/smoked crystal state without double-stacking Acrylic behind the lens.");
 
-        Assert.IsTrue(queueOverlayCs.Contains("ResolveWindowedLiquidGlassPopupState(") &&
+        Assert.IsTrue(queueOverlayCs.Contains("ResolveWindowedLumenPopupState(") &&
                       queueOverlayCs.Contains("GetPopupGlassUnderlayBrush(") &&
                       queueOverlayCs.Contains("CollapseDrawerOverlay()") &&
                       queueOverlayCs.Contains("OnDrawerContainerSizeChanged") &&
                       !queueOverlayCs.Contains("ThemeHelper.GetFlyoutPresenterBackground(backdrop, drawerTheme, hasSystemBackdrop: false);\r\n            DrawerContainer.BorderBrush"),
-            "Windowed TvEpisodeQueueOverlay in Glassy mode must resolve smoked/readability lift and avoid opaque fallback brushes behind DrawerTintOverlay.");
+            "Windowed TvEpisodeQueueOverlay in Lumen mode must resolve smoked/readability lift and avoid opaque fallback brushes behind DrawerTintOverlay.");
 
-        Assert.IsTrue(shaderHlsl.Contains("float smokedMode = (1.0f - IsLightUi) * (1.0f - IsVideoBackdrop) * saturate(ReadabilityLift);") &&
-                      shaderHlsl.Contains("float lumBrightAdapt = (1.0f - IsLightUi)") &&
+        Assert.IsTrue(shaderHlsl.Contains("(IsLightUi > 0.5f) ? float3(0.97f, 0.985f, 1.0f) : float3(0.06f, 0.07f, 0.10f)") &&
+                      shaderHlsl.Contains("(IsLightUi > 0.5f) ? 0.068f : 0.088f") &&
                       stylesXaml.Contains("<ResourceDictionary x:Key=\"Dark\">"),
-            "Shader and ResourceDictionary must maintain dedicated Dark-mode obsidian optical calibration.");
+            "Shader and ResourceDictionary must maintain dedicated Light/Dark pure-zero Clear Lumen optical calibration.");
+    }
+
+    [TestMethod]
+    public void Wave9LumenRemediationAndCoverageTests_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+
+        string navCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.Navigation.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
+        string backdropMgrCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "WindowBackdropManager.cs"));
+        string factoryCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Theme", "SystemBackdropFactory.cs"));
+        string themeHelperCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "ThemeHelper.cs"));
+        string appearanceVmCs = File.ReadAllText(Path.Combine(dir.FullName, "ViewModels", "Settings", "AppearanceSettingsViewModel.cs"));
+        string transportXaml = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.xaml"));
+        string transportAudioCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.AudioRouting.cs"));
+        string transportScrubberCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.Scrubber.cs"));
+        string hoverPreviewCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "VideoHoverPreviewHost.xaml.cs"));
+        string queueOverlayCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TvEpisodeQueueOverlay.xaml.cs"));
+        string sportsPageCs = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "StreamingSportsPage.xaml.cs"));
+        string lensHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
+
+        Assert.IsTrue(navCs.Contains("page.RequestedTheme = effectiveElementTheme;"),
+            "Cached pages (e.g., HomePage) must resync RequestedTheme on navigation after Light/Dark switches.");
+
+        Assert.IsTrue(backdropMgrCs.Contains("App.MainWindowContent == null ||\r\n                LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive") ||
+                      backdropMgrCs.Contains("LumenVideoFrameService.IsHighContrastActive"),
+            "WindowBackdropManager.ApplyBackdropTheme must guard High Contrast.");
+        string lumenPolicyCs = File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "LumenPopupPolicy.cs"));
+        Assert.IsTrue(factoryCs.Contains("if (LumenVideoFrameService.IsHighContrastActive)") &&
+                      factoryCs.Contains("if (!SystemAccentProvider.IsTransparencyEnabled)") &&
+                      themeHelperCs.Contains("isTransparencyEnabled = Services.Theme.SystemAccentProvider.IsTransparencyEnabled;") &&
+                      themeHelperCs.Contains("LumenPopupPolicy.Resolve(") &&
+                      lumenPolicyCs.Contains("isHighContrastActive") &&
+                      lumenPolicyCs.Contains("!isTransparencyEnabled"),
+            "Popup underlay brushes and popup state resolution must honor High Contrast and reduced transparency.");
+        Assert.IsTrue(appearanceVmCs.Contains("ApplyLumenRefractionPreferenceAsync(Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo);"),
+            "OnSelectedBackdropChanged must preserve FrameServer when ColorBlindMode or HDR tone-mapping requires it.");
+
+        Assert.IsFalse(transportXaml.Contains("AutomationProperties.Name=\"Liquid glass") ||
+                       transportXaml.Contains("ToolTipService.ToolTip=\"Liquid glass"),
+            "User-facing TransportBar ToolTip/UIA strings must use 'Lumen'.");
+
+        string[] requiredHostPages =
+        [
+            "HomePage", "MusicLibraryPage", "StreamingSportsPage", "VideoPage",
+            "LumexPage", "LumexSettingsPage", "NowPlayingPage", "PlaylistsPage",
+            "SettingsPage", "StreamingDetailsPage", "StreamingMoviesPage",
+            "StreamingMusicDetailsPage", "StreamingMusicPage", "StreamingNetflixPage",
+            "StreamingPrimeVideoPage", "StreamingTvShowsPage", "StreamingTwitchPage",
+            "StreamingYouTubePage"
+        ];
+        foreach (string pageName in requiredHostPages)
+        {
+            string pageXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", $"{pageName}.xaml"));
+            Assert.IsTrue(pageXaml.Contains("x:Name=\"PageGlassUnderlayHost\""),
+                $"{pageName}.xaml must define PageGlassUnderlayHost for anti-self-capture.");
+        }
+
+        Assert.IsTrue(sportsPageCs.Contains("IncrementInPageModalOpen()") && sportsPageCs.Contains("DecrementInPageModalOpen()"),
+            "StreamingSportsPage.DetailsOverlay must pause background Lumen snapshots while open.");
+        Assert.IsTrue(transportAudioCs.Contains("GetPopupGlassUnderlayBrush(") &&
+                      transportScrubberCs.Contains("UpdateHoverPreviewLumenHost(false);") &&
+                      mainCs.Contains("ApplyLumenTuneFlyoutTheming();") &&
+                      mainCs.Contains("bool railLensCovers = enablePaneGlassLens &&"),
+            "TransportBar flyouts/scrubber and Option A nav rail must avoid double-blur and refresh/teardown cleanly.");
+        Assert.IsTrue(hoverPreviewCs.IndexOf("if (Parent is not FrameworkElement parent", StringComparison.Ordinal) <
+                      hoverPreviewCs.IndexOf("sourceCard.SetHoveredTitleHidden(true)", StringComparison.Ordinal),
+            "VideoHoverPreviewHost.ShowPreview must guard parent/transform before hiding source card title.");
+        Assert.IsTrue(queueOverlayCs.Contains("lens.ForceDarkSmokedGlass = false;") &&
+                      queueOverlayCs.Contains("useFlatGlassButton"),
+            "TvEpisodeQueueOverlay must reset fullscreen lens state and avoid nested AcrylicBrush buttons.");
+        Assert.IsTrue(!clusterHlsl.Contains("ReadabilityLift") &&
+                      clusterHlsl.Contains("hairlineGuard") &&
+                      clusterHlsl.Contains("inBounds") &&
+                      clusterHlsl.Contains("maxAllowedDip") &&
+                      !lensHlsl.Contains("lumDarkAdapt") &&
+                      !clusterHlsl.Contains("lumDarkAdapt"),
+            "LumenCluster.hlsl must match Lumen.hlsl anti-smear/bounds guards with no dead ReadabilityLift or lumDarkAdapt.");
+    }
+
+    [TestMethod]
+    public void Wave10CrystalBalancedFrostedPresets_BehaviorAndInvariants_Verified()
+    {
+        const int size = 32;
+        byte[] emptyMica = new byte[size * size * 4];
+        var emptyResult = LumenUiBackdropService.EvaluatePopupAdaptiveMode(emptyMica, size, size, isLightUi: true);
+        Assert.AreEqual(LumenUiBackdropService.LumenPopupAdaptiveMode.ClearCrystal, emptyResult.Mode,
+            "Empty transparent Mica backdrop must remain ClearCrystal.");
+
+        byte[] textPattern = new byte[size * size * 4];
+        for (int y = 0; y < size; y += 4)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                if ((x % 3) != 0)
+                {
+                    int idx = (y * size + x) * 4;
+                    textPattern[idx] = 20;
+                    textPattern[idx + 1] = 20;
+                    textPattern[idx + 2] = 20;
+                    textPattern[idx + 3] = 255;
+                }
+            }
+        }
+        var textResult = LumenUiBackdropService.EvaluatePopupAdaptiveMode(textPattern, size, size, isLightUi: true);
+        Assert.AreEqual(LumenUiBackdropService.LumenPopupAdaptiveMode.TextFrost, textResult.Mode,
+            "Dense high-frequency text strokes over transparent Mica must engage gentle TextFrost instead of remaining raw or flipping opaque.");
+        Assert.IsTrue(textResult.EdgeDensity >= 0.045);
+
+        byte[] darkArtwork = new byte[size * size * 4];
+        for (int i = 0; i + 3 < darkArtwork.Length; i += 4)
+        {
+            darkArtwork[i] = 24;
+            darkArtwork[i + 1] = 32;
+            darkArtwork[i + 2] = 48;
+            darkArtwork[i + 3] = 255;
+        }
+        var artResult = LumenUiBackdropService.EvaluatePopupAdaptiveMode(darkArtwork, size, size, isLightUi: true);
+        Assert.AreEqual(LumenUiBackdropService.LumenPopupAdaptiveMode.SmokedObsidian, artResult.Mode,
+            "Dark opaque artwork behind a Light-mode popup must flip to SmokedObsidian.");
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+
+        string lensHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(dir.FullName, "Shaders", "LumenCluster.hlsl"));
+        string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml.cs"));
+        string transportCs = File.ReadAllText(Path.Combine(dir.FullName, "Controls", "TransportBar.xaml.cs"));
+
+        Assert.IsTrue(lensHlsl.Contains("EvalSquircleBox4Grad") &&
+                      lensHlsl.Contains("const float eta = 1.0f / 1.48f;") &&
+                      lensHlsl.Contains("innerCaustic") &&
+                      lensHlsl.Contains("dispSpread") &&
+                      lensHlsl.Contains("float CrystalMode;") &&
+                      !lensHlsl.Contains("FrostedMode") &&
+                      !lensHlsl.Contains("frostedBackerAlpha") &&
+                      !lensHlsl.Contains("uiBackerAlpha") &&
+                      !lensHlsl.Contains("uiShellRgb"),
+            "Lumen.hlsl must enforce pure-zero Clear Lumen squircle Snell optics with zero unused FrostedMode or UI backing wash.");
+        Assert.IsTrue(clusterHlsl.Contains("EvalRoundRectGrad") &&
+                      clusterHlsl.Contains("const float eta = 1.0f / 1.48f;") &&
+                      clusterHlsl.Contains("innerCaustic") &&
+                      clusterHlsl.Contains("dispSpread") &&
+                      clusterHlsl.Contains("float  CrystalMode;") &&
+                      !clusterHlsl.Contains("FrostedMode") &&
+                      !clusterHlsl.Contains("frostedBackerAlpha") &&
+                      !clusterHlsl.Contains("uiBackerAlpha"),
+            "LumenCluster.hlsl must enforce pure-zero Clear Lumen Snell optics with zero unused FrostedMode or UI backing wash.");
+        Assert.IsTrue(mainCs.Contains("ContentFrame?.Content is SettingsPage or LumexSettingsPage or PlaylistsPage"),
+            "MainWindow must keep text-heavy pages clear behind the floating Lumen TransportBar.");
+        Assert.IsTrue((transportCs.Contains("LumenLegibilityHelper.ApplyTextMicroHalo") || transportCs.Contains("ApplyGlyphMicroShadow")) &&
+                      (transportCs.Contains("GetAlphaMask()") || File.ReadAllText(Path.Combine(dir.FullName, "Helpers", "LumenLegibilityHelper.cs")).Contains("GetAlphaMask()")),
+            "TransportBar must apply zero-fill Composition glyph micro-shadows in Lumen mode.");
     }
 
     [TestMethod]
@@ -2108,6 +2309,24 @@ public class RemediationRegressionTests
                       navCs.Contains("indicator.Visibility = Visibility.Collapsed;") &&
                       mainCs.Contains("SyncNavigationSelectionIndicators();"),
             "SafeSetSelectedItem must assign SelectedItem before item flags and force stale SelectionIndicator visuals on unselected items to Collapsed/Opacity=0.");
+
+        string mainXaml = File.ReadAllText(Path.Combine(dir.FullName, "MainWindow.xaml"));
+        int tmplStart = mainXaml.IndexOf("<NavigationViewItem.Template>", StringComparison.Ordinal);
+        int tmplEnd = tmplStart >= 0 ? mainXaml.IndexOf("</NavigationViewItem.Template>", tmplStart, StringComparison.Ordinal) : -1;
+        string streamingTemplate = tmplStart >= 0 && tmplEnd > tmplStart ? mainXaml[tmplStart..tmplEnd] : string.Empty;
+        int repeaterStart = streamingTemplate.IndexOf("<ItemsRepeater", StringComparison.Ordinal);
+        int repeaterEnd = repeaterStart >= 0 ? streamingTemplate.IndexOf('>', repeaterStart) : -1;
+        string repeaterTag = repeaterStart >= 0 && repeaterEnd > repeaterStart ? streamingTemplate[repeaterStart..repeaterEnd] : string.Empty;
+        Assert.IsTrue(repeaterTag.Contains("x:Name=\"NavigationViewItemMenuItemsHost\"") &&
+                      !repeaterTag.Contains("x:Load=\"False\""),
+            "StreamingNavItem template must eagerly realize NavigationViewItemMenuItemsHost without x:Load=\"False\".");
+
+        Assert.IsTrue(navCs.Contains("menuHost.ItemsSource = StreamingNavItem.MenuItems;") &&
+                      navCs.Contains("_streamingFlyoutOpenedAfterClosing") &&
+                      navCs.Contains("_lastStreamingChildTapTick") &&
+                      navCs.Contains("!RootNavigationView.IsPaneOpen && StreamingNavItem.IsExpanded") &&
+                      mainCs.Contains("if (!_streamingFlyoutOpenedAfterClosing)"),
+            "StreamingNavItem must bind inline MenuItems when WinUI leaves ItemsSource null, suppress spurious parent ItemInvoked after child taps, reset collapsed IsExpanded, and preserve flyouts opened during pane close.");
     }
 
     [TestMethod]
@@ -2461,22 +2680,22 @@ public class RemediationRegressionTests
                       streamingSettingsCs.Contains("catch"),
             "StreamingSettingsViewModel.CheckHardwareStatusAsync must shield async hardware/dispatcher updates.");
 
-        // 4. HDR & FrameServer AntiGravityLogger disk logging wiring (state-transition deduplicated)
+        // 4. HDR & FrameServer LumiereDiagnosticsLogger disk logging wiring (state-transition deduplicated)
         string hdrCs = File.ReadAllText(Path.Combine(root, "Services", "HdrPipelineService.cs"));
         string dispCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "AdvancedColorDisplayManager.cs"));
         string fsCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "FrameServerPresenterController.cs"));
-        string lgCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string lgCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LumenVideoFrameService.cs"));
         Assert.IsTrue(hdrCs.Contains("LogHdr(") && hdrCs.Contains("_lastLoggedDisplayCapSummary") &&
-                      hdrCs.Contains("AntiGravityLogger.Log("),
-            "HdrPipelineService must mirror deduplicated [HDR] diagnostics to AntiGravityLogger.");
+                      hdrCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "HdrPipelineService must mirror deduplicated [HDR] diagnostics to LumiereDiagnosticsLogger.");
         Assert.IsTrue(dispCs.Contains("LogHdrDisplay(") && dispCs.Contains("_lastLoggedDisplaySummary") &&
-                      dispCs.Contains("AntiGravityLogger.Log("),
-            "AdvancedColorDisplayManager must mirror deduplicated [HDR Display] snapshots to AntiGravityLogger.");
+                      dispCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "AdvancedColorDisplayManager must mirror deduplicated [HDR Display] snapshots to LumiereDiagnosticsLogger.");
         Assert.IsTrue(fsCs.Contains("LogFrameServer(") && fsCs.Contains("_lastLoggedPresenterState") &&
-                      fsCs.Contains("_lastLoggedSurfaceActive") && fsCs.Contains("AntiGravityLogger.Log("),
-            "FrameServerPresenterController must mirror transition/shader state to AntiGravityLogger.");
-        Assert.IsTrue(lgCs.Contains("[LiquidGlassVideoFrameService]") && lgCs.Contains("AntiGravityLogger.Log("),
-            "LiquidGlassVideoFrameService must log surface/multithread diagnostics to AntiGravityLogger.");
+                      fsCs.Contains("_lastLoggedSurfaceActive") && fsCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "FrameServerPresenterController must mirror transition/shader state to LumiereDiagnosticsLogger.");
+        Assert.IsTrue(lgCs.Contains("[LumenVideoFrameService]") && lgCs.Contains("LumiereDiagnosticsLogger.Log("),
+            "LumenVideoFrameService must log surface/multithread diagnostics to LumiereDiagnosticsLogger.");
     }
 
     [TestMethod]
@@ -2561,5 +2780,334 @@ public class RemediationRegressionTests
         Assert.IsTrue(pipCs.Contains("PrepareExtendedTitleBarForWindowedExit(isPipTarget: true)") &&
                       pipCs.Contains("ApplyFullscreenWindowChromeState(isFullscreen: false, forceRefresh: true, isPipTarget: true)"),
             "MainWindow.Pip.cs must restore extended title bar and windowed DWM attributes cleanly when entering PiP from fullscreen.");
+    }
+
+    [TestMethod]
+    public void FullscreenAcrylicPopupTransparencyAndLumenOptics_Verified()
+    {
+        // 1. MenuFlyout presenter template selection must mount LumenRefractionHost in fullscreen Acrylic/Lumen
+        // even when the windowed app backdrop is Fluent/Mica/MicaAlt.
+        Assert.AreEqual("LumenMenuFlyoutPresenterStyle",
+            SystemBackdropFactory.ResolveMenuFlyoutBaseStyleKey(AppThemeBackdrop.Fluent, isFullscreenPresentationActive: true, FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual("LumenMenuFlyoutPresenterStyle",
+            SystemBackdropFactory.ResolveMenuFlyoutBaseStyleKey(AppThemeBackdrop.Mica, isFullscreenPresentationActive: true, FullscreenControlsScheme.Lumen));
+        Assert.AreEqual("LumenMenuFlyoutPresenterStyle",
+            SystemBackdropFactory.ResolveMenuFlyoutBaseStyleKey(AppThemeBackdrop.Lumen, isFullscreenPresentationActive: false, FullscreenControlsScheme.Transparent));
+        Assert.AreEqual("BaseThemedMenuFlyoutPresenterStyle",
+            SystemBackdropFactory.ResolveMenuFlyoutBaseStyleKey(AppThemeBackdrop.Fluent, isFullscreenPresentationActive: false, FullscreenControlsScheme.Acrylic));
+        Assert.AreEqual("BaseThemedMenuFlyoutPresenterStyle",
+            SystemBackdropFactory.ResolveMenuFlyoutBaseStyleKey(AppThemeBackdrop.Fluent, isFullscreenPresentationActive: true, FullscreenControlsScheme.Transparent));
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string lensCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenRefractionLens.cs"));
+        string themeHelperCs = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"));
+        string videoSvcCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LumenVideoFrameService.cs"));
+        string lensHlsl = File.ReadAllText(Path.Combine(root, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(root, "Shaders", "LumenCluster.hlsl"));
+
+        // 2. DrawAcrylicSurface must guard popup origin reuse with !_autoActivateFullscreen and protect against banded frames
+        int drawAcrylicIdx = lensCs.IndexOf("private void DrawAcrylicSurface(", StringComparison.Ordinal);
+        Assert.IsTrue(drawAcrylicIdx >= 0, "DrawAcrylicSurface must exist.");
+        string drawAcrylicBody = lensCs.Substring(drawAcrylicIdx, Math.Min(3600, lensCs.Length - drawAcrylicIdx));
+        Assert.IsTrue(drawAcrylicBody.Contains("bool canUseCachedOrigin = _originCacheValid &&") &&
+                      drawAcrylicBody.Contains("Math.Abs(_cachedOriginInMainRoot.X) >= 4.0 || Math.Abs(_cachedOriginInMainRoot.Y) >= 4.0") &&
+                      drawAcrylicBody.Contains("TryAttachPopupWindowTracking();") &&
+                      drawAcrylicBody.Contains("SchedulePopupOriginRetryIfZero(resolvedOrigin);") &&
+                      drawAcrylicBody.Contains("LastFrostedWasFullFrame"),
+            "DrawAcrylicSurface must avoid locking (0,0) popup origins and guard against non-full-frame banded buffers.");
+
+        // 3. Fullscreen popup open/close must update overlay full-frame visibility
+        Assert.IsTrue(themeHelperCs.Contains("if (isFullscreenVideo && anyNewlyOpenedPopup)") &&
+                      themeHelperCs.Contains("SetFullscreenOverlaysVisible(true, hasCenterOverlay: true);") &&
+                      themeHelperCs.Contains("if (IsFullscreenPresentationActive && _openPopups.Count == 0)") &&
+                      themeHelperCs.Contains("RefreshFullscreenOverlayGlassActivity();"),
+            "ThemeHelper must invalidate frosted frames when fullscreen popups open and refresh activity when they close.");
+
+        // 4. Fullscreen Acrylic must always request full-frame rendering to avoid transparent 22%-64% middle gaps
+        Assert.IsTrue(videoSvcCs.Contains("useNaturalAcrylic || _hasFullscreenCenterOverlay || Helpers.ThemeHelper.HasOpenFullscreenPopups") &&
+                      videoSvcCs.Contains("internal bool LastFrostedWasFullFrame => _frostedWasFullFrame;"),
+            "AcquireFrostedInternal must always render full-frame for fullscreen Acrylic.");
+
+        // 5. Pure-zero Clear Lumen optics: convex squircle Snell refraction + dual-surface Fresnel/caustic, zero sheen wash / inner groove / cyan rim tint
+        Assert.IsTrue(lensHlsl.Contains("float slope =") &&
+                      lensHlsl.Contains("domeCenterPull") &&
+                      lensHlsl.Contains("keySpec") &&
+                      lensHlsl.Contains("oppBounce") &&
+                      lensHlsl.Contains("outerCrest") &&
+                      lensHlsl.Contains("innerCaustic") &&
+                      !lensHlsl.Contains("surfaceSweep") &&
+                      !lensHlsl.Contains("thicknessGroove") &&
+                      !lensHlsl.Contains("chromaRimTint") &&
+                      !lensHlsl.Contains("innerMeniscusGlow") &&
+                      !lensHlsl.Contains("ptrGlow"),
+            "Lumen.hlsl must render pure squircle refraction and crisp neutral edge reflection without diagonal sheen, inner groove, or tinted rim.");
+        Assert.IsTrue(clusterHlsl.Contains("float slope =") &&
+                      clusterHlsl.Contains("domeCenterPull") &&
+                      clusterHlsl.Contains("keySpec") &&
+                      clusterHlsl.Contains("oppBounce") &&
+                      clusterHlsl.Contains("outerCrest") &&
+                      clusterHlsl.Contains("innerCaustic") &&
+                      !clusterHlsl.Contains("surfaceSweep") &&
+                      !clusterHlsl.Contains("thicknessGroove") &&
+                      !clusterHlsl.Contains("chromaRimTint") &&
+                      !clusterHlsl.Contains("innerMeniscusGlow") &&
+                      !clusterHlsl.Contains("ptrGlow"),
+            "LumenCluster.hlsl must render pure squircle refraction and crisp neutral edge reflection without diagonal sheen, inner groove, or tinted rim.");
+
+        // 6. Fullscreen Acrylic TransportBar refresh, origin invalidation, and unified border parity
+        string transportCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        Assert.IsTrue(transportCs.Contains("acrylicBarLens.InvalidateOriginCache();") &&
+                      transportCs.Contains("ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic") &&
+                      transportCs.Contains("ThemeHelper.GetUnifiedAcrylicBorderBrush(isLight: false, elevatedOverVideo: true)") &&
+                      (mainCs.Contains("ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreen, force);\r\n        TransportControls?.RefreshTheme();") ||
+                       mainCs.Contains("ThemeHelper.ApplyFullscreenSpecularTheming(isFullscreen, force);\n        TransportControls?.RefreshTheme();")),
+            "TransportBar must refresh on fullscreen scheme switches, invalidate its acrylic origin cache, and keep the unified Acrylic border.");
+    }
+
+    [TestMethod]
+    public void FullscreenGlassLegibility_LuminanceSamplingAndHysteresis_Verified()
+    {
+        // Build a 4x2 BGRA frame: top row black (0), bottom row bright white (255)
+        byte[] bgra = new byte[4 * 2 * 4];
+        for (int x = 0; x < 4; x++)
+        {
+            int idx = (1 * 4 + x) * 4;
+            bgra[idx] = 255;     // B
+            bgra[idx + 1] = 255; // G
+            bgra[idx + 2] = 255; // R
+            bgra[idx + 3] = 255; // A
+        }
+
+        double topLuma = LumenLegibilityHelper.SampleRegionMeanLuminance(bgra, 4, 2, 0.0, 0.0, 1.0, 0.5);
+        double botLuma = LumenLegibilityHelper.SampleRegionMeanLuminance(bgra, 4, 2, 0.0, 0.5, 1.0, 1.0);
+        Assert.AreEqual(0.0, topLuma, 0.001, "Black region must report luminance 0.");
+        Assert.AreEqual(1.0, botLuma, 0.001, "White region must report luminance 1.");
+
+        // Screen-rect mapped sampling: uncovered letterbox bar reports 0.0; mixed patch elevates P85 above mean
+        var videoRect = new Windows.Foundation.Rect(0, 100, 400, 200);
+        var letterboxStats = LumenLegibilityHelper.SampleRegionLuminanceStats(bgra, 4, 2, new Windows.Foundation.Rect(0, 0, 400, 80), videoRect);
+        Assert.IsFalse(letterboxStats.HasVideoOverlap, "Region completely inside letterbox bar must report HasVideoOverlap=false.");
+        Assert.AreEqual(0.0, letterboxStats.EffectiveLuma, 0.001);
+
+        var mixedStats = LumenLegibilityHelper.SampleRegionLuminanceStats(bgra, 4, 2, new Windows.Foundation.Rect(0, 100, 400, 200), videoRect);
+        Assert.IsTrue(mixedStats.HasVideoOverlap);
+        Assert.AreEqual(0.5, mixedStats.MeanLuma, 0.001);
+        Assert.AreEqual(1.0, mixedStats.P85Luma, 0.001);
+        Assert.AreEqual(0.7, mixedStats.EffectiveLuma, 0.001, "EffectiveLuma must blend 60% mean + 40% P85 to catch bright spots.");
+
+        // Hysteresis deadband [0.38..0.50] tuned for pure clear Crystal glass
+        Assert.IsFalse(LumenLegibilityHelper.ResolveAdaptiveInkMode(currentlyDarkInk: false, effectiveLuma: 0.44));
+        Assert.IsTrue(LumenLegibilityHelper.ResolveAdaptiveInkMode(currentlyDarkInk: false, effectiveLuma: 0.55));
+        Assert.IsTrue(LumenLegibilityHelper.ResolveAdaptiveInkMode(currentlyDarkInk: true, effectiveLuma: 0.44));
+        Assert.IsFalse(LumenLegibilityHelper.ResolveAdaptiveInkMode(currentlyDarkInk: true, effectiveLuma: 0.30));
+        Assert.IsTrue(LumenLegibilityHelper.ResolveAdaptiveInkMode(currentlyDarkInk: true, effectiveLuma: double.NaN));
+
+        // Guard A+B+C wiring across sampling, crisp micro-outline helper, popups, overlays, and transport bar
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string videoSvcCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LumenVideoFrameService.cs"));
+        string helperCs = File.ReadAllText(Path.Combine(root, "Helpers", "LumenLegibilityHelper.cs"));
+        string transportCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string themeHelperCs = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"));
+        string queueCs = File.ReadAllText(Path.Combine(root, "Controls", "TvEpisodeQueueOverlay.xaml.cs"));
+
+        string lensCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenRefractionLens.cs"));
+        Assert.IsTrue(videoSvcCs.Contains("_chromaHdrTransferEffect") &&
+                      videoSvcCs.Contains("out Rect videoRectInRoot") &&
+                      videoSvcCs.Contains("_lastChromaFrameVersion") &&
+                      videoSvcCs.Contains("MinChromaReadbackIntervalMs"),
+            "TrySampleLiveSceneChromaPixels must normalize HDR FP16 frames to sRGB, cache/rate-limit readbacks, and expose the video rect.");
+        Assert.IsTrue(helperCs.Contains("AddShadowLayer(outlineBlur, 0f, 0f") &&
+                      helperCs.Contains("ApplyMenuPresenterStaticWhiteLegibility") &&
+                      helperCs.Contains("target.Offset - host.Offset") &&
+                      helperCs.Contains("shadowHost.VerticalAlignment = VerticalAlignment.Stretch;") &&
+                      helperCs.Contains("SchedulePostLayoutTextRebuild") &&
+                      helperCs.Contains("SchedulePostLayoutIconRebuild") &&
+                      helperCs.Contains("WrapInHaloGrid") &&
+                      helperCs.Contains("insideCheckedAccent") &&
+                      helperCs.Contains("IsHaloElement") &&
+                      !helperCs.Contains("if (tb.IsHitTestVisible)"),
+            "LumenLegibilityHelper must provide static pure-white calibrated dual-layer halos, Grid/StackPanel/Border hosts, checked-accent preservation, and post-layout mask rebuilds.");
+        Assert.IsTrue(transportCs.Contains("LumenLegibilityHelper.IsHaloElement(child)") &&
+                      transportCs.Contains("LumexStreamButton, LumexStreamIcon") &&
+                      transportCs.Contains("ApplyInlineTextMicroHalo(HoverTimeText") &&
+                      transportCs.Contains("ApplyInlineTextMicroHalo(VolumeValueText") &&
+                      !transportCs.Contains("StartFullscreenLumaTimer(") &&
+                      (transportCs.Contains("UpdateFullscreenFontColors(isFullscreen);\r\n        UpdateAcrylicBackground();") ||
+                       transportCs.Contains("UpdateFullscreenFontColors(isFullscreen);\n        UpdateAcrylicBackground();")),
+            "TransportBar must use static pure-white halos with zero fullscreen polling timer, skip halo elements, and run UpdateFullscreenFontColors before UpdateAcrylicBackground.");
+        Assert.IsTrue(mainCs.Contains("UpdateFullscreenTopButtonsGlassLegibility") &&
+                      mainCs.Contains("ApplySubtreeLegibility(FullscreenSeekBackOverlay") &&
+                      mainCs.Contains("ApplySubtreeLegibility(SwitchingControlsBadge") &&
+                      mainCs.Contains("ApplySubtreeLegibility(FullscreenMetadataOverlay") &&
+                      !mainCs.Contains("TrySampleLiveSceneChromaPixels(") &&
+                      themeHelperCs.Contains("ApplyMenuPresenterStaticWhiteLegibility") &&
+                      themeHelperCs.Contains("SyncActiveParentSubItemHighlights") &&
+                      themeHelperCs.Contains("double smallSubMenuGap = IsFullscreenLumenActive ? 8.0 : 2.0;") &&
+                      themeHelperCs.Contains("MaterializeOnActivate = !IsFullscreenPresentationActive") &&
+                      lensCs.Contains("if (!allowTilt && _shaderEffect != null) return;") &&
+                      queueCs.Contains("RefreshQueueGlassLegibility") &&
+                      !queueCs.Contains("_glassLegibilityTimer.Start();"),
+            "MainWindow, ThemeHelper, LumenRefractionLens, and TvEpisodeQueueOverlay must use static white halos, skip pointer-move shader redraws, highlight active parent submenus, and avoid GPU readback stalls.");
+    }
+
+    [TestMethod]
+    public void FullscreenLumen_CircularAndOvalGeometry_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string lensCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenRefractionLens.cs"));
+        string clusterCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenContainerCanvas.cs"));
+        string tbCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml.cs"));
+        string scrubberCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.Scrubber.cs"));
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string themeCs = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"));
+        string factoryCs = File.ReadAllText(Path.Combine(root, "Services", "Theme", "SystemBackdropFactory.cs"));
+        string comboCs = File.ReadAllText(Path.Combine(root, "Helpers", "ComboBoxHelper.cs"));
+        string queueCs = File.ReadAllText(Path.Combine(root, "Controls", "TvEpisodeQueueOverlay.xaml.cs"));
+
+        Assert.IsTrue(lensCs.Contains("public bool IsCapsuleShape { get; set; }") &&
+                      lensCs.Contains("MathF.Min(w, h) * 0.5f"),
+            "LumenRefractionLens must support dynamic capsule/circle radius via IsCapsuleShape.");
+        Assert.IsTrue(clusterCs.Contains("public bool UseCircularSlots") &&
+                      clusterCs.Contains("Math.Min(hw, hh)"),
+            "LumenContainerCanvas must support exact circular slots via UseCircularSlots.");
+        string geomCs = File.ReadAllText(Path.Combine(root, "Helpers", "LumenGeometry.cs"));
+        Assert.IsTrue(tbCs.Contains("CenterClusterGlassHost.UseCircularSlots = isFsLumen;") &&
+                      tbCs.Contains("isCapsuleShape: isFsLumen") &&
+                      tbCs.Contains("CornerRadius artRadius = isFsLumen") &&
+                      tbCs.Contains("new CornerRadius(24.0)") &&
+                      tbCs.Contains("LumenGeometry.ComputeConcentricRadius(14.0, 6.0)") &&
+                      tbCs.Contains("ComputeAdaptiveIndicatorLayout(") &&
+                      geomCs.Contains("double ovalR = diameter * 0.5;"),
+            "TransportBar must render circular center droplets/hover lenses/MiniAlbumArt and oval capsules strictly in fullscreen Lumen mode.");
+        Assert.IsTrue(scrubberCs.Contains("ThemeHelper.FullscreenLumenMenuCornerRadius") &&
+                      mainCs.Contains("CornerRadius fsBtnRadius = new CornerRadius(glassActive ? 19.0 : 8.0);") &&
+                      mainCs.Contains("isCapsuleShape: glassActive") &&
+                      mainCs.Contains("isCapsuleShape: isFsBadgeLumen") &&
+                      mainCs.Contains("isCapsuleShape: isFsSeekLumen"),
+            "MainWindow top buttons, seek overlays, switching badge, and hover preview must use circular/oval/macOS radii in fullscreen Lumen.");
+        Assert.IsTrue(themeCs.Contains("FullscreenLumenMenuCornerRadius = 20.0;") &&
+                      themeCs.Contains("FullscreenLumenVolumeCornerRadius = 24.0;") &&
+                      themeCs.Contains("FullscreenLumenOverlayCornerRadius = 24.0;") &&
+                      factoryCs.Contains("ThemeHelper.FullscreenLumenMenuCornerRadius") &&
+                      comboCs.Contains("ThemeHelper.FullscreenLumenMenuCornerRadius") &&
+                      queueCs.Contains("ThemeHelper.FullscreenLumenOverlayCornerRadius"),
+            "ThemeHelper, SystemBackdropFactory, ComboBoxHelper, and TvEpisodeQueueOverlay must share fullscreen Lumen macOS radii.");
+    }
+
+    [TestMethod]
+    public void FullscreenLumen_ZeroBlurDecoupledClearPhysics_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string optHlsl = File.ReadAllText(Path.Combine(root, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(root, "Shaders", "LumenCluster.hlsl"));
+        string lensCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenRefractionLens.cs"));
+        string clusterCs = File.ReadAllText(Path.Combine(root, "Controls", "LumenContainerCanvas.cs"));
+        string videoSvcCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LumenVideoFrameService.cs"));
+
+        Assert.IsTrue(optHlsl.Contains("EvalSquircleBox4Grad") &&
+                      optHlsl.Contains("float r4 = r2 * r2;") &&
+                      optHlsl.Contains("float baseTintAlpha = 0.015f") &&
+                      optHlsl.Contains("innerCaustic") &&
+                      !optHlsl.Contains("0.14f + (1.0f - saturate(luma * 1.15f))"),
+            "Lumen.hlsl must use G2 superellipse corners, convex squircle profile, zero-wash crystal body, and dual-surface caustic bounce.");
+        Assert.IsTrue(clusterHlsl.Contains("float r4 = r2 * r2;") &&
+                      clusterHlsl.Contains("float baseTintAlpha = 0.015f") &&
+                      clusterHlsl.Contains("innerCaustic") &&
+                      !clusterHlsl.Contains("0.14f + (1.0f - saturate(luma * 1.15f))"),
+            "LumenCluster.hlsl must use convex squircle profile, zero-wash crystal droplets, and dual-surface caustic bounce.");
+        Assert.IsTrue(lensCs.Contains("bool sampleRaw = true;") &&
+                      lensCs.Contains("float refractNorm = hasRealBackdrop ? (transparencyEnabled ? 1.0f : eff.RefractAmount) : 0f;") &&
+                      clusterCs.Contains("bool sampleRaw = true;") &&
+                      clusterCs.Contains("float refractNorm = hasRealBackdrop ? (transparencyEnabled ? 1.0f : eff.RefractAmount) : 0f;") &&
+                      !videoSvcCs.Contains("AcquireLiquidFrostedUiFrameAndVideoRect"),
+            "Lumen must sample full native-res zero-blur video everywhere without pre-blurring.");
+    }
+
+    [TestMethod]
+    public void LumenBackgroundModes_EmptyBackdropBevelGuardAndCleanup_Verified()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "LumiereMediaPlayer.csproj")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.IsNotNull(dir, "Project root must be located.");
+        string root = dir.FullName;
+
+        string hlsl = File.ReadAllText(Path.Combine(root, "Shaders", "Lumen.hlsl"));
+        string clusterHlsl = File.ReadAllText(Path.Combine(root, "Shaders", "LumenCluster.hlsl"));
+        string deskCs = File.ReadAllText(Path.Combine(root, "Services", "Display", "LumenDesktopBackdropService.cs"));
+        string tbCs = File.ReadAllText(Path.Combine(root, "Controls", "TransportBar.xaml.cs"));
+        string settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "SettingsPage.xaml"));
+
+        Assert.IsTrue(hlsl.Contains("float bgPresence = (CrystalMode > 0.5f) ? 1.0f : smoothstep(0.05f, 0.55f, bgAlpha);") &&
+                      hlsl.Contains("liveShade") &&
+                      hlsl.Contains("minHalf * 0.56f") &&
+                      hlsl.Contains("emptySheen") &&
+                      clusterHlsl.Contains("float bgPresence = (CrystalMode > 0.5f) ? 1.0f : smoothstep(0.05f, 0.55f, bgAlpha);") &&
+                      clusterHlsl.Contains("liveShade") &&
+                      clusterHlsl.Contains("bestMinHalf * 0.56f") &&
+                      clusterHlsl.Contains("emptySheen"),
+            "Lumen shaders must tighten bevel width, gate inner caustic/shade by bgPresence, and render delicate specular emptySheen in Acrylic mode.");
+        Assert.IsTrue(deskCs.Contains("WDA_EXCLUDEFROMCAPTURE") &&
+                      deskCs.Contains("WDA_NONE") &&
+                      deskCs.Contains("SetWindowDisplayAffinity(hwnd, WDA_NONE)") &&
+                      deskCs.Contains("_fullMonitorTexture") &&
+                      deskCs.Contains("CreateDXGIFactory1") &&
+                      deskCs.Contains("ActiveDesktopHdrWhiteScale") &&
+                      deskCs.Contains("RetryLiveDesktop") &&
+                      !deskCs.Contains("App.MainWindowInstance"),
+            "LumenDesktopBackdropService must cache full-monitor frames for drag re-crop, support hybrid-GPU enumeration and HDR detection, always restore WDA_NONE, and stay decoupled from App.MainWindowInstance.");
+        Assert.IsTrue(tbCs.Contains("FallbackIcon.Foreground = artInk") &&
+                      tbCs.Contains("MiniAlbumArt.Background = new SolidColorBrush"),
+            "TransportBar must match FallbackIcon ink and give MiniAlbumArt a subtle crystal fill in windowed Lumen mode.");
+        Assert.IsTrue(settingsXaml.Contains("<ComboBoxItem Content=\"Acrylic\"/>") &&
+                      settingsXaml.Contains("<ComboBoxItem Content=\"Desktop\"/>") &&
+                      settingsXaml.Contains("<ComboBoxItem Content=\"Live Desktop\"/>"),
+            "SettingsPage must expose the exact three Lumen sub-options: Acrylic, Desktop, and Live Desktop.");
+
+        string mainCs = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        string appearanceVmCs = File.ReadAllText(Path.Combine(root, "ViewModels", "Settings", "AppearanceSettingsViewModel.cs"));
+        int startupIdx = mainCs.IndexOf("private void ApplyStartupAppearanceOnce()", StringComparison.Ordinal);
+        int firstFrameIdx = mainCs.IndexOf("private void OnFirstFrameLoaded(", StringComparison.Ordinal);
+        Assert.IsTrue(startupIdx >= 0 && firstFrameIdx > startupIdx);
+        string startupMethod = mainCs.Substring(startupIdx, firstFrameIdx - startupIdx);
+        Assert.IsTrue(startupMethod.Contains("SyncLumenDesktopBackdrop();") &&
+                      startupMethod.IndexOf("SyncLumenDesktopBackdrop();", StringComparison.Ordinal) <
+                      startupMethod.IndexOf("SystemBackdrop = ThemeHelper.CreateSystemBackdrop(activeBackdrop);", StringComparison.Ordinal),
+            "ApplyStartupAppearanceOnce must call SyncLumenDesktopBackdrop before CreateSystemBackdrop so saved Desktop / Live Desktop modes apply at launch.");
+        Assert.IsTrue(mainCs.Contains("_lastLumenBackgroundMode = settings.LumenBackgroundMode;") &&
+                      appearanceVmCs.Contains("concreteSettings.SaveImmediate();"),
+            "MainWindow must track _lastLumenBackgroundMode and AppearanceSettingsViewModel must persist mode changes immediately.");
     }
 }

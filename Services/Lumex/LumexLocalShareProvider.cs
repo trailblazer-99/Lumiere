@@ -70,6 +70,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
 
     private List<PersistedShareEntry> _persistedShares = new();
     private List<(VirtualShareRoot Root, string? FolderRootPath, List<(VirtualMediaItem Item, string FilePath, List<(Guid SubId, string SubPath, string Format)> Subs)> Entries)> _builtShares = new();
+    private List<(Guid SubtitleVirtualId, Guid ShareId, Guid VirtualMediaId, string? FolderRootPath, string MediaFilePath, int TrackNumber, string Format, long FileSizeBytes, DateTimeOffset LastModifiedUtc)> _builtEmbeddedSubs = new();
     private long _catalogRevision = 1;
 
     public LumexLocalShareProvider(CanonicalShareGuard shareGuard, string? rootDir = null, ITmdbService? tmdbService = null)
@@ -260,7 +261,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             _persistedShares.Remove(removed);
             if (!string.IsNullOrEmpty(removed.FalToken))
             {
-                try { StorageApplicationPermissions.FutureAccessList.Remove(removed.FalToken); } catch { }
+                try { StorageApplicationPermissions.FutureAccessList.Remove(removed.FalToken); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             await SaveSharesLockedAsync(ct).ConfigureAwait(false);
@@ -339,7 +340,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         _persistedShares.RemoveAt(idx);
                         if (!string.IsNullOrEmpty(share.FalToken))
                         {
-                            try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch { }
+                            try { StorageApplicationPermissions.FutureAccessList.Remove(share.FalToken); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         }
                     }
                     else
@@ -462,6 +463,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         return Task.Run(() =>
         {
             var nextBuilt = new List<(VirtualShareRoot, string?, List<(VirtualMediaItem, string, List<(Guid, string, string)>)>)>();
+            var nextEmbeddedSubs = new List<(Guid, Guid, Guid, string?, string, int, string, long, DateTimeOffset)>();
 
             foreach (var share in _persistedShares)
             {
@@ -483,7 +485,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -502,8 +504,12 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         continue;
                     }
 
-                    var (vItem, subEntries) = BuildVirtualItem(share.ShareId, safePath);
+                    var (vItem, subEntries, embeddedEntries) = BuildVirtualItem(share.ShareId, safePath);
                     entries.Add((vItem, safePath, subEntries));
+                    foreach (var emb in embeddedEntries)
+                    {
+                        nextEmbeddedSubs.Add((emb.SubtitleVirtualId, share.ShareId, vItem.VirtualMediaId, share.FolderRootPath, safePath, emb.TrackNumber, emb.Format, vItem.FileSizeBytes, vItem.LastModifiedUtc));
+                    }
                 }
 
                 var root = new VirtualShareRoot(share.ShareId, share.DisplayName, share.Kind, entries.Count, DateTimeOffset.UtcNow);
@@ -522,6 +528,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             lock (_builtShares)
             {
                 _builtShares = nextBuilt;
+                _builtEmbeddedSubs = nextEmbeddedSubs;
                 _catalogRevision++;
             }
 
@@ -531,6 +538,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 (IReadOnlyList<(VirtualMediaItem, string, IReadOnlyList<(Guid, string, string)>)>)s.Item3
                     .Select(e => (e.Item1, e.Item2, (IReadOnlyList<(Guid, string, string)>)e.Item3))
                     .ToList())));
+            _shareGuard.UpdateEmbeddedSubtitles(nextEmbeddedSubs);
 
             var pendingEnrich = nextBuilt
                 .SelectMany(s => s.Item3.Select(e => (e.Item1, e.Item2)))
@@ -584,7 +592,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
         return ReadOnlyMemory<byte>.Empty;
     }
 
-    private (VirtualMediaItem Item, List<(Guid SubId, string SubPath, string Format)> Subs) BuildVirtualItem(Guid shareId, string filePath)
+    private (VirtualMediaItem Item, List<(Guid SubId, string SubPath, string Format)> Subs, List<(Guid SubtitleVirtualId, int TrackNumber, string Format)> EmbeddedSubs) BuildVirtualItem(Guid shareId, string filePath)
     {
         var fi = new FileInfo(filePath);
         string ext = fi.Extension.ToLowerInvariant();
@@ -621,7 +629,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         var virtualAudios = audTracks.Select(a => new VirtualAudioTrack(
@@ -636,26 +644,78 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             Title: a.Name)).ToList();
 
         var sidecarSubs = new List<(Guid, string, string)>();
+        var embeddedSubs = new List<(Guid SubtitleVirtualId, int TrackNumber, string Format)>();
         var virtualSubs = new List<VirtualSubtitleTrack>();
+        var seenSubPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string? dir = fi.DirectoryName;
             if (!string.IsNullOrEmpty(dir))
             {
+                void AddSubtitleCandidate(string candidate)
+                {
+                    if (!seenSubPaths.Add(candidate)) return;
+                    string subExt = Path.GetExtension(candidate);
+                    if (!SupportedSubtitleExtensions.Contains(subExt)) return;
+
+                    Guid subId = CreateDeterministicGuid($"sub|{virtualId:N}|{candidate.ToLowerInvariant()}");
+                    string fmt = subExt.TrimStart('.').ToLowerInvariant();
+                    string subStem = Path.GetFileNameWithoutExtension(candidate);
+                    string lang = Playback.PlaybackChapterService.InferSubtitleLanguage(subStem, baseName);
+                    string label = string.IsNullOrWhiteSpace(lang) || string.Equals(lang, "und", StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetFileName(candidate)
+                        : $"{Path.GetFileName(candidate)} ({lang.ToUpperInvariant()})";
+                    sidecarSubs.Add((subId, candidate, fmt));
+                    virtualSubs.Add(new VirtualSubtitleTrack(subId, lang, fmt, label));
+                }
+
                 foreach (string candidate in Directory.EnumerateFiles(dir, $"{baseName}*"))
                 {
-                    string subExt = Path.GetExtension(candidate);
-                    if (SupportedSubtitleExtensions.Contains(subExt))
+                    AddSubtitleCandidate(candidate);
+                }
+
+                foreach (string subFolderName in new[] { "Subs", "Subtitles" })
+                {
+                    string subDir = Path.Combine(dir, subFolderName);
+                    if (!Directory.Exists(subDir)) continue;
+
+                    // Single-movie folders commonly place "English.srt" inside Subs\; match exact stem first, or include all sidecars when the video folder holds only one video.
+                    var candidates = Directory.EnumerateFiles(subDir).Where(p => SupportedSubtitleExtensions.Contains(Path.GetExtension(p))).ToList();
+                    var matching = candidates.Where(p => Path.GetFileNameWithoutExtension(p).StartsWith(baseName, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var toAdd = matching.Count > 0
+                        ? matching
+                        : (Directory.EnumerateFiles(dir).Count(p => SupportedVideoExtensions.Contains(Path.GetExtension(p))) <= 1 ? candidates : new List<string>());
+                    foreach (string candidate in toAdd)
                     {
-                        Guid subId = CreateDeterministicGuid($"sub|{virtualId:N}|{candidate.ToLowerInvariant()}");
-                        string fmt = subExt.TrimStart('.').ToLowerInvariant();
-                        sidecarSubs.Add((subId, candidate, fmt));
-                        virtualSubs.Add(new VirtualSubtitleTrack(subId, "und", fmt, Path.GetFileName(candidate)));
+                        AddSubtitleCandidate(candidate);
                     }
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+
+        // Also expose embedded Matroska text subtitles (S_TEXT/UTF8, S_TEXT/ASS, S_TEXT/SSA) so transcoded
+        // fMP4 tiers (480p-4K) carry subtitles even when no sidecar .srt/.vtt file exists on disk.
+        if (ext is ".mkv" or ".webm")
+        {
+            try
+            {
+                var mkvTextSubs = MatroskaSubtitleExtractor.EnumerateTextSubtitleTracks(filePath);
+                foreach (var st in mkvTextSubs)
+                {
+                    Guid subId = CreateDeterministicGuid($"embsub|{virtualId:N}|{st.TrackNumber}");
+                    string lang = string.IsNullOrWhiteSpace(st.Language) ? "und" : st.Language.Trim().ToLowerInvariant();
+                    string fmtUpper = st.OutputFormat.ToUpperInvariant();
+                    string baseLabel = !string.IsNullOrWhiteSpace(st.Name)
+                        ? st.Name.Trim()
+                        : (lang != "und" ? lang.ToUpperInvariant() : $"Track {st.TrackNumber}");
+                    string label = $"{baseLabel} (Embedded {fmtUpper})";
+                    embeddedSubs.Add((subId, st.TrackNumber, st.OutputFormat));
+                    virtualSubs.Add(new VirtualSubtitleTrack(subId, lang, st.OutputFormat, label, st.IsDefault, st.IsForced, IsEmbedded: true));
+                }
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        }
 
         long estimatedBitrate = 25_000_000;
         if (duration > TimeSpan.Zero && fi.Length > 0)
@@ -788,7 +848,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
             LogoUrl: wireLogoUrl,
             ReleaseYear: releaseYear);
 
-        return (item, sidecarSubs);
+        return (item, sidecarSubs, embeddedSubs);
     }
 
     private async Task EnrichSharesInBackgroundAsync(List<(VirtualMediaItem Item, string FilePath)> targets)
@@ -824,7 +884,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                             resolvedH = (int)vp.Height;
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 string? httpPosterUrl = item.PosterUrl;
@@ -938,7 +998,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (anyChanged)
@@ -1044,7 +1104,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                         episodeStillUrl = !string.IsNullOrWhiteSpace(tmdbEp.StillPath) ? $"https://image.tmdb.org/t/p/w300{tmdbEp.StillPath}" : null;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 return new TmdbResolvedShareMetadata(
                     posterUrl,
@@ -1079,7 +1139,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 : year;
             return new TmdbResolvedShareMetadata(mPoster, mBackdrop, movieLogo, mYear);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return new TmdbResolvedShareMetadata(null, null, null, null);
     }
@@ -1156,7 +1216,7 @@ public sealed class LumexLocalShareProvider : ILocalShareCatalogProvider, IMedia
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return null;
     }

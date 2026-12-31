@@ -10,6 +10,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LumiereMediaPlayer.ViewModels
@@ -18,6 +19,13 @@ namespace LumiereMediaPlayer.ViewModels
     {
         private readonly IMusicApiService _musicApiService;
         private readonly IMusicStreamingService _musicStreamingService;
+        private readonly IUiDispatcherQueue _dispatcher = ResolveDefaultDispatcher();
+
+        private static IUiDispatcherQueue ResolveDefaultDispatcher()
+        {
+            try { if (App.Services?.GetService(typeof(IUiDispatcherQueue)) is IUiDispatcherQueue d) return d; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            return new UiDispatcherQueue();
+        }
         private readonly object _ctsLock = new();
         private CancellationTokenSource? _loadCts;
         private int _contentRequestVersion;
@@ -94,7 +102,7 @@ namespace LumiereMediaPlayer.ViewModels
         public ObservableCollection<SavedStreamingItem> LibraryTracks
         {
             get => _libraryTracks ??= new ObservableCollection<SavedStreamingItem>(
-                AppServices.StreamingLibrary.SavedItems.Where(i => i.Type == StreamingItemType.Music));
+                (App.Services?.GetService(typeof(StreamingLibraryService)) as StreamingLibraryService)?.SavedItems.Where(i => i.Type == StreamingItemType.Music) ?? []);
         }
 
         public StreamingMusicViewModel()
@@ -118,7 +126,7 @@ namespace LumiereMediaPlayer.ViewModels
         private void OnLocationRegionChanged(string newRegion)
         {
             if (string.IsNullOrWhiteSpace(newRegion) ||
-                AppServices.Settings?.Current?.UseLocationForRegion != true)
+                (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.UseLocationForRegion != true)
             {
                 return;
             }
@@ -137,10 +145,9 @@ namespace LumiereMediaPlayer.ViewModels
                 }
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(Apply);
+                _dispatcher.TryEnqueue(Apply);
             }
             else
             {
@@ -150,13 +157,13 @@ namespace LumiereMediaPlayer.ViewModels
 
         private static IMusicApiService ResolveDefaultMusicApiService()
         {
-            try { if (App.Services?.GetService(typeof(IMusicApiService)) is IMusicApiService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(IMusicApiService)) is IMusicApiService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new MusicApiService();
         }
 
         private static IMusicStreamingService ResolveDefaultMusicStreamingService()
         {
-            try { if (App.Services?.GetService(typeof(IMusicStreamingService)) is IMusicStreamingService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(IMusicStreamingService)) is IMusicStreamingService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new MusicStreamingService();
         }
 
@@ -170,11 +177,15 @@ namespace LumiereMediaPlayer.ViewModels
             {
                 if (_initialized)
                 {
-                    AppServices.Settings.Current.PreferredStreamingRegion = RegionHelper.NormalizeIsoRegion(value);
-                    AppServices.Settings.Save();
+                    var settings = App.Services?.GetService(typeof(ISettingsService)) as ISettingsService;
+                    if (settings != null)
+                    {
+                        settings.Current.PreferredStreamingRegion = RegionHelper.NormalizeIsoRegion(value);
+                        settings.Save();
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (_suppressReload) return;
 
@@ -275,7 +286,7 @@ namespace LumiereMediaPlayer.ViewModels
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             _initialized = true;
@@ -286,7 +297,7 @@ namespace LumiereMediaPlayer.ViewModels
         {
             try
             {
-                string saved = AppServices.Settings?.Current?.PreferredStreamingRegion ?? string.Empty;
+                string saved = (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.PreferredStreamingRegion ?? string.Empty;
                 if (RegionHelper.IsValidIsoRegion(saved))
                 {
                     string normalized = RegionHelper.NormalizeIsoRegion(saved);
@@ -305,7 +316,7 @@ namespace LumiereMediaPlayer.ViewModels
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (!_hasPendingRegionReload || !_initialized) return;
             _hasPendingRegionReload = false;
@@ -357,7 +368,7 @@ namespace LumiereMediaPlayer.ViewModels
                     _loadCts?.Cancel();
                     _loadCts?.Dispose();
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _loadCts = null;
             }
             IsLoading = false;
@@ -375,7 +386,7 @@ namespace LumiereMediaPlayer.ViewModels
                     _loadCts?.Cancel();
                     _loadCts?.Dispose();
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _loadCts = cts;
                 token = cts.Token;
             }
@@ -394,10 +405,9 @@ namespace LumiereMediaPlayer.ViewModels
 
         private void DispatchUi(Action action)
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(() => action());
+                _dispatcher.TryEnqueue(() => action());
             }
             else
             {
@@ -524,7 +534,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"LoadTracksAsync error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"LoadTracksAsync error: {ex.Message}");
                 if (requestVersion == _contentRequestVersion && !token.IsCancellationRequested)
                 {
                     DispatchUi(() => ErrorMessage = ex.Message);
@@ -703,7 +713,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicViewModel] LoadTrendingAsync error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicViewModel] LoadTrendingAsync error: {ex.Message}");
             }
             finally
             {
@@ -780,7 +790,7 @@ namespace LumiereMediaPlayer.ViewModels
             catch (OperationCanceledException)
             {
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new List<string>();
         }
 

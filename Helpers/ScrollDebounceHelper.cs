@@ -22,7 +22,7 @@ public static class ScrollDebounceHelper
         {
             ScrollActivityOccurred?.Invoke();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -36,7 +36,7 @@ public static class ScrollDebounceHelper
                 ClosePreviewIfActive();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void ClosePreviewIfActive()
@@ -49,6 +49,6 @@ public static class ScrollDebounceHelper
                 previewControl.ClosePreview();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

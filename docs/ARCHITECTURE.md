@@ -195,6 +195,21 @@ Copy `appsettings.json.example` to `appsettings.json` and fill in your proxy URL
 
 ---
 
+## Layer Dependency Rules & Debt Ratchet
+
+New desktop code follows the same strict one-way layering already enforced in `Lumiere.*.Streaming`:
+
+| Layer | Target / Contents | Allowed Dependencies | Forbidden |
+| :--- | :--- | :--- | :--- |
+| **Domain** | Pure models, value types, policies (`net10.0`) | BCL only | WinUI, WinRT UI, HTTP, file I/O, `AppServices` |
+| **Application** | Use cases, coordinators, ViewModels, port interfaces | Domain, `ILogger<T>`, `IUiDispatcherQueue` | `App.MainWindowInstance`, `Microsoft.UI.Xaml` controls, concrete `HttpClient` |
+| **Infrastructure** | HTTP (`IHttpClientFactory` + `ResilientHttpHandler`), Win32, D3D, storage, logging sink | Application, Domain | ViewModels, `MainWindow` |
+| **Shell / UI** | `MainWindow`, Pages, Controls, XAML, `ThemeHelper` | Application, Infrastructure, WinUI 3 | Direct unlogged swallowing of unexpected exceptions |
+
+`ArchitecturalHygieneTests.ArchitectureDebtRatchet_NeverRegresses` enforces upper-bound baselines on legacy shell coupling (`App.MainWindowInstance` in `ViewModels/`, `AppServices.` in `ViewModels/`, `Microsoft.UI.Xaml` in `ViewModels/` and `Services/`, empty `catch {}` blocks, and direct `new HttpClient` allocations). **Only ever lower those constants when removing debt** — never raise them.
+
+---
+
 ## CI/CD
 
 ### GitHub Actions (`.github/workflows/build.yml`)

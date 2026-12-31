@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Diagnostics;
 using System.Threading;
@@ -75,7 +76,7 @@ public sealed class DialogService : IDialogService
             {
                 targetRoot = App.MainWindowInstance?.Content?.XamlRoot;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         if (targetRoot == null)
@@ -119,7 +120,7 @@ public sealed class DialogService : IDialogService
             {
                 targetRoot = App.MainWindowInstance?.Content?.XamlRoot;
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         if (targetRoot == null)

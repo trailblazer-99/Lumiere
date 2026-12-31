@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -41,6 +42,13 @@ namespace LumiereMediaPlayer.Services
         /// <summary>
         /// Clears the in-memory HTTP response cache and rate-limit window (primarily for testing/refresh).
         /// </summary>
+        private static readonly IDisposable _trimToken = Helpers.MemoryTrimHelper.RegisterTrimAction(
+            "HttpHelper.ResponseCache",
+            tier =>
+            {
+                if (tier >= Helpers.MemoryTrimTier.Deep) ClearCache();
+            });
+
         public static void ClearCache()
         {
             lock (_cacheLock)
@@ -289,7 +297,7 @@ namespace LumiereMediaPlayer.Services
                     }
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
             return fallbackMs;
         }
@@ -329,6 +337,7 @@ namespace LumiereMediaPlayer.Services
 
             lock (_cacheLock)
             {
+                _ = _trimToken;
                 if (_responseCache.ContainsKey(key))
                 {
                     _cacheOrder.Remove(key);

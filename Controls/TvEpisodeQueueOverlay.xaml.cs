@@ -25,6 +25,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 {
     private readonly List<TvEpisodeQueueItem> _allEpisodeItems = new();
     private MediaItem? _currentSeries;
+    private MediaQueueOverlayKind _activeQueueKind = MediaQueueOverlayKind.None;
     private ThemeShadow? _drawerThemeShadow;
     private double _lastWindowedGlassW;
     private double _lastWindowedGlassH;
@@ -55,7 +56,8 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         this.ActualThemeChanged += (_, _) => UpdateTheming();
         this.Unloaded += (_, _) =>
         {
-            ThemeHelper.UpdateHostLiquidGlassLens(DrawerTintOverlay, false);
+            StopGlassLegibilityTimer();
+            ThemeHelper.UpdateHostLumenLens(DrawerTintOverlay, false);
             if (AppServices.PlaybackViewModel != null)
             {
                 AppServices.PlaybackViewModel.Session.StateChanged -= OnPlaybackStateChanged;
@@ -73,47 +75,60 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         if (isFullscreen)
         {
             var scheme = ThemeHelper.GetEffectiveFullscreenScheme();
-            bool isGlassy = scheme == FullscreenControlsScheme.Glassy;
+            bool isLumen = scheme == FullscreenControlsScheme.Lumen;
             bool hasVideo = AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true ||
                             App.MainWindowInstance?.IsVideoPlaybackActive == true;
 
+            Thickness fsBorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
+            double drawerOuterRadius = isLumen ? ThemeHelper.FullscreenLumenOverlayCornerRadius : 16.0;
+            double fsRadius = LumenGeometry.ComputeConcentricRadius(drawerOuterRadius, fsBorderThickness.Left);
             this.RequestedTheme = ElementTheme.Dark;
             DrawerContainer.RequestedTheme = ElementTheme.Dark;
+            DrawerContainer.CornerRadius = new CornerRadius(drawerOuterRadius);
+            if (DrawerContainer.Child is Grid drawerInnerGrid) drawerInnerGrid.CornerRadius = new CornerRadius(drawerOuterRadius);
             DrawerContainer.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
             DrawerContainer.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
-            DrawerContainer.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
+            DrawerContainer.BorderThickness = fsBorderThickness;
             ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
             if (DrawerTintOverlay != null)
             {
+                DrawerTintOverlay.CornerRadius = new CornerRadius(fsRadius);
                 DrawerTintOverlay.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                 bool enableLens = scheme != FullscreenControlsScheme.Transparent && hasVideo;
                 if (enableLens)
                 {
-                    LiquidGlassVariant drawerVariant = isGlassy ? LiquidGlassVariant.Clear : LiquidGlassVariant.Acrylic;
-                    double drawerRefraction = isGlassy ? 1.0 : 0.0;
-                    if (DrawerTintOverlay.Child is not LiquidGlassRefractionLens lens)
+                    LumenVariant drawerVariant = isLumen ? LumenVariant.Clear : LumenVariant.Acrylic;
+                    double drawerRefraction = isLumen ? 1.0 : 0.0;
+                    if (DrawerTintOverlay.Child is not LumenRefractionLens lens)
                     {
-                        lens = new LiquidGlassRefractionLens
+                        lens = new LumenRefractionLens
                         {
-                            LensCornerRadius = 16.0,
+                            LensCornerRadius = fsRadius,
                             Variant = drawerVariant,
                             BlurScale = 1.0,
                             RefractionScale = drawerRefraction,
-                            MaterializeOnActivate = isGlassy
+                            ForceDarkSmokedGlass = false,
+                            ReadabilityLift = 0.0,
+                            MinimumBlurRadiusDip = 0.0,
+                            MaterializeOnActivate = isLumen
                         };
                         DrawerTintOverlay.Child = lens;
                     }
                     else
                     {
+                        lens.LensCornerRadius = fsRadius;
                         lens.Variant = drawerVariant;
                         lens.BlurScale = 1.0;
                         lens.RefractionScale = drawerRefraction;
-                        lens.MaterializeOnActivate = isGlassy;
+                        lens.ForceDarkSmokedGlass = false;
+                        lens.ReadabilityLift = 0.0;
+                        lens.MinimumBlurRadiusDip = 0.0;
+                        lens.MaterializeOnActivate = isLumen;
                     }
                     DrawerTintOverlay.Visibility = Visibility.Visible;
                     lens.SetActive(true);
                 }
-                else if (DrawerTintOverlay.Child is LiquidGlassRefractionLens existingLens)
+                else if (DrawerTintOverlay.Child is LumenRefractionLens existingLens)
                 {
                     existingLens.SetActive(false);
                     DrawerTintOverlay.Visibility = Visibility.Collapsed;
@@ -122,6 +137,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             if (SeasonFilterComboBox != null)
             {
                 SeasonFilterComboBox.RequestedTheme = ElementTheme.Dark;
+                SeasonFilterComboBox.CornerRadius = new CornerRadius(isLumen ? 17.0 : 4.0);
                 ThemeHelper.ApplyFullscreenWhiteForegroundResources(SeasonFilterComboBox);
             }
             if (AutoplayToggle != null)
@@ -130,28 +146,42 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 ThemeHelper.ApplyFullscreenWhiteForegroundResources(AutoplayToggle);
             }
             ApplyScrollButtonTheme(ElementTheme.Dark, isFullscreen: true);
+            if (isLumen && IsOpen)
+            {
+                RefreshQueueGlassLegibility();
+                StartGlassLegibilityTimer();
+                LumenAppTextStyler.ApplyOrRestore(DrawerContainer, enable: true, isFullscreenSurface: true);
+            }
+            else
+            {
+                LumenAppTextStyler.ApplyOrRestore(DrawerContainer, enable: false, isFullscreenSurface: true);
+                StopGlassLegibilityTimer();
+                ClearQueueGlassLegibility();
+            }
         }
         else
         {
             var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
             var drawerTheme = ThemeHelper.GetEffectiveElementTheme();
-            bool isWindowedGlass = backdrop == AppThemeBackdrop.LiquidGlass;
+            bool isWindowedGlass = backdrop == AppThemeBackdrop.Lumen;
             bool forceSmoked = false;
             double readabilityLift = 0.0;
+            double minBlurDip = 0.0;
 
             if (isWindowedGlass)
             {
                 if (App.MainWindowInstance?.IsVideoPlaybackActive != true)
                 {
-                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
+                    Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LumenCaptureHost);
                 }
 
-                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                ThemeHelper.ResolveWindowedLumenPopupState(
                     DrawerContainer,
                     null,
                     out drawerTheme,
                     out forceSmoked,
-                    out readabilityLift);
+                    out readabilityLift,
+                    out minBlurDip);
                 _drawerThemeShadow ??= DrawerContainer.Shadow as ThemeShadow;
                 DrawerContainer.Shadow = null;
                 DrawerContainer.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
@@ -168,27 +198,33 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 ThemeHelper.ApplyFlyoutDropShadow(DrawerContainer);
             }
 
+            Thickness windowedBorderThickness = isWindowedGlass ? ThemeHelper.GetLumenBorderThickness() : new Thickness(1.0);
             this.RequestedTheme = drawerTheme;
             DrawerContainer.RequestedTheme = drawerTheme;
+            DrawerContainer.CornerRadius = new CornerRadius(16.0);
+            if (DrawerContainer.Child is Grid drawerInnerGrid) drawerInnerGrid.CornerRadius = new CornerRadius(16.0);
             DrawerContainer.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, drawerTheme);
-            DrawerContainer.BorderThickness = new Thickness(1.0);
+            DrawerContainer.BorderThickness = windowedBorderThickness;
             if (DrawerTintOverlay != null)
             {
+                double concentricRadius = LumenGeometry.ComputeConcentricRadius(16.0, windowedBorderThickness.Left);
+                DrawerTintOverlay.CornerRadius = new CornerRadius(concentricRadius);
                 DrawerTintOverlay.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(16.0, 1.0);
-                ThemeHelper.UpdateHostLiquidGlassLens(
+                ThemeHelper.UpdateHostLumenLens(
                     DrawerTintOverlay,
                     enable: isWindowedGlass,
                     cornerRadius: concentricRadius,
-                    explicitVariant: LiquidGlassVariant.Regular,
-                    forceDarkSmokedGlass: forceSmoked,
-                    readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    explicitVariant: LumenVariant.Clear,
+                    forceDarkSmokedGlass: false,
+                    readabilityLift: 0.0,
+                    materializeOnActivate: false,
+                    minimumBlurRadiusDip: 0.0);
             }
             if (SeasonFilterComboBox != null)
             {
                 ThemeHelper.ClearFullscreenWhiteForegroundResources(SeasonFilterComboBox);
                 SeasonFilterComboBox.RequestedTheme = drawerTheme;
+                SeasonFilterComboBox.CornerRadius = new CornerRadius(4.0);
                 SeasonFilterComboBox.ClearValue(Control.ForegroundProperty);
             }
             if (AutoplayToggle != null)
@@ -198,6 +234,18 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 AutoplayToggle.ClearValue(Control.ForegroundProperty);
             }
             ApplyScrollButtonTheme(drawerTheme, isFullscreen: false);
+            if (isWindowedGlass && IsOpen)
+            {
+                RefreshQueueGlassLegibility();
+                StartGlassLegibilityTimer();
+                LumenAppTextStyler.ApplyOrRestore(DrawerContainer, enable: true, isFullscreenSurface: false);
+            }
+            else
+            {
+                LumenAppTextStyler.ApplyOrRestore(DrawerContainer, enable: false, isFullscreenSurface: false);
+                StopGlassLegibilityTimer();
+                ClearQueueGlassLegibility();
+            }
         }
     }
 
@@ -207,18 +255,36 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             (theme == ElementTheme.Default && Application.Current?.RequestedTheme == ApplicationTheme.Light);
 
         var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
-        Brush bg = ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
+        bool useFlatGlassButton = (isFullscreen ? ThemeHelper.IsFullscreenLumenActive : backdrop == AppThemeBackdrop.Lumen) &&
+            !Services.Display.LumenVideoFrameService.IsHighContrastActive;
+        Brush bg = useFlatGlassButton
+            ? new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(22, 255, 255, 255))
+            : ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
         Brush border = ThemeHelper.GetUnifiedAcrylicBorderBrush(backdrop, isLight, elevatedOverVideo: isFullscreen);
         Brush fg = new SolidColorBrush(isLight ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White);
 
+        bool isFsLumenButtons = isFullscreen && ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
         foreach (var btn in new[] { ScrollLeftButton, ScrollRightButton })
         {
             if (btn == null) continue;
+            btn.CornerRadius = new CornerRadius(isFsLumenButtons ? 17.0 : 8.0);
             btn.Background = bg;
             btn.BorderBrush = border;
             if (btn.Content is FontIcon fi)
             {
                 fi.Foreground = fg;
+            }
+        }
+        foreach (var btn in new[] { JumpToCurrentButton, CloseButton })
+        {
+            if (btn == null) continue;
+            btn.CornerRadius = new CornerRadius(isFsLumenButtons ? 18.0 : 8.0);
+            btn.ApplyTemplate();
+            if (ThemeHelper.FindVisualChildByName<Border>(btn, "ButtonContentBackground") is { } contentBg)
+            {
+                contentBg.CornerRadius = new CornerRadius(isFsLumenButtons ? 16.0 : 7.0);
             }
         }
     }
@@ -315,7 +381,11 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         }
         if (DrawerContainer != null)
         {
-            DrawerContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
+            double viewportW = this.ActualWidth > 320 ? this.ActualWidth : (App.MainWindowInstance?.Bounds.Width ?? 1280.0);
+            double fittedMaxW = LumenGeometry.ComputeQueueDrawerMaxWidth(_allEpisodeItems.Count, viewportW);
+            DrawerContainer.MaxWidth = fittedMaxW;
+            DrawerContainer.Width = double.NaN;
+            DrawerContainer.HorizontalAlignment = HorizontalAlignment.Center;
             DrawerContainer.VerticalAlignment = VerticalAlignment.Bottom;
         }
         this.Visibility = Visibility.Visible;
@@ -351,10 +421,51 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         });
     }
 
+    private void StartGlassLegibilityTimer()
+    {
+        // Fullscreen Lumen uses static pure white ink + calibrated cinema micro-halo (zero polling needed)
+        RefreshQueueGlassLegibility();
+    }
+
+    private static void StopGlassLegibilityTimer()
+    {
+    }
+
+    private void RefreshQueueGlassLegibility()
+    {
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SeriesTitleText, true, darkInkOnBright: false, overrideForeground: true);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SeriesSubtitleText, true, darkInkOnBright: false, applyOpticalWeightBump: true, isCompactLayer: true, overrideForeground: true, isSecondaryText: true);
+        foreach (var btn in new[] { ScrollLeftButton, ScrollRightButton, JumpToCurrentButton, CloseButton })
+        {
+            if (btn?.Content is FontIcon fi)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(btn, fi, true, darkInkOnBright: false, isCompact: true);
+            }
+        }
+    }
+
+    private void ClearQueueGlassLegibility()
+    {
+        LumenLegibilityHelper.ResetCachedInk(SeriesTitleText);
+        LumenLegibilityHelper.ResetCachedInk(SeriesSubtitleText);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SeriesTitleText, false, false);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SeriesSubtitleText, false, false, applyOpticalWeightBump: true, isCompactLayer: true);
+        foreach (var btn in new[] { ScrollLeftButton, ScrollRightButton, JumpToCurrentButton, CloseButton })
+        {
+            LumenLegibilityHelper.ResetCachedInk(btn);
+            if (btn?.Content is FontIcon fi)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(btn, fi, false, false);
+            }
+        }
+    }
+
     private void CollapseDrawerOverlay()
     {
+        StopGlassLegibilityTimer();
+        ClearQueueGlassLegibility();
         this.Visibility = Visibility.Collapsed;
-        ThemeHelper.UpdateHostLiquidGlassLens(DrawerTintOverlay, false);
+        ThemeHelper.UpdateHostLumenLens(DrawerTintOverlay, false);
         App.MainWindowInstance?.RefreshFullscreenOverlayGlassActivity();
     }
 
@@ -384,7 +495,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
             if (IsOpen &&
                 !ThemeHelper.IsFullscreenPresentationActive &&
-                (AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica) == AppThemeBackdrop.LiquidGlass &&
+                (AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica) == AppThemeBackdrop.Lumen &&
                 e.NewSize.Width > 1.0 &&
                 e.NewSize.Height > 1.0 &&
                 (Math.Abs(e.NewSize.Width - _lastWindowedGlassW) > 1.0 || Math.Abs(e.NewSize.Height - _lastWindowedGlassH) > 1.0))
@@ -394,7 +505,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 UpdateTheming();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void AnimateEntrance()
@@ -425,7 +536,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     w = (float)DrawerContainer.DesiredSize.Width;
                     h = (float)DrawerContainer.DesiredSize.Height;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (w <= 0) w = 800f;
             if (h <= 0) h = 300f;
@@ -520,7 +631,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                             if (sv != null) sv.Opacity = 1.0f;
                         }
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
                 _isHiding = false;
             }
@@ -582,8 +693,13 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TvEpisodeQueueOverlay.AnimateExit] Error: {ex.Message}");
+            if (DrawerTintOverlay != null)
+            {
+                ThemeHelper.UpdateHostLumenLens(DrawerTintOverlay, enable: false);
+            }
             this.Visibility = Visibility.Collapsed;
             _isHiding = false;
+            App.MainWindowInstance?.RefreshFullscreenOverlayGlassActivity();
         }
     }
 
@@ -598,50 +714,105 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
         var queue = playback.Session.Queue;
         int currentQueueIndex = playback.Session.CurrentIndex;
 
-        // 1. Try to find parent series in consolidated library
-        var consolidated = TvShowHelper.ConsolidateVideoLibrary(MediaLibraryService.VideoTracks);
-        var parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && s.Episodes?.Any(e =>
-            e.Equals(currentTrack) ||
-            (!string.IsNullOrEmpty(e.Id) && string.Equals(e.Id, currentTrack.Id, StringComparison.Ordinal)) ||
-            (!string.IsNullOrEmpty(e.SourcePath) && string.Equals(e.SourcePath, currentTrack.SourcePath, StringComparison.OrdinalIgnoreCase))) == true);
+        bool isCurrentSeriesItem = TvShowHelper.IsSeriesEpisode(currentTrack);
+        var collectionPeers = isCurrentSeriesItem
+            ? new List<MediaItem>()
+            : TvShowHelper.GetCollectionPeers(currentTrack, MediaLibraryService.VideoTracks);
+        var queuedVideos = queue?.Where(q => q.IsVideo).ToList() ?? new List<MediaItem>();
+        _activeQueueKind = LumenGeometry.ClassifyMediaQueueOverlay(
+            currentTrack.IsVideo,
+            isCurrentSeriesItem,
+            collectionPeers.Count >= 2,
+            queuedVideos.Count > 1);
 
-        if (parentSeries == null && !string.IsNullOrWhiteSpace(currentTrack.SeriesTitle))
+        if (_activeQueueKind == MediaQueueOverlayKind.None)
         {
-            parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && string.Equals(s.Title, currentTrack.SeriesTitle, StringComparison.OrdinalIgnoreCase));
+            return;
         }
 
-        if (parentSeries == null)
+        // 1. Try to find parent series in consolidated library strictly when playing a TV episode/series.
+        MediaItem? parentSeries = null;
+        if (_activeQueueKind == MediaQueueOverlayKind.TvShowEpisodes)
         {
-            var tvInfo = TvShowHelper.ExtractTvEpisodeInfo(currentTrack);
-            if (tvInfo != null)
+            var consolidated = TvShowHelper.ConsolidateVideoLibrary(MediaLibraryService.VideoTracks);
+            parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && s.Episodes?.Any(e =>
+                e.Equals(currentTrack) ||
+                (!string.IsNullOrEmpty(e.Id) && string.Equals(e.Id, currentTrack.Id, StringComparison.Ordinal)) ||
+                (!string.IsNullOrEmpty(e.SourcePath) && string.Equals(e.SourcePath, currentTrack.SourcePath, StringComparison.OrdinalIgnoreCase))) == true);
+
+            if (parentSeries == null && !string.IsNullOrWhiteSpace(currentTrack.SeriesTitle))
             {
-                parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && string.Equals(s.Title, tvInfo.SeriesTitle, StringComparison.OrdinalIgnoreCase));
+                parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && string.Equals(s.Title, currentTrack.SeriesTitle, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (parentSeries == null)
+            {
+                var tvInfo = TvShowHelper.ExtractTvEpisodeInfo(currentTrack);
+                if (tvInfo != null)
+                {
+                    parentSeries = consolidated.FirstOrDefault(s => s.IsSeries && string.Equals(s.Title, tvInfo.SeriesTitle, StringComparison.OrdinalIgnoreCase));
+                }
             }
         }
 
         _currentSeries = parentSeries;
 
-        // 2. Build episodes list
+        // 2. Build items list cleanly differentiated by media type (TV Show vs Film Collection vs Video Folder/Queue).
         List<MediaItem> sourceEpisodes = new();
-        if (parentSeries?.Episodes != null && parentSeries.Episodes.Count > 0)
+        bool sameFolderQueue = false;
+        if (_activeQueueKind == MediaQueueOverlayKind.TvShowEpisodes)
         {
-            sourceEpisodes = parentSeries.Episodes;
+            if (parentSeries?.Episodes != null && parentSeries.Episodes.Count > 0)
+            {
+                sourceEpisodes = parentSeries.Episodes;
+            }
+            else if (queuedVideos.Count > 0)
+            {
+                string targetSeries = currentTrack.SeriesTitle ?? TvShowHelper.ExtractTvEpisodeInfo(currentTrack)?.SeriesTitle ?? string.Empty;
+                sourceEpisodes = queuedVideos.Where(q =>
+                    TvShowHelper.IsSeriesEpisode(q) &&
+                    (string.IsNullOrWhiteSpace(targetSeries) ||
+                     string.Equals(q.SeriesTitle ?? TvShowHelper.ExtractTvEpisodeInfo(q)?.SeriesTitle, targetSeries, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+            }
+            if (sourceEpisodes.Count == 0)
+            {
+                sourceEpisodes = new List<MediaItem> { currentTrack };
+            }
         }
-        else if (queue != null && queue.Count > 0 && queue.Any(q => q.IsSeries || !string.IsNullOrWhiteSpace(q.SeriesTitle) || TvShowHelper.ExtractTvEpisodeInfo(q) != null))
+        else if (_activeQueueKind == MediaQueueOverlayKind.FilmCollection)
         {
-            sourceEpisodes = queue.Where(q => q.IsSeries || !string.IsNullOrWhiteSpace(q.SeriesTitle) || TvShowHelper.ExtractTvEpisodeInfo(q) != null).ToList();
+            sourceEpisodes = collectionPeers;
         }
-        else if (currentTrack.IsSeries || currentTrack.SeasonNumber > 0 || !string.IsNullOrWhiteSpace(currentTrack.SeriesTitle) || TvShowHelper.ExtractTvEpisodeInfo(currentTrack) != null)
+        else if (queuedVideos.Count > 0)
         {
-            sourceEpisodes = new List<MediaItem> { currentTrack };
+            sourceEpisodes = queuedVideos;
+            sameFolderQueue = TvShowHelper.AreFromSameFolder(sourceEpisodes);
         }
 
-        string seriesTitle = parentSeries?.Title
-            ?? currentTrack.SeriesTitle
-            ?? TvShowHelper.ExtractTvEpisodeInfo(currentTrack)?.SeriesTitle
-            ?? currentTrack.Title;
+        string seriesTitle = _activeQueueKind switch
+        {
+            MediaQueueOverlayKind.TvShowEpisodes =>
+                parentSeries?.Title
+                ?? currentTrack.SeriesTitle
+                ?? TvShowHelper.ExtractTvEpisodeInfo(currentTrack)?.SeriesTitle
+                ?? currentTrack.Title,
+            MediaQueueOverlayKind.FilmCollection =>
+                !string.IsNullOrWhiteSpace(currentTrack.CollectionName)
+                    ? currentTrack.CollectionName!
+                    : "Film Collection",
+            _ => sameFolderQueue && !string.IsNullOrWhiteSpace(sourceEpisodes[0].SourcePath)
+                ? (System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(sourceEpisodes[0].SourcePath)!) is { Length: > 0 } dirName
+                    ? dirName
+                    : "Folder Queue")
+                : "Video Queue"
+        };
 
         SeriesTitleText.Text = seriesTitle;
+        if (QueueKindBadgeText != null)
+        {
+            QueueKindBadgeText.Text = LumenGeometry.ResolveQueueKindBadge(_activeQueueKind, sourceEpisodes.Count, sameFolderQueue);
+        }
 
         // 3. Convert to TvEpisodeQueueItems
         for (int i = 0; i < sourceEpisodes.Count; i++)
@@ -670,7 +841,14 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+
+            string? badgeOverride = _activeQueueKind switch
+            {
+                MediaQueueOverlayKind.FilmCollection => !string.IsNullOrWhiteSpace(ep.ReleaseYear) ? ep.ReleaseYear : $"#{i + 1}",
+                MediaQueueOverlayKind.VideoFolderQueue => $"#{i + 1}",
+                _ => null
+            };
 
             var item = new TvEpisodeQueueItem
             {
@@ -678,7 +856,8 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 QueueIndex = i,
                 IsCurrent = isCurrent,
                 IsWatched = isWatched,
-                WatchedPercentage = watchedPct
+                WatchedPercentage = watchedPct,
+                BadgeOverride = badgeOverride
             };
 
             _allEpisodeItems.Add(item);
@@ -686,10 +865,29 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
 
         UpdateEpisodePlaybackStates();
 
-        int seasonCount = _allEpisodeItems.Select(x => x.SeasonNumber).Distinct().Count();
-        SeriesSubtitleText.Text = seasonCount > 1
-            ? $"{seasonCount} Seasons • {_allEpisodeItems.Count} Episodes"
-            : $"{_allEpisodeItems.Count} Episodes";
+        if (_activeQueueKind == MediaQueueOverlayKind.TvShowEpisodes)
+        {
+            int seasonCount = _allEpisodeItems.Select(x => x.SeasonNumber).Distinct().Count();
+            SeriesSubtitleText.Text = seasonCount > 1
+                ? $"{seasonCount} Seasons • {_allEpisodeItems.Count} Episodes"
+                : (_allEpisodeItems.Count == 1 ? "1 Episode" : $"{_allEpisodeItems.Count} Episodes");
+        }
+        else if (_activeQueueKind == MediaQueueOverlayKind.FilmCollection)
+        {
+            string kindLabel = _allEpisodeItems.Count switch
+            {
+                2 => "Duology",
+                3 => "Trilogy",
+                _ => "Collection"
+            };
+            SeriesSubtitleText.Text = $"{_allEpisodeItems.Count} Films • {kindLabel}";
+        }
+        else
+        {
+            SeriesSubtitleText.Text = sameFolderQueue
+                ? $"{_allEpisodeItems.Count} Videos in Folder"
+                : $"{_allEpisodeItems.Count} Videos in Queue";
+        }
     }
 
     private void UpdateEpisodePlaybackStates()
@@ -729,6 +927,13 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
     {
         _isProgrammaticSeasonChange = true;
         SeasonFilterComboBox.Items.Clear();
+
+        if (_activeQueueKind != MediaQueueOverlayKind.TvShowEpisodes)
+        {
+            SeasonFilterComboBox.Visibility = Visibility.Collapsed;
+            _isProgrammaticSeasonChange = false;
+            return;
+        }
 
         var seasons = _allEpisodeItems.Select(x => x.SeasonNumber).Distinct().OrderBy(x => x).ToList();
         if (seasons.Count > 1)
@@ -889,7 +1094,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (activeIdx >= 0)
         {
@@ -899,7 +1104,7 @@ public sealed partial class TvEpisodeQueueOverlay : UserControl
             {
                 CardsScrollViewer.ChangeView(targetOffset, null, null);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 

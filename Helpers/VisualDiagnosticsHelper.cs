@@ -38,7 +38,7 @@ public static class VisualDiagnosticsHelper
                 ElementCompositionPreview.SetIsTranslationEnabled(element, true);
                 s_translationEnabledElements.AddOrUpdate(element, new object());
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return;
         }
 
@@ -49,7 +49,7 @@ public static class VisualDiagnosticsHelper
             s_translationEnabledElements.Remove(element);
             ElementCompositionPreview.SetIsTranslationEnabled(element, false);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     /// <summary>
@@ -102,7 +102,7 @@ public static class VisualDiagnosticsHelper
             {
                 visual.StopAnimation(propertyName);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -199,9 +199,11 @@ public static class VisualDiagnosticsHelper
 
     /// <summary>
     /// Validates that DirectComposition visuals on the floating swapchain container have valid
-    /// finite values and no residual non-zero offsets when returning to windowed mode.
+    /// finite values and no residual animations or scale drift. Pass <paramref name="resetOffset"/> = false
+    /// when the element is positioned via XAML <c>Margin</c>, since WinUI 3 stores Margin alignment in
+    /// <c>Visual.Offset</c> and zeroing it unconditionally teleports the element to (0, 0).
     /// </summary>
-    public static void ResetAndValidateVisualTransform(Microsoft.UI.Composition.Visual? visual)
+    public static void ResetAndValidateVisualTransform(Microsoft.UI.Composition.Visual? visual, bool resetOffset = true)
     {
         if (visual == null) return;
 
@@ -210,13 +212,17 @@ public static class VisualDiagnosticsHelper
             visual.StopAnimation("Offset");
             visual.StopAnimation("Scale");
 
-            if (float.IsNaN(visual.Offset.X) || float.IsInfinity(visual.Offset.X) ||
-                float.IsNaN(visual.Offset.Y) || float.IsInfinity(visual.Offset.Y))
+            bool offsetInvalid = float.IsNaN(visual.Offset.X) || float.IsInfinity(visual.Offset.X) ||
+                                 float.IsNaN(visual.Offset.Y) || float.IsInfinity(visual.Offset.Y);
+            if (offsetInvalid)
             {
                 Debug.WriteLine("[VisualDiagnostics] Anomaly: Visual Offset was NaN/Infinity. Resetting to Vector3.Zero.");
             }
 
-            visual.Offset = Vector3.Zero;
+            if (resetOffset || offsetInvalid)
+            {
+                visual.Offset = Vector3.Zero;
+            }
             visual.Scale = Vector3.One;
         }
         catch (Exception ex)
@@ -329,7 +335,7 @@ public static class VisualDiagnosticsHelper
                 }
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         var old = clipCache;
         clipCache = null;
@@ -341,7 +347,7 @@ public static class VisualDiagnosticsHelper
                 old.Dispose();
                 geom?.Dispose();
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 }

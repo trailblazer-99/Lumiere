@@ -88,15 +88,15 @@ public class AnimationAndMotionTests
     }
 
     [TestMethod]
-    public void GlassContainer_CleanDisposal_And_ReducedMotion()
+    public void LumenRefractionLens_CleanDisposal_And_ReducedMotion()
     {
         var projectRoot = GetProjectRoot();
-        var glassCsPath = Path.Combine(projectRoot, "Controls", "GlassContainer.cs");
-        Assert.IsTrue(File.Exists(glassCsPath), $"GlassContainer.cs must exist at {glassCsPath}");
+        var lensCsPath = Path.Combine(projectRoot, "Controls", "LumenRefractionLens.cs");
+        Assert.IsTrue(File.Exists(lensCsPath), $"LumenRefractionLens.cs must exist at {lensCsPath}");
 
-        var content = File.ReadAllText(glassCsPath);
-        Assert.IsTrue(content.Contains("ThemeHelper.IsAnimationEnabled"), "GlassContainer must check ThemeHelper.IsAnimationEnabled");
-        Assert.IsTrue(content.Contains("_specularLight.Targets.RemoveAll()"), "GlassContainer must clear light targets on dispose");
+        var content = File.ReadAllText(lensCsPath);
+        Assert.IsTrue(content.Contains("ThemeHelper.IsAnimationEnabled"), "LumenRefractionLens must check ThemeHelper.IsAnimationEnabled");
+        Assert.IsTrue(content.Contains("DisposeResources();"), "LumenRefractionLens must dispose GPU resources on unload");
     }
 
     [TestMethod]

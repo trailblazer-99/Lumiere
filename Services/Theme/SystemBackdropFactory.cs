@@ -19,7 +19,8 @@ internal static class SystemBackdropFactory
 {
     private static readonly Dictionary<string, Style> _cachedThemedMenuStyles = new();
     private static readonly SolidColorBrush s_transparentBrush = new(Colors.Transparent);
-    private static readonly SolidColorBrush s_smokedFallbackBrush = new(Microsoft.UI.ColorHelper.FromArgb(148, 16, 20, 30));
+    private static readonly SolidColorBrush s_crystalFallbackLightBrush = new(Microsoft.UI.ColorHelper.FromArgb(20, 248, 251, 255));
+    private static readonly SolidColorBrush s_crystalFallbackDarkBrush = new(Microsoft.UI.ColorHelper.FromArgb(26, 16, 18, 26));
 
     private static bool ResolveIsLight(ElementTheme effectiveTheme) => Helpers.ThemeHelper.ResolveIsLight(effectiveTheme);
 
@@ -39,9 +40,15 @@ internal static class SystemBackdropFactory
         }
 
         bool isLight = ResolveIsLight(effectiveTheme);
-        if (backdrop == AppThemeBackdrop.LiquidGlass)
+        if (backdrop == AppThemeBackdrop.Lumen)
         {
-            return CreateLiquidGlassAcrylicBrush(isLight);
+            if (!LumenVideoFrameService.IsHighContrastActive &&
+                SystemAccentProvider.IsTransparencyEnabled &&
+                LumenUiBackdropService.Instance.HasUiSnapshot)
+            {
+                return s_transparentBrush;
+            }
+            return CreateLumenAcrylicBrush(isLight);
         }
 
         return ThemeHelper.GetUnifiedAcrylicSurfaceBrush(
@@ -59,15 +66,15 @@ internal static class SystemBackdropFactory
         return ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
     }
 
-    public static Brush CreateLiquidGlassAcrylicBrush(bool isLight, double tintWeightBoost = 0.0)
+    public static Brush CreateLumenAcrylicBrush(bool isLight, double tintWeightBoost = 0.0)
     {
-        if (LiquidGlassVideoFrameService.IsHighContrastActive)
+        if (LumenVideoFrameService.IsHighContrastActive)
         {
             return new SolidColorBrush(Colors.Transparent);
         }
 
-        double passFactor = LiquidGlassVideoFrameService.Instance.PassThroughFactor;
-        double blurFactor = LiquidGlassVideoFrameService.Instance.ActiveBlurAmount / 100.0;
+        double passFactor = LumenVideoFrameService.Instance.PassThroughFactor;
+        double blurFactor = LumenVideoFrameService.Instance.ActiveBlurAmount / 100.0;
 
         if (!SystemAccentProvider.IsTransparencyEnabled)
         {
@@ -117,9 +124,9 @@ internal static class SystemBackdropFactory
         };
     }
 
-    public static LinearGradientBrush CreateLiquidGlassFresnelRimBrush(bool isLight)
+    public static LinearGradientBrush CreateLumenFresnelRimBrush(bool isLight)
     {
-        double sheen = LiquidGlassVideoFrameService.Instance.SheenFactor;
+        double sheen = LumenVideoFrameService.Instance.SheenFactor;
         var brush = new LinearGradientBrush
         {
             StartPoint = new Point(0.0, 0.0),
@@ -128,27 +135,30 @@ internal static class SystemBackdropFactory
 
         if (sheen <= 0.01)
         {
-            brush.GradientStops.Add(new GradientStop { Color = Colors.Transparent, Offset = 0.0 });
-            brush.GradientStops.Add(new GradientStop { Color = Colors.Transparent, Offset = 1.0 });
+            Color structuralHairline = isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(26, 0, 0, 0)
+                : Microsoft.UI.ColorHelper.FromArgb(32, byte.MaxValue, byte.MaxValue, byte.MaxValue);
+            brush.GradientStops.Add(new GradientStop { Color = structuralHairline, Offset = 0.0 });
+            brush.GradientStops.Add(new GradientStop { Color = structuralHairline, Offset = 1.0 });
             return brush;
         }
 
         if (isLight)
         {
-            byte topAlpha = (byte)Math.Clamp((int)Math.Round(238.0 * Math.Pow(sheen, 0.85)), 0, 240);
-            byte midAlpha = (byte)Math.Clamp((int)Math.Round(46.0 * sheen), 0, 56);
-            byte botAlpha = (byte)Math.Clamp((int)Math.Round(185.0 * Math.Pow(sheen, 0.90)), 0, 195);
+            byte topAlpha = (byte)Math.Clamp((int)Math.Round(72.0 * Math.Pow(sheen, 0.85)), 0, 84);
+            byte midAlpha = (byte)Math.Clamp((int)Math.Round(20.0 * sheen), 0, 26);
+            byte botAlpha = (byte)Math.Clamp((int)Math.Round(48.0 * Math.Pow(sheen, 0.90)), 0, 58);
             brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(topAlpha, byte.MaxValue, byte.MaxValue, byte.MaxValue), Offset = 0.0 });
             brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(midAlpha, 28, 34, 48), Offset = 0.45 });
             brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(botAlpha, byte.MaxValue, byte.MaxValue, byte.MaxValue), Offset = 1.0 });
         }
         else
         {
-            byte topAlpha = (byte)Math.Clamp((int)Math.Round(225.0 * Math.Pow(sheen, 0.85)), 0, 230);
-            byte midAlpha = (byte)Math.Clamp((int)Math.Round(68.0 * sheen), 0, 76);
-            byte botAlpha = (byte)Math.Clamp((int)Math.Round(138.0 * Math.Pow(sheen, 0.90)), 0, 145);
+            byte topAlpha = (byte)Math.Clamp((int)Math.Round(64.0 * Math.Pow(sheen, 0.85)), 0, 76);
+            byte midAlpha = (byte)Math.Clamp((int)Math.Round(16.0 * sheen), 0, 22);
+            byte botAlpha = (byte)Math.Clamp((int)Math.Round(38.0 * Math.Pow(sheen, 0.90)), 0, 48);
             brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(topAlpha, byte.MaxValue, byte.MaxValue, byte.MaxValue), Offset = 0.0 });
-            brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(midAlpha, 155, 176, 214), Offset = 0.45 });
+            brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(midAlpha, 180, 192, 212), Offset = 0.45 });
             brush.GradientStops.Add(new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(botAlpha, byte.MaxValue, byte.MaxValue, byte.MaxValue), Offset = 1.0 });
         }
 
@@ -163,9 +173,15 @@ internal static class SystemBackdropFactory
         }
 
         bool isLight = ResolveIsLight(effectiveTheme);
-        if (backdrop == AppThemeBackdrop.LiquidGlass)
+        if (backdrop == AppThemeBackdrop.Lumen)
         {
-            return CreateLiquidGlassAcrylicBrush(isLight);
+            if (!LumenVideoFrameService.IsHighContrastActive &&
+                SystemAccentProvider.IsTransparencyEnabled &&
+                LumenUiBackdropService.Instance.HasUiSnapshot)
+            {
+                return s_transparentBrush;
+            }
+            return CreateLumenAcrylicBrush(isLight);
         }
 
         return ThemeHelper.GetUnifiedAcrylicSurfaceBrush(
@@ -182,9 +198,15 @@ internal static class SystemBackdropFactory
         }
 
         bool isLight = ResolveIsLight(effectiveTheme);
-        if (backdrop == AppThemeBackdrop.LiquidGlass)
+        if (backdrop == AppThemeBackdrop.Lumen)
         {
-            return CreateLiquidGlassAcrylicBrush(isLight);
+            if (!LumenVideoFrameService.IsHighContrastActive &&
+                SystemAccentProvider.IsTransparencyEnabled &&
+                LumenUiBackdropService.Instance.HasUiSnapshot)
+            {
+                return s_transparentBrush;
+            }
+            return CreateLumenAcrylicBrush(isLight);
         }
 
         return ThemeHelper.GetUnifiedAcrylicSurfaceBrush(backdrop, isLight, forPopupOverDesktopAcrylic: false);
@@ -202,13 +224,24 @@ internal static class SystemBackdropFactory
 
     public static Brush GetPopupGlassUnderlayBrush(bool isLight, bool useSmokedCrystal)
     {
-        if (LiquidGlassUiBackdropService.Instance.HasUiSnapshot)
+        if (LumenVideoFrameService.IsHighContrastActive)
+        {
+            return new SolidColorBrush(isLight
+                ? Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 255, 255, 255)
+                : Microsoft.UI.ColorHelper.FromArgb(byte.MaxValue, 16, 16, 16));
+        }
+
+        if (!SystemAccentProvider.IsTransparencyEnabled)
+        {
+            return CreateLumenAcrylicBrush(isLight);
+        }
+
+        if (LumenUiBackdropService.Instance.HasUiSnapshot)
         {
             return s_transparentBrush;
         }
-        return useSmokedCrystal
-            ? s_smokedFallbackBrush
-            : CreateLiquidGlassAcrylicBrush(isLight);
+        _ = useSmokedCrystal;
+        return isLight ? s_crystalFallbackLightBrush : s_crystalFallbackDarkBrush;
     }
 
     public static Style CreateThemedMenuFlyoutPresenterStyle(
@@ -222,7 +255,9 @@ internal static class SystemBackdropFactory
             AppThemeBackdrop backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             bool isFs = ThemeHelper.IsFullscreenPresentationActive;
             FullscreenControlsScheme fsScheme = ThemeHelper.GetEffectiveFullscreenScheme();
-            string key = $"{backdrop}_{isFs}_{fsScheme}_{bgScb.Color}_{bgScb.Opacity:F2}_{borderScb.Color}_{borderScb.Opacity:F2}_{borderThickness.Left:F1}_{effectiveTheme}";
+            bool isHighContrast = LumenVideoFrameService.IsHighContrastActive;
+            bool isTransparency = SystemAccentProvider.IsTransparencyEnabled;
+            string key = $"{backdrop}_{isFs}_{fsScheme}_{isHighContrast}_{isTransparency}_{bgScb.Color}_{bgScb.Opacity:F2}_{borderScb.Color}_{borderScb.Opacity:F2}_{borderThickness.Left:F1}_{effectiveTheme}";
             if (_cachedThemedMenuStyles.TryGetValue(key, out var cached))
             {
                 return cached;
@@ -239,6 +274,15 @@ internal static class SystemBackdropFactory
         return BuildThemedMenuFlyoutPresenterStyle(bgBrush, borderBrush, borderThickness, effectiveTheme);
     }
 
+    internal static string ResolveMenuFlyoutBaseStyleKey(
+        AppThemeBackdrop activeBackdrop,
+        bool isFullscreenPresentationActive,
+        FullscreenControlsScheme fullscreenScheme) =>
+        (activeBackdrop == AppThemeBackdrop.Lumen ||
+         (isFullscreenPresentationActive && fullscreenScheme != FullscreenControlsScheme.Transparent))
+            ? "LumenMenuFlyoutPresenterStyle"
+            : "BaseThemedMenuFlyoutPresenterStyle";
+
     private static Style BuildThemedMenuFlyoutPresenterStyle(
         Brush bgBrush,
         Brush borderBrush,
@@ -248,7 +292,11 @@ internal static class SystemBackdropFactory
         Style style = new Style(typeof(MenuFlyoutPresenter));
         try
         {
-            string baseStyleKey = "LiquidGlassMenuFlyoutPresenterStyle";
+            AppThemeBackdrop activeBackdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
+            string baseStyleKey = ResolveMenuFlyoutBaseStyleKey(
+                activeBackdrop,
+                ThemeHelper.IsFullscreenPresentationActive,
+                ThemeHelper.GetEffectiveFullscreenScheme());
             if (Application.Current?.Resources.TryGetValue(baseStyleKey, out var baseObj) == true && baseObj is Style baseStyle)
             {
                 style.BasedOn = baseStyle;
@@ -262,13 +310,17 @@ internal static class SystemBackdropFactory
                 style.BasedOn = defStyle;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, effectiveTheme));
         style.Setters.Add(new Setter(Control.BackgroundProperty, bgBrush));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, borderBrush));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, borderThickness));
-        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8.0)));
+        double menuRadius = (ThemeHelper.IsFullscreenPresentationActive &&
+                             ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen)
+            ? ThemeHelper.FullscreenLumenMenuCornerRadius
+            : 8.0;
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(menuRadius)));
         if (ThemeHelper.ShouldUsePopupDesktopAcrylic((AppServices.Settings?.Current?.BackdropType).GetValueOrDefault(), ThemeHelper.IsFullscreenPresentationActive))
         {
             style.Setters.Add(new Setter(FlyoutHelper.MicaAutoBackdropProperty, true));

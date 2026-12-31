@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Numerics;
 using Microsoft.UI.Composition;
@@ -12,7 +13,7 @@ public sealed partial class MainWindow
     private DispatcherTimer? _hideBottomToastTimer;
     private Microsoft.UI.Xaml.Media.ThemeShadow? _bottomToastThemeShadow;
 
-    internal void ApplyBottomToastGlassyChrome(bool isOpen)
+    internal void ApplyBottomToastLumenChrome(bool isOpen)
     {
         if (BottomToastHost == null) return;
         try
@@ -20,25 +21,31 @@ public sealed partial class MainWindow
             var backdrop = (AppServices.Settings?.Current?.BackdropType).GetValueOrDefault();
             bool enable = isOpen &&
                 BottomToastHost.Visibility == Visibility.Visible &&
-                backdrop == Models.AppThemeBackdrop.LiquidGlass;
+                backdrop == Models.AppThemeBackdrop.Lumen;
 
             if (enable)
             {
                 ElementTheme effectiveTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
                 bool forceSmoked = false;
                 double readabilityLift = 0.0;
+                double minBlurDip = 0.0;
                 if (!IsFullscreenVideoActive && !IsVideoPlaybackActive)
                 {
-                    Helpers.ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                    if (!Services.Display.LumenVideoFrameService.IsHighContrastActive)
+                    {
+                        Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(LumenCaptureHost);
+                    }
+                    Helpers.ThemeHelper.ResolveWindowedLumenPopupState(
                         BottomToastHost,
                         null,
                         out effectiveTheme,
                         out forceSmoked,
-                        out readabilityLift);
+                        out readabilityLift,
+                        out minBlurDip);
                 }
                 else
                 {
-                    effectiveTheme = ElementTheme.Dark;
+                    effectiveTheme = IsFullscreenVideoActive ? ElementTheme.Dark : effectiveTheme;
                 }
 
                 if (BottomToastHost.RequestedTheme != effectiveTheme)
@@ -51,17 +58,18 @@ public sealed partial class MainWindow
                     effectiveTheme == ElementTheme.Light,
                     forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
                 BottomToastHost.BorderBrush = Helpers.ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(
+                Helpers.ThemeHelper.UpdateHostLumenLens(
                     BottomToastGlassHost,
                     true,
                     cornerRadius: 9.0,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
             }
             else
             {
-                Helpers.ThemeHelper.UpdateHostLiquidGlassLens(BottomToastGlassHost, false);
+                Helpers.ThemeHelper.UpdateHostLumenLens(BottomToastGlassHost, false);
                 if (BottomToastHost.Shadow == null)
                 {
                     BottomToastHost.Shadow = _bottomToastThemeShadow ??= new Microsoft.UI.Xaml.Media.ThemeShadow();
@@ -72,7 +80,7 @@ public sealed partial class MainWindow
                 BottomToastHost.BorderBrush = Helpers.ThemeResourceHelper.GetThemeBrush("CardStrokeColorDefaultBrush");
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void StopToastTimers()
@@ -114,7 +122,7 @@ public sealed partial class MainWindow
             _hideBottomToastTimer?.Stop();
             BottomToastHost.Visibility = Visibility.Visible;
             BottomToastHost.IsHitTestVisible = true;
-            ApplyBottomToastGlassyChrome(true);
+            ApplyBottomToastLumenChrome(true);
             if (!Helpers.ThemeHelper.IsAnimationEnabled)
             {
                 elementVisual.StopAnimation("Opacity");
@@ -155,6 +163,7 @@ public sealed partial class MainWindow
             if (BottomToastHost != null)
             {
                 _hideBottomToastTimer?.Stop();
+                Helpers.ThemeHelper.UpdateHostLumenLens(BottomToastGlassHost, false);
                 BottomToastHost.Visibility = Visibility.Visible;
                 BottomToastHost.Opacity = 1.0;
                 BottomToastHost.IsHitTestVisible = true;
@@ -181,7 +190,7 @@ public sealed partial class MainWindow
                 elementVisual.Opacity = 0f;
                 elementVisual.Offset = Vector3.Zero;
                 BottomToastHost.Visibility = Visibility.Collapsed;
-                ApplyBottomToastGlassyChrome(false);
+                ApplyBottomToastLumenChrome(false);
                 return;
             }
             ScalarKeyFrameAnimation scalarKeyFrameAnimation = compositor.CreateScalarKeyFrameAnimation();
@@ -204,7 +213,7 @@ public sealed partial class MainWindow
                     if (BottomToastHost != null && !BottomToastHost.IsHitTestVisible)
                     {
                         BottomToastHost.Visibility = Visibility.Collapsed;
-                        ApplyBottomToastGlassyChrome(false);
+                        ApplyBottomToastLumenChrome(false);
                     }
                 };
             }
@@ -216,7 +225,7 @@ public sealed partial class MainWindow
             if (BottomToastHost != null)
             {
                 BottomToastHost.Visibility = Visibility.Collapsed;
-                ApplyBottomToastGlassyChrome(false);
+                ApplyBottomToastLumenChrome(false);
             }
         }
     }

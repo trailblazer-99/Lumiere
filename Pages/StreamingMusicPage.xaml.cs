@@ -10,6 +10,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
@@ -17,6 +18,7 @@ namespace LumiereMediaPlayer.Pages
     public sealed partial class StreamingMusicPage : Page
     {
         public StreamingMusicViewModel ViewModel { get; } = AppServices.StreamingMusicViewModel;
+        private LumiereMediaPlayer.Controls.LumenPageSceneHost? _sceneHost;
 
         private CancellationTokenSource? _searchSuggestCts;
         private CancellationTokenSource? _navigationCts;
@@ -31,6 +33,15 @@ namespace LumiereMediaPlayer.Pages
             this.InitializeComponent();
             this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
             this.DataContext = this;
+            _sceneHost = new LumiereMediaPlayer.Controls.LumenPageSceneHost(
+                this,
+                PageGlassUnderlayHost,
+                () => (MainPivot?.SelectedItem as PivotItem)?.Header?.ToString() switch
+                {
+                    "Library" => LibraryGridView,
+                    "Trending" => TrendingGridView,
+                    _ => MusicGridView
+                });
             this.Unloaded += OnUnloaded;
             this.Loaded += OnControlLoadedSetup;
             ViewModel.Tracks.CollectionChanged += OnTracksCollectionChanged;
@@ -66,7 +77,11 @@ namespace LumiereMediaPlayer.Pages
 
         private void OnTracksCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
-            DispatcherQueue?.TryEnqueue(UpdateEmptyStateVisibility);
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                UpdateEmptyStateVisibility();
+                _sceneHost?.MarkDirty();
+            });
         }
 
         private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -152,9 +167,9 @@ namespace LumiereMediaPlayer.Pages
             ViewModel.Tracks.CollectionChanged -= OnTracksCollectionChanged;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.OnSurpriseMeRequested -= OnSurpriseMePicked;
-            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _searchSuggestCts = null;
-            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); } catch { }
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _navigationCts = null;
 
             if (_heroTimer != null)
@@ -167,16 +182,18 @@ namespace LumiereMediaPlayer.Pages
             if (TrendingGridView != null) TrendingGridView.ItemsSource = null;
             if (MusicGridView != null) MusicGridView.ItemsSource = null;
             if (LibraryGridView != null) LibraryGridView.ItemsSource = null;
+            _sceneHost?.Detach();
         }
 
         protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
             ViewModel.IsActiveView = false;
+            _sceneHost?.Detach();
             _heroTimer?.Stop();
-            try { ViewModel.CancelLoading(); } catch { }
-            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch { }
-            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); _searchSuggestCts = null; } catch { }
+            try { ViewModel.CancelLoading(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _navigationCts?.Cancel(); _navigationCts?.Dispose(); _navigationCts = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+            try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); _searchSuggestCts = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         protected override async void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -185,6 +202,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 base.OnNavigatedTo(e);
                 ViewModel.IsActiveView = true;
+                _sceneHost?.Attach();
 
                 _navigationCts?.Cancel();
                 _navigationCts?.Dispose();
@@ -233,7 +251,7 @@ namespace LumiereMediaPlayer.Pages
             {
                 if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
                 {
-                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch { }
+                    try { _searchSuggestCts?.Cancel(); _searchSuggestCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     string query = sender.Text ?? string.Empty;
                     ViewModel.SearchQuery = query;
                     if (string.IsNullOrWhiteSpace(query))
@@ -415,7 +433,7 @@ namespace LumiereMediaPlayer.Pages
                     TrendingHeroCarousel.SelectedIndex = (TrendingHeroCarousel.SelectedIndex + 1) % ViewModel.HeroTrendingTracks.Count;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private void OnCarouselPrevClick(object sender, RoutedEventArgs e)
@@ -547,7 +565,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = accentBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -614,7 +632,7 @@ namespace LumiereMediaPlayer.Pages
                         border.BorderBrush = defaultBrush;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
 
@@ -728,7 +746,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicPage] OnCardPlayButtonClick error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardPlayButtonClick error: {ex.Message}");
             }
         }
 
@@ -760,7 +778,7 @@ namespace LumiereMediaPlayer.Pages
         private async void OnCardSpotifyClick(object sender, RoutedEventArgs e)
         {
             try { await HandleCardPlatformClickAsync(sender, "Spotify", t => t.ExternalUrls?.Spotify); }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardSpotifyClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardSpotifyClick error: {ex.Message}"); }
         }
 
         private async void OnCardAppleMusicClick(object sender, RoutedEventArgs e)
@@ -772,7 +790,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.AppleMusic
                         : $"https://music.apple.com/{ViewModel.SelectedRegion.ToLowerInvariant()}/search?term={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardAppleMusicClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardAppleMusicClick error: {ex.Message}"); }
         }
 
         private async void OnCardYouTubeMusicClick(object sender, RoutedEventArgs e)
@@ -784,7 +802,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.YouTubeMusic
                         : $"https://music.youtube.com/search?q={Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardYouTubeMusicClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardYouTubeMusicClick error: {ex.Message}"); }
         }
 
         private async void OnCardDeezerClick(object sender, RoutedEventArgs e)
@@ -796,7 +814,7 @@ namespace LumiereMediaPlayer.Pages
                         ? t.ExternalUrls.Deezer
                         : $"https://www.deezer.com/search/{Uri.EscapeDataString(t.Name + " " + t.DisplayArtist)}");
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnCardDeezerClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnCardDeezerClick error: {ex.Message}"); }
         }
 
         private async void OnContextPlayClick(object sender, RoutedEventArgs e)
@@ -806,7 +824,7 @@ namespace LumiereMediaPlayer.Pages
                 var track = ExtractTrackFromSender(sender, out _);
                 if (track != null) await PlayTrackAsync(track);
             }
-            catch (Exception ex) { AntiGravityLogger.Log($"[StreamingMusicPage] OnContextPlayClick error: {ex.Message}"); }
+            catch (Exception ex) { LumiereDiagnosticsLogger.Log($"[StreamingMusicPage] OnContextPlayClick error: {ex.Message}"); }
         }
 
         private void OnContextWatchVideoClick(object sender, RoutedEventArgs e)
@@ -874,6 +892,7 @@ namespace LumiereMediaPlayer.Pages
                 {
                     _heroTimer?.Stop();
                 }
+                _sceneHost?.MarkDirty();
             }
             catch (Exception ex)
             {
@@ -967,7 +986,7 @@ namespace LumiereMediaPlayer.Pages
                             container.Children.Remove(holder.ShadowVisual);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     holder.ShadowVisual.Dispose();
                     holder.Shadow.Dispose();
                     border.Tag = null;

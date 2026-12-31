@@ -118,7 +118,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         bool isFullscreenVideo = ThemeHelper.IsFullscreenPresentationActive;
         if (VolumeValueText != null)
@@ -178,8 +178,8 @@ public sealed partial class TransportBar : UserControl
     public void ApplyVolumeFlyoutPresenterInstanceTheming() =>
         ApplyStyledFlyoutPresenterTheming(VolumeFlyout, new Thickness(12, 8, 12, 8), 48.0);
 
-    public void ApplyLiquidGlassTuneFlyoutTheming() =>
-        ApplyStyledFlyoutTheming(LiquidGlassTuneFlyout, new Thickness(14, 10, 14, 10), 152.0);
+    public void ApplyLumenTuneFlyoutTheming() =>
+        ApplyStyledFlyoutTheming(LumenTuneFlyout, new Thickness(14, 10, 14, 10), 152.0);
 
     private void ApplyStyledFlyoutTheming(Flyout? flyout, Thickness padding, double minHeight)
     {
@@ -196,9 +196,57 @@ public sealed partial class TransportBar : UserControl
         var effectiveTheme = isFullscreenVideo ? ElementTheme.Dark : ThemeHelper.GetEffectiveElementTheme();
         var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
 
-        Brush bgBrush = ThemeHelper.GetVolumeFlyoutBackground(backdrop, effectiveTheme, isFullscreenVideo);
+        bool isWindowedLumen = !isFullscreenVideo && backdrop == AppThemeBackdrop.Lumen;
+        FlyoutPresenter? presenter = null;
+        if (flyout.Content is FrameworkElement probeContent)
+        {
+            if (probeContent.Parent is FlyoutPresenter fp)
+            {
+                presenter = fp;
+            }
+            else
+            {
+                DependencyObject? current = probeContent;
+                while (current != null)
+                {
+                    current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+                    if (current is FlyoutPresenter p)
+                    {
+                        presenter = p;
+                        break;
+                    }
+                }
+            }
+        }
+
+        bool forceSmoked = false;
+        double readabilityLift = 0.0;
+        double minBlurDip = 0.0;
+        if (isWindowedLumen)
+        {
+            if (App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+            {
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LumenCaptureHost);
+            }
+            ThemeHelper.ResolveWindowedLumenPopupState(
+                presenter,
+                this,
+                out effectiveTheme,
+                out forceSmoked,
+                out readabilityLift,
+                out minBlurDip);
+        }
+
+        Brush bgBrush = isWindowedLumen
+            ? Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                effectiveTheme == ElementTheme.Light,
+                forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01))
+            : ThemeHelper.GetVolumeFlyoutBackground(backdrop, effectiveTheme, isFullscreenVideo);
         Brush borderBrush = ThemeHelper.GetVolumeFlyoutBorderBrush(backdrop, effectiveTheme, isFullscreenVideo);
-        var borderThickness = isFullscreenVideo ? ThemeHelper.GetFullscreenControlsBorderThickness() : new Thickness(1);
+        var borderThickness = isFullscreenVideo
+            ? ThemeHelper.GetFullscreenControlsBorderThickness()
+            : (isWindowedLumen ? ThemeHelper.GetLumenBorderThickness() : new Thickness(1));
         bool useDesktopAcrylic = ThemeHelper.ShouldUsePopupDesktopAcrylic(backdrop, isFullscreenVideo);
 
         SafeSetLocalResource("VolumeFlyoutPresenterBackground", bgBrush);
@@ -210,10 +258,6 @@ public sealed partial class TransportBar : UserControl
         {
             try
             {
-                if (!isFullscreenVideo && backdrop == AppThemeBackdrop.LiquidGlass && App.MainWindowInstance?.IsVideoPlaybackActive != true)
-                {
-                    Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LiquidGlassCaptureHost);
-                }
                 var style = new Style(typeof(FlyoutPresenter));
                 if (isFullscreenVideo &&
                     Application.Current?.Resources.TryGetValue("FullscreenFlyoutPresenterStyle", out var fsStyleObj) == true &&
@@ -222,8 +266,8 @@ public sealed partial class TransportBar : UserControl
                     style.BasedOn = fsStyle;
                 }
                 else if (!isFullscreenVideo &&
-                         backdrop == AppThemeBackdrop.LiquidGlass &&
-                         Application.Current?.Resources.TryGetValue("LiquidGlassFlyoutPresenterStyle", out var lgStyleObj) == true &&
+                         backdrop == AppThemeBackdrop.Lumen &&
+                         Application.Current?.Resources.TryGetValue("LumenFlyoutPresenterStyle", out var lgStyleObj) == true &&
                          lgStyleObj is Style lgStyle)
                 {
                     style.BasedOn = lgStyle;
@@ -265,27 +309,9 @@ public sealed partial class TransportBar : UserControl
 
         try
         {
-            FlyoutPresenter? presenter = null;
             if (flyout.Content is FrameworkElement fe)
             {
                 fe.RequestedTheme = effectiveTheme;
-                if (fe.Parent is FlyoutPresenter fp)
-                {
-                    presenter = fp;
-                }
-                else
-                {
-                    DependencyObject? current = fe;
-                    while (current != null)
-                    {
-                        current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
-                        if (current is FlyoutPresenter p)
-                        {
-                            presenter = p;
-                            break;
-                        }
-                    }
-                }
             }
 
             if (presenter != null)
@@ -312,6 +338,10 @@ public sealed partial class TransportBar : UserControl
                         rootBorder.BorderThickness = borderThickness;
                         rootBorder.CornerRadius = new CornerRadius(8);
                     }
+                    if (isWindowedLumen)
+                    {
+                        ThemeHelper.UpdatePresenterLumenRefraction(presenter, enable: true, forceSmoked, readabilityLift, minBlurDip);
+                    }
                 }
             }
         }
@@ -321,110 +351,59 @@ public sealed partial class TransportBar : UserControl
         }
     }
 
-    private bool _isUpdatingLiquidGlassSliders;
-    private bool _liquidGlassSettingsDirty;
-    private DispatcherTimer? _liquidGlassSaveDebounceTimer;
-    private DispatcherTimer? _liquidGlassNotifyCoalesceTimer;
-    private Services.Display.LiquidGlassParameterChangeKind _pendingLiquidGlassNotifyKinds;
-
-    private void SyncLiquidGlassSlidersUi()
+    private void SyncLumenPresetsUi()
     {
-        _isUpdatingLiquidGlassSliders = true;
-        try
+        var bgMode = AppServices.Settings?.Current?.LumenBackgroundMode ?? LumenBackgroundMode.Acrylic;
+        if (TuneCrystalButton != null) TuneCrystalButton.IsChecked = bgMode == LumenBackgroundMode.Acrylic;
+        if (TuneBalancedButton != null) TuneBalancedButton.IsChecked = bgMode == LumenBackgroundMode.Desktop;
+        if (TuneFrostedButton != null) TuneFrostedButton.IsChecked = bgMode == LumenBackgroundMode.LiveDesktop;
+        if (TuneMicaButton != null) TuneMicaButton.IsChecked = bgMode == LumenBackgroundMode.Mica;
+        if (TuneMicaAltButton != null) TuneMicaAltButton.IsChecked = bgMode == LumenBackgroundMode.MicaAlt;
+        if (TuneFluentButton != null) TuneFluentButton.IsChecked = bgMode == LumenBackgroundMode.Fluent;
+        if (TuneSolidButton != null) TuneSolidButton.IsChecked = bgMode == LumenBackgroundMode.Solid;
+        if (TuneCinemaButton != null) TuneCinemaButton.IsChecked = bgMode == LumenBackgroundMode.CinematicAdaptive;
+        if (LumenPresetDescText != null)
         {
-            var cur = AppServices.Settings?.Current;
-            double blur = Math.Clamp(cur?.LiquidGlassBlurAmount ?? Services.Display.LiquidGlassVideoFrameService.DefaultBlurAmount, 0.0, 100.0);
-            double refraction = Math.Clamp(cur?.LiquidGlassRefractionAmount ?? Services.Display.LiquidGlassVideoFrameService.DefaultRefractionAmount, 0.0, 100.0);
-            double passThrough = Math.Clamp(cur?.LiquidGlassPassThroughAmount ?? Services.Display.LiquidGlassVideoFrameService.DefaultPassThroughAmount, 0.0, 100.0);
-            double sheen = Math.Clamp(cur?.LiquidGlassSheenAmount ?? Services.Display.LiquidGlassVideoFrameService.DefaultSheenAmount, 0.0, 100.0);
-
-            if (LiquidGlassBlurSlider != null) LiquidGlassBlurSlider.Value = blur;
-            if (LiquidGlassBlurValueText != null) LiquidGlassBlurValueText.Text = $"{blur:0.#}";
-            if (LiquidGlassRefractionSlider != null) LiquidGlassRefractionSlider.Value = refraction;
-            if (LiquidGlassRefractionValueText != null) LiquidGlassRefractionValueText.Text = ((int)Math.Round(refraction)).ToString();
-            if (LiquidGlassPassThroughSlider != null) LiquidGlassPassThroughSlider.Value = passThrough;
-            if (LiquidGlassPassThroughValueText != null) LiquidGlassPassThroughValueText.Text = ((int)Math.Round(passThrough)).ToString();
-            if (LiquidGlassSheenSlider != null) LiquidGlassSheenSlider.Value = sheen;
-            if (LiquidGlassSheenValueText != null) LiquidGlassSheenValueText.Text = ((int)Math.Round(sheen)).ToString();
-        }
-        finally
-        {
-            _isUpdatingLiquidGlassSliders = false;
-        }
-    }
-
-    private void QueueLiquidGlassSettingsSave()
-    {
-        _liquidGlassSettingsDirty = true;
-        if (_liquidGlassSaveDebounceTimer == null)
-        {
-            _liquidGlassSaveDebounceTimer = new DispatcherTimer
+            LumenPresetDescText.Text = bgMode switch
             {
-                Interval = TimeSpan.FromMilliseconds(120)
-            };
-            _liquidGlassSaveDebounceTimer.Tick += (_, _) =>
-            {
-                _liquidGlassSaveDebounceTimer?.Stop();
-                _liquidGlassSettingsDirty = false;
-                AppServices.Settings?.SaveImmediate();
+                LumenBackgroundMode.Desktop => "Clear zero-blur refraction over your desktop wallpaper.",
+                LumenBackgroundMode.LiveDesktop => "Clear zero-blur refraction over live windows behind the app.",
+                LumenBackgroundMode.Mica => "Clear zero-blur Lumen over a native Mica (Base) shell.",
+                LumenBackgroundMode.MicaAlt => "Clear zero-blur Lumen over a deeper Mica Alt shell.",
+                LumenBackgroundMode.Fluent => "Clear zero-blur Lumen over Mica Alt + Fluent 2 Layer 1.",
+                LumenBackgroundMode.Solid => "Clear zero-blur Lumen over a pure matte window base.",
+                LumenBackgroundMode.CinematicAdaptive => "Mica Base when idle; auto-dims for cinema video playback.",
+                _ => "Clear zero-blur refraction over OS desktop acrylic."
             };
         }
-        _liquidGlassSaveDebounceTimer.Stop();
-        _liquidGlassSaveDebounceTimer.Start();
     }
 
-    private void FlushLiquidGlassSettingsSave()
+    private void FlushLumenSettingsSave()
     {
-        if (_liquidGlassNotifyCoalesceTimer != null && _liquidGlassNotifyCoalesceTimer.IsEnabled)
-        {
-            _liquidGlassNotifyCoalesceTimer.Stop();
-        }
-        if (_pendingLiquidGlassNotifyKinds != Services.Display.LiquidGlassParameterChangeKind.None)
-        {
-            var pending = _pendingLiquidGlassNotifyKinds;
-            _pendingLiquidGlassNotifyKinds = Services.Display.LiquidGlassParameterChangeKind.None;
-            Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(pending);
-        }
-
-        bool hadPendingSave = _liquidGlassSettingsDirty;
-        if (_liquidGlassSaveDebounceTimer != null && _liquidGlassSaveDebounceTimer.IsEnabled)
-        {
-            _liquidGlassSaveDebounceTimer.Stop();
-            hadPendingSave = true;
-        }
-        if (hadPendingSave)
-        {
-            _liquidGlassSettingsDirty = false;
-            AppServices.Settings?.SaveImmediate();
-        }
+        // Presets persist immediately on click via SaveImmediate().
     }
 
-    private void OnLiquidGlassTuneFlyoutOpening(object? sender, object? e)
+    private void OnLumenTuneFlyoutOpening(object? sender, object? e)
     {
         try
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         bool isFullscreenVideo = ThemeHelper.IsFullscreenPresentationActive;
         Brush? whiteBrush = isFullscreenVideo ? ThemeHelper.GetFullscreenWhiteBrush() : null;
 
-        static void ApplyLabelTheme(TextBlock? tb, Brush? fsBrush)
+        if (LumenPresetHeaderText != null)
         {
-            if (tb == null) return;
-            if (fsBrush != null) tb.Foreground = fsBrush;
-            else tb.ClearValue(TextBlock.ForegroundProperty);
+            if (whiteBrush != null) LumenPresetHeaderText.Foreground = whiteBrush;
+            else LumenPresetHeaderText.ClearValue(TextBlock.ForegroundProperty);
         }
-
-        ApplyLabelTheme(LiquidGlassBlurLabel, whiteBrush);
-        ApplyLabelTheme(LiquidGlassBlurValueText, whiteBrush);
-        ApplyLabelTheme(LiquidGlassRefractionLabel, whiteBrush);
-        ApplyLabelTheme(LiquidGlassRefractionValueText, whiteBrush);
-        ApplyLabelTheme(LiquidGlassPassThroughLabel, whiteBrush);
-        ApplyLabelTheme(LiquidGlassPassThroughValueText, whiteBrush);
-        ApplyLabelTheme(LiquidGlassSheenLabel, whiteBrush);
-        ApplyLabelTheme(LiquidGlassSheenValueText, whiteBrush);
+        if (LumenPresetDescText != null)
+        {
+            if (whiteBrush != null) LumenPresetDescText.Foreground = whiteBrush;
+            else LumenPresetDescText.ClearValue(TextBlock.ForegroundProperty);
+        }
 
         if (sender is Flyout f && f.Content is FrameworkElement fe)
         {
@@ -434,77 +413,59 @@ public sealed partial class TransportBar : UserControl
         {
             ThemeHelper.StartFullscreenPopupWatcher();
         }
-        ApplyLiquidGlassTuneFlyoutTheming();
-        SyncLiquidGlassSlidersUi();
+        ApplyLumenTuneFlyoutTheming();
+        SyncLumenPresetsUi();
     }
 
-    private void OnLiquidGlassTuneFlyoutOpened(object? sender, object? e)
+    private void OnLumenTuneFlyoutOpened(object? sender, object? e)
     {
-        ApplyStyledFlyoutPresenterTheming(LiquidGlassTuneFlyout, new Thickness(14, 10, 14, 10), 152.0);
-        EnsureSliderHaloUnclipped(LiquidGlassBlurSlider);
-        EnsureSliderHaloUnclipped(LiquidGlassRefractionSlider);
-        EnsureSliderHaloUnclipped(LiquidGlassPassThroughSlider);
-        EnsureSliderHaloUnclipped(LiquidGlassSheenSlider);
+        ApplyStyledFlyoutPresenterTheming(LumenTuneFlyout, new Thickness(14, 12, 14, 12), 146.0);
         ThemeHelper.ProcessFullscreenPopups();
+        var dq = DispatcherQueue ?? Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        dq?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (LumenTuneFlyout?.IsOpen == true)
+            {
+                ApplyStyledFlyoutPresenterTheming(LumenTuneFlyout, new Thickness(14, 12, 14, 12), 146.0);
+                ThemeHelper.ProcessFullscreenPopups();
+            }
+        });
     }
 
-    private void ApplyLiquidGlassTuneSliderChange(
-        RangeBaseValueChangedEventArgs e,
-        TextBlock? valueText,
-        bool useOneDecimal,
-        Services.Display.LiquidGlassParameterChangeKind changeKind,
-        Action<double> applySetting)
+    private void OnLumenPresetTuneClick(object sender, RoutedEventArgs e)
     {
-        if (_isUpdatingLiquidGlassSliders || LiquidGlassTuneFlyout?.IsOpen != true || Math.Abs(e.OldValue - e.NewValue) < 0.001)
+        if (LumenTuneFlyout?.IsOpen != true || sender is not FrameworkElement { Tag: string tag })
         {
             return;
         }
 
-        double val = Math.Clamp(e.NewValue, 0.0, 100.0);
-        if (valueText != null)
+        LumenBackgroundMode nextMode = tag switch
         {
-            valueText.Text = useOneDecimal ? $"{val:0.#}" : ((int)Math.Round(val)).ToString();
-        }
+            "Desktop" => LumenBackgroundMode.Desktop,
+            "LiveDesktop" => LumenBackgroundMode.LiveDesktop,
+            "Mica" => LumenBackgroundMode.Mica,
+            "MicaAlt" => LumenBackgroundMode.MicaAlt,
+            "Fluent" => LumenBackgroundMode.Fluent,
+            "Solid" => LumenBackgroundMode.Solid,
+            "CinematicAdaptive" => LumenBackgroundMode.CinematicAdaptive,
+            _ => LumenBackgroundMode.Acrylic
+        };
+
         if (AppServices.Settings?.Current != null)
         {
-            applySetting(val);
-            _pendingLiquidGlassNotifyKinds |= changeKind;
-            if (_liquidGlassNotifyCoalesceTimer == null)
+            AppServices.Settings.Current.LumenBackgroundMode = nextMode;
+            AppServices.Settings.SaveImmediate();
+            AppServices.SettingsViewModel?.Appearance?.SyncLumenFromSettings();
+            Services.Display.LumenVideoFrameService.Instance.NotifyParametersChanged(
+                Services.Display.LumenParameterChangeKind.All);
+            if (AppServices.Settings.Current.BackdropType == AppThemeBackdrop.Lumen)
             {
-                _liquidGlassNotifyCoalesceTimer = new DispatcherTimer
-                {
-                    Interval = TimeSpan.FromMilliseconds(16)
-                };
-                _liquidGlassNotifyCoalesceTimer.Tick += (_, _) =>
-                {
-                    _liquidGlassNotifyCoalesceTimer?.Stop();
-                    var kinds = _pendingLiquidGlassNotifyKinds;
-                    _pendingLiquidGlassNotifyKinds = Services.Display.LiquidGlassParameterChangeKind.None;
-                    if (kinds != Services.Display.LiquidGlassParameterChangeKind.None)
-                    {
-                        Services.Display.LiquidGlassVideoFrameService.Instance.NotifyParametersChanged(kinds);
-                    }
-                };
+                App.MainWindowInstance?.RefreshLumenBackgroundMode();
             }
-            if (!_liquidGlassNotifyCoalesceTimer.IsEnabled)
-            {
-                _liquidGlassNotifyCoalesceTimer.Start();
-            }
-            QueueLiquidGlassSettingsSave();
+            RefreshTheme();
         }
+        SyncLumenPresetsUi();
     }
-
-    private void OnLiquidGlassBlurSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e) =>
-        ApplyLiquidGlassTuneSliderChange(e, LiquidGlassBlurValueText, useOneDecimal: true, Services.Display.LiquidGlassParameterChangeKind.Blur, val => AppServices.Settings.Current.LiquidGlassBlurAmount = val);
-
-    private void OnLiquidGlassRefractionSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e) =>
-        ApplyLiquidGlassTuneSliderChange(e, LiquidGlassRefractionValueText, useOneDecimal: false, Services.Display.LiquidGlassParameterChangeKind.Refraction, val => AppServices.Settings.Current.LiquidGlassRefractionAmount = val);
-
-    private void OnLiquidGlassPassThroughSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e) =>
-        ApplyLiquidGlassTuneSliderChange(e, LiquidGlassPassThroughValueText, useOneDecimal: false, Services.Display.LiquidGlassParameterChangeKind.PassThrough, val => AppServices.Settings.Current.LiquidGlassPassThroughAmount = val);
-
-    private void OnLiquidGlassSheenSliderValueChanged(object sender, RangeBaseValueChangedEventArgs e) =>
-        ApplyLiquidGlassTuneSliderChange(e, LiquidGlassSheenValueText, useOneDecimal: false, Services.Display.LiquidGlassParameterChangeKind.Sheen, val => AppServices.Settings.Current.LiquidGlassSheenAmount = val);
 
 
     private void OnVolumeValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -554,12 +515,26 @@ public sealed partial class TransportBar : UserControl
         var themeBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush")
             ?? new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeHelper.GetAccentPalette(AppServices.Settings?.Current?.AccentColor ?? AccentColorOption.SystemDefault).Default);
 
+        bool isLumenIconChrome = IsLumenIconChromeActive;
         bool isFullscreen = IsActiveFullscreenVideo;
 
         if (VolumeIcon != null)
         {
             VolumeIcon.Glyph = glyph;
-            if (isSilenced)
+            if (isLumenIconChrome)
+            {
+                bool darkInk = ResolveButtonDarkInk(VolumeButton);
+                bool disabled = VolumeButton?.IsEnabled == false;
+                Windows.UI.Color volColor = isSilenced
+                    ? Microsoft.UI.ColorHelper.FromArgb(disabled ? (byte)110 : (byte)255, 255, 86, 86)
+                    : GetLumenInkColor(darkInk, disabled);
+                VolumeIcon.Foreground = new SolidColorBrush(volColor);
+                if (_fsGlassLegibilityActive)
+                {
+                    LumenLegibilityHelper.ApplyIconMicroHalo(VolumeButton, VolumeIcon, enable: true, darkInk, overrideGlyphColor: volColor, isDisabled: disabled);
+                }
+            }
+            else if (isSilenced)
             {
                 VolumeIcon.Foreground = criticalBrush;
             }
@@ -571,7 +546,19 @@ public sealed partial class TransportBar : UserControl
         if (FlyoutVolumeIcon != null)
         {
             FlyoutVolumeIcon.Glyph = glyph;
-            if (isSilenced)
+            if (isLumenIconChrome)
+            {
+                bool darkInk = ResolveButtonDarkInk(FlyoutVolumeButton);
+                Windows.UI.Color flyoutVolColor = isSilenced
+                    ? Microsoft.UI.ColorHelper.FromArgb(255, 255, 86, 86)
+                    : GetLumenInkColor(darkInk, isDisabled: false);
+                FlyoutVolumeIcon.Foreground = new SolidColorBrush(flyoutVolColor);
+                if (_fsGlassLegibilityActive && VolumeFlyout?.IsOpen == true)
+                {
+                    LumenLegibilityHelper.ApplyIconMicroHalo(FlyoutVolumeButton, FlyoutVolumeIcon, enable: true, darkInk, overrideGlyphColor: flyoutVolColor, isCompact: true);
+                }
+            }
+            else if (isSilenced)
             {
                 FlyoutVolumeIcon.Foreground = criticalBrush;
             }
@@ -587,20 +574,32 @@ public sealed partial class TransportBar : UserControl
             if (VolumeButton != null) ToolTipService.SetToolTip(VolumeButton, toolTipText);
             if (FlyoutVolumeButton != null) ToolTipService.SetToolTip(FlyoutVolumeButton, isSilenced ? "Unmute" : "Mute");
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+    }
+
+    private static void SetExclusiveToggleCheck(System.Collections.Generic.IList<MenuFlyoutItemBase>? items, ToggleMenuFlyoutItem selected)
+    {
+        if (items == null) return;
+        foreach (var item in items)
+        {
+            if (item is ToggleMenuFlyoutItem toggle)
+            {
+                toggle.IsChecked = ReferenceEquals(toggle, selected);
+            }
+        }
     }
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
     {
-        if (sender is RadioMenuFlyoutItem radioItem && radioItem.Tag is string speedStr &&
+        if (sender is ToggleMenuFlyoutItem toggleItem && toggleItem.Tag is string speedStr &&
             double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double speed))
         {
             try
             {
                 AppServices.Playback.MediaPlayer.PlaybackRate = speed;
-                radioItem.IsChecked = true;
+                SetExclusiveToggleCheck(MenuSpeedSubItem?.Items, toggleItem);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else if (sender is MenuFlyoutItem item && item.Tag is string speedStr2 &&
             double.TryParse(speedStr2, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double speed2))
@@ -609,7 +608,7 @@ public sealed partial class TransportBar : UserControl
             {
                 AppServices.Playback.MediaPlayer.PlaybackRate = speed2;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -630,7 +629,7 @@ public sealed partial class TransportBar : UserControl
                 presetRow.ColumnSpacing = 16;
 
                 var presetPanel = new StackPanel { Spacing = 4 };
-                presetPanel.Children.Add(new TextBlock { Text = "Equaliser Preset", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 });
+                presetPanel.Children.Add(new TextBlock { Text = "Equalizer Preset", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 });
                 var presetCombo = new ComboBox
                 {
                     ItemsSource = Enum.GetValues(typeof(EqualizerPreset)),
@@ -760,13 +759,12 @@ public sealed partial class TransportBar : UserControl
 
                 var dialog = new ContentDialog
                 {
-                    Title = "Equaliser & Reverb Environment",
+                    Title = "Equalizer & Reverb Environment",
                     Content = stack,
                     PrimaryButtonText = "Save",
                     CloseButtonText = "Cancel",
                     XamlRoot = this.XamlRoot ?? App.MainWindowContent?.XamlRoot,
-                    RequestedTheme = ThemeHelper.GetEffectiveElementTheme(),
-                    CornerRadius = new CornerRadius(8)
+                    RequestedTheme = ThemeHelper.GetEffectiveElementTheme()
                 };
                 ThemeHelper.ApplyThemeToContentDialog(dialog);
 
@@ -799,7 +797,7 @@ public sealed partial class TransportBar : UserControl
                 {
                     await MediaFlyoutHelper.ShowDialogSafeAsync(dialog);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             catch (Exception ex)
             {
@@ -830,7 +828,7 @@ public sealed partial class TransportBar : UserControl
                 picker.Show(new Windows.Foundation.Rect(100, 100, 10, 10));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
 
@@ -868,13 +866,11 @@ public sealed partial class TransportBar : UserControl
                                 ApplyDarkThemeToMenuItem(AudioDevicesSubItem);
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     });
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             finally
             {
                 _isRefreshingAudioDevices = false;
@@ -926,7 +922,7 @@ public sealed partial class TransportBar : UserControl
             {
                 defaultDeviceId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             DeviceInformation? defaultDevice = null;
             if (!string.IsNullOrEmpty(defaultDeviceId))
@@ -1100,7 +1096,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (AudioMenuFlyout == null) return;
 
@@ -1135,10 +1131,9 @@ public sealed partial class TransportBar : UserControl
                 var track = tracks[i];
                 var name = MediaTrackFormatHelper.FormatAudioTrack(track, i);
 
-                var trackItem = new RadioMenuFlyoutItem
+                var trackItem = new ToggleMenuFlyoutItem
                 {
                     Text = name,
-                    GroupName = "AudioTrackGroup",
                     IsChecked = !hasExtTrackActive && (i == selectedIndex)
                 };
 
@@ -1146,6 +1141,11 @@ public sealed partial class TransportBar : UserControl
                 {
                     try
                     {
+                        SetExclusiveToggleCheck(AudioMenuFlyout.Items, trackItem);
+                        if (playback is LumiereMediaPlayer.Services.PlaybackSession ps)
+                        {
+                            ps.MarkUserSelectedAudioTrack(playbackItem);
+                        }
                         await playback.SetExternalAudioTrackAsync(null);
                         tracks.SelectedIndex = index;
                     }
@@ -1170,16 +1170,16 @@ public sealed partial class TransportBar : UserControl
                 foreach (var extTrack in externalAudio)
                 {
                     var capturedTrack = extTrack;
-                    var extItem = new RadioMenuFlyoutItem
+                    var extItem = new ToggleMenuFlyoutItem
                     {
                         Text = extTrack.DisplayName,
-                        GroupName = "AudioTrackGroup",
                         IsChecked = hasExtTrackActive && string.Equals(activeExtPath, extTrack.FilePath, StringComparison.OrdinalIgnoreCase)
                     };
                     extItem.Click += async (s, args) =>
                     {
                         try
                         {
+                            SetExclusiveToggleCheck(AudioMenuFlyout.Items, extItem);
                             await playback.SetExternalAudioTrackAsync(capturedTrack.FilePath);
                         }
                         catch (Exception ex)

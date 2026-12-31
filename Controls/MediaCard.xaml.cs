@@ -1,3 +1,4 @@
+using System;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using Microsoft.UI.Composition;
@@ -66,7 +67,7 @@ public sealed partial class MediaCard : UserControl
 
     private void RefreshLocationBindings()
     {
-        try { this.Bindings?.Update(); } catch { }
+        try { this.Bindings?.Update(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public bool IsSelected
@@ -122,7 +123,7 @@ public sealed partial class MediaCard : UserControl
         }
         UpdateDisplayImage();
         UpdateLogoVisuals();
-        try { this.Bindings?.Update(); } catch { }
+        try { this.Bindings?.Update(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnCardOrientationPropertyChanged(CardOrientation newOrientation)
@@ -139,7 +140,7 @@ public sealed partial class MediaCard : UserControl
         }
         UpdateDisplayImage();
         UpdateLogoVisuals();
-        try { this.Bindings?.Update(); } catch { }
+        try { this.Bindings?.Update(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public Visibility LocationRepVisibility => VisibilityHelper.FromBoolean(!string.IsNullOrWhiteSpace(LocationRep) || (Item?.HasLocationRep == true));
@@ -383,7 +384,7 @@ public sealed partial class MediaCard : UserControl
                 CardPlaceholderIcon.Visibility = (src == null) ? Visibility.Visible : Visibility.Collapsed;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void UpdateLogoVisuals()
@@ -417,7 +418,7 @@ public sealed partial class MediaCard : UserControl
                 if (InCardTypographyContainer != null) InCardTypographyContainer.Visibility = Visibility.Collapsed;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public FrameworkElement TitleContainerElement => TitleContainer;
@@ -564,10 +565,10 @@ public sealed partial class MediaCard : UserControl
                         var visual = ElementCompositionPreview.GetElementVisual(PosterImageElement);
                         if (visual != null) visual.Clip = null;
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
-                try { _imageClip.Geometry?.Dispose(); } catch { }
-                try { _imageClip.Dispose(); } catch { }
+                try { _imageClip.Geometry?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                try { _imageClip.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 _imageClip = null;
             }
             if (PosterImageElement != null)
@@ -616,14 +617,14 @@ public sealed partial class MediaCard : UserControl
             visual.Clip = clip;
             _imageClip = clip;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private static void DisposeCompositionObject<T>(ref T? obj) where T : class, IDisposable
     {
         if (obj != null)
         {
-            try { obj.Dispose(); } catch { }
+            try { obj.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             obj = null;
         }
     }
@@ -642,7 +643,7 @@ public sealed partial class MediaCard : UserControl
             DisposeCompositionObject(ref _springAnimation);
             DisposeCompositionObject(ref _liftSpringAnimation);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void InitializeShadow()
@@ -672,7 +673,7 @@ public sealed partial class MediaCard : UserControl
 
             ElementCompositionPreview.SetElementChildVisual(ShadowHost, _shadowVisual);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void AnimateShadow(double targetOpacity, float targetOffsetZ, float targetBlurRadius = 16f)
@@ -708,7 +709,7 @@ public sealed partial class MediaCard : UserControl
             blurAnim.Duration = TimeSpan.FromMilliseconds(200);
             _dropShadow.StartAnimation("BlurRadius", blurAnim);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public double CardWidth
@@ -778,7 +779,7 @@ public sealed partial class MediaCard : UserControl
                 {
                     AlbumArtBackground.Background = new SolidColorBrush(ThemeHelper.GetAccentColor(AppServices.Settings.Current.AccentColor));
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
     }
@@ -889,7 +890,7 @@ public sealed partial class MediaCard : UserControl
 
             TryStartPreviewDwell();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -932,7 +933,7 @@ public sealed partial class MediaCard : UserControl
                 _isDwellSuppressedUntilExit = true;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerExited(object sender, PointerRoutedEventArgs e)
@@ -966,7 +967,7 @@ public sealed partial class MediaCard : UserControl
             AnimateHoverLift(0.0f);
             AnimateShadow(0.0, 4f, 16f);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -980,7 +981,7 @@ public sealed partial class MediaCard : UserControl
             AnimateHoverLift(1.0f);
             AnimateShadow(0.35, 6f, 12f);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -996,7 +997,7 @@ public sealed partial class MediaCard : UserControl
                 var pt = e.GetCurrentPoint(this).Position;
                 isInside = pt.X >= 0 && pt.X <= ActualWidth && pt.Y >= 0 && pt.Y <= ActualHeight;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (isInside && _isHovered)
             {
@@ -1011,7 +1012,7 @@ public sealed partial class MediaCard : UserControl
                 AnimateShadow(0.0, 4f, 16f);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
@@ -1032,7 +1033,7 @@ public sealed partial class MediaCard : UserControl
             AnimateHoverLift(0.0f);
             AnimateShadow(0.0, 4f, 16f);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
@@ -1053,7 +1054,7 @@ public sealed partial class MediaCard : UserControl
             AnimateHoverLift(0.0f);
             AnimateShadow(0.0, 4f, 16f);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPreviewDwellTimerTick(object? sender, object e)
@@ -1140,7 +1141,7 @@ public sealed partial class MediaCard : UserControl
             artVisual.StartAnimation("Scale", _springAnimation);
             selectionVisual?.StartAnimation("Scale", _springAnimation);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void AnimateHoverLift(float targetLiftY)
@@ -1181,6 +1182,6 @@ public sealed partial class MediaCard : UserControl
             artVisual.StartAnimation("Offset", _liftSpringAnimation);
             selectionVisual?.StartAnimation("Offset", _liftSpringAnimation);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

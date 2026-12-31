@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -68,7 +69,7 @@ internal static class PreviewPlaybackCoordinator
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     internal static async Task<PreviewMediaSourceResult> CreateMediaSourceForPathAsync(string path, CancellationToken ct)

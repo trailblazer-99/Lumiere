@@ -187,3 +187,17 @@ Open the [Azure Portal](https://portal.azure.com/), find your Function App, and 
    "UseProxy": true,
    "ProxyBaseUrl": "https://lumiere-proxy.azurewebsites.net/api"
    ```
+
+---
+
+## Security & Threat Model (`X-Lumiere-App-Token`)
+
+- **What `X-Lumiere-App-Token` protects against:** Stops unauthenticated internet scanners, random bots, and accidental cross-origin requests from hitting upstream quotas. Verified with constant-time comparison (`CryptographicOperations.FixedTimeEquals`) and fails closed (`401`) when `APP_TOKEN` is unset.
+- **What it does *not* protect against:** Any shared secret shipped inside a desktop client binary can be extracted by a determined reverse-engineer. Treat `X-Lumiere-App-Token` as an **abuse-friction token**, not cryptographic user authentication.
+- **Mitigations already enforced in [LumiereProxy.cs](file:///V:/Projects/Lumiere/LumiereProxy/LumiereProxy.cs):**
+  - All third-party API keys (`TMDB_API_KEY`, `WATCHMODE_API_KEY`, `GEMINI_API_KEY`, `MUSIC_CLIENT_ID`, `SPOTIFY_*`, `YOUTUBE_API_KEY`, `TIDAL_*`, `DISCOGS_TOKEN`, `GENIUS_ACCESS_TOKEN`) stay strictly server-side in Azure App Settings.
+  - Client-supplied `api_key`, `apiKey`, and `key` query parameters are stripped before forwarding.
+  - Strict route allowlists (`musicapi` public `search`/`isrc/*`, `gemini` `:generateContent`, `youtube` `search`/`videos`), path-traversal / backslash / control-char / scheme-injection (`://`, `//`) blocking (`400`), `1 MB` request body cap (`413`), and `8 MB` response body cap (`502`).
+  - Per-IP fixed-window rate limiting (`gemini`: 20/min, `lumex_pair`: 20/min, `lumex_ice`: 30/min, general: 180/min → `429`).
+  - Optional unconfigured providers fast-skip with `412 Precondition Failed` instead of leaking stack traces or hitting upstream APIs.
+- **Scale-out caveat (Phase 4 trigger):** `_rateBuckets` and OAuth token caches live in-memory per Function App instance. On a single Consumption/Flex instance this is sufficient; when scaling across multiple instances or handling higher public traffic, move rate-limit counters to Azure Table Storage / Redis or place Azure API Management / Cloudflare WAF rules in front of the Function App.

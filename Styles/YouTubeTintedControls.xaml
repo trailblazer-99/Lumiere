@@ -1,0 +1,140 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Bright YouTube-crimson optical glass overrides scoped strictly to YouTubeTintedSection* flyout subsections.
+         Never merged into Application.Current.Resources; switches automatically under High Contrast. -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="#D8C61010" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="#80FF9494" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBgBrush" Color="#668A0808" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBorderBrush" Color="#66FFA8A8" />
+            <SolidColorBrush x:Key="YouTubeTintedDividerBrush" Color="#3DFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeTintedPrimaryTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeTintedSubTextBrush" Color="#FFFFE5E5" />
+            <SolidColorBrush x:Key="ComboBoxBackground" Color="#668A0808" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#80A60C0C" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#99BA1010" />
+            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ComboBoxForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="#FFFFE5E5" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#73FF2A2A" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#99E60000" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonBackground" Color="#668A0808" />
+            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#80A60C0C" />
+            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#99BA1010" />
+            <SolidColorBrush x:Key="ButtonBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ButtonForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextControlBackground" Color="#668A0808" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#80A60C0C" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#99BA1010" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#FFFFB8B8" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FFFF3B3B" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchHeaderForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FFFFE5E5" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="#D8D61414" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="#80FF9494" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBgBrush" Color="#66990A0A" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBorderBrush" Color="#66FFA8A8" />
+            <SolidColorBrush x:Key="YouTubeTintedDividerBrush" Color="#3DFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeTintedPrimaryTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeTintedSubTextBrush" Color="#FFFFE5E5" />
+            <SolidColorBrush x:Key="ComboBoxBackground" Color="#66990A0A" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#80B51010" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#99C81414" />
+            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ComboBoxForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="#FFFFE5E5" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#73FF2A2A" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#99E60000" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonBackground" Color="#66990A0A" />
+            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#80B51010" />
+            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#99C81414" />
+            <SolidColorBrush x:Key="ButtonBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ButtonForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextControlBackground" Color="#66990A0A" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#80B51010" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#99C81414" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#80FFA8A8" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#FFFFB8B8" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FFFF3B3B" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchHeaderForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FFFFE5E5" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBgBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedCellBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedPrimaryTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedSubTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxForeground" Color="{ThemeResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxForegroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="{ThemeResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxHeaderForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ButtonBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ButtonBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ButtonForeground" Color="{ThemeResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TextControlBackground" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ToggleSwitchHeaderForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

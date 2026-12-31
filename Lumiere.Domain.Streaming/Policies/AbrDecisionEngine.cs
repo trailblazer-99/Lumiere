@@ -16,7 +16,8 @@ public sealed record AbrEvaluationInput(
     bool UserOverrideDirectOverRelay,
     DateTimeOffset NowUtc,
     bool IsTransferIdle = false,
-    bool IsVariablePacingHealthy = false);
+    bool IsVariablePacingHealthy = false,
+    bool IsInStartupRamp = false);
 
 public sealed record AbrDecision(
     ActivePlaybackTier TargetTier,
@@ -40,12 +41,16 @@ public sealed class AbrDecisionEngine
     public const double VariableStepDownMargin = 0.90;
     public const double VariableStepUpBufferSeconds = 18.0;
     public const double VariableStepUpMargin = 1.45;
+    public const double StartupStepUpMargin = 1.25;
+    public static readonly TimeSpan StartupRampWindow = TimeSpan.FromSeconds(30.0);
 
     private static readonly TimeSpan DirectLowDurationRequired = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan LanDirectLowDurationRequired = TimeSpan.FromSeconds(6.0);
     private static readonly TimeSpan VariableStepDownDurationRequired = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan VariableStepUpDurationRequired = TimeSpan.FromSeconds(15.0);
     private static readonly TimeSpan StepUpCooldownAfterDrop = TimeSpan.FromSeconds(30.0);
+    private static readonly TimeSpan StartupStepUpDurationRequired = TimeSpan.FromSeconds(4.0);
+    private static readonly TimeSpan StartupDropGuard = TimeSpan.FromSeconds(8.0);
 
     private readonly IReadOnlyList<AbrProfile> _ladder;
     private long _ewmaBps;
@@ -101,15 +106,41 @@ public sealed class AbrDecisionEngine
         {
             bool switchProfile = input.CurrentTier != ActivePlaybackTier.VariableSegmented ||
                                  input.CurrentVariableProfile?.Id != lockedProfile.Id;
+            bool warnLow = false;
+            string? reason = switchProfile ? $"Locked quality to {lockedProfile.Label}." : null;
+
+            if (!switchProfile && !input.IsTransferIdle)
+            {
+                bool lockedStarved = input.BufferHealthSeconds < VariableStepDownBufferSeconds ||
+                                     (_ewmaBps > 0 && _ewmaBps < (long)(lockedProfile.TotalBps * VariableStepDownMargin));
+                if (lockedStarved)
+                {
+                    _lowConditionStartedUtc ??= input.NowUtc;
+                    if (input.NowUtc - _lowConditionStartedUtc.Value >= VariableStepDownDurationRequired)
+                    {
+                        warnLow = true;
+                        reason = $"Network ({_ewmaBps / 1_000_000.0:F1} Mbps) can't keep up with {lockedProfile.Label}.";
+                    }
+                }
+                else
+                {
+                    _lowConditionStartedUtc = null;
+                }
+            }
+            else
+            {
+                _lowConditionStartedUtc = null;
+            }
+
             return new AbrDecision(
                 ActivePlaybackTier.VariableSegmented,
                 lockedProfile,
                 _ewmaBps,
                 ShouldSwitch: switchProfile && input.HostAllowsLiveTranscoding,
-                ShowLowThroughputWarning: false,
+                ShowLowThroughputWarning: warnLow,
                 ShowRelayWarning: false,
                 DirectQualityAvailableHint: false,
-                StatusReason: switchProfile ? $"Locked quality to {lockedProfile.Label}." : null);
+                StatusReason: reason);
         }
 
         // Auto mode evaluation
@@ -145,7 +176,11 @@ public sealed class AbrDecisionEngine
                     {
                         _lowConditionStartedUtc = null;
                         _lastStepDownUtc = input.NowUtc;
-                        var fallbackProfile = PlaybackTierSelector.PickBestVariableProfile(_ewmaBps);
+                        // Never pick a Variable fallback rung whose bitrate exceeds the source bitrate we just starved on.
+                        long cappedBps = input.SourceBitrateBps > 0
+                            ? Math.Max(1L, Math.Min(_ewmaBps, (long)(input.SourceBitrateBps * 0.90)))
+                            : _ewmaBps;
+                        var fallbackProfile = PlaybackTierSelector.PickBestVariableProfile(cappedBps);
                         return new AbrDecision(
                             ActivePlaybackTier.VariableSegmented,
                             fallbackProfile,
@@ -214,32 +249,43 @@ public sealed class AbrDecisionEngine
                     StatusReason: $"Stepped down to {target.Label} to protect playback buffer.");
             }
 
+            bool floorStruggling = currentIndex == 0 &&
+                                   !input.IsTransferIdle &&
+                                   (input.BufferHealthSeconds < 3.0 ||
+                                    (_ewmaBps > 0 && _ewmaBps < (long)(currentProfile.TotalBps * VariableStepDownMargin)));
             return new AbrDecision(
                 ActivePlaybackTier.VariableSegmented,
                 currentProfile,
                 _ewmaBps,
                 ShouldSwitch: false,
-                ShowLowThroughputWarning: currentIndex == 0 && input.BufferHealthSeconds < 3.0,
+                ShowLowThroughputWarning: floorStruggling,
                 ShowRelayWarning: false,
                 DirectQualityAvailableHint: false,
-                StatusReason: null);
+                StatusReason: floorStruggling
+                    ? $"Network ({_ewmaBps / 1_000_000.0:F1} Mbps) is struggling even at {currentProfile.Label}."
+                    : null);
         }
 
         _lowConditionStartedUtc = null;
 
-        // Conservative step-up with cooldown hysteresis to prevent Wi-Fi oscillation.
+        // Step-up hysteresis: faster ramp during the initial startup window, conservative mid-playback.
+        bool useStartupRamp = input.IsInStartupRamp;
+        TimeSpan requiredCooldown = useStartupRamp ? StartupDropGuard : StepUpCooldownAfterDrop;
+        TimeSpan requiredStepUpHold = useStartupRamp ? StartupStepUpDurationRequired : VariableStepUpDurationRequired;
+        double requiredMargin = useStartupRamp ? StartupStepUpMargin : VariableStepUpMargin;
+
         if (currentIndex < _ladder.Count - 1 &&
             !input.IsTransferIdle &&
-            input.NowUtc - _lastStepDownUtc >= StepUpCooldownAfterDrop)
+            input.NowUtc - _lastStepDownUtc >= requiredCooldown)
         {
             var nextProfile = _ladder[currentIndex + 1];
             bool canStepUp = (input.BufferHealthSeconds > VariableStepUpBufferSeconds || input.IsVariablePacingHealthy) &&
-                             _ewmaBps > (long)(nextProfile.TotalBps * VariableStepUpMargin);
+                             _ewmaBps > (long)(nextProfile.TotalBps * requiredMargin);
 
             if (canStepUp)
             {
                 _highConditionStartedUtc ??= input.NowUtc;
-                if (input.NowUtc - _highConditionStartedUtc.Value >= VariableStepUpDurationRequired)
+                if (input.NowUtc - _highConditionStartedUtc.Value >= requiredStepUpHold)
                 {
                     _highConditionStartedUtc = null;
                     return new AbrDecision(
@@ -250,7 +296,9 @@ public sealed class AbrDecisionEngine
                         ShowLowThroughputWarning: false,
                         ShowRelayWarning: false,
                         DirectQualityAvailableHint: false,
-                        StatusReason: $"Stepped up to {nextProfile.Label} after sustained headroom.");
+                        StatusReason: useStartupRamp
+                            ? $"Ramped up to {nextProfile.Label} during startup."
+                            : $"Stepped up to {nextProfile.Label} after sustained headroom.");
                 }
             }
             else

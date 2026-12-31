@@ -14,6 +14,8 @@ var host = new HostBuilder()
         {
             AllowAutoRedirect = false
         });
+        services.AddSingleton<Lumiere.Proxy.IRateLimiter, Lumiere.Proxy.InMemoryRateLimiter>();
+        services.AddSingleton<Lumiere.Proxy.IOAuthTokenStore, Lumiere.Proxy.InMemoryOAuthTokenStore>();
     })
     .Build();
 

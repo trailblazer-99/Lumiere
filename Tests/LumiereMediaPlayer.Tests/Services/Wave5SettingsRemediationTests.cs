@@ -113,6 +113,8 @@ public class Wave5SettingsRemediationTests
 
         var adaptiveSettings = new AppSettings { HdrMode = HdrMode.Auto, ToneMappingMode = ToneMappingMode.DisplayAdaptive };
         string adaptiveDesc = HdrToneMappingCoordinator.DescribeActiveVideoPipeline(adaptiveSettings, mockDm.Object, hdrPipeline: null);
+        Assert.IsTrue(adaptiveDesc.StartsWith("Native •", StringComparison.Ordinal), $"Expected Native prefix, got: {adaptiveDesc}");
+        Assert.IsFalse(adaptiveDesc.Contains("MPO", StringComparison.OrdinalIgnoreCase), $"Unexpected MPO label: {adaptiveDesc}");
         Assert.IsFalse(adaptiveDesc.Contains("when HDR plays", StringComparison.OrdinalIgnoreCase));
 
         var bt2408Settings = new AppSettings { HdrMode = HdrMode.Auto, ToneMappingMode = ToneMappingMode.Bt2408 };

@@ -27,8 +27,19 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
         string CanonicalFilePath,
         string Format);
 
+    private readonly record struct EmbeddedSubtitleEntry(
+        Guid ShareId,
+        Guid VirtualMediaId,
+        string CanonicalRootPath,
+        string CanonicalMediaPath,
+        int TrackNumber,
+        string Format,
+        long FileSizeBytes,
+        DateTimeOffset LastModifiedUtc);
+
     private volatile Dictionary<Guid, MediaEntry> _mediaMap = new();
     private volatile Dictionary<Guid, SubtitleEntry> _subtitleMap = new();
+    private volatile Dictionary<Guid, EmbeddedSubtitleEntry> _embeddedSubtitleMap = new();
     private volatile Dictionary<PeerId, TrustedPeerRecord> _peerAcls = new();
 
     public void UpdatePeerAcls(IEnumerable<TrustedPeerRecord> trustedPeers)
@@ -76,6 +87,31 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
         _subtitleMap = nextSubs;
     }
 
+    public void UpdateEmbeddedSubtitles(IEnumerable<(Guid SubtitleVirtualId, Guid ShareId, Guid VirtualMediaId, string? FolderRootPath, string MediaFilePath, int TrackNumber, string Format, long FileSizeBytes, DateTimeOffset LastModifiedUtc)> entries)
+    {
+        var nextEmbedded = new Dictionary<Guid, EmbeddedSubtitleEntry>();
+        foreach (var e in entries)
+        {
+            string normalizedRoot = string.IsNullOrWhiteSpace(e.FolderRootPath)
+                ? string.Empty
+                : NormalizeDirectoryRoot(e.FolderRootPath);
+            if (TryValidateContainedFile(e.MediaFilePath, normalizedRoot, out string safePath))
+            {
+                nextEmbedded[e.SubtitleVirtualId] = new EmbeddedSubtitleEntry(
+                    e.ShareId,
+                    e.VirtualMediaId,
+                    normalizedRoot,
+                    safePath,
+                    e.TrackNumber,
+                    e.Format,
+                    e.FileSizeBytes,
+                    e.LastModifiedUtc);
+            }
+        }
+
+        _embeddedSubtitleMap = nextEmbedded;
+    }
+
     public bool TryResolveMedia(Guid virtualMediaId, PeerId requestingPeerId, out ResolvedShareFile resolved)
     {
         if (_mediaMap.TryGetValue(virtualMediaId, out var entry) &&
@@ -103,6 +139,26 @@ public sealed class CanonicalShareGuard : ICanonicalShareResolver
 
         canonicalPath = string.Empty;
         format = string.Empty;
+        return false;
+    }
+
+    public bool TryResolveEmbeddedSubtitle(Guid subtitleVirtualId, PeerId requestingPeerId, out EmbeddedSubtitleDescriptor descriptor)
+    {
+        if (_embeddedSubtitleMap.TryGetValue(subtitleVirtualId, out var entry) &&
+            IsPeerAuthorized(requestingPeerId, entry.ShareId) &&
+            TryValidateContainedFile(entry.CanonicalMediaPath, entry.CanonicalRootPath, out string verified))
+        {
+            descriptor = new EmbeddedSubtitleDescriptor(
+                entry.VirtualMediaId,
+                verified,
+                entry.TrackNumber,
+                entry.Format,
+                entry.FileSizeBytes,
+                entry.LastModifiedUtc);
+            return true;
+        }
+
+        descriptor = null!;
         return false;
     }
 

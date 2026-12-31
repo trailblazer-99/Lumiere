@@ -77,9 +77,7 @@ public sealed partial class MainWindow
                     title = file.Name;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         else
         {
@@ -102,9 +100,7 @@ public sealed partial class MainWindow
                     album = musicProperties.Album;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (duration == TimeSpan.Zero)
         {
@@ -115,9 +111,7 @@ public sealed partial class MainWindow
         {
             fileSize = (long)(await file.GetBasicPropertiesAsync()).Size;
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         MediaItem item = new MediaItem
         {
             Id = Guid.NewGuid().ToString(),
@@ -134,9 +128,7 @@ public sealed partial class MainWindow
         {
             StorageApplicationPermissions.FutureAccessList.AddOrReplace(item.Id, file);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         await MediaLibraryService.AddTrackAsync(item);
         _playback.PlayTrack(item);
         if (kind == MediaKind.Video)
@@ -207,9 +199,7 @@ public sealed partial class MainWindow
                             }
                         }
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
             }
             if (mediaFiles.Count == 1)
@@ -271,9 +261,7 @@ public sealed partial class MainWindow
                         title = file.Name;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             else
             {
@@ -296,9 +284,7 @@ public sealed partial class MainWindow
                         album = musicProperties.Album;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             if (duration == TimeSpan.Zero)
             {
@@ -309,9 +295,7 @@ public sealed partial class MainWindow
             {
                 fileSize = (long)(await file.GetBasicPropertiesAsync()).Size;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             MediaItem mediaItem = new MediaItem
             {
                 Id = Guid.NewGuid().ToString(),
@@ -328,9 +312,7 @@ public sealed partial class MainWindow
             {
                 StorageApplicationPermissions.FutureAccessList.AddOrReplace(mediaItem.Id, file);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return mediaItem;
         }
         catch
@@ -464,9 +446,7 @@ public sealed partial class MainWindow
                             title = file.Name;
                         }
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 else
                 {
@@ -489,9 +469,7 @@ public sealed partial class MainWindow
                             album = musicProperties.Album;
                         }
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 if (duration == TimeSpan.Zero)
                 {
@@ -512,9 +490,7 @@ public sealed partial class MainWindow
                 {
                     StorageApplicationPermissions.FutureAccessList.AddOrReplace(mediaItem.Id, file);
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 mediaItems.Add(mediaItem);
                 continue;
             IL_0290:
@@ -617,9 +593,7 @@ public sealed partial class MainWindow
                 }
                 return;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         if (e.Handled)
         {
@@ -691,9 +665,7 @@ public sealed partial class MainWindow
         {
             RootGrid.ReleasePointerCapture(e.Pointer);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         if (e.Handled || !isSwiping || !AppServices.Settings.Current.EnableSwipeNavigation)
         {
             return;
@@ -791,8 +763,6 @@ public sealed partial class MainWindow
         {
             RootGrid.ReleasePointerCapture(e.Pointer);
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 }

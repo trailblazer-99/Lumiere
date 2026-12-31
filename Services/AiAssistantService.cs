@@ -1,3 +1,4 @@
+using LumiereMediaPlayer.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -101,7 +102,7 @@ public static class AiAssistantService
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return false;
     }
@@ -315,7 +316,7 @@ public static class AiAssistantService
                 return textElement.GetString();
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return null;
     }
 
@@ -381,7 +382,7 @@ public static class AiAssistantService
                     resp2?.Dispose();
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         return result;
     }
@@ -430,7 +431,7 @@ public static class AiAssistantService
                         ollamaModelReady = IsOllamaModelInstalled(tagsJson, ollamaModel, out installedOllamaModels);
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (settings.UseLocalAi)
@@ -526,7 +527,7 @@ public static class AiAssistantService
                             break;
                         }
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
             }
 
@@ -588,7 +589,7 @@ public static class AiAssistantService
                 }
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return null;
     }
 

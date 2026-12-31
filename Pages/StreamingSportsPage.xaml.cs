@@ -11,23 +11,26 @@ using LumiereMediaPlayer.ViewModels;
 
 namespace LumiereMediaPlayer.Pages
 {
-    public sealed partial class StreamingSportsPage : Page, IGlassyOverlayRefreshable
+    public sealed partial class StreamingSportsPage : Page, ILumenOverlayRefreshable
     {
         public StreamingSportsViewModel ViewModel { get; }
         private long _detailsVisibilityCallbackToken;
+        private bool _detailsModalPaused;
+        private LumiereMediaPlayer.Controls.LumenPageSceneHost? _sceneHost;
 
         public StreamingSportsPage()
         {
             ViewModel = AppServices.StreamingSportsViewModel;
             this.InitializeComponent();
+            _sceneHost = new LumiereMediaPlayer.Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => SportsContentContainer);
             this.KeyDown += OnPageKeyDown;
             this.Unloaded += OnUnloaded;
-            this.Loaded += (_, _) => RefreshDetailsOverlayGlassyChrome();
+            this.Loaded += (_, _) => RefreshDetailsOverlayLumenChrome();
             if (DetailsOverlay != null)
             {
                 _detailsVisibilityCallbackToken = DetailsOverlay.RegisterPropertyChangedCallback(
                     UIElement.VisibilityProperty,
-                    (_, _) => RefreshDetailsOverlayGlassyChrome());
+                    (_, _) => RefreshDetailsOverlayLumenChrome());
             }
             if (DetailsSheetBorder != null)
             {
@@ -51,10 +54,12 @@ namespace LumiereMediaPlayer.Pages
                 base.OnNavigatedTo(e);
                 this.KeyDown -= OnPageKeyDown;
                 this.KeyDown += OnPageKeyDown;
+                _sceneHost?.Attach();
                 await ViewModel.LoadEventsAsync();
                 DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     UpdateLeagueFilterChips();
+                    _sceneHost?.MarkDirty();
                 });
             }
             catch (Exception ex)
@@ -67,18 +72,21 @@ namespace LumiereMediaPlayer.Pages
         {
             base.OnNavigatedFrom(e);
             this.KeyDown -= OnPageKeyDown;
-            ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+            _sceneHost?.Detach();
+            ThemeHelper.UpdateHostLumenLens(DetailsPanelGlassHost, false);
+            SetDetailsModalPaused(false);
             try
             {
                 ViewModel.CancelLoading();
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             this.Unloaded -= OnUnloaded;
             this.KeyDown -= OnPageKeyDown;
+            _sceneHost?.Detach();
             if (DetailsOverlay != null && _detailsVisibilityCallbackToken != 0)
             {
                 DetailsOverlay.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _detailsVisibilityCallbackToken);
@@ -88,25 +96,41 @@ namespace LumiereMediaPlayer.Pages
             {
                 DetailsSheetBorder.SizeChanged -= OnDetailsSheetSizeChanged;
             }
-            ThemeHelper.UpdateHostLiquidGlassLens(DetailsPanelGlassHost, false);
+            ThemeHelper.UpdateHostLumenLens(DetailsPanelGlassHost, false);
+            SetDetailsModalPaused(false);
         }
 
-        public void RefreshGlassyOverlays() => RefreshDetailsOverlayGlassyChrome();
+        private void SetDetailsModalPaused(bool paused)
+        {
+            if (_detailsModalPaused == paused) return;
+            _detailsModalPaused = paused;
+            if (paused)
+            {
+                Services.Display.LumenUiBackdropService.Instance.IncrementInPageModalOpen();
+            }
+            else
+            {
+                Services.Display.LumenUiBackdropService.Instance.DecrementInPageModalOpen();
+            }
+        }
+
+        public void RefreshLumenOverlays() => RefreshDetailsOverlayLumenChrome();
 
         private void OnDetailsSheetSizeChanged(object sender, SizeChangedEventArgs e)
         {
             if (DetailsOverlay?.Visibility == Visibility.Visible)
             {
-                RefreshDetailsOverlayGlassyChrome();
+                RefreshDetailsOverlayLumenChrome();
             }
         }
 
-        private void RefreshDetailsOverlayGlassyChrome()
+        private void RefreshDetailsOverlayLumenChrome()
         {
             if (DetailsOverlay == null || DetailsSheetBorder == null || DetailsPanelGlassHost == null) return;
 
             bool isVisible = this.IsLoaded && DetailsOverlay.Visibility == Visibility.Visible;
-            ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+            SetDetailsModalPaused(isVisible);
+            ThemeHelper.ApplyWindowedFloatingSurfaceLumenChrome(
                 DetailsSheetBorder,
                 DetailsPanelGlassHost,
                 isVisible: isVisible,
@@ -163,7 +187,7 @@ namespace LumiereMediaPlayer.Pages
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         private async void OnMatchCardTapped(object sender, TappedRoutedEventArgs e)

@@ -19,6 +19,8 @@ public partial class HomeViewModel : ObservableObject, IDisposable
     private readonly IHistoryService _history;
     private readonly ITmdbService _tmdbService;
     private readonly IMusicStreamingService _musicService;
+    private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IPreviewOverlayController _previewOverlay;
     private readonly EventHandler _libraryChangedHandler;
     private bool _isEnriching;
 
@@ -26,12 +28,16 @@ public partial class HomeViewModel : ObservableObject, IDisposable
         PlaybackViewModel playback,
         IHistoryService history,
         ITmdbService? tmdbService = null,
-        IMusicStreamingService? musicService = null)
+        IMusicStreamingService? musicService = null,
+        IUiDispatcherQueue? dispatcher = null,
+        IPreviewOverlayController? previewOverlay = null)
     {
         _playback = playback;
         _history = history;
         _tmdbService = tmdbService ?? (App.Services?.GetService(typeof(ITmdbService)) as ITmdbService) ?? new TmdbService();
         _musicService = musicService ?? (App.Services?.GetService(typeof(IMusicStreamingService)) as IMusicStreamingService) ?? new MusicStreamingService();
+        _dispatcher = dispatcher ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _previewOverlay = previewOverlay ?? (App.Services?.GetService(typeof(IPreviewOverlayController)) as IPreviewOverlayController) ?? new Services.Shell.MainWindowShellAdapter();
 
         _libraryChangedHandler = (s, e) =>
         {
@@ -77,7 +83,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
     private void PlayTrack(MediaItem? track)
     {
         if (track is null) return;
-        App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
+        _previewOverlay.ClosePreview();
         if (track.IsLumexStream)
         {
             _ = PlayLumexHistoryItemAsync(track);
@@ -85,8 +91,8 @@ public partial class HomeViewModel : ObservableObject, IDisposable
         }
         if (track.IsVideo)
         {
-            AppServices.VideoViewModel.PlayVideo(track);
-            AppServices.Navigation.NavigateTo(PageKeys.Videos);
+            (App.Services?.GetService(typeof(VideoViewModel)) as VideoViewModel)?.PlayVideo(track);
+            (App.Services?.GetService(typeof(INavigationService)) as INavigationService)?.NavigateTo(PageKeys.Videos);
         }
         else
         {
@@ -98,7 +104,11 @@ public partial class HomeViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await AppServices.LumexPlayback.TryPlayHistoryItemAsync(track).ConfigureAwait(false);
+            var lumexPlayback = App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter)) as LumiereMediaPlayer.Services.Lumex.IPeerPlaybackAdapter;
+            if (lumexPlayback != null)
+            {
+                await lumexPlayback.TryPlayHistoryItemAsync(track).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -126,16 +136,19 @@ public partial class HomeViewModel : ObservableObject, IDisposable
             {
                 if (item.IsFolder) continue;
 
-                // 1. Sync from MediaLibraryService if the library item already has a poster or metadata
-                var match = MediaLibraryService.AllTracks.FirstOrDefault(t =>
-                    (!string.IsNullOrEmpty(t.SourcePath) && string.Equals(t.SourcePath, item.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)));
+                // 1. Sync from MediaLibraryService if a local library item already has a poster or metadata
+                //    (never overwrite Lumex P2P history entries with a matching local file).
+                var match = item.IsLumexStream
+                    ? null
+                    : MediaLibraryService.AllTracks.FirstOrDefault(t =>
+                        (!string.IsNullOrEmpty(t.SourcePath) && string.Equals(t.SourcePath, item.SourcePath, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(t.Id) && string.Equals(t.Id, item.Id, StringComparison.OrdinalIgnoreCase)));
 
                 if (match != null && !string.IsNullOrEmpty(match.PosterUrl))
                 {
                     if (item.PosterUrl != match.PosterUrl || item.ReleaseYear != match.ReleaseYear)
                     {
-                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                        _dispatcher.TryEnqueue(() =>
                         {
                             item.PosterUrl = match.PosterUrl;
                             if (!string.IsNullOrEmpty(match.ReleaseYear)) item.ReleaseYear = match.ReleaseYear;
@@ -148,20 +161,63 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                     continue;
                 }
 
-                // 2. If it's a video, use the unified VideoMetadataHelper (TMDB movie + TV episode matching)
+                // 2. If it's a video, heal Lumex cached posters + metadata first, then use VideoMetadataHelper (TMDB movie + TV matching)
                 if (item.Kind == MediaKind.Video)
                 {
+                    if (item.IsLumexStream)
+                    {
+                        string cachedPeerPoster = item.LumexVirtualMediaId.HasValue
+                            ? Path.Combine(
+                                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                "LumiereMediaPlayer", "Lumex", "posters",
+                                $"{item.LumexVirtualMediaId.Value:N}.jpg")
+                            : string.Empty;
+
+                        var (cleanTitle, extractedYear, _) = VideoMetadataHelper.CleanTitleAndExtractYear(item.Title, null);
+                        string formattedCodec = LumiereMediaPlayer.Services.Lumex.PeerPlaybackAdapter.FormatCodecLabel(item.Codec);
+                        bool localHealed = false;
+                        if (!string.IsNullOrWhiteSpace(cachedPeerPoster) && File.Exists(cachedPeerPoster) && string.IsNullOrEmpty(item.PosterUrl))
+                        {
+                            _dispatcher.TryEnqueue(() =>
+                            {
+                                item.PosterUrl = cachedPeerPoster;
+                                if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = cachedPeerPoster;
+                            });
+                            localHealed = true;
+                        }
+                        if (!string.IsNullOrWhiteSpace(cleanTitle) && item.Title != cleanTitle && !item.IsSeries && item.EpisodeNumber <= 0)
+                        {
+                            _dispatcher.TryEnqueue(() => item.Title = cleanTitle);
+                            localHealed = true;
+                        }
+                        if (extractedYear.HasValue && (string.IsNullOrEmpty(item.ReleaseYear) || item.ReleaseYear.Length != 4))
+                        {
+                            string y = extractedYear.Value.ToString();
+                            _dispatcher.TryEnqueue(() => item.ReleaseYear = y);
+                            localHealed = true;
+                        }
+                        if (!string.Equals(formattedCodec, item.Codec, StringComparison.Ordinal))
+                        {
+                            _dispatcher.TryEnqueue(() => item.Codec = formattedCodec);
+                            localHealed = true;
+                        }
+                        if (localHealed) changed = true;
+                    }
+
                     bool populated = await VideoMetadataHelper.PopulateTmdbDataAsync(item, _tmdbService);
                     if (populated)
                     {
                         changed = true;
                     }
-                    else if (string.IsNullOrEmpty(item.PosterUrl) && !string.IsNullOrEmpty(item.SourcePath))
+                    else if (!item.IsLumexStream &&
+                             string.IsNullOrEmpty(item.PosterUrl) &&
+                             !string.IsNullOrEmpty(item.SourcePath) &&
+                             !item.SourcePath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
                         var thumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
                         if (!string.IsNullOrEmpty(thumb))
                         {
-                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                            _dispatcher.TryEnqueue(() =>
                             {
                                 item.PosterUrl = thumb;
                                 if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumb;
@@ -178,7 +234,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                         var thumb = await MediaMetadataScanner.ExtractThumbnailAsync(item);
                         if (!string.IsNullOrEmpty(thumb))
                         {
-                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                            _dispatcher.TryEnqueue(() =>
                             {
                                 item.PosterUrl = thumb;
                                 if (string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumb;
@@ -199,7 +255,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
                         var best = results?.FirstOrDefault();
                         if (best != null && !string.IsNullOrEmpty(best.HighResArtworkUrl))
                         {
-                            App.MainWindowInstance?.DispatcherQueue.TryEnqueue(() =>
+                            _dispatcher.TryEnqueue(() =>
                             {
                                 item.PosterUrl = best.HighResArtworkUrl;
                                 if (string.IsNullOrEmpty(item.ReleaseYear) && !string.IsNullOrEmpty(best.ReleaseDate) && best.ReleaseDate.Length >= 4)
@@ -214,7 +270,7 @@ public partial class HomeViewModel : ObservableObject, IDisposable
             if (changed)
             {
                 await Task.Delay(200);
-                await AppServices.History.SaveHistoryAsync();
+                await _history.SaveHistoryAsync();
             }
         }
         catch (Exception ex)

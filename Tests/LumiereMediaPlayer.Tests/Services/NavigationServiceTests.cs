@@ -289,7 +289,7 @@ public class NavigationServiceTests
         var mfhCs = System.IO.File.ReadAllText(mediaFlyoutHelperCsPath);
         var sdCs = System.IO.File.ReadAllText(streamingDetailsCsPath);
 
-        // 1. ThemeHelper must define ApplyThemeToContentDialog and configure theme + Glassy/standard background
+        // 1. ThemeHelper must define ApplyThemeToContentDialog and configure theme + Lumen/standard background
         Assert.IsTrue(thCs.Contains("public static void ApplyThemeToContentDialog(ContentDialog? dialog)"),
             "ThemeHelper must define ApplyThemeToContentDialog");
         Assert.IsTrue(thCs.Contains("dialog.RequestedTheme = effectiveTheme;"),
@@ -373,13 +373,19 @@ public class NavigationServiceTests
         var twitchCs = System.IO.File.ReadAllText(twitchCsPath);
         var ytCs = System.IO.File.ReadAllText(youTubeCsPath);
 
-        // 1. Twitch and YouTube must hook CoreWebView2.HistoryChanged and trigger UpdateBackButtonState
-        Assert.IsTrue(twitchCs.Contains("CoreWebView2.HistoryChanged += OnWebViewHistoryChanged"),
-            "StreamingTwitchPage must hook HistoryChanged");
-        Assert.IsTrue(twitchCs.Contains("App.MainWindowInstance?.UpdateBackButtonState()"),
+        // 1. Twitch and YouTube must hook CoreWebView2.HistoryChanged (directly or via StreamingWebViewHost) and trigger UpdateBackButtonState
+        var helperCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Helpers", "StreamingWebViewHelper.cs"));
+        bool twitchHooksHistory = twitchCs.Contains("CoreWebView2.HistoryChanged += OnWebViewHistoryChanged") ||
+                                  (twitchCs.Contains("new StreamingWebViewHost(") && helperCs.Contains("webView.CoreWebView2.HistoryChanged += OnWebViewHistoryChanged"));
+        Assert.IsTrue(twitchHooksHistory,
+            "StreamingTwitchPage must hook HistoryChanged (directly or via StreamingWebViewHost)");
+        Assert.IsTrue(twitchCs.Contains("App.MainWindowInstance?.UpdateBackButtonState()") ||
+                      (twitchCs.Contains("new StreamingWebViewHost(") && helperCs.Contains("App.MainWindowInstance?.UpdateBackButtonState()")),
             "StreamingTwitchPage must notify MainWindow.UpdateBackButtonState");
-        Assert.IsTrue(ytCs.Contains("CoreWebView2.HistoryChanged += OnWebViewHistoryChanged"),
-            "StreamingYouTubePage must hook HistoryChanged");
+        bool ytHooksHistory = ytCs.Contains("CoreWebView2.HistoryChanged += OnWebViewHistoryChanged") ||
+                              (ytCs.Contains("new StreamingWebViewHost(") && helperCs.Contains("webView.CoreWebView2.HistoryChanged += OnWebViewHistoryChanged"));
+        Assert.IsTrue(ytHooksHistory,
+            "StreamingYouTubePage must hook HistoryChanged (directly or via StreamingWebViewHost)");
         Assert.IsTrue(ytCs.Contains("App.MainWindowInstance?.UpdateBackButtonState()"),
             "StreamingYouTubePage must notify MainWindow.UpdateBackButtonState");
 
@@ -646,9 +652,14 @@ public class NavigationServiceTests
         var navCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "MainWindow.Navigation.cs"));
         var navSvcCs = System.IO.File.ReadAllText(System.IO.Path.Combine(projectRoot, "Services", "NavigationService.cs"));
 
-        // 1. Twitch XAML matches YouTube's full-bleed viewport and lifecycle hooks (no Loaded-delayed init or GlassHost)
-        Assert.IsFalse(twitchXaml.Contains("Loaded=\"OnPageLoaded\""),
-            "StreamingTwitchPage.xaml must initialize WebView2 in constructor like StreamingYouTubePage rather than waiting for Loaded.");
+        // 1. Twitch and YouTube preserve full-bleed PageContent bounds and SizeChanged WebView relayout.
+        //    Twitch is now a dual-mode Native/Web page (Lumex-style Loaded/Unloaded + NavigationCacheMode.Enabled with repeater detachment and full WebView2 disposal on leave).
+        Assert.IsTrue(
+            twitchXaml.Contains("Loaded=\"OnPageLoaded\"") &&
+            twitchXaml.Contains("Unloaded=\"OnPageUnloaded\"") &&
+            twitchCs.Contains("LumenPageSceneHost") &&
+            twitchCs.Contains("DetachRepeaters()"),
+            "Dual-mode StreamingTwitchPage must attach/detach LumenPageSceneHost and repeaters across Loaded/Unloaded like LumexPage.");
         Assert.IsTrue(
             twitchXaml.Contains("Margin=\"0,48,0,0\"") &&
             ytXaml.Contains("Margin=\"0,48,0,0\"") &&
@@ -656,17 +667,27 @@ public class NavigationServiceTests
             ytXaml.Contains("SizeChanged=\"OnWebViewContainerSizeChanged\""),
             "Twitch and YouTube must share identical full-fill PageContent bounds and SizeChanged WebView relayout.");
 
-        // 2. Both pages disable NavigationCacheMode, use shared WebView2 helper, handle SPA cancellations, and guard fullscreen exit
+        // 2. Twitch and YouTube both cache their Native XAML shell while fully disposing WebView2/EmbedPlayer on leave.
+        //    Both share WebView2 environment creation, SPA cancellation handling, and conditional fullscreen exit.
+        bool sharedHelperContracts = helperCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync") &&
+                                     helperCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") &&
+                                     helperCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()");
+        bool twitchUsesSharedWebHost = twitchCs.Contains("new StreamingWebViewHost(") && sharedHelperContracts;
+        bool ytUsesSharedWebHost = ytCs.Contains("new StreamingWebViewHost(") && sharedHelperContracts;
         Assert.IsTrue(
-            twitchCs.Contains("NavigationCacheMode = NavigationCacheMode.Disabled;") &&
-            ytCs.Contains("NavigationCacheMode = NavigationCacheMode.Disabled;") &&
-            twitchCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") &&
-            ytCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") &&
-            twitchCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") &&
-            ytCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") &&
-            twitchCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()") &&
-            ytCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()"),
-            "Twitch and YouTube must share cached WebView2 environment creation, SPA cancellation handling, and conditional fullscreen exit.");
+            twitchCs.Contains("NavigationCacheMode = NavigationCacheMode.Enabled;") &&
+            twitchCs.Contains("DisposeWebView();") &&
+            twitchCs.Contains("EmbedPlayer.DisposePlayer();") &&
+            ytCs.Contains("NavigationCacheMode = NavigationCacheMode.Enabled;") &&
+            ytCs.Contains("WatchEmbedPlayer.DisposePlayer();") &&
+            ytCs.Contains("DetachRepeaters();") &&
+            (twitchCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") || twitchUsesSharedWebHost) &&
+            (ytCs.Contains("StreamingWebViewHelper.GetOrCreateEnvironmentAsync()") || ytUsesSharedWebHost) &&
+            (twitchCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") || twitchUsesSharedWebHost) &&
+            (ytCs.Contains("StreamingWebViewHelper.IsBenignNavigationCancellation") || ytUsesSharedWebHost) &&
+            (twitchCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()") || twitchUsesSharedWebHost) &&
+            (ytCs.Contains("StreamingWebViewHelper.ShouldExitFullscreenOnDispose()") || ytUsesSharedWebHost),
+            "Twitch and YouTube must share cached WebView2 environment creation, SPA cancellation handling, and conditional fullscreen exit while tearing down WebView2 on leave.");
 
         Assert.IsTrue(
             helperCs.Contains("IsStatusBarEnabled = false") &&

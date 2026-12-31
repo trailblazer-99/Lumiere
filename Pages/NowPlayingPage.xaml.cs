@@ -20,10 +20,11 @@ using System.Threading.Tasks;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IVideoStagePage
+public sealed partial class NowPlayingPage : Page, ILumenOverlayRefreshable, IVideoStagePage
 {
+    private static readonly Regex LrcLineRegex = new(@"^\[(?:(\d+):)?(\d+):(\d+)(?:[.:](\d+))?\](.*)$", RegexOptions.Compiled);
     public NowPlayingViewModel ViewModel { get; } = AppServices.NowPlayingViewModel;
-    private readonly MusicStreamingService _musicService = new();
+    private readonly IMusicStreamingService _musicService = AppServices.MusicStreamingService;
     private System.ComponentModel.PropertyChangedEventHandler? _viewModelPropertyChangedHandler;
     private System.ComponentModel.PropertyChangedEventHandler? _playbackPropertyChangedHandler;
     private EventHandler? _settingsChangedHandler;
@@ -34,6 +35,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
     private CancellationTokenSource? _inlineTmdbCts;
     private readonly HashSet<string> _inlineTmdbCheckedKeys = new(StringComparer.OrdinalIgnoreCase);
     private long _metadataLookupVersion;
+    private LumenPageSceneHost? _sceneHost;
 
     public bool IsNavigatedFrom => _isNavigatedFrom;
 
@@ -49,6 +51,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
     public NowPlayingPage()
     {
         InitializeComponent();
+        _sceneHost = new LumenPageSceneHost(this, PageGlassUnderlayHost, () => ContentScrollViewer);
 
         AttachPageHandlers();
 
@@ -189,8 +192,8 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         ApplyVideoPosterDimensions(isStackedNarrow || isCompact);
 
         double lowerCardHeight = isStackedNarrow
-            ? Math.Clamp(safeHeight - (ViewModel.IsVideo ? targetVideoHeight : targetArtSize) - 210.0, 140.0, 240.0)
-            : (ViewModel.IsVideo ? Math.Clamp(safeHeight - 330.0, 180.0, 300.0) : 240.0);
+            ? Math.Clamp(safeHeight - (ViewModel.IsVideo ? targetVideoHeight : targetArtSize) - 240.0, 140.0, 240.0)
+            : (ViewModel.IsVideo ? Math.Clamp(safeHeight - 360.0, 150.0, 300.0) : Math.Clamp(safeHeight - 360.0, 180.0, 240.0));
         if (LyricsCard != null)
         {
             LyricsCard.Height = lowerCardHeight;
@@ -202,7 +205,8 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
 
         if (ContentGrid != null)
         {
-            ContentGrid.Margin = isCompact ? new Thickness(16, 36, 16, 20) : new Thickness(32, 44, 32, 24);
+            // Reserve bottom clearance so cards and visualizer never clip behind the floating TransportBar.
+            ContentGrid.Margin = isCompact ? new Thickness(16, 40, 16, 92) : new Thickness(32, 48, 32, 96);
         }
 
         if (IsHostingVideoOnScreen)
@@ -350,7 +354,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void UpdateVisualizerTimerState()
@@ -473,7 +477,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 }
                 _lastVideoHostBounds = bounds;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             VideoPlayerHostLayoutChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -601,7 +605,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 EnterFullscreenLabel.Foreground = fgBrush;
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -639,14 +643,15 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
 
     private void CleanupResources()
     {
+        _sceneHost?.Detach();
         this.SizeChanged -= OnPageSizeChanged;
-        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch { }
+        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _metadataLookupCts = null;
-        try { _inlineTmdbCts?.Cancel(); _inlineTmdbCts?.Dispose(); } catch { }
+        try { _inlineTmdbCts?.Cancel(); _inlineTmdbCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _inlineTmdbCts = null;
 
         SetMetadataModalTracked(false);
-        ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(NowPlayingMetadataGlassHost, false);
 
         if (_viewModelPropertyChangedHandler != null)
         {
@@ -670,7 +675,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         {
             _visualizerTimer?.Stop();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         try
         {
@@ -679,7 +684,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 ambientStory.Stop();
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -694,6 +699,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         ApplyLyricsTranslationPreference(triggerAutoTranslate: true);
         UpdateEmptyState();
         ApplyMediaModeVisuals();
+        _sceneHost?.Attach();
         PlayEntranceAnimation();
         _ = EnsureOnlineVideoDetailsAsync(AppServices.PlaybackViewModel.CurrentTrack);
     }
@@ -732,7 +738,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 return;
             }
 
-            try { _inlineTmdbCts?.Cancel(); _inlineTmdbCts?.Dispose(); } catch { }
+            try { _inlineTmdbCts?.Cancel(); _inlineTmdbCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             var cts = new CancellationTokenSource();
             _inlineTmdbCts = cts;
 
@@ -774,7 +780,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                     var lv = ElementCompositionPreview.GetElementVisual(LyricsCard);
                     lv.Opacity = 1f;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 ContentGrid.Opacity = 1.0;
                 if (LyricsCard != null) LyricsCard.Opacity = 1.0;
                 return;
@@ -830,7 +836,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         }
     }
 
-    public void RefreshGlassyOverlays()
+    public void RefreshLumenOverlays()
     {
         if (MetadataOverlay == null || NowPlayingMetadataGlassHost == null) return;
         if (MetadataOverlay.Visibility == Visibility.Visible)
@@ -839,7 +845,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         }
         else
         {
-            ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
+            ThemeHelper.UpdateHostLumenLens(NowPlayingMetadataGlassHost, false);
         }
     }
 
@@ -849,11 +855,11 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
         _isMetadataModalTracked = tracked;
         if (tracked)
         {
-            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.IncrementInPageModalOpen();
+            LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.IncrementInPageModalOpen();
         }
         else
         {
-            LumiereMediaPlayer.Services.Display.LiquidGlassUiBackdropService.Instance.DecrementInPageModalOpen();
+            LumiereMediaPlayer.Services.Display.LumenUiBackdropService.Instance.DecrementInPageModalOpen();
         }
     }
 
@@ -861,14 +867,14 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
 
     internal void HideMetadataOverlay()
     {
-        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch { }
+        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _metadataLookupCts = null;
 
         if (MetadataOverlay != null && MetadataOverlay.Visibility == Visibility.Visible)
         {
             MetadataOverlay.Visibility = Visibility.Collapsed;
         }
-        ThemeHelper.UpdateHostLiquidGlassLens(NowPlayingMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(NowPlayingMetadataGlassHost, false);
         SetMetadataModalTracked(false);
     }
 
@@ -924,7 +930,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
     private async Task RenderVideoMetadataOverlayAsync(MediaItem video)
     {
         long reqVer = Interlocked.Increment(ref _metadataLookupVersion);
-        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch { }
+        try { _metadataLookupCts?.Cancel(); _metadataLookupCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         var cts = new CancellationTokenSource();
         _metadataLookupCts = cts;
 
@@ -1046,7 +1052,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                             await App.MainWindowInstance.NavigateToStreamingDetailsAsync(targetId);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 };
                 InternetMetadataPanel.Children.Add(detailsBtn);
             }
@@ -1185,18 +1191,18 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                     bool launched = false;
                     if (nativeUri != null)
                     {
-                        try { launched = await Windows.System.Launcher.LaunchUriAsync(nativeUri); } catch { }
+                        try { launched = await Windows.System.Launcher.LaunchUriAsync(nativeUri); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     else if (!string.IsNullOrEmpty(deepLinkUrl))
                     {
-                        try { launched = await Windows.System.Launcher.LaunchUriAsync(new Uri(deepLinkUrl)); } catch { }
+                        try { launched = await Windows.System.Launcher.LaunchUriAsync(new Uri(deepLinkUrl)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                     if (!launched && !string.IsNullOrEmpty(searchWebUrl))
                     {
-                        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(searchWebUrl)); } catch { }
+                        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(searchWebUrl)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             };
 
             Grid.SetColumn(btn, col);
@@ -1294,7 +1300,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 var position = AppServices.PlaybackViewModel.Session.MediaPlayer.Position;
                 UpdateLyricsHighlight(position);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (ViewModel.IsVideo)
@@ -1419,11 +1425,10 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 var lines = File.ReadAllLines(lrcPath);
                 var tempLyrics = new List<LyricLine>();
                 // Matches [mm:ss.xx], [mm:ss:xx], or [h:mm:ss.xx]
-                var lrcRegex = new Regex(@"^\[(?:(\d+):)?(\d+):(\d+)(?:[.:](\d+))?\](.*)$");
 
                 foreach (var line in lines)
                 {
-                    var match = lrcRegex.Match(line.Trim());
+                    var match = LrcLineRegex.Match(line.Trim());
                     if (!match.Success) continue;
 
                     int hours = 0;
@@ -1690,7 +1695,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
             {
                 LyricsListView.ScrollIntoView(_lyrics[activeIndex], ScrollIntoViewAlignment.Leading);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1702,7 +1707,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
             {
                 AppServices.PlaybackViewModel.Session.MediaPlayer.Position = line.Timestamp;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -1747,7 +1752,7 @@ public sealed partial class NowPlayingPage : Page, IGlassyOverlayRefreshable, IV
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 }

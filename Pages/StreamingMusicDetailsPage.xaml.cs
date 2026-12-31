@@ -8,6 +8,7 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -26,11 +27,13 @@ namespace LumiereMediaPlayer.Pages
         private bool _isCleanedUp;
         private bool _isSynchronizingRegionDropdown;
         private DateTime _lastNavClickTime = DateTime.MinValue;
+        private LumenPageSceneHost? _sceneHost;
 
         public StreamingMusicDetailsPage()
         {
             InitializeComponent();
             NavigationCacheMode = NavigationCacheMode.Disabled;
+            _sceneHost = new LumenPageSceneHost(this, PageGlassUnderlayHost, () => MusicDetailsScrollViewer);
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
 
@@ -97,7 +100,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnNavigatedTo] Error: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnNavigatedTo] Error: {ex}");
             }
         }
 
@@ -121,6 +124,7 @@ namespace LumiereMediaPlayer.Pages
         private void OnPageLoaded(object sender, RoutedEventArgs e)
         {
             ComboBoxHelper.ApplyBackdropToVisualTree(this);
+            _sceneHost?.Attach();
         }
 
         private void OnPageUnloaded(object sender, RoutedEventArgs e)
@@ -132,6 +136,7 @@ namespace LumiereMediaPlayer.Pages
         {
             if (_isCleanedUp) return;
             _isCleanedUp = true;
+            _sceneHost?.Detach();
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             if (ArtworkImage != null) ArtworkImage.Source = null;
             if (TracklistListView != null) TracklistListView.ItemsSource = null;
@@ -240,7 +245,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.ApplyViewModelToUi] Error: {ex}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.ApplyViewModelToUi] Error: {ex}");
             }
         }
 
@@ -404,7 +409,7 @@ namespace LumiereMediaPlayer.Pages
                 }
                 catch (Exception ex)
                 {
-                    AntiGravityLogger.Log($"[StreamingMusicDetailsPage.PlayLocal] Error: {ex.Message}");
+                    LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.PlayLocal] Error: {ex.Message}");
                 }
             };
             return card;
@@ -751,7 +756,7 @@ namespace LumiereMediaPlayer.Pages
                 }
                 catch (Exception ex)
                 {
-                    AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnCreditPersonClicked] Error: {ex.Message}");
+                    LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnCreditPersonClicked] Error: {ex.Message}");
                 }
             }
         }
@@ -771,7 +776,7 @@ namespace LumiereMediaPlayer.Pages
                 pkg.SetText(LyricsBodyText.Text);
                 Clipboard.SetContent(pkg);
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private async void OnOpenGeniusClick(object sender, RoutedEventArgs e)
@@ -785,7 +790,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.OnOpenGeniusClick] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.OnOpenGeniusClick] Error: {ex.Message}");
             }
         }
 
@@ -830,7 +835,7 @@ namespace LumiereMediaPlayer.Pages
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[StreamingMusicDetailsPage.LaunchPlatform] Error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[StreamingMusicDetailsPage.LaunchPlatform] Error: {ex.Message}");
             }
         }
 

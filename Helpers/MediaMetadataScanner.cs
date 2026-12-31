@@ -56,7 +56,7 @@ public static class MediaMetadataScanner
                     storageFile = await Windows.Storage.AccessCache.StorageApplicationPermissions.FutureAccessList.GetFileAsync(item.Id);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             long fileSize = 0;
             if (storageFile != null)
@@ -66,7 +66,7 @@ public static class MediaMetadataScanner
                     var basicProps = await storageFile.GetBasicPropertiesAsync();
                     fileSize = (long)basicProps.Size;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             if (fileSize == 0 && File.Exists(playablePath))
@@ -76,7 +76,7 @@ public static class MediaMetadataScanner
                     var fileInfo = new FileInfo(playablePath);
                     fileSize = fileInfo.Length;
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             string resolution = "Unknown";
@@ -124,7 +124,7 @@ public static class MediaMetadataScanner
                         var randomAccessStream = await storageFile.OpenAsync(FileAccessMode.Read);
                         stream = randomAccessStream.AsStreamForRead();
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 // Fallback to direct Win32 FileStream if storageFile stream failed
@@ -134,7 +134,7 @@ public static class MediaMetadataScanner
                     {
                         stream = new FileStream(playablePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
 
                 if (stream != null)
@@ -146,7 +146,7 @@ public static class MediaMetadataScanner
                         {
                             tagFile = TagLib.File.Create(new StreamFileAbstraction(playablePath, stream));
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                         if (tagFile != null)
                         {
@@ -260,14 +260,14 @@ public static class MediaMetadataScanner
                                             posterUrl = thumbPath;
                                         }
                                     }
-                                    catch { }
+                                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                                 }
                             }
                         }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // If poster is still missing, extract thumbnail via unified pipeline
             if (string.IsNullOrEmpty(posterUrl))
@@ -451,7 +451,7 @@ public static class MediaMetadataScanner
                                 AppServices.HdrPipeline.ConfigurePipeline(player, currentItem);
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
                 }
                 catch (Exception ex)
@@ -498,23 +498,30 @@ public static class MediaMetadataScanner
                 {
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     TagLib.File? tagFile = null;
-                    try { tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream)); } catch { }
-                    if (tagFile?.Tag?.Pictures?.Length > 0)
+                    try
                     {
-                        var pic = tagFile.Tag.Pictures[0];
-                        if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                        try { tagFile = TagLib.File.Create(new StreamFileAbstraction(path, stream)); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                        if (tagFile?.Tag?.Pictures?.Length > 0)
                         {
-                            var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-                            var thumbDir = Path.Combine(localFolder, "Thumbnails");
-                            Directory.CreateDirectory(thumbDir);
-                            var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
-                            await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
-                            if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
-                            return thumbPath;
+                            var pic = tagFile.Tag.Pictures[0];
+                            if (pic?.Data?.Data != null && pic.Data.Data.Length > 0)
+                            {
+                                var localFolder = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                                var thumbDir = Path.Combine(localFolder, "Thumbnails");
+                                Directory.CreateDirectory(thumbDir);
+                                var thumbPath = Path.Combine(thumbDir, $"{item.Id}.jpg");
+                                await File.WriteAllBytesAsync(thumbPath, pic.Data.Data);
+                                if (item.Kind == MediaKind.Video && string.IsNullOrEmpty(item.BackdropUrl)) item.BackdropUrl = thumbPath;
+                                return thumbPath;
+                            }
                         }
                     }
+                    finally
+                    {
+                        tagFile?.Dispose();
+                    }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             // 2. If no embedded picture, check if file is accessible via FutureAccessList token
@@ -526,7 +533,7 @@ public static class MediaMetadataScanner
                     storageFile = await Windows.Storage.AccessCache.StorageApplicationPermissions.FutureAccessList.GetFileAsync(item.Id);
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             // 2b. Direct path fallback for local files (works in full-trust packaged win-x64)
             if (storageFile == null && !string.IsNullOrEmpty(path) && File.Exists(path))
@@ -535,7 +542,7 @@ public static class MediaMetadataScanner
                 {
                     storageFile = await StorageFile.GetFileFromPathAsync(path);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             // 3. Try Windows Shell Thumbnail if storageFile exists
@@ -594,7 +601,7 @@ public static class MediaMetadataScanner
                         return thumbPath;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 // 4. For videos, extract a random frame using MediaComposition
                 if (item.Kind == MediaKind.Video)
@@ -634,10 +641,10 @@ public static class MediaMetadataScanner
                         return thumbPath;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 
@@ -692,7 +699,7 @@ public static class MediaMetadataScanner
             {
                 composition?.Clips.Clear();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         return null;
     }

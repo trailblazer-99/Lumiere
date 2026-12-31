@@ -1,3 +1,5 @@
+using LumiereMediaPlayer.Helpers;
+using System;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LumiereMediaPlayer.Models;
@@ -41,7 +43,7 @@ public partial class PlaybackViewModel : ObservableObject, IDisposable
 
         try
         {
-            SelectedAspectRatio = AppServices.Settings.Current.DefaultAspectRatio;
+            SelectedAspectRatio = (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.DefaultAspectRatio ?? AspectRatioOption.Auto;
         }
         catch (System.Exception ex)
         {
@@ -178,15 +180,15 @@ public partial class PlaybackViewModel : ObservableObject, IDisposable
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SetQueue] error: {ex.Message}"); }
     }
 
-    public void Enqueue(MediaItem track) { try { _session.Enqueue(track); } catch { } }
-    public void EnqueueRange(IEnumerable<MediaItem> tracks) { try { _session.EnqueueRange(tracks); } catch { } }
+    public void Enqueue(MediaItem track) { try { _session.Enqueue(track); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
+    public void EnqueueRange(IEnumerable<MediaItem> tracks) { try { _session.EnqueueRange(tracks); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
 
-    public void PlayNext(MediaItem track) { try { _session.PlayNext(track); } catch { } }
-    public void PlayNextRange(IEnumerable<MediaItem> tracks) { try { _session.PlayNextRange(tracks); } catch { } }
+    public void PlayNext(MediaItem track) { try { _session.PlayNext(track); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
+    public void PlayNextRange(IEnumerable<MediaItem> tracks) { try { _session.PlayNextRange(tracks); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
 
-    public void RemoveFromQueueAt(int index) { try { _session.RemoveFromQueueAt(index); } catch { } }
-    public void MoveQueueItem(int oldIndex, int newIndex) { try { _session.MoveQueueItem(oldIndex, newIndex); } catch { } }
-    public void ReorderQueue(IEnumerable<MediaItem> items) { try { _session.ReorderQueue(items); } catch { } }
+    public void RemoveFromQueueAt(int index) { try { _session.RemoveFromQueueAt(index); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
+    public void MoveQueueItem(int oldIndex, int newIndex) { try { _session.MoveQueueItem(oldIndex, newIndex); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
+    public void ReorderQueue(IEnumerable<MediaItem> items) { try { _session.ReorderQueue(items); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); } }
 
     public void PlayQueueItemAt(int index)
     {

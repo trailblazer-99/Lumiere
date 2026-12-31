@@ -25,7 +25,8 @@ public sealed record VirtualSubtitleTrack(
     string Format,
     string Title,
     bool IsDefault = false,
-    bool IsForced = false);
+    bool IsForced = false,
+    bool IsEmbedded = false);
 
 public sealed record VirtualAudioTrack(
     int StreamIndex,

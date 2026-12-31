@@ -1,0 +1,142 @@
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.HybridWebMicroDrawer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Visibility="Collapsed"
+    SizeChanged="OnDrawerSizeChanged"
+    Unloaded="OnDrawerUnloaded">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <AcrylicBrush
+                        x:Key="HybridDrawerTitleBarAcrylicBrush"
+                        AlwaysUseFallback="False"
+                        TintColor="#202026"
+                        TintOpacity="0.78"
+                        TintLuminosityOpacity="0.86"
+                        FallbackColor="#EC202026" />
+                    <AcrylicBrush
+                        x:Key="HybridDrawerSurfaceAcrylicBrush"
+                        AlwaysUseFallback="False"
+                        TintColor="#18181E"
+                        TintOpacity="0.86"
+                        TintLuminosityOpacity="0.92"
+                        FallbackColor="#F218181E" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <AcrylicBrush
+                        x:Key="HybridDrawerTitleBarAcrylicBrush"
+                        AlwaysUseFallback="False"
+                        TintColor="#FFF7F8FC"
+                        TintOpacity="0.84"
+                        TintLuminosityOpacity="0.92"
+                        FallbackColor="#F2F7F8FC" />
+                    <AcrylicBrush
+                        x:Key="HybridDrawerSurfaceAcrylicBrush"
+                        AlwaysUseFallback="False"
+                        TintColor="#FFF9FAFD"
+                        TintOpacity="0.90"
+                        TintLuminosityOpacity="0.95"
+                        FallbackColor="#FAF9FAFD" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="HybridDrawerTitleBarAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="HybridDrawerSurfaceAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border
+        x:Name="DrawerSurface"
+        Width="440"
+        HorizontalAlignment="Right"
+        VerticalAlignment="Stretch"
+        Margin="12"
+        CornerRadius="14"
+        Background="{ThemeResource HybridDrawerSurfaceAcrylicBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        Shadow="{x:Null}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border
+                Grid.Row="0"
+                CornerRadius="13,13,0,0"
+                Padding="12,0,8,0"
+                Background="{ThemeResource HybridDrawerTitleBarAcrylicBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1">
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE774;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock
+                            x:Name="DrawerTitleText"
+                            Text="Web Actions"
+                            FontSize="12.5"
+                            FontWeight="SemiBold"
+                            MaxLines="1"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button
+                        Grid.Column="1"
+                        Height="28"
+                        Padding="10,0"
+                        CornerRadius="8"
+                        FontSize="11.5"
+                        Content="Full Web"
+                        VerticalAlignment="Center"
+                        ToolTipService.ToolTip="Open this page in full Web mode"
+                        AutomationProperties.Name="Open in full Web mode"
+                        Click="OnPromoteFullWebClick" />
+                    <Button
+                        Grid.Column="2"
+                        Width="30"
+                        Height="30"
+                        Padding="0"
+                        CornerRadius="8"
+                        VerticalAlignment="Center"
+                        ToolTipService.ToolTip="Close drawer (Esc)"
+                        AutomationProperties.Name="Close Web actions drawer"
+                        Click="OnCloseClick">
+                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1">
+                <Grid x:Name="WebViewHostGrid" />
+                <Border
+                    x:Name="DrawerLoadingOverlay"
+                    CornerRadius="0,0,13,13"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    Visibility="Collapsed">
+                    <ProgressRing IsActive="True" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <Border
+                    x:Name="DrawerErrorOverlay"
+                    CornerRadius="0,0,13,13"
+                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    Visibility="Collapsed"
+                    Padding="16">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                        <TextBlock x:Name="DrawerErrorText" Text="Unable to load Web drawer." TextAlignment="Center" TextWrapping="Wrap" FontSize="12.5" />
+                        <Button Content="Retry" HorizontalAlignment="Center" Click="OnRetryClick" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

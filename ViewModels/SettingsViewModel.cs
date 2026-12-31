@@ -8,7 +8,6 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.ViewModels.Settings;
-using Microsoft.UI.Xaml.Media;
 
 namespace LumiereMediaPlayer.ViewModels;
 
@@ -118,6 +117,21 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public AppThemeBackdrop SelectedBackdrop { get => Appearance.SelectedBackdrop; set => Appearance.SelectedBackdrop = value; }
     public int SelectedBackdropIndex { get => Appearance.SelectedBackdropIndex; set => Appearance.SelectedBackdropIndex = value; }
     public bool IsBackdropStudioSelected => Appearance.IsBackdropStudioSelected;
+    public bool IsLumenBackdropSelected => Appearance.IsLumenBackdropSelected;
+    public LumenBackgroundMode SelectedLumenBackgroundMode { get => Appearance.SelectedLumenBackgroundMode; set => Appearance.SelectedLumenBackgroundMode = value; }
+    public int SelectedLumenBackgroundModeIndex { get => Appearance.SelectedLumenBackgroundModeIndex; set => Appearance.SelectedLumenBackgroundModeIndex = value; }
+    public string SelectedLumenBackgroundModeDescription => Appearance.SelectedLumenBackgroundModeDescription;
+    public double LumenBackgroundSoftness { get => Appearance.LumenBackgroundSoftness; set => Appearance.LumenBackgroundSoftness = value; }
+    public string LumenBackgroundSoftnessText => Appearance.LumenBackgroundSoftnessText;
+    public bool IsDesktopWallpaperMode => Appearance.IsDesktopWallpaperMode;
+    public bool IsLiveDesktopWarningVisible => Appearance.IsLiveDesktopWarningVisible;
+    public bool IsLumenBackgroundSoftnessVisible => Appearance.IsLumenBackgroundSoftnessVisible;
+    public string LumenDesktopFallbackMessage => Appearance.LumenDesktopFallbackMessage;
+    public string LumenDesktopStatusDetail => Appearance.LumenDesktopStatusDetail;
+    public bool HasLumenDesktopFallbackMessage => Appearance.HasLumenDesktopFallbackMessage;
+    public bool CanRetryLiveDesktop => Appearance.CanRetryLiveDesktop;
+    public IRelayCommand RetryLiveDesktopCommand => Appearance.RetryLiveDesktopCommand;
+    public IRelayCommand RefreshWallpaperCommand => Appearance.RefreshWallpaperCommand;
     public AppThemeBackdrop StudioWindowBase { get => Appearance.StudioWindowBase; set => Appearance.StudioWindowBase = value; }
     public int SelectedStudioWindowBaseIndex { get => Appearance.SelectedStudioWindowBaseIndex; set => Appearance.SelectedStudioWindowBaseIndex = value; }
     public StudioNavRailStyle StudioNavRail { get => Appearance.StudioNavRail; set => Appearance.StudioNavRail = value; }
@@ -133,16 +147,11 @@ public partial class SettingsViewModel : ObservableObject, IDisposable
     public bool AlwaysShowTransportBar { get => Appearance.AlwaysShowTransportBar; set => Appearance.AlwaysShowTransportBar = value; }
     public FullscreenControlsScheme SelectedFullscreenControlsScheme { get => Appearance.SelectedFullscreenControlsScheme; set => Appearance.SelectedFullscreenControlsScheme = value; }
     public int SelectedFullscreenControlsSchemeIndex { get => Appearance.SelectedFullscreenControlsSchemeIndex; set => Appearance.SelectedFullscreenControlsSchemeIndex = value; }
-    public bool LiquidGlassRefraction { get => Appearance.LiquidGlassRefraction; set => Appearance.LiquidGlassRefraction = value; }
-    public bool IsLiquidGlassParametersVisible => Appearance.IsLiquidGlassParametersVisible;
-    public double LiquidGlassBlurAmount { get => Appearance.LiquidGlassBlurAmount; set => Appearance.LiquidGlassBlurAmount = value; }
-    public double LiquidGlassRefractionAmount { get => Appearance.LiquidGlassRefractionAmount; set => Appearance.LiquidGlassRefractionAmount = value; }
-    public double LiquidGlassPassThroughAmount { get => Appearance.LiquidGlassPassThroughAmount; set => Appearance.LiquidGlassPassThroughAmount = value; }
-    public double LiquidGlassSheenAmount { get => Appearance.LiquidGlassSheenAmount; set => Appearance.LiquidGlassSheenAmount = value; }
-    public string LiquidGlassBlurAmountText => Appearance.LiquidGlassBlurAmountText;
-    public string LiquidGlassRefractionAmountText => Appearance.LiquidGlassRefractionAmountText;
-    public string LiquidGlassPassThroughAmountText => Appearance.LiquidGlassPassThroughAmountText;
-    public string LiquidGlassSheenAmountText => Appearance.LiquidGlassSheenAmountText;
+    public bool LumenRefraction { get => Appearance.LumenRefraction; set => Appearance.LumenRefraction = value; }
+    public bool IsLumenParametersVisible => Appearance.IsLumenParametersVisible;
+    public LumenStylePreset SelectedLumenPreset { get => Appearance.SelectedLumenPreset; set => Appearance.SelectedLumenPreset = value; }
+    public int SelectedLumenPresetIndex { get => Appearance.SelectedLumenPresetIndex; set => Appearance.SelectedLumenPresetIndex = value; }
+    public string SelectedLumenPresetDescription => Appearance.SelectedLumenPresetDescription;
     public CardOrientation SelectedCardOrientation { get => Appearance.SelectedCardOrientation; set => Appearance.SelectedCardOrientation = value; }
     public int SelectedCardOrientationIndex { get => Appearance.SelectedCardOrientationIndex; set => Appearance.SelectedCardOrientationIndex = value; }
 

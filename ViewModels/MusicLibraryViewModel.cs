@@ -53,7 +53,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         IFilePickerService? filePickers = null)
     {
         _playback = playback;
-        _dispatcherQueue = dispatcherQueue ?? AppServices.Dispatcher;
+        _dispatcherQueue = dispatcherQueue ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
         _musicService = musicService ?? (App.Services?.GetService(typeof(LumiereMediaPlayer.Services.Streaming.IMusicStreamingService)) as LumiereMediaPlayer.Services.Streaming.IMusicStreamingService) ?? new LumiereMediaPlayer.Services.Streaming.MusicStreamingService();
         _filePickers = filePickers ?? (App.Services?.GetService(typeof(IFilePickerService)) as IFilePickerService) ?? new FilePickerService();
         SyncTracks();
@@ -76,7 +76,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
             _metadataCts?.Dispose();
             _metadataCts = null;
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         _metadataSemaphore.Dispose();
     }
 
@@ -173,7 +173,7 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            try { _metadataSemaphore.Release(); } catch { }
+            try { _metadataSemaphore.Release(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
     }
 
@@ -366,13 +366,14 @@ public partial class MusicLibraryViewModel : ObservableObject, IDisposable
         var folderPath = await _filePickers.PickSingleFolderPathAsync(Windows.Storage.Pickers.PickerLocationId.MusicLibrary);
         if (!string.IsNullOrEmpty(folderPath))
         {
-            if (AppServices.Settings is SettingsService settingsSvc)
+            var settings = App.Services?.GetService(typeof(ISettingsService)) as ISettingsService;
+            if (settings is SettingsService settingsSvc)
             {
                 settingsSvc.AddLibraryFolder(folderPath, skipBackgroundScan: true);
             }
             else
             {
-                AppServices.Settings.AddLibraryFolder(folderPath);
+                settings?.AddLibraryFolder(folderPath);
                 MediaLibraryService.StartWatchingDirectory(folderPath);
             }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
+using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.ViewModels;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -16,11 +17,15 @@ public sealed partial class SettingsPage : Page
 {
     public SettingsViewModel ViewModel { get; } = AppServices.SettingsViewModel;
 
+    private Controls.LumenPageSceneHost? _sceneHost;
+
     public SettingsPage()
     {
         InitializeComponent();
         AppIconHelper.RegisterBrandIcon(SettingsBrandIcon);
         this.NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+        _sceneHost = new Controls.LumenPageSceneHost(this, PageGlassUnderlayHost, () => PageScrollViewer);
+        this.Unloaded += (_, _) => _sceneHost?.Detach();
         this.SizeChanged += OnPageSizeChanged;
         if (PageScrollViewer != null)
         {
@@ -58,7 +63,6 @@ public sealed partial class SettingsPage : Page
         if (_isCompactLayout != isCompact)
         {
             _isCompactLayout = isCompact;
-            PageContent.Margin = isCompact ? new Thickness(16, 0, 16, 24) : new Thickness(32, 0, 32, 24);
             PageContent.Spacing = isCompact ? 16 : 24;
         }
 
@@ -97,7 +101,7 @@ public sealed partial class SettingsPage : Page
         base.OnNavigatedTo(e);
 
         AppIconHelper.ApplyCurrentIcon(SettingsBrandIcon);
-        ViewModel.Appearance.SyncLiquidGlassFromSettings();
+        ViewModel.Appearance.SyncLumenFromSettings();
         if (GeminiApiKeyPasswordBox != null)
         {
             _isInitializingPasswordBox = true;
@@ -330,7 +334,7 @@ public sealed partial class SettingsPage : Page
         {
             await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:signinoptions"));
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private System.Threading.CancellationTokenSource? _highlightCts;
@@ -348,7 +352,7 @@ public sealed partial class SettingsPage : Page
             _highlightedCard.BorderThickness = _highlightedCardOriginalThickness;
             _highlightedCard.Background = _highlightedCardOriginalBackground;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         _highlightedCard = null;
         _highlightedCardOriginalBorder = null;
         _highlightedCardOriginalBackground = null;
@@ -423,16 +427,16 @@ public sealed partial class SettingsPage : Page
                 _highlightedCard = borderCard;
 
                 var accentBrush = ThemeResourceHelper.GetThemeBrush("AccentFillColorDefaultBrush");
-                var accentColor = accentBrush is Microsoft.UI.Xaml.Media.SolidColorBrush scb
-                    ? scb.Color
-                    : Windows.UI.Color.FromArgb(255, 255, 140, 0);
-
-                var glowBackground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                    Windows.UI.Color.FromArgb(40, accentColor.R, accentColor.G, accentColor.B));
+                bool isHighContrast = Services.Theme.SystemAccentProvider.IsHighContrastEnabled ||
+                                      AppServices.Settings?.Current?.HighContrastMode == true;
 
                 borderCard.BorderBrush = accentBrush;
-                borderCard.BorderThickness = new Thickness(2);
-                borderCard.Background = glowBackground;
+                borderCard.BorderThickness = new Thickness(isHighContrast ? 2 : 1.5);
+                if (!isHighContrast && accentBrush is Microsoft.UI.Xaml.Media.SolidColorBrush scb)
+                {
+                    borderCard.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                        Windows.UI.Color.FromArgb(32, scb.Color.R, scb.Color.G, scb.Color.B));
+                }
 
                 await Task.Delay(2000, token);
                 if (!token.IsCancellationRequested && ReferenceEquals(_highlightedCard, borderCard))
@@ -510,6 +514,7 @@ public sealed partial class SettingsPage : Page
 
             PageContent.Opacity = 1.0;
             UpdatePageContentWidth();
+            _sceneHost?.Attach();
             Helpers.ComboBoxHelper.ApplyBackdropToVisualTree(this);
             var effectiveTheme = Helpers.ThemeHelper.GetEffectiveElementTheme();
             var activeBackdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
@@ -550,9 +555,9 @@ public sealed partial class SettingsPage : Page
         _allSearchItems.Add(new SettingSearchItem { Title = "Default aspect ratio", Description = "Choose the default aspect ratio for video playback", Section = "Video", Keywords = "aspect ratio, widescreen, 16:9, 4:3, 21:9, fill, auto, crop, letterbox", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Active display color profile", Description = "Hardware profile and luminance range detected for current screen", Section = "Video", Keywords = "display profile, color profile, monitor, luminance, nits, edid, panel", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Hardware decoding GPU preference", Description = "Choose Integrated or Dedicated GPU for hardware video decoding", Section = "Video", Keywords = "gpu, hardware decoding, hardware acceleration, integrated, dedicated, dxva, nvdec, power saving, high performance", TargetElement = VideoSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "HDR mode", Description = "Configure Auto, Forced, or SDR mode for HDR10 & streaming-only displays", Section = "Video", Keywords = "hdr, high dynamic range, auto, force, color, 10bit, bt2020, dci, dual gpu, streaming, mpo", TargetElement = VideoSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "HDR mode", Description = "Configure Auto, Forced, or SDR mode for HDR10 & streaming-only displays", Section = "Video", Keywords = "hdr, high dynamic range, auto, force, color, 10bit, bt2020, dci, dual gpu, streaming, native, mpo", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Auto brightness boost in HDR", Description = "Automatically boost monitor or laptop brightness to 100% when HDR playback starts, and restore when finished", Section = "Video", Keywords = "brightness, auto, hdr, boost, luminance, monitor, screen, 100%", TargetElement = VideoSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Tone mapping & color grading", Description = "Calibrates HDR highlights, midtone exposure, and color gamut to the display", Section = "Video", Keywords = "tonemap, tone mapping, bt2408, aces, reinhard, clip, luminance, bright, color grading", TargetElement = VideoSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Tone mapping & color grading", Description = "Display-Adaptive keeps Native hardware playback when supported; custom curves switch to GPU shaders", Section = "Video", Keywords = "tonemap, tone mapping, bt2408, aces, reinhard, clip, luminance, bright, color grading, native, mpo", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Show HDR badge on player", Description = "Display HDR10/HLG badge indicator on the video player", Section = "Video", Keywords = "badge, overlay, indicator, status, hdr10, hlg, dolby vision", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Hover video preview", Description = "Play an elevated animated preview when hovering over a video card", Section = "Video", Keywords = "hover, preview, video preview, card preview, animation, scene", TargetElement = VideoSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Precise seekbar thumbnails", Description = "Decode exact video frames when hovering over the seekbar", Section = "Video", Keywords = "seekbar, thumbnails, scrub, scrubbing, preview frames, precise, seek preview, memory", TargetElement = VideoSection });
@@ -560,12 +565,14 @@ public sealed partial class SettingsPage : Page
         // 4. Appearance & Visuals
         _allSearchItems.Add(new SettingSearchItem { Title = "Theme preset", Description = "Quickly switch between curated styles or save your own custom appearance", Section = "Appearance & Visuals", Keywords = "preset, theme preset, curated styles, custom preset, save preset, visual profile", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "App theme", Description = "Switch between Dark, Light, or System default theme", Section = "Appearance & Visuals", Keywords = "theme, dark, light, system, mode, color, appearance, style, dark mode, light mode", TargetElement = AppearanceSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, Glassy)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, fluent, cinematic adaptive, backdrop studio, glassy, liquid glass, refraction, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop type", Description = "Change window material (Mica, Mica Alt, Acrylic, Solid, Fluent, Cinematic Adaptive, Backdrop Studio, Lumen)", Section = "Appearance & Visuals", Keywords = "backdrop, mica, mica alt, acrylic, solid, fluent, cinematic adaptive, backdrop studio, lumen, Lumen, refraction, blur, transparency, glass, material, window background", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Backdrop Studio settings", Description = "Customize Window shell base, Navigation rail, Content surface, and Playback transport bar independently", Section = "Appearance & Visuals", Keywords = "backdrop studio, studio settings, window shell base, navigation rail, content surface, playback transport bar, mica alt tint, frosted acrylic, match window, solid layer, modular", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Accent color", Description = "Sync with System Theme (Windows accent color) or choose a color (Orange, Purple, Blue, Teal, Red, Pink, Custom)", Section = "Appearance & Visuals", Keywords = "accent, color, tint, orange, purple, blue, teal, red, pink, custom color, system default, system theme, windows accent color", TargetElement = AppearanceSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Create Desktop & Start Menu shortcuts", Description = "Automatically create and maintain shortcuts with the current icon theme", Section = "Appearance & Visuals", Keywords = "shortcut, desktop shortcut, start menu, icon, lnk, pin, launcher", TargetElement = AppearanceSection });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Playback transport bar", Description = "Configure playback controls bar visibility, fullscreen scheme, and streaming auto-hide", Section = "Appearance & Visuals", Keywords = "transport bar, show transport bar, hide transport bar, player bar, bottom bar, playback bar, mini bar, toggle transport bar, transport", TargetElement = TransportBarExpander });
-        _allSearchItems.Add(new SettingSearchItem { Title = "Fullscreen controls scheme", Description = "Choose Acrylic, Transparent, or Glassy fullscreen scheme and tune blur, refraction, pass-through clarity, and sheen", Section = "Appearance & Visuals", Keywords = "fullscreen scheme, fullscreen controls, acrylic, transparent, glassy, liquid glass, refraction, blur strength, refraction strength, pass through, pass-through clarity, specular sheen, fullscreen menu, transport controls", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Always show transport bar", Description = "Keep the playback controls bar visible even when no media is loaded", Section = "Appearance & Visuals", Keywords = "always show transport bar, transport bar, bottom bar, playback bar, keep visible", TargetElement = AppearanceSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Transport bar options", Description = "Configure playback controls bar visibility, fullscreen scheme, and streaming auto-hide", Section = "Appearance & Visuals", Keywords = "transport bar, show transport bar, hide transport bar, player bar, bottom bar, playback bar, mini bar, toggle transport bar, transport", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Fullscreen controls scheme", Description = "Choose Acrylic, Transparent (Native playback when Display-Adaptive and filters are off), or Lumen fullscreen scheme", Section = "Appearance & Visuals", Keywords = "fullscreen scheme, fullscreen controls, acrylic, transparent, native, mpo, lumen, Lumen, refraction, fullscreen menu, transport controls", TargetElement = TransportBarExpander });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Lumen style", Description = "Switch between Crystal, Balanced, and Frosted Lumen presets", Section = "Appearance & Visuals", Keywords = "lumen style, crystal, pure crystal, balanced, frosted, glass preset, Lumen, blur, refraction, clarity, sheen, adaptive legibility", TargetElement = TransportBarExpander });
         _allSearchItems.Add(new SettingSearchItem { Title = "Auto-hide in Streaming", Description = "Automatically hide playback controls when navigating movies, TV shows, and streaming", Section = "Appearance & Visuals", Keywords = "streaming, auto hide transport bar, hide transport bar in streaming, transport bar, bottom bar, streaming bar, movies, tv shows, youtube, twitch", TargetElement = TransportBarExpander });
 
         _allSearchItems.Add(new SettingSearchItem { Title = "Show open files button on home page", Description = "Display quick file picker button on the Home screen", Section = "Appearance & Visuals", Keywords = "open files, browse, home page button, picker button, show button, home browse", TargetElement = AppearanceSection });
@@ -580,6 +587,7 @@ public sealed partial class SettingsPage : Page
         _allSearchItems.Add(new SettingSearchItem { Title = "Automatic library scan on launch", Description = "Automatically check for new media files on startup", Section = "Media Library & Files", Keywords = "scan, refresh, update, library, startup scan, background scan, auto scan", TargetElement = LibrarySection });
 
         // 7. AI Features
+        _allSearchItems.Add(new SettingSearchItem { Title = "AI provider configuration", Description = "Configure Google Gemini cloud API key or local Ollama model connection", Section = "AI Features", Keywords = "ai provider, provider, gemini, ollama, configuration, api key, local ai", TargetElement = AiProviderExpander });
         _allSearchItems.Add(new SettingSearchItem { Title = "Google Gemini API Key", Description = "Configure direct cloud API key for Google Gemini generative AI", Section = "AI Features", Keywords = "gemini, api key, google gemini, cloud ai, llm key, token, gemini 2.5 flash, generative ai, api, cloud", TargetElement = AiSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Test AI Pipeline Connection", Description = "Ping configured local Ollama or cloud Gemini AI provider to verify latency", Section = "AI Features", Keywords = "test ai, test connection, ping ollama, check gemini, ai latency, model test, verify ai, diagnostics, status, health", TargetElement = AiSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Enable lyrics translation", Description = "Automatically translate synced lyrics on Now Playing using AI", Section = "AI Features", Keywords = "ai lyrics, translation, translate, song lyrics, multilingual, synced lyrics, realtime lyrics", TargetElement = AiSection });
@@ -616,6 +624,7 @@ public sealed partial class SettingsPage : Page
         // 11. Reset & About
         _allSearchItems.Add(new SettingSearchItem { Title = "Reset settings", Description = "Clear caches or reset all Lumière player preferences to factory defaults", Section = "Reset & About", Keywords = "reset, restore, clear, default, factory reset, wipe preferences, reset settings", TargetElement = AboutSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Check for updates", Description = "Check online for new Lumière Media Player versions", Section = "Reset & About", Keywords = "update, version, release, new version, check for updates, upgrade, github, download, release notes, cancel", TargetElement = AboutSection });
+        _allSearchItems.Add(new SettingSearchItem { Title = "Update channel", Description = "Switch between Stable releases and Beta pre-releases", Section = "Reset & About", Keywords = "update channel, channel, stable, beta, pre-release, prerelease, insiders, branch", TargetElement = AboutSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Check for updates automatically", Description = "Periodically check for new releases in the background", Section = "Reset & About", Keywords = "auto update, automatic updates, background updates, update check", TargetElement = AboutSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "Supported formats", Description = "View audio, video, and subtitle extensions recognized by Lumière", Section = "Reset & About", Keywords = "formats, extensions, mp4, mkv, mp3, flac, alac, opus, wav, aac, m4a, avi, webm, hevc, av1, srt, vtt, ass, m3u8", TargetElement = AboutSection });
         _allSearchItems.Add(new SettingSearchItem { Title = "API Data Attribution", Description = "Metadata, lyrics, sports, location, and AI data providers", Section = "Reset & About", Keywords = "tmdb, watchmode, api, attribution, itunes, deezer, musicbrainz, lrclib, discogs, genius, listenbrainz, espn, openstreetmap, nominatim, gemini, credits, terms", TargetElement = AboutSection });
@@ -912,10 +921,18 @@ public sealed partial class SettingsPage : Page
 
     private Microsoft.UI.Xaml.Media.Brush? ResolveSearchThemeBrush(string key, bool isDark)
     {
+        bool isHighContrast = Services.Theme.SystemAccentProvider.IsHighContrastEnabled || AppServices.Settings?.Current?.HighContrastMode == true;
+        if (!isHighContrast &&
+            App.MainWindowContent?.Resources is { } winResources &&
+            winResources.TryGetValue(key, out var scopedVal) &&
+            scopedVal is Microsoft.UI.Xaml.Media.Brush scopedBrush)
+        {
+            return scopedBrush;
+        }
+
         var appResources = Microsoft.UI.Xaml.Application.Current?.Resources;
         if (appResources != null)
         {
-            bool isHighContrast = Services.Theme.SystemAccentProvider.IsHighContrastEnabled || AppServices.Settings?.Current?.HighContrastMode == true;
             var themeKey = isHighContrast ? "HighContrast" : (isDark ? "Dark" : "Light");
             if (appResources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) &&
                 dictObj is Microsoft.UI.Xaml.ResourceDictionary themeDict &&
@@ -1267,7 +1284,7 @@ public sealed partial class SettingsPage : Page
                 if (found != null) return found;
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return null;
     }
 
@@ -1382,6 +1399,48 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private async void OnExportDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var shellChrome = App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService;
+            var notifications = App.Services?.GetService(typeof(IShellNotificationService)) as IShellNotificationService;
+            var hwnd = shellChrome?.WindowHandle ?? IntPtr.Zero;
+            if (hwnd == IntPtr.Zero) return;
+
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop,
+                SuggestedFileName = $"Lumiere-Diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}"
+            };
+            picker.FileTypeChoices.Add("ZIP archive", [".zip"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+
+            if (ExportDiagnosticsButton != null) ExportDiagnosticsButton.IsEnabled = false;
+            try
+            {
+                var service = App.Services?.GetService(typeof(Services.Diagnostics.DiagnosticsBundleService)) as Services.Diagnostics.DiagnosticsBundleService
+                    ?? new Services.Diagnostics.DiagnosticsBundleService(AppServices.Settings);
+                string version = Services.UpdateService.GetCurrentPackageDisplayVersion();
+                await service.ExportBundleAsync(file.Path, version);
+                notifications?.ShowBottomToast("Diagnostics exported", file.Name);
+            }
+            finally
+            {
+                if (ExportDiagnosticsButton != null) ExportDiagnosticsButton.IsEnabled = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            ExceptionTelemetry.LogSwallowed(ex);
+            var notifications = App.Services?.GetService(typeof(IShellNotificationService)) as IShellNotificationService;
+            notifications?.ShowBottomToast("Export failed", ex.Message, "\ue783");
+        }
+    }
+
     private void OnCopyVersionInfoClick(object sender, RoutedEventArgs e)
     {
         try
@@ -1413,7 +1472,7 @@ public sealed partial class SettingsPage : Page
                         return System.IO.File.ReadAllText(path);
                     }
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 return "Lumière Media Player License — see https://github.com/trailblazer-99/Lumiere/blob/main/LICENSE";
             });
 

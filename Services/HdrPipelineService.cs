@@ -102,7 +102,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
     private static void LogHdr(string message)
     {
         Debug.WriteLine(message);
-        Streaming.AntiGravityLogger.Log(message);
+        Diagnostics.LumiereDiagnosticsLogger.Log(message);
     }
 
     // ── Track change monitoring ──────────────────────────────────────
@@ -202,7 +202,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             // React to display HDR changes (e.g. user toggles Windows HDR in Settings or moves window across screens)
             AppServices.DisplayManager.AdvancedColorInfoChanged += (_, _) =>
             {
-                var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                var dispatcher = App.MainDispatcher;
                 if (dispatcher != null)
                 {
                     dispatcher.TryEnqueue(() =>
@@ -746,7 +746,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                     hasMdlMin = vTrack.MasteringMaxLuminanceNits >= 100f;
                 }
             }
-            catch { }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         _sourceMasteringMaxNits = maxMdl >= 100f ? maxMdl : 1000f;
@@ -801,7 +801,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                         _detectionComplete = false;
                     }
 
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = App.MainDispatcher;
                     if (dispatcher != null)
                     {
                         dispatcher.TryEnqueue(() =>
@@ -872,9 +872,9 @@ public sealed class HdrPipelineService : IHdrPipelineService
                                string.Equals(_lastConfiguredTrackHdrFormat, currentTrack?.HdrFormat, StringComparison.OrdinalIgnoreCase);
 
         bool isSameDisplayProfile = _lastConfiguredDisplayProfile == activeProfile;
-        bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+        bool wantFrameServer = Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo;
         bool isFrameServer8Bit = wantFrameServer &&
-                                 !Display.LiquidGlassVideoFrameService.Instance.WillUseHdrFloatPipeline();
+                                 !Display.LumenVideoFrameService.Instance.WillUseHdrFloatPipeline();
         bool currentCanStreamHdr = AppServices.DisplayManager.CanStreamHdr;
         float currentPeakNits = AppServices.DisplayManager.MaxLuminanceInNits;
 
@@ -889,7 +889,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             MathF.Abs(prevPeak - currentPeakNits) < 5f)
         {
             _hdrActive = shouldEnableHdr;
-            if (!_isTransitionActive && !(App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
+            if (!_isTransitionActive && !((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsFullscreenTransitioning ?? false))
             {
                 UpdateBrightnessOverride();
             }
@@ -902,7 +902,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
         // Defer Media Foundation tone-mapping operator reconfiguration if mid-transition
         // to prevent display driver / DWM HDMI/MPO handshake glitches during morph animations.
-        if (_isTransitionActive || (App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
+        if (_isTransitionActive || ((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsFullscreenTransitioning ?? false))
         {
             LogHdr("[HDR] Deferring pipeline tone-mapping reconfiguration until fullscreen transition completes and window settles.");
             _pendingPipelineConfig = (player, item);
@@ -911,10 +911,11 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
         // 3. Ensure the native MPO pipeline handles HDR or inline-route Frame-Server GPU shader pipeline
         if (player.IsVideoFrameServerEnabled != wantFrameServer &&
-            App.MainWindowInstance is { } mw &&
+            App.Services?.GetService(typeof(IShellChromeService)) is IShellChromeService shellChrome &&
+            shellChrome.IsWindowAttached &&
             PlaybackSessionIsActiveForPipeline(player))
         {
-            _ = mw.ApplyLiquidGlassRefractionPreferenceAsync(wantFrameServer, refreshUiTheming: false);
+            _ = shellChrome.SetVideoFrameServerModeAsync(wantFrameServer);
         }
         else
         {
@@ -980,7 +981,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         if (_monitoredItem != null && _videoTracksChangedHandler != null)
         {
             try { _monitoredItem.VideoTracksChanged -= _videoTracksChangedHandler; }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _monitoredItem = null;
             _videoTracksChangedHandler = null;
         }
@@ -992,11 +993,11 @@ public sealed class HdrPipelineService : IHdrPipelineService
     {
         try
         {
-            bool wantFrameServer = Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo;
+            bool wantFrameServer = Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo;
             if (wantFrameServer)
             {
-                Display.LiquidGlassVideoFrameService.Instance.AttachMediaPlayer(player);
-                LogHdr("[HDR] Preserving VideoFrameServer for Liquid Glass / Frame-Server shader pipeline");
+                Display.LumenVideoFrameService.Instance.AttachMediaPlayer(player);
+                LogHdr("[HDR] Preserving VideoFrameServer for Lumen / Frame-Server shader pipeline");
             }
             else if (player.IsVideoFrameServerEnabled)
             {
@@ -1109,14 +1110,14 @@ public sealed class HdrPipelineService : IHdrPipelineService
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             string toneSummary = $"{displayProfile}|{peakNits:F0}|{sdrWhiteNits:F0}|{mode}|{toneMapOperatorIndex}|{isHdrActive}|{contentFormat}|{isFrameServer8BitFallback}";
             if (toneSummary != _lastLoggedToneMapSummary)
             {
                 _lastLoggedToneMapSummary = toneSummary;
-                LogHdr($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (operator index {toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}, 8bitFallback={isFrameServer8BitFallback}) across {item.VideoTracks.Count} video tracks");
+                LogHdr($"[HDR Display-Adaptive ToneMapping] Profile: {displayProfile}, Screen Peak: {peakNits:F0} nits, White: {sdrWhiteNits:F0} nits, Mode: '{mode}' (mfOp={toneMapOperatorIndex}, HdrActive={isHdrActive}, Format={contentFormat}, 8bitFallback={isFrameServer8BitFallback}) across {item.VideoTracks.Count} video tracks");
             }
         }
         catch (Exception ex)
@@ -1137,7 +1138,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             }
             properties[guid] = value;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
     private static bool SafeTryGetProperty(Windows.Media.MediaProperties.MediaPropertySet? properties, Guid guid, out object? value)
@@ -1148,7 +1149,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
         {
             return properties.TryGetValue(guid, out value);
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         return false;
     }
 
@@ -1178,7 +1179,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             _brightnessOverride.Release();
         }
 
-        if (_isTransitionActive || (App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
+        if (_isTransitionActive || ((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.IsFullscreenTransitioning ?? false))
         {
             _pendingFullscreenState = isFullscreen;
             Debug.WriteLine($"[HDR Brightness] Fullscreen transition active — deferred brightness override (target: {isFullscreen})");
@@ -1260,15 +1261,15 @@ public sealed class HdrPipelineService : IHdrPipelineService
     {
         try
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
             if (dispatcher != null && !dispatcher.HasThreadAccess)
             {
                 dispatcher.TryEnqueue(UpdateBrightnessOverride);
                 return;
             }
 
-            var presenterKind = App.MainWindowInstance?.AppWindow?.Presenter?.Kind;
-            bool isActuallyFullscreen = presenterKind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
+            var shell = App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService;
+            bool isActuallyFullscreen = shell?.IsFullscreenPresenter == true;
 
             // Screen brightness automatically elevates during fullscreen HDR playback or active VideoPage playback
             bool isTargetPresentation = isActuallyFullscreen || _isVideoPageActive;
@@ -1278,7 +1279,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
                 return;
             }
 
-            if (_isTransitionActive || (App.MainWindowInstance?.IsFullscreenTransitioning ?? false))
+            if (_isTransitionActive || (shell?.IsFullscreenTransitioning ?? false))
             {
                 _pendingFullscreenState = _isAppFullscreen;
                 Debug.WriteLine("[HDR Brightness] Deferring UpdateBrightnessOverride mid-transition");
@@ -1299,7 +1300,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
             {
                 isPaused = AppServices.PlaybackViewModel.Session.MediaPlayer.PlaybackSession?.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Paused;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             bool isMediaActive = isPlaying || isPaused;
 
             var dm = AppServices.DisplayManager;
@@ -1319,7 +1320,7 @@ public sealed class HdrPipelineService : IHdrPipelineService
 
             if (shouldBoost)
             {
-                var hwnd = _hwnd != IntPtr.Zero ? _hwnd : (App.MainWindowInstance != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance) : IntPtr.Zero);
+                var hwnd = _hwnd != IntPtr.Zero ? _hwnd : ((App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.WindowHandle ?? IntPtr.Zero);
                 _brightnessOverride.TryOverrideToMax(hwnd);
             }
             else

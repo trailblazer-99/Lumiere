@@ -11,8 +11,7 @@
     mc:Ignorable="d"
     HorizontalAlignment="Stretch"
     VerticalAlignment="Stretch"
-    Visibility="Collapsed"
-    RequestedTheme="Dark">
+    Visibility="Collapsed">
 
     <Grid x:Name="RootOverlayGrid">
         <!-- Transparent Scrim Tap-to-Dismiss Layer (Leaves background video completely as it is) -->
@@ -25,13 +24,14 @@
             Tapped="OnScrimTapped"
             IsHitTestVisible="True" />
 
-        <!-- Slide-Up Video Card Queue Drawer Container (Shifted up above transport bar) -->
+        <!-- Slide-Up Adaptive Queue Drawer Container (Content-fitted and centered above transport bar) -->
         <Border
             x:Name="DrawerContainer"
             VerticalAlignment="Bottom"
-            HorizontalAlignment="Stretch"
+            HorizontalAlignment="Center"
             Margin="16,0,16,140"
-            MaxWidth="1440"
+            MaxWidth="1180"
+            MinWidth="460"
             CornerRadius="16"
             Background="Transparent"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -45,7 +45,8 @@
                 <!-- Transparent Backing Layer (Preserves Clean Floating Glass Look) -->
                 <Border
                     x:Name="DrawerTintOverlay"
-                    CornerRadius="16"
+                    CornerRadius="14.5"
+                    IsHitTestVisible="False"
                     Background="Transparent" />
 
                 <!-- Drawer Content -->
@@ -96,7 +97,7 @@
                                             BorderThickness="1"
                                             Padding="6,1"
                                             VerticalAlignment="Center">
-                                            <TextBlock Text="EPISODES" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="QueueKindBadgeText" Text="EPISODES" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <TextBlock

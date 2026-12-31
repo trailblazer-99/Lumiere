@@ -15,6 +15,18 @@ public enum GpuPreference
     HighPerformance = 2
 }
 
+public enum TwitchViewMode
+{
+    Native = 0,
+    Web = 1
+}
+
+public enum YouTubeViewMode
+{
+    Native = 0,
+    Web = 1
+}
+
 public sealed class AppSettings
 {
     public AppThemeOption Theme { get; set; } = AppThemeOption.Default;
@@ -79,18 +91,16 @@ public sealed class AppSettings
     /// <summary>Whether the user has consented to creating shell shortcuts (Desktop, Start Menu).</summary>
     public bool CreateShellShortcuts { get; set; } = false;
     public bool AlwaysShowTransportBar { get; set; } = false;
-    /// <summary>Controls the active visual architecture for fullscreen player chrome (Acrylic, Transparent, or Glassy).</summary>
+    /// <summary>Controls the active visual architecture for fullscreen player chrome (Acrylic, Transparent, or Lumen).</summary>
     public FullscreenControlsScheme FullscreenControlsScheme { get; set; } = FullscreenControlsScheme.Acrylic;
-    /// <summary>Enables Glassy Frame-Server Liquid Glass optical refraction inside fullscreen menus and transport controls (disables direct HDR overlay passthrough while active).</summary>
-    public bool LiquidGlassRefraction { get; set; } = false;
-    /// <summary>Gaussian blur intensity (0-100) applied inside Liquid Glass refraction surfaces when enabled.</summary>
-    public double LiquidGlassBlurAmount { get; set; } = 30.0;
-    /// <summary>Optical displacement intensity (0-100) applied along curved Liquid Glass edges when enabled.</summary>
-    public double LiquidGlassRefractionAmount { get; set; } = 50.0;
-    /// <summary>Pass-through translucency (0-100) controlling how clearly underlying Mica Alt or content shines through glass surfaces.</summary>
-    public double LiquidGlassPassThroughAmount { get; set; } = 65.0;
-    /// <summary>Specular sheen and Fresnel rim highlight intensity (0-100) across Liquid Glass edges and pills.</summary>
-    public double LiquidGlassSheenAmount { get; set; } = 55.0;
+    /// <summary>Enables Lumen Frame-Server Lumen optical refraction inside fullscreen menus and transport controls (disables direct HDR overlay passthrough while active).</summary>
+    public bool LumenRefraction { get; set; } = false;
+    /// <summary>Selected Lumen optical preset (Crystal, Balanced, or Frosted).</summary>
+    public LumenStylePreset LumenPreset { get; set; } = LumenStylePreset.Crystal;
+    /// <summary>Selects the background transparency source for the windowed Lumen theme (Acrylic, Desktop, or Live Desktop).</summary>
+    public LumenBackgroundMode LumenBackgroundMode { get; set; } = LumenBackgroundMode.Acrylic;
+    /// <summary>Softness (0–100) applied only to the base Desktop / Live Desktop window background behind page text; floating Lumen controls remain pure-zero Clear.</summary>
+    public double LumenBackgroundSoftness { get; set; } = 0.0;
     public bool AutoHideTransportBarInStreaming { get; set; } = true;
     /// <summary>Display orientation and aspect ratio for media cards (Vertical 2:3 or Horizontal 16:9).</summary>
     public CardOrientation CardOrientation { get; set; } = CardOrientation.Vertical;
@@ -162,12 +172,49 @@ public sealed class AppSettings
     public List<string> FavoriteSportsLeagues { get; set; } = [];
     public List<string> FavoriteSportsTeams { get; set; } = [];
 
+    // ── Twitch Dual-Mode Integration ────────────────────────────────
+    public TwitchViewMode TwitchPreferredMode { get; set; } = TwitchViewMode.Native;
+    public bool TwitchDockChatInWebMode { get; set; } = false;
+    public string TwitchUserClientId { get; set; } = string.Empty;
+    public bool TwitchChatShowTimestamps { get; set; } = true;
+    public bool TwitchChatShowBadges { get; set; } = true;
+    public string TwitchStreamLanguage { get; set; } = string.Empty;
+    public bool TwitchSearchLiveOnly { get; set; } = false;
+    public bool TwitchCompactCards { get; set; } = false;
+    public int TwitchAutoRefreshSeconds { get; set; } = 60;
+    public double TwitchChatFontSize { get; set; } = 13.0;
+    public List<string> TwitchRecentSearches { get; set; } = [];
+    public bool TwitchChatPauseOnHover { get; set; } = false;
+    public bool TwitchChatShowDeletedMessages { get; set; } = true;
+    public bool TwitchFollowedRailExpanded { get; set; } = false;
+    public bool TwitchGoLiveNotificationsEnabled { get; set; } = false;
+    public int TwitchGoLivePollSeconds { get; set; } = 180;
+    public bool TwitchAccountFirstHome { get; set; } = true;
+    public bool TwitchNotifyPinnedOnly { get; set; } = false;
+    public bool TwitchHideBlockedUsersInChat { get; set; } = true;
+
+    // ── YouTube Dual-Mode Integration (non-secret preferences only) ─
+    public YouTubeViewMode YouTubePreferredMode { get; set; } = YouTubeViewMode.Native;
+    public string YouTubeRegionCode { get; set; } = "auto";
+    public string YouTubeUserClientId { get; set; } = string.Empty;
+    public bool YouTubeGuideExpanded { get; set; } = false;
+    public bool YouTubeCompactCards { get; set; } = false;
+    public bool YouTubeAutoplayNext { get; set; } = true;
+    public bool YouTubeTheaterDefault { get; set; } = false;
+    public int YouTubeSubsFeedChannelCap { get; set; } = 15;
+    public bool YouTubeEnableWriteScope { get; set; } = false;
+    public double YouTubeDefaultPlaybackRate { get; set; } = 1.0;
+    public bool YouTubeAlwaysShowCaptions { get; set; } = false;
+    public string YouTubePreferredCaptionLang { get; set; } = "auto";
+
     // ── Lumex Peer-to-Peer Mesh ─────────────────────────────────────
     public string LumexDisplayName { get; set; } = string.Empty;
     public bool LumexSharingEnabled { get; set; } = true;
     public int LumexMaxConcurrentPeers { get; set; } = 3;
     public int LumexMaxUploadMbps { get; set; } = 0; // 0 = unlimited
     public bool LumexAllowLiveTranscoding { get; set; } = true;
+    public string LumexAdaptiveCachePath { get; set; } = string.Empty;
+    public int LumexAdaptiveCacheMaxGb { get; set; } = 25; // 0 = Unlimited
     public string LumexStunServers { get; set; } = "stun.l.google.com:19302, stun.cloudflare.com:3478";
     public string LumexCustomTurnUrl { get; set; } = string.Empty;
     public string LumexCustomTurnUsername { get; set; } = string.Empty;

@@ -24,6 +24,7 @@ public sealed partial class LumexStreamFlyout : UserControl
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         SyncQualityRadioSelection();
+        SyncHealthDot();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -36,6 +37,26 @@ public sealed partial class LumexStreamFlyout : UserControl
         if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.SelectedPreference))
         {
             DispatcherQueue?.TryEnqueue(SyncQualityRadioSelection);
+        }
+        else if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.HealthState))
+        {
+            DispatcherQueue?.TryEnqueue(SyncHealthDot);
+        }
+    }
+
+    private void SyncHealthDot()
+    {
+        if (HealthDot == null) return;
+        string brushKey = ViewModel.HealthState switch
+        {
+            2 => "SystemFillColorCriticalBrush",
+            1 => "SystemFillColorCautionBrush",
+            _ => "SystemFillColorSuccessBrush"
+        };
+        if (Application.Current?.Resources?.TryGetValue(brushKey, out object? val) == true &&
+            val is Microsoft.UI.Xaml.Media.Brush brush)
+        {
+            HealthDot.Fill = brush;
         }
     }
 

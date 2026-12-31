@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
 using LumiereMediaPlayer.Models.Streaming;
+using LumiereMediaPlayer.Services.Networking;
 
 namespace LumiereMediaPlayer.Services.Streaming
 {
@@ -12,19 +13,12 @@ namespace LumiereMediaPlayer.Services.Streaming
     {
         #region Live Sports & Events API (Powered by ESPN Scoreboard + Streaming Provider Hub)
 
-        private static readonly HttpClient _espnClient = CreateEspnHttpClient();
-
-        private static HttpClient CreateEspnHttpClient()
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            try
+        private static HttpClient ResolveEspnClient() =>
+            SharedHttpClients.Resolve("LumiereEspn", TimeSpan.FromSeconds(10), client =>
             {
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-                client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-            }
-            catch { }
-            return client;
-        }
+                client.DefaultRequestHeaders.UserAgent.TryParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                client.DefaultRequestHeaders.Accept.TryParseAdd("application/json");
+            });
 
         private static readonly (string SportPath, string LeagueCode, string LeagueName, string SportName)[] SupportedEspnLeagues = new[]
         {
@@ -170,7 +164,7 @@ namespace LumiereMediaPlayer.Services.Streaming
         {
             try
             {
-                var json = await _espnClient.GetStringAsync(url);
+                var json = await ResolveEspnClient().GetStringAsync(url);
                 if (string.IsNullOrWhiteSpace(json)) return;
 
                 using var doc = JsonDocument.Parse(json);

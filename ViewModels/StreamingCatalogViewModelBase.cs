@@ -10,6 +10,7 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 
 namespace LumiereMediaPlayer.ViewModels
 {
@@ -17,17 +18,24 @@ namespace LumiereMediaPlayer.ViewModels
     {
         protected readonly IWatchmodeService _watchmodeService;
         protected readonly ITmdbService _tmdbService;
+        private readonly IUiDispatcherQueue _dispatcher = ResolveDefaultDispatcher();
+
+        private static IUiDispatcherQueue ResolveDefaultDispatcher()
+        {
+            try { if (App.Services?.GetService(typeof(IUiDispatcherQueue)) is IUiDispatcherQueue d) return d; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            return new UiDispatcherQueue();
+        }
         protected readonly Dictionary<string, int> _dynamicTmdbProviderMap = new(StringComparer.OrdinalIgnoreCase);
 
         private static IWatchmodeService ResolveDefaultWatchmodeService()
         {
-            try { if (App.Services?.GetService(typeof(IWatchmodeService)) is IWatchmodeService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(IWatchmodeService)) is IWatchmodeService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new WatchmodeService();
         }
 
         private static ITmdbService ResolveDefaultTmdbService()
         {
-            try { if (App.Services?.GetService(typeof(ITmdbService)) is ITmdbService svc) return svc; } catch { }
+            try { if (App.Services?.GetService(typeof(ITmdbService)) is ITmdbService svc) return svc; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new TmdbService();
         }
 
@@ -139,11 +147,15 @@ namespace LumiereMediaPlayer.ViewModels
             {
                 if (_initialized)
                 {
-                    LumiereMediaPlayer.AppServices.Settings.Current.PreferredStreamingRegion = value;
-                    LumiereMediaPlayer.AppServices.Settings.Save();
+                    var settings = App.Services?.GetService(typeof(ISettingsService)) as ISettingsService;
+                    if (settings != null)
+                    {
+                        settings.Current.PreferredStreamingRegion = value;
+                        settings.Save();
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             if (_initialized)
             {
@@ -451,10 +463,9 @@ namespace LumiereMediaPlayer.ViewModels
                 }
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(ApplyProviders);
+                _dispatcher.TryEnqueue(ApplyProviders);
             }
             else
             {
@@ -526,7 +537,7 @@ namespace LumiereMediaPlayer.ViewModels
 
         public async Task InitializeAndLoadAsync()
         {
-            AntiGravityLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) started.");
+            LumiereDiagnosticsLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) started.");
             if (_initialized)
             {
                 await ApplyPendingRegionReloadAsync();
@@ -537,11 +548,11 @@ namespace LumiereMediaPlayer.ViewModels
             try
             {
                 detectedRegion = await RegionHelper.GetCurrentRegionAsync();
-                AntiGravityLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}): RegionHelper returned {detectedRegion}");
+                LumiereDiagnosticsLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}): RegionHelper returned {detectedRegion}");
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) location error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) location error: {ex.Message}");
             }
 
             if (RegionOptions.Any(r => r.Code == detectedRegion))
@@ -561,7 +572,7 @@ namespace LumiereMediaPlayer.ViewModels
 
             ApplyRegionPreferences(SelectedRegion);
 
-            if (AppServices.Settings?.Current?.UseLocationForRegion == true)
+            if ((App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.UseLocationForRegion == true)
             {
                 await LocationRegionService.Instance.StartMonitoringAsync();
             }
@@ -579,13 +590,13 @@ namespace LumiereMediaPlayer.ViewModels
             }
 
             await LoadFeedAsync();
-            AntiGravityLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) completed.");
+            LumiereDiagnosticsLogger.Log($"InitializeAndLoadAsync ({CatalogTypeName}) completed.");
         }
 
         protected void OnLocationRegionChanged(string newRegion)
         {
             if (string.IsNullOrEmpty(newRegion) ||
-                AppServices.Settings?.Current?.UseLocationForRegion != true)
+                (App.Services?.GetService(typeof(ISettingsService)) as ISettingsService)?.Current?.UseLocationForRegion != true)
             {
                 return;
             }
@@ -604,10 +615,9 @@ namespace LumiereMediaPlayer.ViewModels
                 }
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(Apply);
+                _dispatcher.TryEnqueue(Apply);
             }
             else
             {
@@ -625,7 +635,7 @@ namespace LumiereMediaPlayer.ViewModels
                 _feedCts?.Cancel();
                 _feedCts?.Dispose();
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _feedCts = null;
             IsLoading = false;
         }
@@ -662,10 +672,9 @@ namespace LumiereMediaPlayer.ViewModels
 
         private void RunOnDispatcher(Action action)
         {
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-            if (dispatcher != null && !dispatcher.HasThreadAccess)
+            if (!_dispatcher.HasThreadAccess)
             {
-                dispatcher.TryEnqueue(() => action());
+                _dispatcher.TryEnqueue(() => action());
             }
             else
             {
@@ -680,7 +689,7 @@ namespace LumiereMediaPlayer.ViewModels
             _feedCts = cts;
             var ct = cts.Token;
             var requestVersion = ++_contentRequestVersion;
-            AntiGravityLogger.Log($"Load{CatalogTypeName}Async started. Version: {requestVersion}, Region: {SelectedRegion}, AccessType: {SelectedAccessType}");
+            LumiereDiagnosticsLogger.Log($"Load{CatalogTypeName}Async started. Version: {requestVersion}, Region: {SelectedRegion}, AccessType: {SelectedAccessType}");
             IsLoading = true;
 
             try
@@ -773,7 +782,7 @@ namespace LumiereMediaPlayer.ViewModels
                     totalPages = Math.Clamp(response?.TotalPages ?? 1, 1, 500);
                 }
 
-                AntiGravityLogger.Log($"Load{CatalogTypeName}Async finished API. Version: {requestVersion}, WatchmodePrimary={usedWatchmodeCatalog}, Count: {itemList.Count}");
+                LumiereDiagnosticsLogger.Log($"Load{CatalogTypeName}Async finished API. Version: {requestVersion}, WatchmodePrimary={usedWatchmodeCatalog}, Count: {itemList.Count}");
 
                 if (requestVersion == _contentRequestVersion)
                 {
@@ -811,7 +820,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"Load{CatalogTypeName}Async error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"Load{CatalogTypeName}Async error: {ex.Message}");
                 if (requestVersion == _contentRequestVersion)
                 {
                     ErrorMessage = ex.Message;
@@ -830,7 +839,7 @@ namespace LumiereMediaPlayer.ViewModels
                             IsLoading = false;
                         }
                     });
-                    AntiGravityLogger.Log($"Load{CatalogTypeName}Async IsLoading set to false.");
+                    LumiereDiagnosticsLogger.Log($"Load{CatalogTypeName}Async IsLoading set to false.");
                 }
             }
         }
@@ -879,7 +888,7 @@ namespace LumiereMediaPlayer.ViewModels
                         });
                     }
                     catch (OperationCanceledException) { }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     finally
                     {
                         throttler.Release();
@@ -955,7 +964,7 @@ namespace LumiereMediaPlayer.ViewModels
                             .ToList();
                     }
 
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = _dispatcher;
                     Action updateAction = () =>
                     {
                         if (requestVersion != _contentRequestVersion) return;
@@ -985,7 +994,7 @@ namespace LumiereMediaPlayer.ViewModels
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"PerformSearchAsync error: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"PerformSearchAsync error: {ex.Message}");
                 if (requestVersion == _contentRequestVersion)
                 {
                     ErrorMessage = ex.Message;
@@ -1348,7 +1357,7 @@ namespace LumiereMediaPlayer.ViewModels
                         .ToList()!;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             return new List<string>();
         }
     }

@@ -19,7 +19,7 @@ public enum HdrMode
 /// </summary>
 public enum ToneMappingMode
 {
-    /// <summary>Display-Adaptive: Automatically calibrates tone-mapping, diffuse white, and gamut mapping specifically to the active screen hardware.</summary>
+    /// <summary>Display-Adaptive: Automatically calibrates tone-mapping, diffuse white, and gamut mapping to the active screen hardware. Uses Native hardware playback when no shader overrides are active.</summary>
     DisplayAdaptive,
     /// <summary>BT.2408 reference tone mapping (ITU standard) with balanced midtones.</summary>
     Bt2408,

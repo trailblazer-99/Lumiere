@@ -651,7 +651,7 @@ public static class ThemeResourceHelper
             isHighContrast = AppServices.Settings?.Current?.HighContrastMode == true ||
                              new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
         if (isHighContrast)
         {
@@ -701,7 +701,7 @@ public static class ThemeResourceHelper
                 isHighContrast = AppServices.Settings?.Current?.HighContrastMode == true ||
                                  new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool isDark = ThemeHelper.IsFullscreenPresentationActive || ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Dark;
             bool osIsDark = !ThemeHelper.ResolveIsLight(ElementTheme.Default);
@@ -832,7 +832,7 @@ public static class ThemeResourceHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         brush = null;
         return false;
@@ -900,7 +900,7 @@ public static class ThemeResourceHelper
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         resource = null;
         return false;

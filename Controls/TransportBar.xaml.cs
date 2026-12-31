@@ -57,6 +57,11 @@ public sealed partial class TransportBar : UserControl
     private string? _artTrackId;
 
 
+    private static readonly SolidColorBrush s_whiteBrush = new(Microsoft.UI.Colors.White);
+    private static readonly SolidColorBrush s_whiteSecondaryBrush = new(Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+    private static readonly SolidColorBrush s_transparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private long _lastHoverLensInvalidateTicks;
+
     public event EventHandler? PlayPauseRequested;
     public event EventHandler? StopRequested;
     public event EventHandler? PreviousRequested;
@@ -80,12 +85,12 @@ public sealed partial class TransportBar : UserControl
     public event EventHandler? ShuffleRequested;
     public event EventHandler? RepeatRequested;
 
-    public bool HasOpenFlyout => (VolumeFlyout?.IsOpen == true) || (LiquidGlassTuneFlyout?.IsOpen == true) || (LumexFlyout?.IsOpen == true) || (AudioMenuFlyout?.IsOpen == true) || (SubtitlesMenuFlyout?.IsOpen == true) || (MoreMenuFlyout?.IsOpen == true);
+    public bool HasOpenFlyout => (VolumeFlyout?.IsOpen == true) || (LumenTuneFlyout?.IsOpen == true) || (LumexFlyout?.IsOpen == true) || (AudioMenuFlyout?.IsOpen == true) || (SubtitlesMenuFlyout?.IsOpen == true) || (MoreMenuFlyout?.IsOpen == true);
 
     private void InitializeFlyoutRootBoundsOnce()
     {
         ThemeHelper.InitializeFlyoutRootBoundsOnce(VolumeFlyout);
-        ThemeHelper.InitializeFlyoutRootBoundsOnce(LiquidGlassTuneFlyout);
+        ThemeHelper.InitializeFlyoutRootBoundsOnce(LumenTuneFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(LumexFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(MoreMenuFlyout);
         ThemeHelper.InitializeFlyoutRootBoundsOnce(AudioMenuFlyout);
@@ -124,12 +129,12 @@ public sealed partial class TransportBar : UserControl
                 lumexVm.PropertyChanged += OnLumexTelemetryPropertyChanged;
                 SyncLumexQualityPillUi(lumexVm);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             UpdateAcrylicBackground();
             SyncVolumeUi();
-            SyncLiquidGlassSlidersUi();
-            Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
-            Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged += OnLiquidGlassServiceParametersChanged;
+            SyncLumenPresetsUi();
+            Services.Display.LumenVideoFrameService.Instance.ParametersChanged -= OnLumenServiceParametersChanged;
+            Services.Display.LumenVideoFrameService.Instance.ParametersChanged += OnLumenServiceParametersChanged;
             if (_settingsChangedHandler == null && AppServices.Settings != null)
             {
                 _settingsChangedHandler = OnAppSettingsChanged;
@@ -161,7 +166,7 @@ public sealed partial class TransportBar : UserControl
                         Player.Source = new LottieLogo1();
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             });
             RefreshAudioDevicesCacheInBackground();
         };
@@ -169,17 +174,22 @@ public sealed partial class TransportBar : UserControl
         SizeChanged += (_, e) =>
         {
             UpdateResponsiveLayout(e.NewSize.Width);
+            if (LumenRefractionHost?.Visibility == Visibility.Visible &&
+                LumenRefractionHost.Child is LumenRefractionLens barLens)
+            {
+                barLens.InvalidateOriginCache();
+            }
         };
 
         InitializeScrubber();
     }
 
-    private void OnLiquidGlassServiceParametersChanged()
+    private void OnLumenServiceParametersChanged()
     {
         void Apply()
         {
-            if (LiquidGlassTuneFlyout?.IsOpen == true) return;
-            SyncLiquidGlassSlidersUi();
+            if (LumenTuneFlyout?.IsOpen == true) return;
+            SyncLumenPresetsUi();
         }
 
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
@@ -194,34 +204,38 @@ public sealed partial class TransportBar : UserControl
 
     private void OnAppSettingsChanged(object? sender, EventArgs e)
     {
-        if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
-        {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                RefreshMiniArtworkAndDimensions();
-                RefreshSkipIntervalVisuals();
-            });
-        }
-        else
+        void Apply()
         {
             RefreshMiniArtworkAndDimensions();
             RefreshSkipIntervalVisuals();
+            UpdateAcrylicBackground();
+        }
+
+        if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(Apply);
+        }
+        else
+        {
+            Apply();
         }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        ClearFullscreenGlassLegibility();
+        DetachLumenScrimFrameHook();
         _iconDecayTimer?.Stop();
         _iconDecayStates.Clear();
-        Services.Display.LiquidGlassVideoFrameService.Instance.ParametersChanged -= OnLiquidGlassServiceParametersChanged;
+        Services.Display.LumenVideoFrameService.Instance.ParametersChanged -= OnLumenServiceParametersChanged;
         if (_settingsChangedHandler != null && AppServices.Settings != null)
         {
             AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
             _settingsChangedHandler = null;
         }
-        try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch { }
-        FlushLiquidGlassSettingsSave();
-        UpdateLiquidGlassBarHost(false);
+        try { AppServices.LumexTelemetryViewModel.PropertyChanged -= OnLumexTelemetryPropertyChanged; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+        FlushLumenSettingsSave();
+        UpdateLumenBarHost(false);
         UnregisterProgressSliderPointerHandlers();
 
         if (_observedTrack != null)
@@ -358,7 +372,11 @@ public sealed partial class TransportBar : UserControl
                 MiniAlbumArt.Visibility = Visibility.Visible;
                 RefreshMiniArtDimensions();
             }
-            if (TrackArtistText != null) TrackArtistText.Visibility = Visibility.Visible;
+            if (TrackArtistText != null)
+            {
+                TrackArtistText.Visibility = Visibility.Visible;
+                if (TrackArtistText.Parent is FrameworkElement artistRow) artistRow.Visibility = Visibility.Visible;
+            }
 
             // Disable playback controls when nothing is playing
             if (ShuffleButton != null) ShuffleButton.IsEnabled = false;
@@ -444,21 +462,27 @@ public sealed partial class TransportBar : UserControl
                 TrackArtistText.Visibility = string.IsNullOrWhiteSpace(CurrentTrack.Artist)
                     ? Visibility.Collapsed
                     : Visibility.Visible;
-                TrackArtistText.Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+                TrackArtistText.Foreground = s_whiteSecondaryBrush;
             }
             if (TrackTitleText != null)
             {
                 TrackTitleText.VerticalAlignment = string.IsNullOrWhiteSpace(CurrentTrack.Artist)
                     ? VerticalAlignment.Center
                     : VerticalAlignment.Stretch;
-                TrackTitleText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+                TrackTitleText.Foreground = s_whiteBrush;
             }
         }
         else
         {
-            // Windowed / normal mode: show album art thumbnail and artist
-            if (TrackArtistText != null) TrackArtistText.Visibility = Visibility.Visible;
-            if (TrackTitleText != null) TrackTitleText.VerticalAlignment = VerticalAlignment.Stretch;
+            // Windowed / normal mode: keep thumbnail art and collapse empty artist line so video titles center cleanly.
+            bool hasArtist = !string.IsNullOrWhiteSpace(CurrentTrack.Artist);
+            if (TrackArtistText != null)
+            {
+                Visibility artistVis = hasArtist ? Visibility.Visible : Visibility.Collapsed;
+                TrackArtistText.Visibility = artistVis;
+                if (TrackArtistText.Parent is FrameworkElement artistRow) artistRow.Visibility = artistVis;
+            }
+            if (TrackTitleText != null) TrackTitleText.VerticalAlignment = hasArtist ? VerticalAlignment.Stretch : VerticalAlignment.Center;
         }
 
         // Enable common playback buttons
@@ -502,18 +526,29 @@ public sealed partial class TransportBar : UserControl
             if (FullscreenButton != null) FullscreenButton.IsEnabled = false;
         }
 
-        bool isTvShow = isVideo && (
-            CurrentTrack.IsSeries ||
-            CurrentTrack.SeasonNumber > 0 ||
-            !string.IsNullOrWhiteSpace(CurrentTrack.SeriesTitle) ||
-            Helpers.TvShowHelper.ExtractTvEpisodeInfo(CurrentTrack) != null ||
-            (AppServices.PlaybackViewModel?.Queue?.Count > 1 && AppServices.PlaybackViewModel.Queue.Any(t => t.IsSeries || !string.IsNullOrWhiteSpace(t.SeriesTitle)))
-        );
+        bool isCurrentSeries = Helpers.TvShowHelper.IsSeriesEpisode(CurrentTrack);
+        bool hasCollectionPeers = !isCurrentSeries &&
+            Helpers.TvShowHelper.GetCollectionPeers(CurrentTrack, Services.MediaLibraryService.VideoTracks).Count >= 2;
+        int queuedVideoCount = AppServices.PlaybackViewModel?.Queue?.Count(t => t.IsVideo) ?? 0;
+        var queueOverlayKind = LumenGeometry.ClassifyMediaQueueOverlay(
+            isVideo,
+            isCurrentSeries,
+            hasCollectionPeers,
+            queuedVideoCount > 1);
+        bool showQueueButton = queueOverlayKind != MediaQueueOverlayKind.None;
 
         if (TvEpisodeQueueButton != null)
         {
-            TvEpisodeQueueButton.Visibility = isTvShow ? Visibility.Visible : Visibility.Collapsed;
-            TvEpisodeQueueButton.IsEnabled = isTvShow;
+            TvEpisodeQueueButton.Visibility = showQueueButton ? Visibility.Visible : Visibility.Collapsed;
+            TvEpisodeQueueButton.IsEnabled = showQueueButton;
+            string queueLabel = queueOverlayKind switch
+            {
+                MediaQueueOverlayKind.TvShowEpisodes => "Episodes",
+                MediaQueueOverlayKind.FilmCollection => "Collection",
+                _ => "Video queue"
+            };
+            ToolTipService.SetToolTip(TvEpisodeQueueButton, queueLabel);
+            AutomationProperties.SetName(TvEpisodeQueueButton, queueLabel);
         }
 
         UpdateShuffleVisual();
@@ -560,6 +595,10 @@ public sealed partial class TransportBar : UserControl
                 var actionName = IsPlaying ? "Pause" : "Play";
                 AutomationProperties.SetName(PlayPauseButton, actionName);
                 ToolTipService.SetToolTip(PlayPauseButton, actionName);
+            }
+            if (_fsGlassLegibilityActive)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(PlayPauseButton, PlayPauseIcon, enable: true, LumenLegibilityHelper.GetCachedDarkInk(PlayPauseButton));
             }
         }
         catch (Exception ex)
@@ -675,11 +714,19 @@ public sealed partial class TransportBar : UserControl
         if (ShuffleIcon == null) return;
         CancelIconDecayAnimation(ShuffleIcon);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
+            bool shuffleDark = ResolveButtonDarkInk(ShuffleButton);
+            bool shuffleDisabled = ShuffleButton?.IsEnabled == false;
             ShuffleButton?.ClearValue(Button.BackgroundProperty);
-            ShuffleIcon.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            var shuffleColor = GetLumenInkColor(shuffleDark, shuffleDisabled);
+            ShuffleIcon.Foreground = new SolidColorBrush(shuffleColor);
             ToolTipService.SetToolTip(ShuffleButton, _isShuffleEnabled ? "Shuffle: On" : "Shuffle: Off");
+            if (_fsGlassLegibilityActive)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(ShuffleButton, ShuffleIcon, enable: true, shuffleDark, overrideGlyphColor: shuffleColor, isDisabled: shuffleDisabled);
+            }
+            UpdateActiveToggleIndicators();
             return;
         }
 
@@ -713,9 +760,16 @@ public sealed partial class TransportBar : UserControl
         if (ReplayIcon == null) return;
         CancelIconDecayAnimation(ReplayIcon);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
-            ReplayIcon.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            bool replayDark = ResolveButtonDarkInk(ReplayButton);
+            bool replayDisabled = ReplayButton?.IsEnabled == false;
+            var replayColor = GetLumenInkColor(replayDark, replayDisabled);
+            ReplayIcon.Foreground = new SolidColorBrush(replayColor);
+            if (_fsGlassLegibilityActive)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(ReplayButton, ReplayIcon, enable: true, replayDark, overrideGlyphColor: replayColor, isDisabled: replayDisabled);
+            }
             return;
         }
 
@@ -729,17 +783,25 @@ public sealed partial class TransportBar : UserControl
         if (RepeatIcon == null) return;
         CancelIconDecayAnimation(RepeatIcon);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
+            bool repeatDark = ResolveButtonDarkInk(RepeatButton);
+            bool repeatDisabled = RepeatButton?.IsEnabled == false;
             RepeatButton?.ClearValue(Button.BackgroundProperty);
             RepeatIcon.Glyph = _repeatMode == PlaybackRepeatMode.One ? "\uE8ED" : "\uE8EE";
-            RepeatIcon.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            var repeatColor = GetLumenInkColor(repeatDark, repeatDisabled);
+            RepeatIcon.Foreground = new SolidColorBrush(repeatColor);
             ToolTipService.SetToolTip(RepeatButton, _repeatMode switch
             {
                 PlaybackRepeatMode.All => "Repeat: All",
                 PlaybackRepeatMode.One => "Repeat: One",
                 _ => "Repeat: Off"
             });
+            if (_fsGlassLegibilityActive)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(RepeatButton, RepeatIcon, enable: true, repeatDark, overrideGlyphColor: repeatColor, isDisabled: repeatDisabled);
+            }
+            UpdateActiveToggleIndicators();
             return;
         }
 
@@ -877,20 +939,22 @@ public sealed partial class TransportBar : UserControl
     {
         if (BarGrid != null)
         {
-            if (IsActiveFullscreenVideo && Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo)
+            if (IsActiveFullscreenVideo && Services.Display.LumenVideoFrameService.IsLumenEnabledForVideo)
             {
                 BarGrid.BorderThickness = new Thickness(0);
-                BarGrid.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                BarGrid.BorderBrush = s_transparentBrush;
             }
             else if (IsActiveFullscreenVideo)
             {
                 BarGrid.BorderThickness = new Thickness(0, 1, 0, 0);
-                BarGrid.BorderBrush = ThemeHelper.CreateFullscreenSpecularTopHighlightBrush();
+                BarGrid.BorderBrush = ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic
+                    ? ThemeHelper.GetUnifiedAcrylicBorderBrush(isLight: false, elevatedOverVideo: true)
+                    : ThemeHelper.CreateFullscreenSpecularTopHighlightBrush();
             }
             else if (_isFullscreenPresentation && App.MainWindowInstance?.AppWindow?.Presenter?.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
             {
                 BarGrid.BorderThickness = new Thickness(0);
-                BarGrid.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                BarGrid.BorderBrush = s_transparentBrush;
             }
             else
             {
@@ -916,12 +980,12 @@ public sealed partial class TransportBar : UserControl
                 TrackArtistText.Visibility = string.IsNullOrWhiteSpace(CurrentTrack?.Artist)
                     ? Visibility.Collapsed
                     : Visibility.Visible;
-                TrackArtistText.Foreground = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
+                TrackArtistText.Foreground = s_whiteSecondaryBrush;
             }
             if (TrackTitleText != null)
             {
                 TrackTitleText.VerticalAlignment = VerticalAlignment.Center;
-                TrackTitleText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+                TrackTitleText.Foreground = s_whiteBrush;
             }
 
             if (ReplayButton != null) ReplayButton.Visibility = Visibility.Collapsed;
@@ -951,7 +1015,10 @@ public sealed partial class TransportBar : UserControl
             if (MiniAlbumArt != null) MiniAlbumArt.Visibility = Visibility.Visible;
             if (TrackArtistText != null)
             {
-                TrackArtistText.Visibility = Visibility.Visible;
+                bool hasArtist = CurrentTrack == null || !string.IsNullOrWhiteSpace(CurrentTrack.Artist);
+                Visibility artistVis = hasArtist ? Visibility.Visible : Visibility.Collapsed;
+                TrackArtistText.Visibility = artistVis;
+                if (TrackArtistText.Parent is FrameworkElement artistRow) artistRow.Visibility = artistVis;
                 TrackArtistText.ClearValue(TextBlock.ForegroundProperty);
             }
             if (TrackTitleText != null)
@@ -979,8 +1046,8 @@ public sealed partial class TransportBar : UserControl
             }
         }
 
-        UpdateAcrylicBackground();
         UpdateFullscreenFontColors(isFullscreen);
+        UpdateAcrylicBackground();
         InitializeFlyoutRootBoundsOnce();
         UpdateTrackInfo();
         ApplyAllFlyoutsTheming();
@@ -1025,12 +1092,44 @@ public sealed partial class TransportBar : UserControl
                 {
                     if (IsActiveFullscreenVideo)
                     {
+                        bool isFsLumen = ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
+                        double outerR = isFsLumen ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8.0;
+                        double innerR = LumenGeometry.ComputeConcentricRadius(outerR, ThemeHelper.GetFullscreenControlsBorderThickness().Left);
+                        popupBorder.CornerRadius = new CornerRadius(outerR);
+                        if (popupBorder.Child is Grid innerGrid) innerGrid.CornerRadius = new CornerRadius(innerR);
+                        if (HoverPreviewGlassHost != null) HoverPreviewGlassHost.CornerRadius = new CornerRadius(innerR);
                         popupBorder.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
                         popupBorder.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
                         popupBorder.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
                     }
+                    else if (AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen)
+                    {
+                        popupBorder.CornerRadius = new CornerRadius(8.0);
+                        if (popupBorder.Child is Grid innerGrid) innerGrid.CornerRadius = new CornerRadius(7.0);
+                        if (HoverPreviewGlassHost != null) HoverPreviewGlassHost.CornerRadius = new CornerRadius(7.0);
+                        if (App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                            !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+                        {
+                            Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LumenCaptureHost);
+                        }
+                        ThemeHelper.ResolveWindowedLumenPopupState(
+                            popupBorder,
+                            ProgressSlider,
+                            out ElementTheme popupTheme,
+                            out bool forceSmoked,
+                            out double readabilityLift);
+                        popupBorder.RequestedTheme = popupTheme;
+                        popupBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                            popupTheme == ElementTheme.Light,
+                            forceSmoked || (popupTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                        popupBorder.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(AppThemeBackdrop.Lumen, popupTheme);
+                        popupBorder.BorderThickness = ThemeHelper.GetLumenBorderThickness();
+                    }
                     else
                     {
+                        popupBorder.CornerRadius = new CornerRadius(8.0);
+                        if (popupBorder.Child is Grid innerGrid) innerGrid.CornerRadius = new CornerRadius(7.0);
+                        if (HoverPreviewGlassHost != null) HoverPreviewGlassHost.CornerRadius = new CornerRadius(7.0);
                         var backdrop = AppServices.Settings?.Current?.BackdropType ?? AppThemeBackdrop.Mica;
                         var effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
                         popupBorder.Background = ThemeHelper.GetFlyoutPresenterBackground(backdrop, effectiveTheme);
@@ -1039,44 +1138,70 @@ public sealed partial class TransportBar : UserControl
                     }
                 }
             }
-            UpdateHoverPreviewLiquidGlassHost();
+            UpdateHoverPreviewLumenHost();
         }
     }
 
-    internal void UpdateHoverPreviewLiquidGlassHost(bool? forceActive = null)
+    internal void UpdateHoverPreviewLumenHost(bool? forceActive = null)
     {
         if (HoverPreviewGlassHost == null) return;
 
         bool enableGlass = forceActive ?? (HoverPreviewPopup?.IsOpen == true &&
             (IsActiveFullscreenVideo
-                ? Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo
-                : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass));
+                ? Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo
+                : AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen));
 
-        if (enableGlass)
+        if (enableGlass && !Services.Display.LumenVideoFrameService.IsHighContrastActive)
         {
+            bool forceDarkSmokedGlass = false;
+            double readabilityLift = 0.0;
+            double minBlurDip = 0.0;
             if (!IsActiveFullscreenVideo && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
             {
-                Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+                Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
+                ThemeHelper.ResolveWindowedLumenPopupState(
+                    HoverPreviewPopup?.Child as FrameworkElement,
+                    ProgressSlider,
+                    out _,
+                    out forceDarkSmokedGlass,
+                    out readabilityLift,
+                    out minBlurDip);
             }
-            double concentricRadius = LiquidGlassGeometry.ComputeConcentricRadius(8.0, 1.0);
-            LiquidGlassVariant activeVariant = IsActiveFullscreenVideo
-                ? (ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic
-                    ? LiquidGlassVariant.Acrylic
-                    : LiquidGlassVariant.Clear)
-                : LiquidGlassVariant.Regular;
-            double refractionScale = activeVariant == LiquidGlassVariant.Acrylic ? 0.0 : 1.0;
-            bool materialize = activeVariant != LiquidGlassVariant.Acrylic;
-
-            if (HoverPreviewGlassHost.Child is not LiquidGlassRefractionLens lens)
+            bool isFsLumenHover = IsActiveFullscreenVideo && ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
+            double outerHoverRadius = isFsLumenHover ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8.0;
+            Thickness hoverBorderThickness = IsActiveFullscreenVideo
+                ? ThemeHelper.GetFullscreenControlsBorderThickness()
+                : ThemeHelper.GetLumenBorderThickness();
+            double concentricRadius = LumenGeometry.ComputeConcentricRadius(outerHoverRadius, hoverBorderThickness.Left);
+            if (HoverPreviewPopup?.Child is Border hpBorder)
             {
-                lens = new LiquidGlassRefractionLens
+                hpBorder.CornerRadius = new CornerRadius(outerHoverRadius);
+                hpBorder.BorderThickness = hoverBorderThickness;
+                hpBorder.BorderBrush = IsActiveFullscreenVideo
+                    ? ThemeHelper.GetFullscreenControlsBorderBrush()
+                    : ThemeHelper.GetFlyoutBorderBrush(AppThemeBackdrop.Lumen, ThemeHelper.GetEffectiveElementTheme());
+                if (hpBorder.Child is Grid hpGrid) hpGrid.CornerRadius = new CornerRadius(concentricRadius);
+            }
+            HoverPreviewGlassHost.CornerRadius = new CornerRadius(concentricRadius);
+            LumenVariant activeVariant = (IsActiveFullscreenVideo && ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Acrylic)
+                ? LumenVariant.Acrylic
+                : LumenVariant.Clear;
+            double refractionScale = activeVariant == LumenVariant.Acrylic ? 0.0 : 1.0;
+            bool materialize = activeVariant != LumenVariant.Acrylic && !IsActiveFullscreenVideo;
+
+            if (HoverPreviewGlassHost.Child is not LumenRefractionLens lens)
+            {
+                lens = new LumenRefractionLens
                 {
                     AutoActivateFullscreen = true,
                     MaterializeOnActivate = materialize,
                     Variant = activeVariant,
                     LensCornerRadius = concentricRadius,
                     BlurScale = 1.0,
-                    RefractionScale = refractionScale
+                    RefractionScale = refractionScale,
+                    ForceDarkSmokedGlass = false,
+                    ReadabilityLift = 0.0,
+                    MinimumBlurRadiusDip = 0.0
                 };
                 HoverPreviewGlassHost.Child = lens;
             }
@@ -1087,6 +1212,9 @@ public sealed partial class TransportBar : UserControl
                 lens.LensCornerRadius = concentricRadius;
                 lens.BlurScale = 1.0;
                 lens.RefractionScale = refractionScale;
+                lens.ForceDarkSmokedGlass = false;
+                lens.ReadabilityLift = 0.0;
+                lens.MinimumBlurRadiusDip = 0.0;
             }
             HoverPreviewGlassHost.Visibility = Visibility.Visible;
             lens.InvalidateOriginCache();
@@ -1094,7 +1222,7 @@ public sealed partial class TransportBar : UserControl
         }
         else
         {
-            if (HoverPreviewGlassHost.Child is LiquidGlassRefractionLens existingLens)
+            if (HoverPreviewGlassHost.Child is LumenRefractionLens existingLens)
             {
                 existingLens.SetActive(false);
             }
@@ -1117,7 +1245,7 @@ public sealed partial class TransportBar : UserControl
 
         if (isFullscreen)
         {
-            var whiteBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+            var whiteBrush = s_whiteBrush;
             var subWhiteBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
 
             // Set typography directly
@@ -1139,7 +1267,7 @@ public sealed partial class TransportBar : UserControl
             if (VolumeIcon != null) VolumeIcon.Foreground = whiteBrush;
             if (FlyoutVolumeIcon != null) FlyoutVolumeIcon.Foreground = whiteBrush;
             if (TvEpisodeQueueIcon != null) TvEpisodeQueueIcon.Foreground = whiteBrush;
-            if (LiquidGlassTuneIcon != null) LiquidGlassTuneIcon.Foreground = whiteBrush;
+            if (LumenTuneIcon != null) LumenTuneIcon.Foreground = whiteBrush;
             if (FullscreenIcon != null) FullscreenIcon.Foreground = whiteBrush;
             if (PipIcon != null) PipIcon.Foreground = whiteBrush;
             if (MoreIcon != null) MoreIcon.Foreground = whiteBrush;
@@ -1160,7 +1288,7 @@ public sealed partial class TransportBar : UserControl
             if (FlyoutVolumeButton != null) FlyoutVolumeButton.Foreground = whiteBrush;
             if (FullscreenButton != null) FullscreenButton.Foreground = whiteBrush;
             if (PipButton != null) PipButton.Foreground = whiteBrush;
-            if (LiquidGlassTuneButton != null) LiquidGlassTuneButton.Foreground = whiteBrush;
+            if (LumenTuneButton != null) LumenTuneButton.Foreground = whiteBrush;
             if (MoreButton != null) MoreButton.Foreground = whiteBrush;
             if (PlayPauseButton != null) PlayPauseButton.Foreground = whiteBrush;
             if (PlayPauseIcon != null) PlayPauseIcon.Foreground = whiteBrush;
@@ -1201,8 +1329,8 @@ public sealed partial class TransportBar : UserControl
             FlyoutVolumeIcon?.ClearValue(FontIcon.ForegroundProperty);
             TvEpisodeQueueIcon?.ClearValue(FontIcon.ForegroundProperty);
             TvEpisodeQueueButton?.ClearValue(Button.ForegroundProperty);
-            LiquidGlassTuneIcon?.ClearValue(FontIcon.ForegroundProperty);
-            LiquidGlassTuneButton?.ClearValue(Button.ForegroundProperty);
+            LumenTuneIcon?.ClearValue(FontIcon.ForegroundProperty);
+            LumenTuneButton?.ClearValue(Button.ForegroundProperty);
             FullscreenIcon?.ClearValue(FontIcon.ForegroundProperty);
             PipIcon?.ClearValue(FontIcon.ForegroundProperty);
             MoreIcon?.ClearValue(FontIcon.ForegroundProperty);
@@ -1247,13 +1375,17 @@ public sealed partial class TransportBar : UserControl
     {
         if (root == null) return;
 
-        var whiteBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var whiteBrush = s_whiteBrush;
         var subWhiteBrush = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(204, 255, 255, 255));
 
         int count = VisualTreeHelper.GetChildrenCount(root);
         for (int i = 0; i < count; i++)
         {
             var child = VisualTreeHelper.GetChild(root, i);
+            if (LumenLegibilityHelper.IsHaloElement(child))
+            {
+                continue;
+            }
 
             if (child is TextBlock tb)
             {
@@ -1315,14 +1447,14 @@ public sealed partial class TransportBar : UserControl
         if (IsActiveFullscreenVideo)
         {
             var scheme = ThemeHelper.GetEffectiveFullscreenScheme();
-            bool isFullscreenLiquidGlass = scheme == FullscreenControlsScheme.Glassy;
+            bool isFullscreenLumen = scheme == FullscreenControlsScheme.Lumen;
             bool hasVideoBacking = App.MainWindowInstance?.IsVideoPlaybackActive == true ||
                                    AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true;
             bool isFullscreenAcrylicBar = scheme == FullscreenControlsScheme.Acrylic && hasVideoBacking;
-            if (isFullscreenLiquidGlass)
+            if (isFullscreenLumen)
             {
                 BarGrid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                BarGrid.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                BarGrid.BorderBrush = s_transparentBrush;
                 BarGrid.BorderThickness = new Thickness(0);
             }
             else if (scheme == FullscreenControlsScheme.Acrylic)
@@ -1346,11 +1478,11 @@ public sealed partial class TransportBar : UserControl
             }
             BarGrid.Margin = new Thickness(0);
             BarGrid.CornerRadius = new CornerRadius(0);
-            UpdateLiquidGlassBarHost(isFullscreenLiquidGlass, allowUiBackdrop: false, enableFullscreenAcrylicBar: isFullscreenAcrylicBar);
+            UpdateLumenBarHost(isFullscreenLumen, allowUiBackdrop: false, enableFullscreenAcrylicBar: isFullscreenAcrylicBar);
         }
         else if (_isFullscreenPresentation && App.MainWindowInstance?.AppWindow?.Presenter?.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
         {
-            UpdateLiquidGlassBarHost(false);
+            UpdateLumenBarHost(false);
             // Fullscreen audio / non-video fallback: smooth vertical gradient scrim float over video
             BarGrid.Background = new LinearGradientBrush
             {
@@ -1364,7 +1496,7 @@ public sealed partial class TransportBar : UserControl
                     new GradientStop { Color = Microsoft.UI.ColorHelper.FromArgb(230, 0, 0, 0), Offset = 1.0 }
                 }
             };
-            BarGrid.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            BarGrid.BorderBrush = s_transparentBrush;
             BarGrid.BorderThickness = new Thickness(0);
             BarGrid.Margin = new Thickness(0);
             BarGrid.CornerRadius = new CornerRadius(0);
@@ -1378,11 +1510,11 @@ public sealed partial class TransportBar : UserControl
             BarGrid.CornerRadius = new CornerRadius(0);
             BarGrid.BorderThickness = new Thickness(0, 1, 0, 0);
             BarGrid.Translation = System.Numerics.Vector3.Zero;
-            try { BarGrid.Shadow = null; } catch { }
+            try { BarGrid.Shadow = null; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var backdrop = AppServices.Settings.Current.BackdropType;
-            bool isWindowedLiquidGlass = backdrop == AppThemeBackdrop.LiquidGlass;
-            UpdateLiquidGlassBarHost(isWindowedLiquidGlass, allowUiBackdrop: isWindowedLiquidGlass);
+            bool isWindowedLumen = backdrop == AppThemeBackdrop.Lumen;
+            UpdateLumenBarHost(isWindowedLumen, allowUiBackdrop: isWindowedLumen);
 
             if (backdrop == AppThemeBackdrop.BackdropStudio)
             {
@@ -1441,8 +1573,8 @@ public sealed partial class TransportBar : UserControl
                 ApplyDesktopAcrylicBar(isLight, effectiveTheme);
                 break;
 
-            case AppThemeBackdrop.LiquidGlass:
-                ApplyLiquidGlassBar(isLight, effectiveTheme);
+            case AppThemeBackdrop.Lumen:
+                ApplyLumenBar(isLight, effectiveTheme);
                 break;
 
             case AppThemeBackdrop.Fluent:
@@ -1605,7 +1737,7 @@ public sealed partial class TransportBar : UserControl
         SyncMicaMetadataHoverChrome(isLight, enable: true);
     }
 
-    private void ApplyLiquidGlassBar(bool isLight, ElementTheme effectiveTheme)
+    private void ApplyLumenBar(bool isLight, ElementTheme effectiveTheme)
     {
         ApplyBarChrome(
             new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -1613,46 +1745,47 @@ public sealed partial class TransportBar : UserControl
         BarGrid.BorderThickness = new Thickness(0);
     }
 
-    private void UpdateLiquidGlassBarHost(bool active, bool allowUiBackdrop = false, bool enableFullscreenAcrylicBar = false)
+    private void UpdateLumenBarHost(bool active, bool allowUiBackdrop = false, bool enableFullscreenAcrylicBar = false)
     {
         bool shouldActivate = active && (allowUiBackdrop || AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true);
 
-        if (enableFullscreenAcrylicBar && !shouldActivate && LiquidGlassRefractionHost != null)
+        if (enableFullscreenAcrylicBar && !shouldActivate && LumenRefractionHost != null)
         {
-            if (LiquidGlassRefractionHost.Child is not LiquidGlassRefractionLens acrylicBarLens)
+            if (LumenRefractionHost.Child is not LumenRefractionLens acrylicBarLens)
             {
-                acrylicBarLens = new LiquidGlassRefractionLens
+                acrylicBarLens = new LumenRefractionLens
                 {
                     LensCornerRadius = 0.0,
                     IsTopEdgeStrip = false,
                     MaterializeOnActivate = false,
-                    Variant = LiquidGlassVariant.Acrylic,
+                    Variant = LumenVariant.Acrylic,
                     BlurScale = 1.0,
                     RefractionScale = 0.0
                 };
-                LiquidGlassRefractionHost.Child = acrylicBarLens;
+                LumenRefractionHost.Child = acrylicBarLens;
             }
             else
             {
                 acrylicBarLens.LensCornerRadius = 0.0;
                 acrylicBarLens.MaterializeOnActivate = false;
-                acrylicBarLens.Variant = LiquidGlassVariant.Acrylic;
+                acrylicBarLens.Variant = LumenVariant.Acrylic;
                 acrylicBarLens.BlurScale = 1.0;
                 acrylicBarLens.RefractionScale = 0.0;
             }
-            LiquidGlassRefractionHost.Visibility = Visibility.Visible;
+            LumenRefractionHost.Visibility = Visibility.Visible;
+            acrylicBarLens.InvalidateOriginCache();
             acrylicBarLens.SetActive(true);
         }
         else
         {
             // Keep the full-width bar lens collapsed in favor of unobstructed floating circular droplets and pills
-            if (LiquidGlassRefractionHost?.Child is LiquidGlassRefractionLens existingBarLens)
+            if (LumenRefractionHost?.Child is LumenRefractionLens existingBarLens)
             {
                 existingBarLens.SetActive(false);
             }
-            if (LiquidGlassRefractionHost != null)
+            if (LumenRefractionHost != null)
             {
-                LiquidGlassRefractionHost.Visibility = Visibility.Collapsed;
+                LumenRefractionHost.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -1662,8 +1795,8 @@ public sealed partial class TransportBar : UserControl
         }
 
         UpdateFloatingGlassBarChrome(shouldActivate);
-        UpdatePlayPauseLiquidGlassHost(shouldActivate);
-        UpdateLiquidGlassTuneButtonVisibility();
+        UpdatePlayPauseLumenHost(shouldActivate);
+        UpdateLumenTuneButtonVisibility();
     }
 
     private bool _isCenterClusterAttached;
@@ -1698,56 +1831,260 @@ public sealed partial class TransportBar : UserControl
         _isCenterClusterAttached = true;
     }
 
+    private LinearGradientBrush? _lumenEdgeScrimBrush;
+    private GradientStop? _lumenEdgeScrimTopStop;
+    private GradientStop? _lumenEdgeScrimMidStop;
+    private GradientStop? _lumenEdgeScrimBottomStop;
+    private bool _lumenEdgeScrimHooked;
+    private long _lastScrimSampleTicks;
+    private byte _lastScrimAlpha;
+    private bool _lastScrimIsLight;
+    private bool _lastScrimWasFullscreen;
+
+    private void AttachLumenScrimFrameHook()
+    {
+        if (_lumenEdgeScrimHooked) return;
+        Services.Display.LumenVideoFrameService.Instance.FrameUpdated -= OnVideoFrameUpdatedForScrim;
+        Services.Display.LumenVideoFrameService.Instance.FrameUpdated += OnVideoFrameUpdatedForScrim;
+        _lumenEdgeScrimHooked = true;
+    }
+
+    private void DetachLumenScrimFrameHook()
+    {
+        if (!_lumenEdgeScrimHooked) return;
+        Services.Display.LumenVideoFrameService.Instance.FrameUpdated -= OnVideoFrameUpdatedForScrim;
+        _lumenEdgeScrimHooked = false;
+    }
+
+    private void OnVideoFrameUpdatedForScrim()
+    {
+        if (!_lumenEdgeScrimHooked || Visibility != Visibility.Visible || !IsActiveFullscreenVideo)
+        {
+            return;
+        }
+        long now = Environment.TickCount64;
+        if (now - _lastScrimSampleTicks < 250)
+        {
+            return;
+        }
+        if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => SampleAndApplyFullscreenBrightFrameScrim(force: false));
+        }
+        else
+        {
+            SampleAndApplyFullscreenBrightFrameScrim(force: false);
+        }
+    }
+
+    private void EnsureLumenEdgeScrimBrush()
+    {
+        if (_lumenEdgeScrimBrush != null || LumenScrollEdgeScrim == null) return;
+        _lumenEdgeScrimTopStop = new GradientStop { Offset = 0.0 };
+        _lumenEdgeScrimMidStop = new GradientStop { Offset = 0.48 };
+        _lumenEdgeScrimBottomStop = new GradientStop { Offset = 1.0 };
+        _lumenEdgeScrimBrush = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0.5, 0.0),
+            EndPoint = new Windows.Foundation.Point(0.5, 1.0)
+        };
+        _lumenEdgeScrimBrush.GradientStops.Add(_lumenEdgeScrimTopStop);
+        _lumenEdgeScrimBrush.GradientStops.Add(_lumenEdgeScrimMidStop);
+        _lumenEdgeScrimBrush.GradientStops.Add(_lumenEdgeScrimBottomStop);
+        LumenScrollEdgeScrim.Background = _lumenEdgeScrimBrush;
+    }
+
+    private void ApplyScrimStops(byte bottomAlpha, byte r, byte g, byte b, bool isLight, bool isFullscreen)
+    {
+        if (LumenScrollEdgeScrim == null) return;
+        if (bottomAlpha == 0)
+        {
+            LumenScrollEdgeScrim.Visibility = Visibility.Collapsed;
+            _lastScrimAlpha = 0;
+            _lastScrimIsLight = isLight;
+            _lastScrimWasFullscreen = isFullscreen;
+            return;
+        }
+        EnsureLumenEdgeScrimBrush();
+        if (_lastScrimAlpha != bottomAlpha || _lastScrimIsLight != isLight || _lastScrimWasFullscreen != isFullscreen)
+        {
+            _lumenEdgeScrimTopStop!.Color = Windows.UI.Color.FromArgb(0, r, g, b);
+            _lumenEdgeScrimMidStop!.Color = Windows.UI.Color.FromArgb((byte)(bottomAlpha * 0.45f), r, g, b);
+            _lumenEdgeScrimBottomStop!.Color = Windows.UI.Color.FromArgb(bottomAlpha, r, g, b);
+            _lastScrimAlpha = bottomAlpha;
+            _lastScrimIsLight = isLight;
+            _lastScrimWasFullscreen = isFullscreen;
+        }
+        if (LumenScrollEdgeScrim.Visibility != Visibility.Visible)
+        {
+            LumenScrollEdgeScrim.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void SampleAndApplyFullscreenBrightFrameScrim(bool force)
+    {
+        if (LumenScrollEdgeScrim == null || !IsActiveFullscreenVideo ||
+            ThemeHelper.GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Lumen ||
+            Services.Display.LumenVideoFrameService.IsHighContrastActive ||
+            !Services.Theme.SystemAccentProvider.IsTransparencyEnabled)
+        {
+            ApplyScrimStops(0, 0, 0, 0, isLight: false, isFullscreen: true);
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (!force && now - _lastScrimSampleTicks < 250)
+        {
+            return;
+        }
+        _lastScrimSampleTicks = now;
+
+        if (!Services.Display.LumenVideoFrameService.Instance.TrySampleLiveSceneChromaPixels(out byte[]? bgra) ||
+            bgra == null || bgra.Length < 32 * 18 * 4)
+        {
+            ApplyScrimStops(0, 0, 0, 0, isLight: false, isFullscreen: true);
+            return;
+        }
+
+        // Sample bottom third (y=12..17) matching the floating TransportBar footprint.
+        double meanLuma = LumenLegibilityHelper.SampleRegionMeanLuminance(bgra, 32, 18, 0.0, 12.0 / 18.0, 1.0, 1.0);
+        // Apple HIG Glass.clear rule: 0% on dark/mid video, smoothly ramping up to ~35% (89/255) on bright scenes.
+        double t = Math.Clamp((meanLuma - 0.45) / 0.33, 0.0, 1.0);
+        byte targetAlpha = (byte)Math.Round(t * 89.0);
+        if (!force && Math.Abs(targetAlpha - _lastScrimAlpha) < 4)
+        {
+            return;
+        }
+        ApplyScrimStops(targetAlpha, 0, 0, 0, isLight: false, isFullscreen: true);
+    }
+
+    private void UpdateLumenScrollEdgeScrim(bool activate, bool isFsLumen)
+    {
+        if (LumenScrollEdgeScrim == null) return;
+        if (!activate || Services.Display.LumenVideoFrameService.IsHighContrastActive ||
+            !Services.Theme.SystemAccentProvider.IsTransparencyEnabled)
+        {
+            DetachLumenScrimFrameHook();
+            LumenScrollEdgeScrim.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (isFsLumen)
+        {
+            AttachLumenScrimFrameHook();
+            SampleAndApplyFullscreenBrightFrameScrim(force: true);
+            return;
+        }
+
+        DetachLumenScrimFrameHook();
+        bool isLight = ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+        if (isLight)
+        {
+            ApplyScrimStops(bottomAlpha: 64, 244, 246, 250, isLight: true, isFullscreen: false);
+        }
+        else
+        {
+            ApplyScrimStops(bottomAlpha: 72, 12, 14, 20, isLight: false, isFullscreen: false);
+        }
+    }
+
     private void UpdateFloatingGlassBarChrome(bool activate)
     {
-        LiquidGlassVariant activeVariant = IsActiveFullscreenVideo
-            ? LiquidGlassVariant.Clear
-            : LiquidGlassVariant.Regular;
+        bool isFsLumen = activate && IsActiveFullscreenVideo && ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
+        UpdateLumenScrollEdgeScrim(activate, isFsLumen);
+        // Pure-zero Clear Lumen everywhere: zero blur, zero wash, zero frosted/smoked preset leak.
+        LumenVariant activeVariant = LumenVariant.Clear;
+        double capsuleReadabilityLift = 0.0;
+        double capsuleMinBlurDip = 0.0;
 
         SetCapsuleGlassHostActive(
             ProgressCapsuleGlassHost,
             activate,
-            cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(15.0, 1.0),
+            cornerRadius: isFsLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(15.0, 1.0),
             opticalLift: 0.25,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip,
+            isCapsuleShape: isFsLumen);
 
         bool showMetadataGlass = activate && TrackMetadataButton?.Visibility == Visibility.Visible;
         if (TrackMetadataButton != null)
         {
-            TrackMetadataButton.Padding = showMetadataGlass ? new Thickness(8, 4, 10, 4) : new Thickness(0);
+            TrackMetadataButton.Padding = showMetadataGlass
+                ? (isFsLumen ? new Thickness(10, 6, 16, 6) : new Thickness(6, 6, 14, 6))
+                : new Thickness(0);
+            if (isFsLumen)
+            {
+                TrackMetadataButton.CornerRadius = new CornerRadius(999.0);
+            }
+            else if (!showMetadataGlass)
+            {
+                TrackMetadataButton.ClearValue(Control.CornerRadiusProperty);
+            }
+        }
+        if (MiniAlbumArt != null)
+        {
+            CornerRadius artRadius = isFsLumen
+                ? new CornerRadius(24.0)
+                : (activate ? new CornerRadius(LumenGeometry.ComputeConcentricRadius(14.0, 6.0)) : new CornerRadius(4.0));
+            MiniAlbumArt.CornerRadius = artRadius;
+            if (MiniAlbumArt.Child is Grid artGrid)
+            {
+                artGrid.CornerRadius = artRadius;
+            }
+            ApplyMiniAlbumArtBackground(activate);
         }
         SetCapsuleGlassHostActive(
             MetadataCapsuleGlassHost,
             showMetadataGlass,
-            cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(16.0, 2.0),
+            cornerRadius: isFsLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(16.0, 2.0),
             opticalLift: 0.28,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip,
+            isCapsuleShape: isFsLumen);
 
         if (RightControlsPanel != null)
         {
-            RightControlsPanel.Padding = activate ? new Thickness(6, 2, 6, 2) : new Thickness(0);
+            RightControlsPanel.Padding = activate
+                ? (isFsLumen ? new Thickness(8, 3, 8, 3) : new Thickness(4, 3, 4, 3))
+                : new Thickness(0);
         }
         SetCapsuleGlassHostActive(
             RightControlsCapsuleGlassHost,
             activate,
-            cornerRadius: LiquidGlassGeometry.ComputeConcentricRadius(22.0, 2.0),
+            cornerRadius: isFsLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(22.0, 1.0),
             opticalLift: 0.28,
             variant: activeVariant,
-            materialize: false);
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip,
+            isCapsuleShape: isFsLumen);
 
         bool useClusterContainer = CenterClusterGlassHost != null;
         UpdatePrimaryCircularDropletButton(PreviousButton, useClusterContainer ? null : PreviousGlassHost, activate);
         UpdatePrimaryCircularDropletButton(NextButton, useClusterContainer ? null : NextGlassHost, activate);
         if (useClusterContainer)
         {
-            SetCapsuleGlassHostActive(PreviousGlassHost, activate: false, cornerRadius: 11.0, opticalLift: 0.72);
-            SetCapsuleGlassHostActive(NextGlassHost, activate: false, cornerRadius: 11.0, opticalLift: 0.72);
+            SetCapsuleGlassHostActive(PreviousGlassHost, activate: false, cornerRadius: isFsLumen ? 20.0 : 11.0, opticalLift: 0.72, isCapsuleShape: isFsLumen);
+            SetCapsuleGlassHostActive(NextGlassHost, activate: false, cornerRadius: isFsLumen ? 20.0 : 11.0, opticalLift: 0.72, isCapsuleShape: isFsLumen);
         }
 
         UpdateSecondaryCenterButtonGlassChrome(activate);
         UpdateRightClusterButtonGlassChrome(activate);
+
+        SetCapsuleGlassHostActive(
+            CenterDockCapsuleGlassHost,
+            activate,
+            cornerRadius: isFsLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(22.0, 1.0),
+            opticalLift: 0.32,
+            variant: activeVariant,
+            materialize: false,
+            readabilityLift: capsuleReadabilityLift,
+            minimumBlurRadiusDip: capsuleMinBlurDip,
+            isCapsuleShape: isFsLumen);
 
         if (CenterClusterGlassHost != null)
         {
@@ -1755,14 +2092,13 @@ public sealed partial class TransportBar : UserControl
             {
                 EnsureCenterClusterAttached();
                 CenterClusterGlassHost.Variant = activeVariant;
+                CenterClusterGlassHost.UseCircularSlots = isFsLumen;
                 CenterClusterGlassHost.MaterializeOnActivate = false;
+                CenterClusterGlassHost.ReadabilityLift = capsuleReadabilityLift;
+                CenterClusterGlassHost.MinimumBlurRadiusDip = capsuleMinBlurDip;
 
-                // Recommendation #2: keep fullscreen video .clear droplets colorless crystal glass;
-                // apply subtle primary CTA accent presence only on windowed .regular Play/Pause.
-                Windows.UI.Color accent = GetActiveAccentColor();
-                CenterClusterGlassHost.SemanticAccentTint = IsActiveFullscreenVideo
-                    ? Microsoft.UI.Colors.Transparent
-                    : Microsoft.UI.ColorHelper.FromArgb(42, accent.R, accent.G, accent.B);
+                // Pure colorless crystal inner glass tiles floating inside the outer liquid dock capsule.
+                CenterClusterGlassHost.SemanticAccentTint = Microsoft.UI.Colors.Transparent;
                 CenterClusterGlassHost.SetActive(true);
                 CenterClusterGlassHost.Invalidate();
             }
@@ -1771,22 +2107,256 @@ public sealed partial class TransportBar : UserControl
                 CenterClusterGlassHost.SetActive(false);
             }
         }
+
+        UpdateLumenTextMicroShadows(activate);
+    }
+
+    private readonly Dictionary<FrameworkElement, bool> _lumenElementDarkInk = new();
+    private bool _fsGlassLegibilityActive;
+    private static LinearGradientBrush? s_indicatorDarkHoverFill, s_indicatorDarkHoverRim;
+    private static LinearGradientBrush? s_indicatorDarkPressedFill, s_indicatorDarkPressedRim;
+    private static LinearGradientBrush? s_indicatorDarkActiveFill, s_indicatorDarkActiveRim;
+    private static LinearGradientBrush? s_indicatorLightHoverFill, s_indicatorLightHoverRim;
+    private static LinearGradientBrush? s_indicatorLightPressedFill, s_indicatorLightPressedRim;
+    private static LinearGradientBrush? s_indicatorLightActiveFill, s_indicatorLightActiveRim;
+
+    private bool IsLumenIconChromeActive =>
+        !Services.Display.LumenVideoFrameService.IsHighContrastActive &&
+        (_fsGlassLegibilityActive ||
+         _isFullscreenPresentation ||
+         ThemeHelper.IsFullscreenPresentationActive ||
+         (!IsActiveFullscreenVideo && AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen));
+
+    private static Windows.UI.Color GetLumenInkColor(bool darkInkOnBright, bool isDisabled)
+    {
+        if (darkInkOnBright)
+        {
+            return isDisabled
+                ? Microsoft.UI.ColorHelper.FromArgb(115, 17, 17, 20)
+                : Microsoft.UI.ColorHelper.FromArgb(255, 17, 17, 20);
+        }
+        return isDisabled
+            ? Microsoft.UI.ColorHelper.FromArgb(125, 255, 255, 255)
+            : Microsoft.UI.Colors.White;
+    }
+
+    private bool ResolveButtonDarkInk(FrameworkElement? element)
+    {
+        _ = element;
+        return !IsActiveFullscreenVideo && ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+    }
+
+    private void ApplyMiniAlbumArtBackground(bool isLumenActive)
+    {
+        if (MiniAlbumArt == null) return;
+        if (isLumenActive && !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+        {
+            bool isLightArt = !IsActiveFullscreenVideo && ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+            MiniAlbumArt.Background = new SolidColorBrush(isLightArt
+                ? Microsoft.UI.ColorHelper.FromArgb(18, 0, 0, 0)
+                : Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255));
+        }
+        else
+        {
+            MiniAlbumArt.ClearValue(Border.BackgroundProperty);
+        }
+    }
+
+    private void UpdateLumenTextMicroShadows(bool enable)
+    {
+        bool isFullscreenLumen = enable &&
+            !Services.Display.LumenVideoFrameService.IsHighContrastActive &&
+            IsActiveFullscreenVideo &&
+            ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
+
+        if (isFullscreenLumen)
+        {
+            _fsGlassLegibilityActive = true;
+            _lumenElementDarkInk.Clear();
+            ApplyLumenLegibilityPass(darkInkOnBright: false, isFullscreen: true);
+            return;
+        }
+
+        _lumenElementDarkInk.Clear();
+        ClearFullscreenGlassLegibility();
+        HideHoverButtonGlass();
+        UpdateActiveToggleIndicators();
+        LumenLegibilityHelper.ApplyTextMicroHalo(ElapsedTimeShadowHost, ElapsedTimeText, false, false, applyOpticalWeightBump: false);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TotalTimeShadowHost, TotalTimeText, false, false, applyOpticalWeightBump: false);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackTitleShadowHost, TrackTitleText, false, false, applyOpticalWeightBump: false);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackArtistShadowHost, TrackArtistText, false, false, applyOpticalWeightBump: false);
+    }
+
+    private void ApplyFullscreenGlassLegibilityPass() =>
+        ApplyLumenLegibilityPass(darkInkOnBright: false, isFullscreen: true);
+
+    private void ApplyLumenLegibilityPass(bool darkInkOnBright, bool isFullscreen)
+    {
+        // Fullscreen Lumen stays static pure white + black halo; windowed Light Lumen samples
+        // stationary UI snapshot strips once per SnapshotUpdated so icons over dark posters stay crisp.
+        bool elapsedDark = isFullscreen ? false : ResolveButtonDarkInk(ElapsedTimeText);
+        bool totalDark = isFullscreen ? false : ResolveButtonDarkInk(TotalTimeText);
+        bool titleDark = isFullscreen ? false : ResolveButtonDarkInk(TrackTitleText);
+        bool artistDark = isFullscreen ? false : ResolveButtonDarkInk(TrackArtistText);
+        bool artDark = isFullscreen ? false : ResolveButtonDarkInk(MiniAlbumArt);
+
+        LumenLegibilityHelper.ApplyTextMicroHalo(ElapsedTimeShadowHost, ElapsedTimeText, true, elapsedDark, applyOpticalWeightBump: true, overrideForeground: true);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TotalTimeShadowHost, TotalTimeText, true, totalDark, applyOpticalWeightBump: true, overrideForeground: true);
+
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(HoverTimeText, true, darkInkOnBright, applyOpticalWeightBump: true, isCompactLayer: true, overrideForeground: true);
+
+        if (VolumeFlyout?.IsOpen == true)
+        {
+            LumenLegibilityHelper.ApplyInlineTextMicroHalo(VolumeValueText, true, darkInkOnBright, applyOpticalWeightBump: true, isCompactLayer: true, overrideForeground: true);
+            LumenLegibilityHelper.ApplyIconMicroHalo(FlyoutVolumeButton, FlyoutVolumeIcon, enable: true, darkInkOnBright, isCompact: true);
+        }
+
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackTitleShadowHost, TrackTitleText, true, titleDark, overrideForeground: true);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackArtistShadowHost, TrackArtistText, true, artistDark, applyOpticalWeightBump: true, overrideForeground: true, isSecondaryText: true);
+        if (TrackLocationBadge?.Visibility == Visibility.Visible)
+        {
+            bool badgeDark = isFullscreen ? false : ResolveButtonDarkInk(TrackLocationBadge);
+            LumenLegibilityHelper.ApplySubtreeLegibility(TrackLocationBadge, enable: true, badgeDark, isCompact: true, overrideForeground: true);
+        }
+
+        RefreshTransportIconHalos(darkInkOnBright);
+        if (FallbackIcon != null)
+        {
+            var artInk = LumenLegibilityHelper.GetInkBrush(artDark);
+            if (!ReferenceEquals(FallbackIcon.Foreground, artInk)) FallbackIcon.Foreground = artInk;
+        }
+        UpdateActiveToggleIndicators();
+        if (isFullscreen)
+        {
+            App.MainWindowInstance?.UpdateFullscreenTopButtonsGlassLegibility(null, default, enable: true);
+        }
+        else
+        {
+            App.MainWindowInstance?.UpdateFullscreenTopButtonsGlassLegibility(null, default, enable: false);
+        }
+    }
+
+    private void RefreshFullscreenTransportIconHalos() =>
+        RefreshTransportIconHalos(darkInkOnBright: false);
+
+    private void RefreshTransportIconHalos(bool darkInkOnBright)
+    {
+        (Button? Btn, FontIcon? Icon)[] allButtons =
+        {
+            (ShuffleButton, ShuffleIcon),
+            (PreviousButton, PreviousIcon),
+            (SkipBackButton, SkipBackIcon),
+            (ReplayButton, ReplayIcon),
+            (PlayPauseButton, PlayPauseIcon),
+            (StopButton, StopIcon),
+            (SkipForwardButton, SkipForwardIcon),
+            (NextButton, NextIcon),
+            (RepeatButton, RepeatIcon),
+            (LumexStreamButton, LumexStreamIcon),
+            (AudioButton, AudioIcon),
+            (SubtitlesButton, SubtitlesIcon),
+            (VolumeButton, VolumeIcon),
+            (FullscreenButton, FullscreenIcon),
+            (PipButton, PipIcon),
+            (TvEpisodeQueueButton, TvEpisodeQueueIcon),
+            (LumenTuneButton, LumenTuneIcon),
+            (MoreButton, MoreIcon)
+        };
+        foreach (var (btn, icon) in allButtons)
+        {
+            if (btn == null || icon == null) continue;
+            if (btn == VolumeButton)
+            {
+                UpdateVolumeIcon();
+                continue;
+            }
+            bool btnDark = IsActiveFullscreenVideo ? false : ResolveButtonDarkInk(btn);
+            bool disabled = !btn.IsEnabled;
+            var targetColor = GetLumenInkColor(btnDark, disabled);
+            if (icon.Foreground is not SolidColorBrush existingScb || existingScb.Color != targetColor)
+            {
+                icon.Foreground = new SolidColorBrush(targetColor);
+            }
+            LumenLegibilityHelper.ApplyIconMicroHalo(btn, icon, enable: true, btnDark, overrideGlyphColor: targetColor, isDisabled: disabled);
+        }
+
+        if (SkipBackBadgeText != null)
+        {
+            bool backDark = IsActiveFullscreenVideo ? false : ResolveButtonDarkInk(SkipBackButton);
+            bool backDisabled = SkipBackButton?.IsEnabled == false;
+            SkipBackBadgeText.Opacity = backDisabled ? 0.38 : 1.0;
+            LumenLegibilityHelper.ApplyInlineTextMicroHalo(SkipBackBadgeText, true, backDark, isCompactLayer: true, overrideForeground: true);
+        }
+        if (SkipForwardBadgeText != null)
+        {
+            bool fwdDark = IsActiveFullscreenVideo ? false : ResolveButtonDarkInk(SkipForwardButton);
+            bool fwdDisabled = SkipForwardButton?.IsEnabled == false;
+            SkipForwardBadgeText.Opacity = fwdDisabled ? 0.38 : 1.0;
+            LumenLegibilityHelper.ApplyInlineTextMicroHalo(SkipForwardBadgeText, true, fwdDark, isCompactLayer: true, overrideForeground: true);
+        }
+    }
+
+    private void ClearFullscreenGlassLegibility()
+    {
+        if (!_fsGlassLegibilityActive) return;
+        _fsGlassLegibilityActive = false;
+
+        LumenLegibilityHelper.ResetCachedInk(ElapsedTimeText);
+        LumenLegibilityHelper.ResetCachedInk(TotalTimeText);
+        LumenLegibilityHelper.ResetCachedInk(TrackTitleText);
+        LumenLegibilityHelper.ResetCachedInk(TrackArtistText);
+        LumenLegibilityHelper.ResetCachedInk(TrackLocationBadge);
+        LumenLegibilityHelper.ResetCachedInk(HoverPreviewPopup?.Child as FrameworkElement);
+        LumenLegibilityHelper.ResetCachedInk(VolumeFlyoutContentGrid);
+
+        LumenLegibilityHelper.ApplyTextMicroHalo(ElapsedTimeShadowHost, ElapsedTimeText, false, false, applyOpticalWeightBump: true);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TotalTimeShadowHost, TotalTimeText, false, false, applyOpticalWeightBump: true);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackTitleShadowHost, TrackTitleText, false, false);
+        LumenLegibilityHelper.ApplyTextMicroHalo(TrackArtistShadowHost, TrackArtistText, false, false, applyOpticalWeightBump: true);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(HoverTimeText, false, false, applyOpticalWeightBump: true);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(VolumeValueText, false, false, applyOpticalWeightBump: true);
+        LumenLegibilityHelper.ApplyIconMicroHalo(FlyoutVolumeButton, FlyoutVolumeIcon, enable: false, false);
+        LumenLegibilityHelper.ApplySubtreeLegibility(TrackLocationBadge, enable: false, false);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SkipBackBadgeText, false, false, isCompactLayer: true);
+        LumenLegibilityHelper.ApplyInlineTextMicroHalo(SkipForwardBadgeText, false, false, isCompactLayer: true);
+        if (SkipBackBadgeText != null) SkipBackBadgeText.Opacity = 1.0;
+        if (SkipForwardBadgeText != null) SkipForwardBadgeText.Opacity = 1.0;
+        FallbackIcon?.ClearValue(FontIcon.ForegroundProperty);
+
+        (Button? Btn, FontIcon? Icon)[] allIcons =
+        {
+            (ShuffleButton, ShuffleIcon), (PreviousButton, PreviousIcon), (SkipBackButton, SkipBackIcon),
+            (ReplayButton, ReplayIcon), (PlayPauseButton, PlayPauseIcon), (StopButton, StopIcon),
+            (SkipForwardButton, SkipForwardIcon), (NextButton, NextIcon), (RepeatButton, RepeatIcon),
+            (LumexStreamButton, LumexStreamIcon), (AudioButton, AudioIcon), (SubtitlesButton, SubtitlesIcon),
+            (VolumeButton, VolumeIcon), (FullscreenButton, FullscreenIcon), (PipButton, PipIcon),
+            (TvEpisodeQueueButton, TvEpisodeQueueIcon), (LumenTuneButton, LumenTuneIcon), (MoreButton, MoreIcon)
+        };
+        foreach (var (btn, icon) in allIcons)
+        {
+            LumenLegibilityHelper.ResetCachedInk(btn);
+            LumenLegibilityHelper.ApplyIconMicroHalo(btn, icon, enable: false, false);
+        }
+
+        App.MainWindowInstance?.UpdateFullscreenTopButtonsGlassLegibility(null, default, enable: false);
     }
 
     private void UpdatePrimaryCircularDropletButton(Button? button, Border? glassHost, bool activate)
     {
+        bool isFsLumen = activate && ThemeHelper.IsFullscreenLumenActive;
         if (button != null)
         {
             if (activate)
             {
                 button.Width = 40;
                 button.Height = 40;
+                button.CornerRadius = new CornerRadius(isFsLumen ? 20 : 12);
                 button.ApplyTemplate();
                 if (FindVisualChildByName<Border>(button, "ButtonContentBackground") is { } contentBg)
                 {
                     contentBg.Width = 40;
                     contentBg.Height = 40;
-                    contentBg.CornerRadius = new CornerRadius(12);
+                    contentBg.CornerRadius = new CornerRadius(isFsLumen ? 20 : 12);
                     contentBg.BorderThickness = new Thickness(0);
                     contentBg.Opacity = 0.0;
                 }
@@ -1802,23 +2372,27 @@ public sealed partial class TransportBar : UserControl
 
         if (glassHost != null)
         {
-            SetCapsuleGlassHostActive(glassHost, activate, cornerRadius: 11.0, opticalLift: 0.72);
+            SetCapsuleGlassHostActive(glassHost, activate, cornerRadius: isFsLumen ? 20.0 : 11.0, opticalLift: 0.72, isCapsuleShape: isFsLumen);
         }
     }
 
     private void UpdateSecondaryCenterButtonGlassChrome(bool activate)
     {
+        bool isFsLumen = activate && ThemeHelper.IsFullscreenLumenActive;
         Button?[] secondaryButtons = { ShuffleButton, SkipBackButton, ReplayButton, StopButton, SkipForwardButton, RepeatButton };
         foreach (var btn in secondaryButtons)
         {
             if (btn == null) continue;
             if (activate)
             {
+                bool isCompoundWide = !isFsLumen && (btn == SkipBackButton || btn == SkipForwardButton);
+                btn.Width = isCompoundWide ? 40 : 36;
+                btn.Height = 36;
                 btn.ApplyTemplate();
                 if (FindVisualChildByName<Border>(btn, "ButtonContentBackground") is not { } contentBg) continue;
-                contentBg.Width = 34;
+                contentBg.Width = isCompoundWide ? 38 : 34;
                 contentBg.Height = 34;
-                contentBg.CornerRadius = new CornerRadius(10);
+                contentBg.CornerRadius = new CornerRadius(isFsLumen ? 17 : 10);
                 contentBg.BorderThickness = new Thickness(0);
                 contentBg.Opacity = 0.0;
             }
@@ -1831,21 +2405,25 @@ public sealed partial class TransportBar : UserControl
 
     private void UpdateRightClusterButtonGlassChrome(bool activate)
     {
+        bool isFsLumen = activate && ThemeHelper.IsFullscreenLumenActive;
         Button?[] rightButtons =
         {
             AudioButton, SubtitlesButton, VolumeButton, FullscreenButton,
-            PipButton, TvEpisodeQueueButton, LiquidGlassTuneButton, MoreButton
+            PipButton, TvEpisodeQueueButton, LumenTuneButton, MoreButton
         };
         foreach (var btn in rightButtons)
         {
             if (btn == null) continue;
             if (activate)
             {
+                bool isWideGlyph = !isFsLumen && btn == MoreButton;
+                btn.Width = isWideGlyph ? 40 : 36;
+                btn.Height = 36;
                 btn.ApplyTemplate();
                 if (FindVisualChildByName<Border>(btn, "ButtonContentBackground") is not { } contentBg) continue;
-                contentBg.Width = 34;
+                contentBg.Width = isWideGlyph ? 38 : 34;
                 contentBg.Height = 34;
-                contentBg.CornerRadius = new CornerRadius(10);
+                contentBg.CornerRadius = new CornerRadius(isFsLumen ? 17 : 10);
                 contentBg.BorderThickness = new Thickness(0);
                 contentBg.Opacity = 0.0;
             }
@@ -1856,8 +2434,13 @@ public sealed partial class TransportBar : UserControl
         }
     }
 
-    private static void RestoreTransportIconButtonChrome(Button btn)
+    private void RestoreTransportIconButtonChrome(Button btn)
     {
+        if (btn != FlyoutVolumeButton)
+        {
+            btn.Width = 36;
+            btn.Height = 36;
+        }
         btn.ApplyTemplate();
         if (FindVisualChildByName<Border>(btn, "ButtonContentBackground") is not { } contentBg) return;
         contentBg.Width = 32;
@@ -1872,31 +2455,38 @@ public sealed partial class TransportBar : UserControl
         bool activate,
         double cornerRadius,
         double opticalLift,
-        LiquidGlassVariant variant = LiquidGlassVariant.Regular,
-        bool materialize = false)
+        LumenVariant variant = LumenVariant.Clear,
+        bool materialize = false,
+        double readabilityLift = 0.0,
+        double minimumBlurRadiusDip = 0.0,
+        bool isCapsuleShape = false)
     {
         if (host == null) return;
 
         if (activate)
         {
-            if (host.Child is not LiquidGlassRefractionLens lens)
+            if (host.Child is not LumenRefractionLens lens)
             {
-                lens = new LiquidGlassRefractionLens
+                lens = new LumenRefractionLens
                 {
                     LensCornerRadius = cornerRadius,
+                    IsCapsuleShape = isCapsuleShape,
                     Variant = variant,
                     MaterializeOnActivate = materialize,
                     IsTopEdgeStrip = false,
                     IsNestedInGlassSurface = false,
                     BlurScale = 1.0,
                     RefractionScale = 1.0,
-                    OpticalLiftStrength = opticalLift
+                    OpticalLiftStrength = opticalLift,
+                    ReadabilityLift = readabilityLift,
+                    MinimumBlurRadiusDip = minimumBlurRadiusDip
                 };
                 host.Child = lens;
             }
             else
             {
                 lens.LensCornerRadius = cornerRadius;
+                lens.IsCapsuleShape = isCapsuleShape;
                 lens.Variant = variant;
                 lens.MaterializeOnActivate = materialize;
                 lens.IsTopEdgeStrip = false;
@@ -1904,13 +2494,15 @@ public sealed partial class TransportBar : UserControl
                 lens.BlurScale = 1.0;
                 lens.RefractionScale = 1.0;
                 lens.OpticalLiftStrength = opticalLift;
+                lens.ReadabilityLift = readabilityLift;
+                lens.MinimumBlurRadiusDip = minimumBlurRadiusDip;
             }
             host.Visibility = Visibility.Visible;
             lens.SetActive(true);
         }
         else
         {
-            if (host.Child is LiquidGlassRefractionLens existingLens)
+            if (host.Child is LumenRefractionLens existingLens)
             {
                 existingLens.SetActive(false);
             }
@@ -1934,7 +2526,7 @@ public sealed partial class TransportBar : UserControl
 
     private static readonly SolidColorBrush _transparentGlassBrush = new(Microsoft.UI.Colors.Transparent);
 
-    private void UpdatePlayPauseLiquidGlassHost(bool shouldActivate)
+    private void UpdatePlayPauseLumenHost(bool shouldActivate)
     {
         if (PlayPauseButton == null) return;
 
@@ -1945,29 +2537,29 @@ public sealed partial class TransportBar : UserControl
         if (shouldActivate)
         {
             _isMicaPlayPauseActive = false;
-            SyncMicaTransportButtonStates(enable: false);
             SyncMicaMetadataHoverChrome(false, enable: false);
 
-            // Prevent CleanPlayPauseButtonStyle's PointerOver/Pressed InnerCircle tint from painting over the Glassy glass lens.
+            // Prevent CleanPlayPauseButtonStyle's PointerOver/Pressed InnerCircle tint from painting over the Lumen glass lens.
             PlayPauseButton.Resources["SubtleFillColorSecondaryBrush"] = _transparentGlassBrush;
             PlayPauseButton.Resources["SubtleFillColorTertiaryBrush"] = _transparentGlassBrush;
 
+            bool isFsLumenPlay = ThemeHelper.IsFullscreenLumenActive;
             if (outerRing != null)
             {
                 outerRing.Width = 48;
                 outerRing.Height = 48;
-                outerRing.CornerRadius = new CornerRadius(14);
+                outerRing.CornerRadius = new CornerRadius(isFsLumenPlay ? 24 : 14);
                 outerRing.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                 outerRing.BorderThickness = new Thickness(0);
             }
             if (innerCircle != null)
             {
-                innerCircle.CornerRadius = new CornerRadius(14);
+                innerCircle.CornerRadius = new CornerRadius(isFsLumenPlay ? 24 : 14);
                 innerCircle.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                 innerCircle.Visibility = Visibility.Collapsed;
             }
             bool useSinglePlayLens = CenterClusterGlassHost == null;
-            SetCapsuleGlassHostActive(PlayPauseGlassHost, activate: useSinglePlayLens, cornerRadius: 13.0, opticalLift: 0.72);
+            SetCapsuleGlassHostActive(PlayPauseGlassHost, activate: useSinglePlayLens, cornerRadius: isFsLumenPlay ? 24.0 : 13.0, opticalLift: 0.72, isCapsuleShape: isFsLumenPlay);
         }
         else
         {
@@ -2103,7 +2695,7 @@ public sealed partial class TransportBar : UserControl
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void SyncMicaTransportButtonStates(bool enable)
@@ -2123,7 +2715,7 @@ public sealed partial class TransportBar : UserControl
             {
                 RestoreTransportIconButtonChrome(btn);
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -2183,25 +2775,25 @@ public sealed partial class TransportBar : UserControl
         {
             TrackMetadataButton.ClearValue(Button.BackgroundProperty);
             TrackMetadataButton.ClearValue(Control.CornerRadiusProperty);
-            if (AppServices.Settings.Current.BackdropType != AppThemeBackdrop.LiquidGlass || IsActiveFullscreenVideo)
+            if (AppServices.Settings.Current.BackdropType != AppThemeBackdrop.Lumen || IsActiveFullscreenVideo)
             {
                 TrackMetadataButton.Padding = new Thickness(0);
             }
         }
     }
 
-    private void UpdateLiquidGlassTuneButtonVisibility()
+    private void UpdateLumenTuneButtonVisibility()
     {
-        if (LiquidGlassTuneButton == null) return;
+        if (LumenTuneButton == null) return;
         bool isFullscreen = IsActiveFullscreenVideo || ThemeHelper.IsFullscreenPresentationActive;
-        bool isFeatureOn = Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo;
-        // Fullscreen already exposes the top-right switcher + inline Glassy sliders in MainWindow.
+        bool isFeatureOn = Services.Display.LumenVideoFrameService.IsLumenEnabledForVideo;
+        // Fullscreen already exposes the top-right switcher + inline Lumen sliders in MainWindow.
         bool shouldShow = isFeatureOn && !isFullscreen && _currentLayoutState != TransportBarLayoutState.Compact;
-        LiquidGlassTuneButton.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
-        LiquidGlassTuneButton.IsEnabled = shouldShow;
-        if (!shouldShow && LiquidGlassTuneFlyout?.IsOpen == true)
+        LumenTuneButton.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+        LumenTuneButton.IsEnabled = shouldShow;
+        if (!shouldShow && LumenTuneFlyout?.IsOpen == true)
         {
-            LiquidGlassTuneFlyout.Hide();
+            LumenTuneFlyout.Hide();
         }
     }
 
@@ -2344,8 +2936,8 @@ public sealed partial class TransportBar : UserControl
             MiniAlbumArt.Height = targetHeight;
         }
 
-        // Always preserve the subtle card background fill even in mini-video mode so unready frames never leave an invisible cutout.
-        MiniAlbumArt.ClearValue(Border.BackgroundProperty);
+        // Preserve translucent Lumen glass background when active; otherwise keep subtle card fill so unready frames never leave a cutout.
+        ApplyMiniAlbumArtBackground(IsLumenIconChromeActive);
     }
 
     private void OnTrackClick(object sender, RoutedEventArgs e) => OnTrackInfoClick(sender, e);
@@ -2401,7 +2993,7 @@ public sealed partial class TransportBar : UserControl
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var items = FindVisualChildren<MenuFlyoutItemBase>(presenter);
             foreach (var item in items)
@@ -2448,7 +3040,7 @@ public sealed partial class TransportBar : UserControl
                         return true;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
         }
         return false;
@@ -2473,7 +3065,9 @@ public sealed partial class TransportBar : UserControl
     private void OnLumexTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.IsStreamingRemote)
-            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText))
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.CompactQualityPillText)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.HealthState)
+            or nameof(ViewModels.Lumex.LumexTelemetryOverlayViewModel.HealthSummaryText))
         {
             DispatcherQueue?.TryEnqueue(() => SyncLumexQualityPillUi(AppServices.LumexTelemetryViewModel));
         }
@@ -2484,7 +3078,25 @@ public sealed partial class TransportBar : UserControl
         if (LumexStreamButton != null)
         {
             LumexStreamButton.Visibility = lumexVm.IsStreamingRemote ? Visibility.Visible : Visibility.Collapsed;
-            ToolTipService.SetToolTip(LumexStreamButton, $"Lumex Quality & Telemetry ({lumexVm.CompactQualityPillText})");
+            string tip = string.IsNullOrWhiteSpace(lumexVm.HealthSummaryText)
+                ? $"Lumex Quality & Stream Health ({lumexVm.CompactQualityPillText})"
+                : $"Lumex ({lumexVm.CompactQualityPillText}) • {lumexVm.HealthSummaryText}";
+            ToolTipService.SetToolTip(LumexStreamButton, tip);
+        }
+
+        if (LumexHealthBadgeDot != null)
+        {
+            string brushKey = lumexVm.HealthState switch
+            {
+                2 => "SystemFillColorCriticalBrush",
+                1 => "SystemFillColorCautionBrush",
+                _ => "SystemFillColorSuccessBrush"
+            };
+            if (Application.Current?.Resources?.TryGetValue(brushKey, out object? val) == true &&
+                val is Microsoft.UI.Xaml.Media.Brush brush)
+            {
+                LumexHealthBadgeDot.Fill = brush;
+            }
         }
     }
 
@@ -2499,7 +3111,7 @@ public sealed partial class TransportBar : UserControl
     public void ApplyAllFlyoutsTheming()
     {
         ApplyVolumeFlyoutTheming();
-        ApplyLiquidGlassTuneFlyoutTheming();
+        ApplyLumenTuneFlyoutTheming();
         ApplyMenuFlyoutPresenterTheming(MoreButton?.Flyout as MenuFlyout ?? MoreMenuFlyout);
         ApplyMenuFlyoutPresenterTheming(AudioButton?.Flyout as MenuFlyout ?? AudioMenuFlyout);
         ApplyMenuFlyoutPresenterTheming(SubtitlesButton?.Flyout as MenuFlyout ?? SubtitlesMenuFlyout);
@@ -2519,7 +3131,9 @@ public sealed partial class TransportBar : UserControl
         Brush borderBrush = isFullscreenVideo
             ? ThemeHelper.GetFullscreenControlsBorderBrush()
             : ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
-        var borderThickness = isFullscreenVideo ? ThemeHelper.GetFullscreenControlsBorderThickness() : new Thickness(1);
+        var borderThickness = isFullscreenVideo
+            ? ThemeHelper.GetFullscreenControlsBorderThickness()
+            : (backdrop == AppThemeBackdrop.Lumen ? ThemeHelper.GetLumenBorderThickness() : new Thickness(1));
 
 
         SafeSetLocalResource("MenuFlyoutPresenterBackground", bgBrush);
@@ -2672,7 +3286,7 @@ public sealed partial class TransportBar : UserControl
                             b.Background = bgBrush;
                             b.BorderBrush = borderBrush;
                             b.BorderThickness = borderThickness;
-                            b.CornerRadius = new CornerRadius(8);
+                            b.CornerRadius = new CornerRadius(ThemeHelper.IsFullscreenLumenActive ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8);
                         }
                     }
                     else if (p.Child != null)
@@ -2729,9 +3343,12 @@ public sealed partial class TransportBar : UserControl
         {
             presenter.BorderBrush = borderBrush;
         }
-        if (presenter.BorderThickness != borderThickness)
+        Thickness effectiveBorderThickness = activeBackdrop == AppThemeBackdrop.Lumen
+            ? ThemeHelper.GetLumenBorderThickness()
+            : borderThickness;
+        if (presenter.BorderThickness != effectiveBorderThickness)
         {
-            presenter.BorderThickness = borderThickness;
+            presenter.BorderThickness = effectiveBorderThickness;
         }
         if (presenter is FlyoutPresenter fp)
         {
@@ -2758,18 +3375,18 @@ public sealed partial class TransportBar : UserControl
                 var rootBorder = borders[0];
                 if (!ReferenceEquals(rootBorder.Background, effectiveBg)) rootBorder.Background = effectiveBg;
                 if (!ReferenceEquals(rootBorder.BorderBrush, borderBrush)) rootBorder.BorderBrush = borderBrush;
-                if (rootBorder.BorderThickness != borderThickness) rootBorder.BorderThickness = borderThickness;
+                if (rootBorder.BorderThickness != effectiveBorderThickness) rootBorder.BorderThickness = effectiveBorderThickness;
                 if (rootBorder.CornerRadius.TopLeft != 8) rootBorder.CornerRadius = new CornerRadius(8);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
-        bool enableLiquidGlass = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
-        if (enableLiquidGlass && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
+        bool enableLumen = AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen;
+        if (enableLumen && App.MainWindowInstance is { IsVideoPlaybackActive: false } mw)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.EnsureFreshCapture(mw.LiquidGlassCaptureHost);
+            Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
         }
-        ThemeHelper.UpdatePresenterLiquidGlassRefraction(presenter, enableLiquidGlass);
+        ThemeHelper.UpdatePresenterLumenRefraction(presenter, enableLumen);
     }
 
     private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject
@@ -2829,7 +3446,7 @@ public sealed partial class TransportBar : UserControl
                 {
                     await LumiereMediaPlayer.Helpers.StreamingRouter.LaunchStreamUriAsync(new Uri("microsoft-clipchamp://"), "https://clipchamp.com/");
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
             catch (Exception ex)
             {
@@ -2882,7 +3499,7 @@ public sealed partial class TransportBar : UserControl
         {
             App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         if (IsActiveFullscreenVideo)
         {
@@ -2929,6 +3546,30 @@ public sealed partial class TransportBar : UserControl
 
     private TransportBarLayoutState _currentLayoutState = TransportBarLayoutState.Wide;
 
+    internal static bool ShouldHideWindowedOnlyButtons(
+        bool isFullscreenPresentation,
+        bool isThemeFullscreenActive,
+        PresentationMode? presentationMode)
+    {
+        if (isFullscreenPresentation)
+        {
+            return true;
+        }
+
+        if (presentationMode == PresentationMode.TransitioningToWindowed)
+        {
+            return false;
+        }
+
+        return isThemeFullscreenActive;
+    }
+
+    internal void RefreshResponsiveLayout()
+    {
+        double width = ActualWidth > 0 ? ActualWidth : 1000.0;
+        UpdateResponsiveLayout(width);
+    }
+
     private void UpdateResponsiveLayout(double width)
     {
         if (width <= 0) return;
@@ -2956,8 +3597,12 @@ public sealed partial class TransportBar : UserControl
             case TransportBarLayoutState.Wide:
                 if (ShuffleButton != null) ShuffleButton.Visibility = Visibility.Visible;
                 if (SkipBackButton != null) SkipBackButton.Visibility = Visibility.Visible;
-                if (ReplayButton != null) ReplayButton.Visibility = IsActiveFullscreenVideo ? Visibility.Collapsed : Visibility.Visible;
-                if (StopButton != null) StopButton.Visibility = IsActiveFullscreenVideo ? Visibility.Collapsed : Visibility.Visible;
+                bool hideWindowedOnlyButtons = ShouldHideWindowedOnlyButtons(
+                    _isFullscreenPresentation,
+                    ThemeHelper.IsFullscreenPresentationActive,
+                    App.MainWindowInstance?.CurrentPresentationMode);
+                if (ReplayButton != null) ReplayButton.Visibility = hideWindowedOnlyButtons ? Visibility.Collapsed : Visibility.Visible;
+                if (StopButton != null) StopButton.Visibility = hideWindowedOnlyButtons ? Visibility.Collapsed : Visibility.Visible;
                 if (SkipForwardButton != null) SkipForwardButton.Visibility = Visibility.Visible;
                 if (RepeatButton != null) RepeatButton.Visibility = Visibility.Visible;
                 if (CenterControlsPanel != null) CenterControlsPanel.Spacing = 12;
@@ -3044,8 +3689,9 @@ public sealed partial class TransportBar : UserControl
         }
         if (ElapsedTimeText != null) ElapsedTimeText.FontSize = width < 520.0 ? 11 : 12;
         if (TotalTimeText != null) TotalTimeText.FontSize = width < 520.0 ? 11 : 12;
-        UpdateLiquidGlassTuneButtonVisibility();
+        UpdateLumenTuneButtonVisibility();
         CenterClusterGlassHost?.Invalidate();
+        UpdateActiveToggleIndicators();
     }
 
     #region Transport Bar Icon Theming and Click Animation
@@ -3066,6 +3712,8 @@ public sealed partial class TransportBar : UserControl
     private DispatcherTimer? _iconDecayTimer;
     private readonly HashSet<FontIcon> _pressedIcons = new();
     private Button? _hoveredGlassButton;
+    private Button? _pressedIndicatorButton;
+    private Border? _activeHoverIndicator;
     private bool _isIconThemingInitialized;
 
     private void CancelIconDecayAnimation(FontIcon? icon)
@@ -3102,8 +3750,40 @@ public sealed partial class TransportBar : UserControl
         RegisterTransportButton(FullscreenButton, FullscreenIcon);
         RegisterTransportButton(PipButton, PipIcon);
         RegisterTransportButton(TvEpisodeQueueButton, TvEpisodeQueueIcon);
-        RegisterTransportButton(LiquidGlassTuneButton, LiquidGlassTuneIcon);
+        RegisterTransportButton(LumenTuneButton, LumenTuneIcon);
         RegisterTransportButton(MoreButton, MoreIcon);
+
+        if (TrackMetadataButton != null)
+        {
+            TrackMetadataButton.PointerEntered += (s, _) =>
+            {
+                if (s is Button btn) ShowHoverButtonGlass(btn);
+            };
+            TrackMetadataButton.PointerExited += (s, _) =>
+            {
+                if (s is Button btn)
+                {
+                    if (ReferenceEquals(_pressedIndicatorButton, btn)) _pressedIndicatorButton = null;
+                    HideHoverButtonGlass(btn);
+                }
+            };
+            TrackMetadataButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((s, _) =>
+            {
+                if (s is Button btn) SetIndicatorPressed(btn, pressed: true);
+            }), handledEventsToo: true);
+            TrackMetadataButton.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((s, _) =>
+            {
+                if (s is Button btn) SetIndicatorPressed(btn, pressed: false);
+            }), handledEventsToo: true);
+            TrackMetadataButton.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((s, _) =>
+            {
+                if (s is Button btn) SetIndicatorPressed(btn, pressed: false);
+            }), handledEventsToo: true);
+            TrackMetadataButton.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((s, _) =>
+            {
+                if (s is Button btn) SetIndicatorPressed(btn, pressed: false);
+            }), handledEventsToo: true);
+        }
 
         if (AudioMenuFlyout != null)
         {
@@ -3111,7 +3791,7 @@ public sealed partial class TransportBar : UserControl
             {
                 if (AudioIcon != null)
                 {
-                    if (IsActiveFullscreenVideo || ShouldIconStayAccent(AudioIcon))
+                    if (IsLumenIconChromeActive || ShouldIconStayAccent(AudioIcon))
                     {
                         RestoreIconIdleForeground(AudioIcon);
                     }
@@ -3128,7 +3808,7 @@ public sealed partial class TransportBar : UserControl
             {
                 if (SubtitlesIcon != null)
                 {
-                    if (IsActiveFullscreenVideo || ShouldIconStayAccent(SubtitlesIcon))
+                    if (IsLumenIconChromeActive || ShouldIconStayAccent(SubtitlesIcon))
                     {
                         RestoreIconIdleForeground(SubtitlesIcon);
                     }
@@ -3145,7 +3825,7 @@ public sealed partial class TransportBar : UserControl
             {
                 if (MoreIcon != null)
                 {
-                    if (IsActiveFullscreenVideo || ShouldIconStayAccent(MoreIcon))
+                    if (IsLumenIconChromeActive || ShouldIconStayAccent(MoreIcon))
                     {
                         RestoreIconIdleForeground(MoreIcon);
                     }
@@ -3166,14 +3846,14 @@ public sealed partial class TransportBar : UserControl
                 }
             };
         }
-        if (LiquidGlassTuneFlyout != null)
+        if (LumenTuneFlyout != null)
         {
-            LiquidGlassTuneFlyout.Closed += (_, _) =>
+            LumenTuneFlyout.Closed += (_, _) =>
             {
-                FlushLiquidGlassSettingsSave();
-                if (LiquidGlassTuneIcon != null)
+                FlushLumenSettingsSave();
+                if (LumenTuneIcon != null)
                 {
-                    RestoreIconIdleForeground(LiquidGlassTuneIcon);
+                    RestoreIconIdleForeground(LumenTuneIcon);
                 }
             };
         }
@@ -3254,25 +3934,18 @@ public sealed partial class TransportBar : UserControl
 
     private void ShowHoverButtonGlass(Button button)
     {
-        bool isFullscreenLiquidGlass = IsActiveFullscreenVideo &&
-            Services.Display.LiquidGlassVideoFrameService.IsLiquidGlassEnabledForVideo &&
+        bool isFullscreenLumen = IsActiveFullscreenVideo &&
+            Services.Display.LumenVideoFrameService.IsLumenEnabledForVideo &&
             (AppServices.PlaybackViewModel?.CurrentTrack?.IsVideo == true || App.MainWindowInstance?.IsVideoPlaybackActive == true);
-        bool isWindowedLiquidGlass = !IsActiveFullscreenVideo &&
-            AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.LiquidGlass;
-
-        bool handledByCluster = CenterClusterGlassHost?.Visibility == Visibility.Visible &&
-                                ReferenceEquals(button?.Parent, CenterControlsPanel);
+        bool isWindowedLumen = !IsActiveFullscreenVideo &&
+            AppServices.Settings?.Current?.BackdropType == AppThemeBackdrop.Lumen &&
+            !Services.Display.LumenVideoFrameService.IsHighContrastActive;
 
         if (button == null ||
-            handledByCluster ||
-            button == PlayPauseButton ||
-            button == PreviousButton ||
-            button == NextButton ||
+            !button.IsEnabled ||
             button == FlyoutVolumeButton ||
-            !(isFullscreenLiquidGlass || isWindowedLiquidGlass) ||
+            !(isFullscreenLumen || isWindowedLumen) ||
             BarGrid == null ||
-            HoverButtonGlassCanvas == null ||
-            HoverButtonGlassHost == null ||
             !button.IsLoaded ||
             button.Visibility != Visibility.Visible ||
             button.XamlRoot != BarGrid.XamlRoot)
@@ -3282,78 +3955,424 @@ public sealed partial class TransportBar : UserControl
 
         try
         {
-            double logicalW = (!double.IsNaN(button.Width) && button.Width > 0) ? button.Width : button.ActualWidth;
-            double logicalH = (!double.IsNaN(button.Height) && button.Height > 0) ? button.Height : button.ActualHeight;
-            if (logicalW <= 0 || logicalH <= 0 || button.ActualWidth <= 0 || button.ActualHeight <= 0) return;
-
             double scale = BarGrid.XamlRoot?.RasterizationScale > 0 ? BarGrid.XamlRoot.RasterizationScale : 1.0;
             static double SnapDip(double dip, double rasterScale) =>
                 Math.Round(dip * rasterScale, MidpointRounding.AwayFromZero) / rasterScale;
 
-            double targetW = SnapDip(Math.Max(30.0, logicalW - 2.0), scale);
-            double targetH = SnapDip(Math.Max(30.0, logicalH - 2.0), scale);
-            float cornerRadius = (float)Math.Clamp(Math.Round(Math.Min(targetW, targetH) * 0.30, 1), 8.0, 14.0);
+            bool isMetadata = ReferenceEquals(button, TrackMetadataButton);
+            bool inCenter = ReferenceEquals(button.Parent, CenterControlsPanel);
+            bool inRight = ReferenceEquals(button.Parent, RightControlsPanel);
 
-            var centerInBar = button.TransformToVisual(BarGrid)
-                .TransformPoint(new Windows.Foundation.Point(button.ActualWidth * 0.5, button.ActualHeight * 0.5));
-            double snappedLeft = SnapDip(centerInBar.X - targetW * 0.5, scale);
-            double snappedTop = SnapDip(centerInBar.Y - targetH * 0.5, scale);
-            Canvas.SetLeft(HoverButtonGlassHost, snappedLeft);
-            Canvas.SetTop(HoverButtonGlassHost, snappedTop);
-            HoverButtonGlassHost.Width = targetW;
-            HoverButtonGlassHost.Height = targetH;
-            HoverButtonGlassHost.CornerRadius = new CornerRadius(cornerRadius);
-            HoverButtonGlassHost.BorderThickness = new Thickness(0);
+            Border? targetIndicator;
+            Canvas? targetCanvas = null;
+            FrameworkElement? coordHost;
+            double outerRadius;
+            double outerPadding;
+            double gapBefore = 0.0;
+            double gapAfter = 0.0;
+            TransportIndicatorRole role;
 
-            bool isNestedInRightCapsule = RightControlsCapsuleGlassHost?.Visibility == Visibility.Visible &&
-                                          ReferenceEquals(button.Parent, RightControlsPanel);
-            // Outer RightControlsCapsuleGlassHost already runs live backdrop refraction; keep nested hover lens
-            // purely optical/sheen with zero overlapping displacement shader dispatch or materialize timer churn.
-            double hoverRefraction = isNestedInRightCapsule ? 0.0 : 1.0;
-            bool hoverMaterialize = !isNestedInRightCapsule;
-
-            if (HoverButtonGlassHost.Child is not LiquidGlassRefractionLens hoverLens)
+            if (isMetadata)
             {
-                hoverLens = new LiquidGlassRefractionLens
-                {
-                    LensCornerRadius = cornerRadius,
-                    MaterializeOnActivate = hoverMaterialize,
-                    Variant = isFullscreenLiquidGlass ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular,
-                    IsTopEdgeStrip = false,
-                    IsNestedInGlassSurface = isNestedInRightCapsule,
-                    BlurScale = 1.0,
-                    RefractionScale = hoverRefraction,
-                    OpticalLiftStrength = isNestedInRightCapsule ? 0.45 : 0.65
-                };
-                HoverButtonGlassHost.Child = hoverLens;
+                targetIndicator = MetadataHoverIndicator;
+                coordHost = MetadataCapsuleGlassHost;
+                role = TransportIndicatorRole.MetadataCard;
+                outerRadius = isFullscreenLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(16.0, 2.0);
+                outerPadding = 1.0;
+            }
+            else if (inCenter)
+            {
+                targetIndicator = CenterHoverIndicator;
+                targetCanvas = CenterHoverIndicatorCanvas;
+                coordHost = CenterHoverIndicatorCanvas;
+                ResolveClusterSlotContext(button, CenterControlsPanel, out role, out gapBefore, out gapAfter);
+                outerRadius = isFullscreenLumen ? 999.0 : (role == TransportIndicatorRole.Hero ? 14.0 : 11.0);
+                outerPadding = 1.0;
+            }
+            else if (inRight)
+            {
+                targetIndicator = RightHoverIndicator;
+                targetCanvas = RightHoverIndicatorCanvas;
+                coordHost = RightHoverIndicatorCanvas;
+                ResolveClusterSlotContext(button, RightControlsPanel, out role, out gapBefore, out gapAfter);
+                outerRadius = isFullscreenLumen ? 999.0 : LumenGeometry.ComputeConcentricRadius(22.0, 1.0);
+                outerPadding = isFullscreenLumen ? 3.0 : 3.0;
             }
             else
             {
-                hoverLens.LensCornerRadius = cornerRadius;
-                hoverLens.MaterializeOnActivate = hoverMaterialize;
-                hoverLens.Variant = isFullscreenLiquidGlass ? LiquidGlassVariant.Clear : LiquidGlassVariant.Regular;
-                hoverLens.IsNestedInGlassSurface = isNestedInRightCapsule;
-                hoverLens.BlurScale = 1.0;
-                hoverLens.RefractionScale = hoverRefraction;
-                hoverLens.OpticalLiftStrength = isNestedInRightCapsule ? 0.45 : 0.65;
+                targetIndicator = HoverButtonGlassHost;
+                targetCanvas = HoverButtonGlassCanvas;
+                coordHost = BarGrid;
+                role = TransportIndicatorRole.Standalone;
+                outerRadius = isFullscreenLumen ? 999.0 : 11.0;
+                outerPadding = 0.0;
             }
+
+            if (targetIndicator == null || coordHost == null) return;
+
+            var (contentW, contentH) = ResolveButtonVisualContentSize(button);
+            double logicalW = button.ActualWidth > 0 ? button.ActualWidth : ((!double.IsNaN(button.Width) && button.Width > 0) ? button.Width : 36.0);
+            double logicalH = button.ActualHeight > 0 ? button.ActualHeight : ((!double.IsNaN(button.Height) && button.Height > 0) ? button.Height : 36.0);
+            var layout = LumenGeometry.ComputeAdaptiveIndicatorLayout(
+                logicalW,
+                logicalH,
+                contentW,
+                contentH,
+                gapBefore,
+                gapAfter,
+                outerRadius,
+                outerPadding,
+                role,
+                isFullscreenLumen);
+
+            double targetW = SnapDip(layout.Width, scale);
+            double targetH = SnapDip(layout.Height, scale);
+            var radii = new CornerRadius(
+                layout.TopLeftRadius,
+                layout.TopRightRadius,
+                layout.BottomRightRadius,
+                layout.BottomLeftRadius);
+
+            bool glideFromSibling = false;
+            double prevLeft = double.NaN;
+            double prevTop = double.NaN;
+            if (isMetadata)
+            {
+                targetIndicator.Width = double.NaN;
+                targetIndicator.Height = double.NaN;
+                targetIndicator.HorizontalAlignment = HorizontalAlignment.Stretch;
+                targetIndicator.VerticalAlignment = VerticalAlignment.Stretch;
+                targetIndicator.CornerRadius = radii;
+            }
+            else
+            {
+                prevLeft = Canvas.GetLeft(targetIndicator);
+                prevTop = Canvas.GetTop(targetIndicator);
+                glideFromSibling =
+                    ReferenceEquals(_activeHoverIndicator, targetIndicator) &&
+                    targetIndicator.Visibility == Visibility.Visible &&
+                    _hoveredGlassButton != null &&
+                    !ReferenceEquals(_hoveredGlassButton, button) &&
+                    double.IsFinite(prevLeft) &&
+                    double.IsFinite(prevTop);
+
+                var center = button.TransformToVisual(coordHost)
+                    .TransformPoint(new Windows.Foundation.Point(button.ActualWidth * 0.5, button.ActualHeight * 0.5));
+                double nextLeft = SnapDip(center.X - targetW * 0.5, scale);
+                double nextTop = SnapDip(center.Y - targetH * 0.5, scale);
+                Canvas.SetLeft(targetIndicator, nextLeft);
+                Canvas.SetTop(targetIndicator, nextTop);
+                targetIndicator.Width = targetW;
+                targetIndicator.Height = targetH;
+                targetIndicator.CornerRadius = radii;
+
+                if (glideFromSibling)
+                {
+                    SpringAnimationHelper.AnimateGlideTranslation(
+                        targetIndicator,
+                        (float)(prevLeft - nextLeft),
+                        (float)(prevTop - nextTop));
+                }
+                else
+                {
+                    SpringAnimationHelper.ResetVisualTranslationImmediate(targetIndicator);
+                }
+            }
+
+            bool darkInk = ResolveButtonDarkInk(button);
+            bool isPressed = ReferenceEquals(_pressedIndicatorButton, button);
+            ApplyOpticalIndicatorStyle(targetIndicator, darkInk, isPressed, isActiveToggle: false, useRimlessFullscreenFill: isFullscreenLumen && !isMetadata);
 
             if (_hoveredGlassButton != null && !ReferenceEquals(_hoveredGlassButton, button))
             {
                 SpringAnimationHelper.SetCompanionTarget(_hoveredGlassButton, null);
+                if (_activeHoverIndicator != null && !ReferenceEquals(_activeHoverIndicator, targetIndicator))
+                {
+                    SpringAnimationHelper.ResetVisualScaleImmediate(_activeHoverIndicator);
+                    SpringAnimationHelper.ResetVisualTranslationImmediate(_activeHoverIndicator);
+                    _activeHoverIndicator.Visibility = Visibility.Collapsed;
+                }
+                CollapseIndicatorCanvasIfEmpty(CenterHoverIndicatorCanvas);
+                CollapseIndicatorCanvasIfEmpty(RightHoverIndicatorCanvas);
+                if (!ReferenceEquals(targetIndicator, HoverButtonGlassHost) && HoverButtonGlassCanvas != null)
+                {
+                    HoverButtonGlassCanvas.Visibility = Visibility.Collapsed;
+                    if (HoverButtonGlassHost != null) HoverButtonGlassHost.Visibility = Visibility.Collapsed;
+                }
             }
+
             _hoveredGlassButton = button;
-            hoverLens.InvalidateOriginCache();
-            HoverButtonGlassCanvas.Visibility = Visibility.Visible;
-            HoverButtonGlassHost.Visibility = Visibility.Visible;
-            hoverLens.SetActive(true);
-            SpringAnimationHelper.SetCompanionTarget(button, HoverButtonGlassHost);
-            SpringAnimationHelper.AnimateHoverCompanion(button, HoverButtonGlassHost, targetW, targetH);
+            _activeHoverIndicator = targetIndicator;
+            if (targetCanvas != null) targetCanvas.Visibility = Visibility.Visible;
+            targetIndicator.Visibility = Visibility.Visible;
+
+            if (!isMetadata)
+            {
+                SpringAnimationHelper.SetCompanionTarget(button, targetIndicator);
+                SpringAnimationHelper.AnimateHoverCompanion(button, targetIndicator, targetW, targetH);
+            }
         }
         catch
         {
             HideHoverButtonGlass();
         }
+    }
+
+    private void SetIndicatorPressed(Button button, bool pressed)
+    {
+        _pressedIndicatorButton = pressed ? button : (ReferenceEquals(_pressedIndicatorButton, button) ? null : _pressedIndicatorButton);
+        if (pressed && ReferenceEquals(button.Parent, CenterControlsPanel))
+        {
+            CenterClusterGlassHost?.TriggerSlotPulse(button);
+        }
+        if (ReferenceEquals(_hoveredGlassButton, button) && _activeHoverIndicator != null && _activeHoverIndicator.Visibility == Visibility.Visible)
+        {
+            bool isFsLumenPressed = IsActiveFullscreenVideo &&
+                ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen &&
+                !ReferenceEquals(_activeHoverIndicator, MetadataHoverIndicator);
+            ApplyOpticalIndicatorStyle(_activeHoverIndicator, ResolveButtonDarkInk(button), pressed, isActiveToggle: false, useRimlessFullscreenFill: isFsLumenPressed);
+        }
+    }
+
+    private void ResolveClusterSlotContext(
+        Button button,
+        StackPanel? panel,
+        out TransportIndicatorRole role,
+        out double gapBefore,
+        out double gapAfter)
+    {
+        gapBefore = 0.0;
+        gapAfter = 0.0;
+        if (ReferenceEquals(button, PlayPauseButton))
+        {
+            role = TransportIndicatorRole.Hero;
+            if (panel != null)
+            {
+                gapBefore = panel.Spacing;
+                gapAfter = panel.Spacing;
+            }
+            return;
+        }
+        if (panel == null)
+        {
+            role = TransportIndicatorRole.Standalone;
+            return;
+        }
+
+        int visibleIdx = -1;
+        int visibleCount = 0;
+        foreach (var child in panel.Children)
+        {
+            if (child is Button b && b.Visibility == Visibility.Visible)
+            {
+                if (ReferenceEquals(b, button)) visibleIdx = visibleCount;
+                visibleCount++;
+            }
+        }
+
+        if (visibleCount <= 1 || visibleIdx < 0)
+        {
+            role = TransportIndicatorRole.Standalone;
+            return;
+        }
+
+        gapBefore = visibleIdx > 0 ? panel.Spacing : 0.0;
+        gapAfter = visibleIdx < visibleCount - 1 ? panel.Spacing : 0.0;
+
+        if (visibleIdx == 0) role = TransportIndicatorRole.CapsuleStart;
+        else if (visibleIdx == visibleCount - 1) role = TransportIndicatorRole.CapsuleEnd;
+        else role = TransportIndicatorRole.CapsuleMiddle;
+    }
+
+    private (double Width, double Height) ResolveButtonVisualContentSize(Button button)
+    {
+        if (ReferenceEquals(button, SkipBackButton) || ReferenceEquals(button, SkipForwardButton))
+        {
+            return (26.0, 22.0);
+        }
+        if (ReferenceEquals(button, MoreButton))
+        {
+            return (22.0, 12.0);
+        }
+        if (ReferenceEquals(button, PipButton))
+        {
+            return (20.0, 16.0);
+        }
+        if (ReferenceEquals(button, FullscreenButton) || ReferenceEquals(button, LumexStreamButton))
+        {
+            return (18.0, 18.0);
+        }
+        return (16.0, 16.0);
+    }
+
+    private static LinearGradientBrush CreateVerticalGradient(Windows.UI.Color top, Windows.UI.Color bottom)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0.0, 0.0),
+            EndPoint = new Windows.Foundation.Point(0.0, 1.0)
+        };
+        brush.GradientStops.Add(new GradientStop { Color = top, Offset = 0.0 });
+        brush.GradientStops.Add(new GradientStop { Color = bottom, Offset = 1.0 });
+        return brush;
+    }
+
+    private static void ApplyOpticalIndicatorStyle(
+        Border indicator,
+        bool darkInkOnBright,
+        bool isPressed,
+        bool isActiveToggle,
+        bool useRimlessFullscreenFill = false)
+    {
+        LinearGradientBrush fill;
+        LinearGradientBrush rim;
+
+        if (darkInkOnBright)
+        {
+            if (isPressed)
+            {
+                fill = s_indicatorLightPressedFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(38, 17, 17, 22),
+                    Microsoft.UI.ColorHelper.FromArgb(24, 17, 17, 22));
+                rim = s_indicatorLightPressedRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(170, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(54, 17, 17, 22));
+            }
+            else if (isActiveToggle)
+            {
+                fill = s_indicatorLightActiveFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(28, 17, 17, 22),
+                    Microsoft.UI.ColorHelper.FromArgb(16, 17, 17, 22));
+                rim = s_indicatorLightActiveRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(155, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(42, 17, 17, 22));
+            }
+            else
+            {
+                fill = s_indicatorLightHoverFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(22, 17, 17, 22),
+                    Microsoft.UI.ColorHelper.FromArgb(10, 17, 17, 22));
+                rim = s_indicatorLightHoverRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(135, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(32, 17, 17, 22));
+            }
+        }
+        else
+        {
+            if (isPressed)
+            {
+                fill = s_indicatorDarkPressedFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(74, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(40, 255, 255, 255));
+                rim = s_indicatorDarkPressedRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(148, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(52, 255, 255, 255));
+            }
+            else if (isActiveToggle)
+            {
+                fill = s_indicatorDarkActiveFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(58, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(28, 255, 255, 255));
+                rim = s_indicatorDarkActiveRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(118, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(42, 255, 255, 255));
+            }
+            else
+            {
+                fill = s_indicatorDarkHoverFill ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(46, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(20, 255, 255, 255));
+                rim = s_indicatorDarkHoverRim ??= CreateVerticalGradient(
+                    Microsoft.UI.ColorHelper.FromArgb(96, 255, 255, 255),
+                    Microsoft.UI.ColorHelper.FromArgb(32, 255, 255, 255));
+            }
+        }
+
+        if (!ReferenceEquals(indicator.Background, fill)) indicator.Background = fill;
+        if (useRimlessFullscreenFill)
+        {
+            // Fullscreen Lumen relies on LumenCluster.cso as the sole crisp outer Fresnel rim;
+            // keep the inset hover/active fill rimless so circles never double-ring or bleed out.
+            if (indicator.BorderThickness.Left != 0) indicator.BorderThickness = new Thickness(0);
+            if (indicator.BorderBrush != null) indicator.BorderBrush = null;
+        }
+        else
+        {
+            if (!ReferenceEquals(indicator.BorderBrush, rim)) indicator.BorderBrush = rim;
+            if (indicator.BorderThickness.Left != 1) indicator.BorderThickness = new Thickness(1);
+        }
+    }
+
+    private void UpdateActiveToggleIndicators()
+    {
+        bool showLumen = IsLumenIconChromeActive;
+        bool isFullscreenLumen = IsActiveFullscreenVideo &&
+            ThemeHelper.GetEffectiveFullscreenScheme() == FullscreenControlsScheme.Lumen;
+
+        void Place(Button? btn, Border? indicator, bool isActive)
+        {
+            if (indicator == null) return;
+            if (!showLumen || !isActive || btn == null || !btn.IsLoaded || btn.Visibility != Visibility.Visible || !btn.IsEnabled ||
+                CenterHoverIndicatorCanvas == null || CenterControlsPanel == null)
+            {
+                indicator.Visibility = Visibility.Collapsed;
+                return;
+            }
+            try
+            {
+                double scale = BarGrid?.XamlRoot?.RasterizationScale > 0 ? BarGrid.XamlRoot.RasterizationScale : 1.0;
+                static double SnapDip(double dip, double rasterScale) =>
+                    Math.Round(dip * rasterScale, MidpointRounding.AwayFromZero) / rasterScale;
+
+                ResolveClusterSlotContext(btn, CenterControlsPanel, out var role, out double gapBefore, out double gapAfter);
+                var (contentW, contentH) = ResolveButtonVisualContentSize(btn);
+                var layout = LumenGeometry.ComputeAdaptiveIndicatorLayout(
+                    btn.ActualWidth > 0 ? btn.ActualWidth : 36.0,
+                    btn.ActualHeight > 0 ? btn.ActualHeight : 36.0,
+                    contentW,
+                    contentH,
+                    gapBefore,
+                    gapAfter,
+                    isFullscreenLumen ? 999.0 : 11.0,
+                    1.0,
+                    role,
+                    isFullscreenLumen);
+                double w = SnapDip(layout.Width, scale);
+                double h = SnapDip(layout.Height, scale);
+                var center = btn.TransformToVisual(CenterHoverIndicatorCanvas)
+                    .TransformPoint(new Windows.Foundation.Point(btn.ActualWidth * 0.5, btn.ActualHeight * 0.5));
+                Canvas.SetLeft(indicator, SnapDip(center.X - w * 0.5, scale));
+                Canvas.SetTop(indicator, SnapDip(center.Y - h * 0.5, scale));
+                indicator.Width = w;
+                indicator.Height = h;
+                indicator.CornerRadius = new CornerRadius(layout.TopLeftRadius, layout.TopRightRadius, layout.BottomRightRadius, layout.BottomLeftRadius);
+                ApplyOpticalIndicatorStyle(indicator, ResolveButtonDarkInk(btn), isPressed: false, isActiveToggle: true, useRimlessFullscreenFill: isFullscreenLumen);
+                indicator.Visibility = Visibility.Visible;
+            }
+            catch
+            {
+                indicator.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        Place(ShuffleButton, ShuffleActiveIndicator, _isShuffleEnabled);
+        Place(RepeatButton, RepeatActiveIndicator, _repeatMode != PlaybackRepeatMode.Off);
+        CollapseIndicatorCanvasIfEmpty(CenterHoverIndicatorCanvas);
+    }
+
+    private static void CollapseIndicatorCanvasIfEmpty(Canvas? canvas)
+    {
+        if (canvas == null) return;
+        bool anyVisible = false;
+        foreach (var child in canvas.Children)
+        {
+            if (child is FrameworkElement fe && fe.Visibility == Visibility.Visible)
+            {
+                anyVisible = true;
+                break;
+            }
+        }
+        canvas.Visibility = anyVisible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void HideHoverButtonGlass(Button? leavingButton = null)
@@ -3368,32 +4387,56 @@ public sealed partial class TransportBar : UserControl
             SpringAnimationHelper.SetCompanionTarget(_hoveredGlassButton, null);
         }
         _hoveredGlassButton = null;
+        _pressedIndicatorButton = null;
+        if (_activeHoverIndicator != null)
+        {
+            SpringAnimationHelper.ResetVisualScaleImmediate(_activeHoverIndicator);
+            SpringAnimationHelper.ResetVisualTranslationImmediate(_activeHoverIndicator);
+            _activeHoverIndicator.Visibility = Visibility.Collapsed;
+            _activeHoverIndicator = null;
+        }
+        if (MetadataHoverIndicator != null)
+        {
+            MetadataHoverIndicator.Visibility = Visibility.Collapsed;
+        }
+        if (CenterHoverIndicator != null)
+        {
+            SpringAnimationHelper.ResetVisualScaleImmediate(CenterHoverIndicator);
+            SpringAnimationHelper.ResetVisualTranslationImmediate(CenterHoverIndicator);
+            CenterHoverIndicator.Visibility = Visibility.Collapsed;
+        }
+        if (RightHoverIndicator != null)
+        {
+            SpringAnimationHelper.ResetVisualScaleImmediate(RightHoverIndicator);
+            SpringAnimationHelper.ResetVisualTranslationImmediate(RightHoverIndicator);
+            RightHoverIndicator.Visibility = Visibility.Collapsed;
+        }
         if (HoverButtonGlassHost != null)
         {
             SpringAnimationHelper.ResetVisualScaleImmediate(HoverButtonGlassHost);
-        }
-        if (HoverButtonGlassHost?.Child is LiquidGlassRefractionLens existingLens)
-        {
-            existingLens.SetActive(false);
-        }
-        if (HoverButtonGlassHost != null)
-        {
+            if (HoverButtonGlassHost.Child is LumenRefractionLens existingLens)
+            {
+                existingLens.SetActive(false);
+            }
             HoverButtonGlassHost.Visibility = Visibility.Collapsed;
         }
         if (HoverButtonGlassCanvas != null)
         {
             HoverButtonGlassCanvas.Visibility = Visibility.Collapsed;
         }
+        CollapseIndicatorCanvasIfEmpty(CenterHoverIndicatorCanvas);
+        CollapseIndicatorCanvasIfEmpty(RightHoverIndicatorCanvas);
     }
 
     private void OnTransportButtonPointerPressed(FontIcon icon, Button button)
     {
         if (icon == null) return;
         _pressedIcons.Add(icon);
+        SetIndicatorPressed(button, pressed: true);
 
         CancelIconDecayAnimation(icon);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
             RestoreIconIdleForeground(icon);
             return;
@@ -3413,6 +4456,7 @@ public sealed partial class TransportBar : UserControl
     {
         if (icon == null) return;
         _pressedIcons.Remove(icon);
+        SetIndicatorPressed(button, pressed: false);
         TriggerIconClickAccent(icon, button);
     }
 
@@ -3420,8 +4464,9 @@ public sealed partial class TransportBar : UserControl
     {
         if (icon == null) return;
         _pressedIcons.Remove(icon);
+        SetIndicatorPressed(button, pressed: false);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
             RestoreIconIdleForeground(icon);
             return;
@@ -3445,7 +4490,7 @@ public sealed partial class TransportBar : UserControl
 
         CancelIconDecayAnimation(icon);
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
             RestoreIconIdleForeground(icon);
             return;
@@ -3549,7 +4594,7 @@ public sealed partial class TransportBar : UserControl
 
     private bool ShouldIconStayAccent(FontIcon icon)
     {
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
             return false;
         }
@@ -3609,9 +4654,25 @@ public sealed partial class TransportBar : UserControl
             return;
         }
 
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
-            icon.Foreground = ThemeHelper.GetFullscreenWhiteBrush();
+            _iconToTransportButton.TryGetValue(icon, out var lumenOwner);
+            bool darkInk = ResolveButtonDarkInk(lumenOwner);
+            bool disabled = lumenOwner?.IsEnabled == false;
+            var targetColor = GetLumenInkColor(darkInk, disabled);
+            icon.Foreground = new SolidColorBrush(targetColor);
+            if (_fsGlassLegibilityActive)
+            {
+                LumenLegibilityHelper.ApplyIconMicroHalo(lumenOwner, icon, enable: true, darkInk, overrideGlyphColor: targetColor, isDisabled: disabled);
+            }
+            if (lumenOwner == SkipBackButton && SkipBackBadgeText != null)
+            {
+                SkipBackBadgeText.Opacity = disabled ? 0.38 : 1.0;
+            }
+            else if (lumenOwner == SkipForwardButton && SkipForwardBadgeText != null)
+            {
+                SkipForwardBadgeText.Opacity = disabled ? 0.38 : 1.0;
+            }
             return;
         }
 
@@ -3645,9 +4706,10 @@ public sealed partial class TransportBar : UserControl
 
     private Windows.UI.Color GetNormalIconColor()
     {
-        if (_isFullscreenPresentation || ThemeHelper.IsFullscreenPresentationActive)
+        if (IsLumenIconChromeActive)
         {
-            return Microsoft.UI.Colors.White;
+            bool darkInk = !IsActiveFullscreenVideo && ThemeHelper.GetEffectiveElementTheme() == ElementTheme.Light;
+            return GetLumenInkColor(darkInkOnBright: darkInk, isDisabled: false);
         }
 
         return GetCurrentAccentColor();

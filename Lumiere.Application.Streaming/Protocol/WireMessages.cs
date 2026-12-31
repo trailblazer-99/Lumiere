@@ -126,6 +126,7 @@ public static class ControlMessageTypes
     public const string TranscodeOpenRequest = "transcode.open.req";
     public const string TranscodeOpenResponse = "transcode.open.res";
     public const string SegmentRequest = "segment.req";
+    public const string SegmentTransferStart = "segment.start";
     public const string SubtitleRequest = "subtitle.req";
     public const string PosterRequest = "poster.req";
     public const string StreamClose = "stream.close";
@@ -193,6 +194,11 @@ public sealed record SegmentRequestMessage(
     Guid SessionId,
     ulong RequestId,
     uint SeekEpoch,
+    int SequenceNumber);
+
+public sealed record SegmentTransferStartMessage(
+    Guid SessionId,
+    ulong RequestId,
     int SequenceNumber);
 
 public sealed record SubtitleRequestMessage(

@@ -82,11 +82,9 @@ public static class ImageBindHelper
         try
         {
             var bmp = new BitmapImage();
-            if (decodeWidth > 0)
-            {
-                bmp.DecodePixelWidth = decodeWidth;
-                bmp.DecodePixelType = DecodePixelType.Logical;
-            }
+            int effectiveDecodeWidth = decodeWidth > 0 ? Math.Min(decodeWidth, 1280) : 640;
+            bmp.DecodePixelWidth = effectiveDecodeWidth;
+            bmp.DecodePixelType = DecodePixelType.Physical;
 
             Uri? targetUri = null;
 
@@ -159,14 +157,52 @@ public static class ImageBindHelper
         }
     }
 
-    public static void TrimCaches()
+    public static (int StrongCount, int WeakCount) GetCacheStats()
     {
         lock (_cacheLock)
         {
-            _strongCache.Clear();
-            _lruKeys.Clear();
+            return (_strongCache.Count, _weakCache.Count);
+        }
+    }
 
-            if (_weakCache.Count > 100)
+    public static void TrimCaches() => TrimCaches(MemoryTrimTier.Normal);
+
+    public static Services.Diagnostics.MemorySubsystemStats GetMemoryStats()
+    {
+        lock (_cacheLock)
+        {
+            int strong = _strongCache.Count;
+            int weak = _weakCache.Count;
+            long estBytes = strong * 260_000L; // conservative decoded thumbnail estimate
+            return new Services.Diagnostics.MemorySubsystemStats(
+                "ImageBindCache",
+                estBytes,
+                strong,
+                $"strong={strong}, weak={weak}");
+        }
+    }
+
+    public static void TrimCaches(MemoryTrimTier tier)
+    {
+        lock (_cacheLock)
+        {
+            if (tier >= MemoryTrimTier.Deep)
+            {
+                _strongCache.Clear();
+                _lruKeys.Clear();
+            }
+            else if (tier == MemoryTrimTier.Normal)
+            {
+                int targetCount = MaxStrongCacheCount / 2;
+                while (_strongCache.Count > targetCount && _lruKeys.Last != null)
+                {
+                    var oldestKey = _lruKeys.Last.Value;
+                    _lruKeys.RemoveLast();
+                    _strongCache.Remove(oldestKey);
+                }
+            }
+
+            if (tier >= MemoryTrimTier.Light || _weakCache.Count > 100)
             {
                 var deadKeys = new List<string>();
                 foreach (var (k, wr) in _weakCache)

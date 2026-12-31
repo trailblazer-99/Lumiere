@@ -33,7 +33,8 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
-        <ScrollViewer Margin="0,48,0,0">
+        <Grid x:Name="PageGlassUnderlayHost">
+        <ScrollViewer x:Name="PlaylistsScrollViewer" Margin="0,48,0,0">
             <StackPanel x:Name="PageContent" Margin="32,0,32,104" Spacing="24" Opacity="1">
                 <StackPanel.ChildrenTransitions>
                     <TransitionCollection>
@@ -277,5 +278,6 @@
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

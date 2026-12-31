@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using Microsoft.UI.Xaml;
 
 using System;
@@ -11,11 +12,13 @@ namespace LumiereMediaPlayer.ViewModels;
 public partial class QueueViewModel : ObservableObject, IDisposable
 {
     private readonly PlaybackViewModel _playback;
+    private readonly IUiDispatcherQueue _dispatcher;
     private readonly EventHandler _stateChangedHandler;
 
-    public QueueViewModel(PlaybackViewModel playback)
+    public QueueViewModel(PlaybackViewModel playback, IUiDispatcherQueue? dispatcher = null)
     {
         _playback = playback;
+        _dispatcher = dispatcher ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
         _stateChangedHandler = (_, _) => RefreshQueue();
         _playback.Session.StateChanged += _stateChangedHandler;
         RefreshQueue();
@@ -58,10 +61,9 @@ public partial class QueueViewModel : ObservableObject, IDisposable
 
     private void RefreshQueue()
     {
-        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
-        if (dispatcher != null && !dispatcher.HasThreadAccess)
+        if (!_dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(RefreshQueue);
+            _dispatcher.TryEnqueue(RefreshQueue);
             return;
         }
 

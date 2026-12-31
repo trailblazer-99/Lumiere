@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
+using LumiereMediaPlayer.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
 using Windows.System.Power;
@@ -44,9 +45,7 @@ public static class SystemAccentProvider
                 return (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return false;
     }
 
@@ -136,7 +135,7 @@ public static class SystemAccentProvider
                 _cachedTransparencyEnabled = _uiSettings.AdvancedEffectsEnabled;
                 _uiSettings.AdvancedEffectsEnabledChanged += (s, _) =>
                 {
-                    try { _cachedTransparencyEnabled = s.AdvancedEffectsEnabled; } catch { }
+                    try { _cachedTransparencyEnabled = s.AdvancedEffectsEnabled; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     TransparencyEffectsChanged?.Invoke();
                 };
             }
@@ -228,9 +227,7 @@ public static class SystemAccentProvider
                 return true;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         isLight = false;
         return false;
     }
@@ -249,9 +246,7 @@ public static class SystemAccentProvider
                 return true;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         isLight = false;
         return false;
     }
@@ -270,9 +265,7 @@ public static class SystemAccentProvider
                 return true;
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         isPrevalent = false;
         return false;
     }
@@ -310,9 +303,7 @@ public static class SystemAccentProvider
                 }
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return null;
     }
 
@@ -344,7 +335,7 @@ public static class SystemAccentProvider
                     {
                         RefreshCachedHighContrastState(QueryNativeHighContrast, out hcChanged);
                     }
-                    catch { }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     if (hcChanged)
                     {
                         HighContrastChanged?.Invoke();
@@ -372,9 +363,7 @@ public static class SystemAccentProvider
                     BatterySaverStatusChanged?.Invoke();
                 };
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
         catch (Exception)
         {
@@ -384,7 +373,7 @@ public static class SystemAccentProvider
     private static void OnDefaultSystemColorValuesChanged()
     {
         InvalidateSystemAccentCache();
-        (App.MainWindowInstance?.DispatcherQueue ?? App.MainWindowContent?.DispatcherQueue)?.TryEnqueue(() =>
+        (App.MainDispatcher ?? App.MainWindowContent?.DispatcherQueue)?.TryEnqueue(() =>
         {
             try
             {
@@ -400,7 +389,7 @@ public static class SystemAccentProvider
                     {
                         ElementTheme effectiveElementTheme = ThemeHelper.GetEffectiveElementTheme();
                         WindowBackdropManager.ApplyBackdropTheme(appSettings.BackdropType, effectiveElementTheme);
-                        App.MainWindowInstance?.TransportBarElement?.RefreshTheme();
+                        (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService)?.RefreshTransportBarTheme();
                     }
                     AppIconHelper.UpdateAppIcon();
                 }

@@ -14,21 +14,32 @@ namespace LumiereMediaPlayer.Services
         private const int MaxHistoryItems = 50;
         private static readonly string DefaultHistoryFilePath = GetHistoryFilePath();
         private readonly string _historyFilePath;
+        private readonly IPlaybackHistoryStore _store;
         private readonly object _collectionLock = new();
-        private readonly System.Threading.SemaphoreSlim _fileLock = new(1, 1);
 
-        public HistoryService() : this(null)
+        public HistoryService() : this(null, null)
         {
         }
 
         internal HistoryService(string? historyFilePath)
+            : this(historyFilePath, null)
+        {
+        }
+
+        public HistoryService(IPlaybackHistoryStore? store)
+            : this(null, store)
+        {
+        }
+
+        private HistoryService(string? historyFilePath, IPlaybackHistoryStore? store)
         {
             _historyFilePath = string.IsNullOrWhiteSpace(historyFilePath)
                 ? DefaultHistoryFilePath
                 : historyFilePath;
+            _store = store ?? new Storage.JsonPlaybackHistoryStore(_historyFilePath);
         }
 
-        private static string GetHistoryFilePath()
+        internal static string GetHistoryFilePath()
         {
             if (PackageIdentityHelper.IsPackaged)
             {
@@ -54,30 +65,12 @@ namespace LumiereMediaPlayer.Services
 
         public async Task LoadHistoryAsync()
         {
-            string? json = null;
-            await _fileLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                if (File.Exists(_historyFilePath))
-                {
-                    json = await File.ReadAllTextAsync(_historyFilePath).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[HistoryService] Read HistoryFilePath error: {ex.Message}");
-            }
-            finally
-            {
-                _fileLock.Release();
-            }
-
-            if (!string.IsNullOrEmpty(json))
+            var loaded = await _store.LoadAsync().ConfigureAwait(false);
+            if (loaded != null && loaded.Length > 0)
             {
                 try
                 {
-                    var loaded = JsonSerializer.Deserialize<MediaItem[]>(json);
-                    if (loaded != null)
+                    if (loaded.Length > 0)
                     {
                         var validItems = DeduplicateLoadedItems(loaded
                             .Where(item =>
@@ -97,7 +90,7 @@ namespace LumiereMediaPlayer.Services
                         }
 
                         var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-                        var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                        var dispatcher = App.MainDispatcher;
 
                         void Populate()
                         {
@@ -167,7 +160,7 @@ namespace LumiereMediaPlayer.Services
                 HistoryLoaded?.Invoke(this, EventArgs.Empty);
             }
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
             if (dispatcher != null && !dispatcher.HasThreadAccess)
             {
                 dispatcher.TryEnqueue(SetLoaded);
@@ -181,7 +174,7 @@ namespace LumiereMediaPlayer.Services
         public async Task RemoveMissingItemsAsync()
         {
             var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
 
             void Action()
             {
@@ -252,20 +245,7 @@ namespace LumiereMediaPlayer.Services
                     items = RecentlyPlayed.ToArray();
                 }
 
-                await _fileLock.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    var json = JsonSerializer.Serialize(items);
-                    var dir = Path.GetDirectoryName(_historyFilePath);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    var tmpPath = _historyFilePath + ".tmp";
-                    await File.WriteAllTextAsync(tmpPath, json).ConfigureAwait(false);
-                    File.Move(tmpPath, _historyFilePath, overwrite: true);
-                }
-                finally
-                {
-                    _fileLock.Release();
-                }
+                await _store.SaveAsync(items).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -280,7 +260,7 @@ namespace LumiereMediaPlayer.Services
 
             // Await UI thread update before serializing to ensure data consistency
             var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
 
             void Mutation()
             {
@@ -410,7 +390,7 @@ namespace LumiereMediaPlayer.Services
             if (item == null) return;
 
             var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
 
             void Mutation()
             {
@@ -483,7 +463,7 @@ namespace LumiereMediaPlayer.Services
             if (list.Count == 0) return;
 
             var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
 
             void Mutation()
             {
@@ -555,7 +535,7 @@ namespace LumiereMediaPlayer.Services
         public async Task ClearHistoryAsync()
         {
             var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
 
             void Mutation()
             {

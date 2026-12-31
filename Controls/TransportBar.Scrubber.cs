@@ -179,7 +179,7 @@ public sealed partial class TransportBar : UserControl
                 UpdateSeekPreview(totalSeconds * percent, isDragging: false, pointerX: pt.Position.X);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void OnProgressSliderPointerExited(object sender, PointerRoutedEventArgs e)
@@ -187,7 +187,7 @@ public sealed partial class TransportBar : UserControl
         if (!_isSeeking && HoverPreviewPopup != null)
         {
             HoverPreviewPopup.IsOpen = false;
-            UpdateHoverPreviewLiquidGlassHost(false);
+            UpdateHoverPreviewLumenHost(false);
             _pendingThumbnailSeconds = null;
             _activeHoverSeconds = -1;
             if (HoverThumbnailImage != null) HoverThumbnailImage.Source = null;
@@ -222,7 +222,7 @@ public sealed partial class TransportBar : UserControl
         if (HoverPreviewPopup != null)
         {
             HoverPreviewPopup.IsOpen = false;
-            UpdateHoverPreviewLiquidGlassHost(false);
+            UpdateHoverPreviewLumenHost(false);
         }
         _pendingThumbnailSeconds = null;
         _activeHoverSeconds = -1;
@@ -267,6 +267,7 @@ public sealed partial class TransportBar : UserControl
             if (playback.CurrentTrack == null)
             {
                 if (HoverPreviewPopup != null) HoverPreviewPopup.IsOpen = false;
+                UpdateHoverPreviewLumenHost(false);
                 return;
             }
 
@@ -283,7 +284,7 @@ public sealed partial class TransportBar : UserControl
             double hoverSeconds = totalSeconds * percent;
             UpdateSeekPreview(hoverSeconds, isDragging: false, pointerX: pt.Position.X);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private void RepositionHoverPreview(double seconds, double pointerX = -1, bool isDragging = false, bool? isThumbnailMode = null)
@@ -339,7 +340,7 @@ public sealed partial class TransportBar : UserControl
                         visual.Opacity = 1.0f;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             bool styleChanged = _hoverPopupStyleDirty ||
@@ -352,10 +353,39 @@ public sealed partial class TransportBar : UserControl
             {
                 if (isFs)
                 {
+                    bool isFsLumen = fsScheme == FullscreenControlsScheme.Lumen;
+                    double outerR = isFsLumen ? ThemeHelper.FullscreenLumenMenuCornerRadius : 8.0;
+                    double innerR = LumenGeometry.ComputeConcentricRadius(outerR, ThemeHelper.GetFullscreenControlsBorderThickness().Left);
+                    popupBorder.CornerRadius = new CornerRadius(outerR);
+                    if (popupBorder.Child is Grid innerGrid) innerGrid.CornerRadius = new CornerRadius(innerR);
+                    if (HoverPreviewGlassHost != null) HoverPreviewGlassHost.CornerRadius = new CornerRadius(innerR);
                     popupBorder.RequestedTheme = ElementTheme.Dark;
                     popupBorder.Background = ThemeHelper.GetFullscreenControlsBackgroundBrush();
                     popupBorder.BorderBrush = ThemeHelper.GetFullscreenControlsBorderBrush();
                     popupBorder.BorderThickness = ThemeHelper.GetFullscreenControlsBorderThickness();
+                }
+                else if (backdrop == AppThemeBackdrop.Lumen)
+                {
+                    popupBorder.CornerRadius = new CornerRadius(8.0);
+                    if (popupBorder.Child is Grid innerGrid) innerGrid.CornerRadius = new CornerRadius(7.0);
+                    if (HoverPreviewGlassHost != null) HoverPreviewGlassHost.CornerRadius = new CornerRadius(7.0);
+                    if (App.MainWindowInstance?.IsVideoPlaybackActive != true &&
+                        !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+                    {
+                        Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(App.MainWindowInstance?.LumenCaptureHost);
+                    }
+                    ThemeHelper.ResolveWindowedLumenPopupState(
+                        popupBorder,
+                        ProgressSlider,
+                        out ElementTheme popupTheme,
+                        out bool forceSmoked,
+                        out double readabilityLift);
+                    popupBorder.RequestedTheme = popupTheme;
+                    popupBorder.Background = Services.Theme.SystemBackdropFactory.GetPopupGlassUnderlayBrush(
+                        popupTheme == ElementTheme.Light,
+                        forceSmoked || (popupTheme == ElementTheme.Dark && readabilityLift > 0.01));
+                    popupBorder.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, popupTheme);
+                    popupBorder.BorderThickness = ThemeHelper.GetLumenBorderThickness();
                 }
                 else
                 {
@@ -380,17 +410,22 @@ public sealed partial class TransportBar : UserControl
         }
 
         bool wantGlass = isFs
-            ? Services.Display.LiquidGlassVideoFrameService.IsVideoFrameServerNeededForVideo
-            : backdrop == AppThemeBackdrop.LiquidGlass;
+            ? Services.Display.LumenVideoFrameService.IsVideoFrameServerNeededForVideo
+            : backdrop == AppThemeBackdrop.Lumen;
 
-        if (wasClosed || _hoverPopupStyleDirty || !wantGlass || HoverPreviewGlassHost?.Child is not LiquidGlassRefractionLens existingLens)
+        if (wasClosed || _hoverPopupStyleDirty || !wantGlass || HoverPreviewGlassHost?.Child is not LumenRefractionLens existingLens)
         {
-            UpdateHoverPreviewLiquidGlassHost(wantGlass);
+            UpdateHoverPreviewLumenHost(wantGlass);
         }
         else if (movedHorizontally)
         {
-            existingLens.InvalidateOriginCache();
-            existingLens.Invalidate();
+            long nowTicks = Environment.TickCount64;
+            if (nowTicks - _lastHoverLensInvalidateTicks >= 16)
+            {
+                _lastHoverLensInvalidateTicks = nowTicks;
+                existingLens.InvalidateOriginCache();
+                existingLens.Invalidate();
+            }
         }
     }
 
@@ -405,6 +440,7 @@ public sealed partial class TransportBar : UserControl
             if (playback.CurrentTrack == null)
             {
                 if (HoverPreviewPopup != null) HoverPreviewPopup.IsOpen = false;
+                UpdateHoverPreviewLumenHost(false);
                 return;
             }
 
@@ -521,7 +557,7 @@ public sealed partial class TransportBar : UserControl
 
                 // Coalesce rapid pointer scrubbing longer on HDR / 4K streams so seek decoder I/O never competes with playback frames
                 bool isHeavyVideo = AppServices.HdrPipeline?.IsHdrActive == true ||
-                                    Services.Display.LiquidGlassVideoFrameService.Instance.NaturalVideoWidth >= 2560;
+                                    Services.Display.LumenVideoFrameService.Instance.NaturalVideoWidth >= 2560;
                 int debounceMs = isHeavyVideo ? 120 : 35;
                 int minDecodeIntervalMs = isHeavyVideo ? 180 : 50;
 

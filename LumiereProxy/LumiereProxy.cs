@@ -23,39 +23,28 @@ namespace Lumiere.Proxy
         private static readonly Regex SafeEndpointRegex = new(@"^[a-zA-Z0-9_\-\.\/:]+$", RegexOptions.Compiled);
         private static readonly Regex SafeGeminiPathRegex = new(@"^v1(?:beta)?/models/[a-zA-Z0-9._-]+:generateContent$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex SafeMusicApiIsrcRegex = new(@"^isrc/[A-Za-z0-9\-]+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RateLimitBucket> _rateBuckets = new(StringComparer.Ordinal);
-        private const int MaxTrackedRateLimitClients = 4096;
         private const int MaxResponseBodyBytes = 8 * 1024 * 1024;
-
-        private sealed class RateLimitBucket
-        {
-            public readonly object Sync = new();
-            public DateTimeOffset WindowStartUtc;
-            public int Count;
-        }
 
         private sealed class MissingProxyConfigurationException : Exception
         {
             public MissingProxyConfigurationException(string message) : base(message) { }
         }
 
-        private sealed class OAuthTokenState
-        {
-            public readonly SemaphoreSlim Lock = new(1, 1);
-            public string? Token;
-            public DateTimeOffset ExpiresAt = DateTimeOffset.MinValue;
-        }
-
-        private static readonly OAuthTokenState _spotifyTokenState = new();
-        private static readonly OAuthTokenState _tidalTokenState = new();
-
         private readonly ILogger<ApiProxyFunction> _logger;
         private readonly HttpClient _httpClient;
+        private readonly IRateLimiter _rateLimiter;
+        private readonly IOAuthTokenStore _tokenStore;
 
-        public ApiProxyFunction(ILogger<ApiProxyFunction> logger, IHttpClientFactory httpClientFactory)
+        public ApiProxyFunction(
+            ILogger<ApiProxyFunction> logger,
+            IHttpClientFactory httpClientFactory,
+            IRateLimiter? rateLimiter = null,
+            IOAuthTokenStore? tokenStore = null)
         {
             _logger = logger;
             _httpClient = httpClientFactory.CreateClient();
+            _rateLimiter = rateLimiter ?? new InMemoryRateLimiter();
+            _tokenStore = tokenStore ?? new InMemoryOAuthTokenStore();
         }
 
         [Function("Proxy")]
@@ -64,10 +53,21 @@ namespace Lumiere.Proxy
             string service,
             string remainder)
         {
-            // 0. Version endpoint for troubleshooting deployment
+            // 0. Version & health endpoints for troubleshooting deployment
             if (service.Equals("version", StringComparison.OrdinalIgnoreCase))
             {
                 return new OkObjectResult(new { Version = "2.3.0", Status = "TMDB, Watchmode, Gemini, MusicAPI, Spotify, YouTube, TIDAL, Discogs, Genius, Lumex Proxy" });
+            }
+
+            if (service.Equals("health", StringComparison.OrdinalIgnoreCase))
+            {
+                return new OkObjectResult(new
+                {
+                    Status = "Healthy",
+                    Version = "2.3.0",
+                    RateLimiter = _rateLimiter.ProviderName,
+                    TokenStore = _tokenStore.ProviderName
+                });
             }
 
             // 1. Verify Secret App Token using constant-time comparison (prevents timing attacks and unauthorized proxy abuse)
@@ -266,7 +266,7 @@ namespace Lumiere.Proxy
                             "https://accounts.spotify.com/api/token",
                             "SPOTIFY_CLIENT_ID",
                             "SPOTIFY_CLIENT_SECRET",
-                            _spotifyTokenState,
+                            "spotify",
                             acceptHeader: "application/json",
                             req.HttpContext.RequestAborted);
                         break;
@@ -297,7 +297,7 @@ namespace Lumiere.Proxy
                             "https://auth.tidal.com/v1/oauth2/token",
                             "TIDAL_CLIENT_ID",
                             "TIDAL_CLIENT_SECRET",
-                            _tidalTokenState,
+                            "tidal",
                             acceptHeader: "application/vnd.api+json",
                             req.HttpContext.RequestAborted);
                         break;
@@ -558,7 +558,7 @@ namespace Lumiere.Proxy
         private static string TruncateForLog(string value) =>
             value.Length <= 120 ? value : value[..120] + "...";
 
-        private static bool TryConsumeRateLimit(HttpRequest req, string service, string remainder)
+        private bool TryConsumeRateLimit(HttpRequest req, string service, string remainder)
         {
             string svc = service.ToLowerInvariant();
             string bucketGroup = svc;
@@ -589,32 +589,7 @@ namespace Lumiere.Proxy
             string clientIp = req.Headers.TryGetValue("X-Forwarded-For", out var xff) && !string.IsNullOrWhiteSpace(xff)
                 ? xff.ToString().Split(',')[0].Trim()
                 : (req.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown");
-            string key = $"{bucketGroup}|{clientIp}";
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-
-            if (_rateBuckets.Count > MaxTrackedRateLimitClients)
-            {
-                foreach (var kvp in _rateBuckets)
-                {
-                    if ((now - kvp.Value.WindowStartUtc) > TimeSpan.FromMinutes(2))
-                    {
-                        _rateBuckets.TryRemove(kvp.Key, out _);
-                    }
-                }
-            }
-
-            var bucket = _rateBuckets.GetOrAdd(key, _ => new RateLimitBucket { WindowStartUtc = now });
-            lock (bucket.Sync)
-            {
-                if ((now - bucket.WindowStartUtc) >= TimeSpan.FromMinutes(1))
-                {
-                    bucket.WindowStartUtc = now;
-                    bucket.Count = 0;
-                }
-
-                bucket.Count++;
-                return bucket.Count <= maxPerMinute;
-            }
+            return _rateLimiter.TryConsume(bucketGroup, clientIp, maxPerMinute);
         }
 
         private static async Task<(bool TooLarge, string Content)> ReadBoundedResponseAsync(HttpResponseMessage response, int maxBytes, CancellationToken ct)
@@ -656,7 +631,7 @@ namespace Lumiere.Proxy
             string tokenEndpoint,
             string clientIdEnvName,
             string clientSecretEnvName,
-            OAuthTokenState tokenState,
+            string providerKey,
             string acceptHeader,
             CancellationToken cancellationToken)
         {
@@ -664,7 +639,7 @@ namespace Lumiere.Proxy
                 tokenEndpoint,
                 clientIdEnvName,
                 clientSecretEnvName,
-                tokenState,
+                providerKey,
                 forceRefresh: false,
                 cancellationToken);
 
@@ -676,7 +651,7 @@ namespace Lumiere.Proxy
                     tokenEndpoint,
                     clientIdEnvName,
                     clientSecretEnvName,
-                    tokenState,
+                    providerKey,
                     forceRefresh: true,
                     cancellationToken);
                 resp = await ExecuteBearerGetAsync(targetUrl, token, acceptHeader, cancellationToken);
@@ -698,11 +673,11 @@ namespace Lumiere.Proxy
             return await _httpClient.SendAsync(upstreamReq, cancellationToken);
         }
 
-        private async Task<string> GetClientCredentialsTokenAsync(
+        private Task<string> GetClientCredentialsTokenAsync(
             string tokenEndpoint,
             string clientIdEnvName,
             string clientSecretEnvName,
-            OAuthTokenState state,
+            string providerKey,
             bool forceRefresh,
             CancellationToken cancellationToken)
         {
@@ -713,46 +688,38 @@ namespace Lumiere.Proxy
                 throw new MissingProxyConfigurationException($"{clientIdEnvName}/{clientSecretEnvName} environment variables are not configured.");
             }
 
-            await state.Lock.WaitAsync(cancellationToken);
-            try
-            {
-                if (!forceRefresh && !string.IsNullOrEmpty(state.Token) && DateTimeOffset.UtcNow < state.ExpiresAt)
+            return _tokenStore.GetOrAcquireAsync(
+                providerKey,
+                forceRefresh,
+                async ct =>
                 {
-                    return state.Token;
-                }
+                    string encodedCreds = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}"));
+                    using var tokenReq = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint);
+                    tokenReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", encodedCreds);
+                    tokenReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
+                    tokenReq.Content = new StringContent("grant_type=client_credentials", Encoding.UTF8, "application/x-www-form-urlencoded");
 
-                string encodedCreds = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}"));
-                using var tokenReq = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint);
-                tokenReq.Headers.Authorization = new AuthenticationHeaderValue("Basic", encodedCreds);
-                tokenReq.Headers.TryAddWithoutValidation("User-Agent", LumiereProxyUserAgent);
-                tokenReq.Content = new StringContent("grant_type=client_credentials", Encoding.UTF8, "application/x-www-form-urlencoded");
+                    using var tokenResp = await _httpClient.SendAsync(tokenReq, ct);
+                    if (!tokenResp.IsSuccessStatusCode)
+                    {
+                        throw new InvalidOperationException($"OAuth token request to {tokenEndpoint} returned {(int)tokenResp.StatusCode}.");
+                    }
 
-                using var tokenResp = await _httpClient.SendAsync(tokenReq, cancellationToken);
-                if (!tokenResp.IsSuccessStatusCode)
-                {
-                    throw new InvalidOperationException($"OAuth token request to {tokenEndpoint} returned {(int)tokenResp.StatusCode}.");
-                }
+                    string body = await tokenResp.Content.ReadAsStringAsync(ct);
+                    using var doc = JsonDocument.Parse(body);
+                    string? accessToken = doc.RootElement.TryGetProperty("access_token", out var atEl) ? atEl.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(accessToken))
+                    {
+                        throw new InvalidOperationException($"OAuth token response from {tokenEndpoint} omitted access_token.");
+                    }
 
-                string body = await tokenResp.Content.ReadAsStringAsync(cancellationToken);
-                using var doc = JsonDocument.Parse(body);
-                string? accessToken = doc.RootElement.TryGetProperty("access_token", out var atEl) ? atEl.GetString() : null;
-                if (string.IsNullOrWhiteSpace(accessToken))
-                {
-                    throw new InvalidOperationException($"OAuth token response from {tokenEndpoint} omitted access_token.");
-                }
+                    int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var expEl) && expEl.TryGetInt32(out int sec)
+                        ? Math.Max(120, sec)
+                        : 3600;
 
-                int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var expEl) && expEl.TryGetInt32(out int sec)
-                    ? Math.Max(120, sec)
-                    : 3600;
-
-                state.Token = accessToken;
-                state.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(expiresIn - 60);
-                return accessToken;
-            }
-            finally
-            {
-                state.Lock.Release();
-            }
+                    return (accessToken, DateTimeOffset.UtcNow.AddSeconds(expiresIn - 60));
+                },
+                cancellationToken);
         }
     }
 }

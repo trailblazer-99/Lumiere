@@ -40,13 +40,13 @@ public sealed partial class SelectionRibbon : UserControl
         {
             UpdateResponsiveRibbon(e.NewSize.Width);
             if (Visibility == Visibility.Visible &&
-                (AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica) == Models.AppThemeBackdrop.LiquidGlass)
+                (AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica) == Models.AppThemeBackdrop.Lumen)
             {
                 RefreshBackdropTheming();
             }
         };
         Loaded += (_, _) => RefreshBackdropTheming();
-        Unloaded += (_, _) => ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+        Unloaded += (_, _) => ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
     }
 
     private static void TrackRibbon(SelectionRibbon ribbon)
@@ -82,7 +82,7 @@ public sealed partial class SelectionRibbon : UserControl
 
         foreach (var ribbon in snapshot)
         {
-            try { ribbon.RefreshBackdropTheming(); } catch { }
+            try { ribbon.RefreshBackdropTheming(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
     }
 
@@ -94,14 +94,21 @@ public sealed partial class SelectionRibbon : UserControl
             var backdrop = AppServices.Settings?.Current?.BackdropType ?? Models.AppThemeBackdrop.Mica;
             var effectiveTheme = ThemeHelper.GetEffectiveElementTheme();
 
-            if (backdrop == Models.AppThemeBackdrop.LiquidGlass && this.Visibility == Visibility.Visible)
+            if (backdrop == Models.AppThemeBackdrop.Lumen && this.Visibility == Visibility.Visible)
             {
-                ThemeHelper.ResolveWindowedLiquidGlassPopupState(
+                if (App.MainWindowInstance is { IsVideoPlaybackActive: false } mw &&
+                    !Services.Display.LumenVideoFrameService.IsHighContrastActive)
+                {
+                    Services.Display.LumenUiBackdropService.Instance.EnsureFreshCapture(mw.LumenCaptureHost);
+                }
+
+                ThemeHelper.ResolveWindowedLumenPopupState(
                     RibbonCard,
                     null,
                     out effectiveTheme,
                     out bool forceSmoked,
-                    out double readabilityLift);
+                    out double readabilityLift,
+                    out double minBlurDip);
 
                 if (RibbonCard.RequestedTheme != effectiveTheme)
                 {
@@ -113,17 +120,20 @@ public sealed partial class SelectionRibbon : UserControl
                     effectiveTheme == ElementTheme.Light,
                     forceSmoked || (effectiveTheme == ElementTheme.Dark && readabilityLift > 0.01));
                 RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
-                ThemeHelper.UpdateHostLiquidGlassLens(
+                ThemeHelper.UpdateHostLumenLens(
                     RibbonGlassHost,
                     true,
                     cornerRadius: 7.0,
                     forceDarkSmokedGlass: forceSmoked,
                     readabilityLift: readabilityLift,
-                    materializeOnActivate: true);
+                    materializeOnActivate: true,
+                    minimumBlurRadiusDip: minBlurDip);
+                Helpers.LumenAppTextStyler.ApplyOrRestore(RibbonCard, enable: true);
             }
             else
             {
-                ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+                Helpers.LumenAppTextStyler.ApplyOrRestore(RibbonCard, enable: false);
+                ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
                 if (RibbonCard.Shadow == null)
                 {
                     RibbonCard.Shadow = _ribbonThemeShadow ??= new ThemeShadow();
@@ -133,7 +143,7 @@ public sealed partial class SelectionRibbon : UserControl
                 RibbonCard.BorderBrush = ThemeHelper.GetFlyoutBorderBrush(backdrop, effectiveTheme);
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     public void UpdateSelection(IEnumerable<MediaItem> items)
@@ -189,7 +199,7 @@ public sealed partial class SelectionRibbon : UserControl
     public void HideRibbon()
     {
         this.Visibility = Visibility.Collapsed;
-        ThemeHelper.UpdateHostLiquidGlassLens(RibbonGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(RibbonGlassHost, false);
     }
 
     private void OnPlayClick(object sender, RoutedEventArgs e)

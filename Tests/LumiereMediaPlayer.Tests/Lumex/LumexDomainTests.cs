@@ -396,4 +396,131 @@ public class LumexDomainTests
         Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: null, requestedMediaId: mediaId));
         Assert.IsFalse(scoped.IsValidAt(now.AddMinutes(1), peerId, requestedShareId: shareId, requestedMediaId: null));
     }
+
+    [TestMethod]
+    public void AbrProfile_ExpandedLadder_MapsAllSevenTranscodeRungsAndKeepsLegacyIndices()
+    {
+        Assert.AreEqual(7, AbrProfile.StandardLadder.Count);
+        Assert.AreEqual("480p", AbrProfile.StandardLadder[0].Id);
+        Assert.AreEqual("720p", AbrProfile.StandardLadder[1].Id);
+        Assert.AreEqual("1080p_bal", AbrProfile.StandardLadder[2].Id);
+        Assert.AreEqual("1080p_high", AbrProfile.StandardLadder[3].Id);
+        Assert.AreEqual("1440p_bal", AbrProfile.StandardLadder[4].Id);
+        Assert.AreEqual("1440p_high", AbrProfile.StandardLadder[5].Id);
+        Assert.AreEqual("4k", AbrProfile.StandardLadder[6].Id);
+
+        Assert.AreEqual("1440p_bal", AbrProfile.FindByPreference(StreamQualityPreference.Locked1440pBalanced)?.Id);
+        Assert.AreEqual("1440p_high", AbrProfile.FindByPreference(StreamQualityPreference.Locked1440pHigh)?.Id);
+        Assert.AreEqual("4k", AbrProfile.FindByPreference(StreamQualityPreference.Locked4K)?.Id);
+        Assert.IsNull(AbrProfile.FindByPreference(StreamQualityPreference.Auto));
+        Assert.IsNull(AbrProfile.FindByPreference(StreamQualityPreference.FullQualityDirect));
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_StartupRamp_ClimbsFasterWithLowerMargin_ThenRevertsAfterWindow()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // During startup ramp (<= 30s), 720p -> 1080p Balanced (6 Mbps) needs 1.25x (7.5 Mbps) and 4s hold.
+        var start = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0,
+            IsInStartupRamp: true));
+        Assert.IsFalse(start.ShouldSwitch);
+
+        var ramped = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(4.5),
+            IsInStartupRamp: true));
+        Assert.IsTrue(ramped.ShouldSwitch);
+        Assert.AreEqual(AbrProfile.StandardLadder[2].Id, ramped.TargetVariableProfile?.Id);
+
+        // After startup ramp window ends, 8 Mbps (< 1.45x 6 Mbps = 8.7 Mbps) must NOT step up.
+        engine.Reset(8_000_000);
+        var midStart = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(35),
+            IsInStartupRamp: false));
+        Assert.IsFalse(midStart.ShouldSwitch);
+        var midLater = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(55),
+            IsInStartupRamp: false));
+        Assert.IsFalse(midLater.ShouldSwitch);
+
+        // Startup drop guard: drop at t+5s blocks ramp at t+11s (6s < 8s), allows ramp start after t+13s.
+        engine.Reset(8_000_000, lastStepDownUtc: t0.AddSeconds(5));
+        var guarded = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[1], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 8_000_000, 20.0, true, false, t0.AddSeconds(11),
+            IsInStartupRamp: true));
+        Assert.IsFalse(guarded.ShouldSwitch);
+
+        // FullQualityDirect never switches even during startup ramp.
+        var direct = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.FullQualityDirect,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 3_000_000, 2.0, true, false, t0.AddSeconds(15),
+            IsInStartupRamp: true));
+        Assert.IsFalse(direct.ShouldSwitch);
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_WarnsOnStarvedLockedProfile_AndOnAuto480pFloor()
+    {
+        var engine = new AbrDecisionEngine();
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Locked 4K on a 5 Mbps WAN link: brief dip doesn't flash, sustained >= 1.5s warns without switching.
+        var brief = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 5_000_000, 3.0, true, false, t0));
+        Assert.IsFalse(brief.ShowLowThroughputWarning);
+        Assert.IsFalse(brief.ShouldSwitch);
+
+        var sustained = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 5_000_000, 3.0, true, false, t0.AddSeconds(2.0)));
+        Assert.IsTrue(sustained.ShowLowThroughputWarning);
+        Assert.IsFalse(sustained.ShouldSwitch);
+
+        // Sustained recovered throughput lifts EWMA above 4K * 0.90 (31.5 Mbps) and clears the warning cleanly.
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 100_000_000, 20.0, true, false, t0.AddSeconds(4.0)));
+        var recovered = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[6], StreamQualityPreference.Locked4K,
+            TransportLinkType.WanStunDirectP2P, 40_000_000, 100_000_000, 20.0, true, false, t0.AddSeconds(6.0)));
+        Assert.IsFalse(recovered.ShowLowThroughputWarning);
+
+        // Auto on 480p floor with < 1.35 Mbps warns instead of staying silent.
+        engine.Reset(800_000);
+        var autoFloor = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.VariableSegmented, AbrProfile.StandardLadder[0], StreamQualityPreference.Auto,
+            TransportLinkType.WanStunDirectP2P, 24_000_000, 800_000, 6.0, true, false, t0.AddSeconds(10.0)));
+        Assert.IsTrue(autoFloor.ShowLowThroughputWarning);
+    }
+
+    [TestMethod]
+    public void AbrDecisionEngine_DirectFallback_CapsProfileBelowSourceBitrate()
+    {
+        var engine = new AbrDecisionEngine();
+        engine.Reset(45_000_000L);
+        var t0 = DateTimeOffset.UtcNow;
+
+        // Reproduces The Odyssey (23.77 Mbps source) starving on buffer during startup/seek on a fast LAN:
+        // fallback must stay strictly below source bitrate (1080p_high @ 12 Mbps), never jump to 1440p_high (24 Mbps).
+        _ = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 23_767_170L, 45_000_000L, 2.0, true, false, t0));
+        var switchDecision = engine.Evaluate(new AbrEvaluationInput(
+            ActivePlaybackTier.DirectByteRange, null, StreamQualityPreference.Auto,
+            TransportLinkType.LanDirect, 23_767_170L, 45_000_000L, 2.0, true, false, t0.AddSeconds(7.0)));
+
+        Assert.IsTrue(switchDecision.ShouldSwitch);
+        Assert.AreEqual(ActivePlaybackTier.VariableSegmented, switchDecision.TargetTier);
+        Assert.IsNotNull(switchDecision.TargetVariableProfile);
+        Assert.AreEqual("1080p_high", switchDecision.TargetVariableProfile.Id);
+        Assert.IsTrue(switchDecision.TargetVariableProfile.TotalBps < 23_767_170L);
+    }
 }

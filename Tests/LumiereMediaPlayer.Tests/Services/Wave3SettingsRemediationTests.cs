@@ -114,6 +114,40 @@ public class Wave3SettingsRemediationTests
         StringAssert.Contains(captionHelperSrc, "DeleteValue(dstProp, throwOnMissingValue: false)");
         StringAssert.Contains(captionHelperSrc, "\"ClosedCaptioning\"");
         StringAssert.Contains(captionHelperSrc, "Task.Run(BroadcastCaptionSettingChange)");
+        StringAssert.Contains(captionHelperSrc, "NotifyCaptionStyleChanged();");
+    }
+
+    [TestMethod]
+    public void WindowsCaptionHelper_ResolvesAllStyleEnums_AndOverlayAppliesLive()
+    {
+        Assert.AreEqual(((byte)255, (byte)255, (byte)255), WindowsCaptionHelper.ResolveCaptionColor(1, isForeground: true));
+        Assert.AreEqual(((byte)0, (byte)0, (byte)0), WindowsCaptionHelper.ResolveCaptionColor(2, isForeground: false));
+        Assert.AreEqual(((byte)255, (byte)255, (byte)0), WindowsCaptionHelper.ResolveCaptionColor(6, isForeground: true));
+        Assert.AreEqual(((byte)0, (byte)0, (byte)255), WindowsCaptionHelper.ResolveCaptionColor(5, isForeground: false));
+        Assert.AreEqual(((byte)255, (byte)255, (byte)255), WindowsCaptionHelper.ResolveCaptionColor(0, isForeground: true));
+        Assert.AreEqual(((byte)0, (byte)0, (byte)0), WindowsCaptionHelper.ResolveCaptionColor(0, isForeground: false));
+
+        Assert.AreEqual(1.0, WindowsCaptionHelper.ResolveCaptionOpacity(1, 0.75), 1e-6);
+        Assert.AreEqual(0.75, WindowsCaptionHelper.ResolveCaptionOpacity(2, 1.0), 1e-6);
+        Assert.AreEqual(0.25, WindowsCaptionHelper.ResolveCaptionOpacity(3, 1.0), 1e-6);
+        Assert.AreEqual(0.0, WindowsCaptionHelper.ResolveCaptionOpacity(4, 1.0), 1e-6);
+        Assert.AreEqual(0.75, WindowsCaptionHelper.ResolveCaptionOpacity(0, 0.75), 1e-6);
+
+        Assert.AreEqual(0.5, WindowsCaptionHelper.ResolveCaptionSizeScale(1), 1e-6);
+        Assert.AreEqual(1.0, WindowsCaptionHelper.ResolveCaptionSizeScale(2), 1e-6);
+        Assert.AreEqual(1.5, WindowsCaptionHelper.ResolveCaptionSizeScale(3), 1e-6);
+        Assert.AreEqual(2.0, WindowsCaptionHelper.ResolveCaptionSizeScale(4), 1e-6);
+
+        Assert.AreEqual("Courier New", WindowsCaptionHelper.ResolveCaptionFontFamily(1));
+        Assert.AreEqual("Segoe UI", WindowsCaptionHelper.ResolveCaptionFontFamily(4));
+        Assert.AreEqual("Segoe Script", WindowsCaptionHelper.ResolveCaptionFontFamily(6));
+        Assert.IsTrue(WindowsCaptionHelper.IsSmallCapsFontStyle(7));
+        Assert.IsFalse(WindowsCaptionHelper.IsSmallCapsFontStyle(4));
+
+        var root = ResolveRepoRoot();
+        string overlaySrc = File.ReadAllText(Path.Combine(root, "Controls", "FrameServerSubtitleOverlay.cs"));
+        StringAssert.Contains(overlaySrc, "WindowsCaptionHelper.GetCurrentCaptionStyle()");
+        StringAssert.Contains(overlaySrc, "ApplyCaptionStyle()");
     }
 
     [TestMethod]
@@ -144,7 +178,7 @@ public class Wave3SettingsRemediationTests
         StringAssert.Contains(accessSrc, "if (element is TextBlock ||",
             "ScreenReaderOptimization must immediately skip live TextBlock elements in ImproveAutomationName.");
         StringAssert.Contains(accessSrc, "InjectedAutomationNames");
-        StringAssert.Contains(accessSrc, "ApplyLiquidGlassRefractionPreferenceAsync");
+        StringAssert.Contains(accessSrc, "ApplyLumenRefractionPreferenceAsync");
         StringAssert.Contains(accessSrc, "MenuFlyoutItemBase");
 
         var settingsXaml = File.ReadAllText(Path.Combine(root, "Pages", "SettingsPage.xaml"));
@@ -251,7 +285,8 @@ public class Wave3SettingsRemediationTests
         var themeHelperCs = File.ReadAllText(Path.Combine(root, "Helpers", "ThemeHelper.cs"));
         var stylesXaml = File.ReadAllText(Path.Combine(root, "Styles", "MediaPlayerStyles.xaml"));
 
-        StringAssert.Contains(backdropMgrCs, "Microsoft.UI.ColorHelper.FromArgb(204, 244, 245, 249)");
+        StringAssert.Contains(backdropMgrCs, "Microsoft.UI.ColorHelper.FromArgb(128, 255, 255, 255)");
+        StringAssert.Contains(backdropMgrCs, "Microsoft.UI.ColorHelper.FromArgb(179, 255, 255, 255)");
         StringAssert.Contains(backdropMgrCs, "SetScopedBrush(\"ComboBoxItemBackgroundSelected\"");
         StringAssert.Contains(backdropMgrCs, "SetScopedBrush(\"ComboBoxItemBackgroundPointerOver\"");
         StringAssert.Contains(themeHelperCs, "TintOpacity = isLight ? 0.90 : 0.72");

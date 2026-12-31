@@ -95,9 +95,7 @@ public static class FresnelPaletteGenerator
                     {
                         return FromBase(ColorHelper.FromHex(AppServices.Settings.Current.CustomAccentColorHex));
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 }
                 break;
         }
@@ -619,9 +617,7 @@ public static class FresnelPaletteGenerator
                 ApplyThemeScopes(App.MainWindowContent.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         try
         {
             if (App.MainWindowInstance?.ContentFrame?.Content is FrameworkElement frameworkElement)
@@ -629,9 +625,7 @@ public static class FresnelPaletteGenerator
                 ApplyThemeScopes(frameworkElement.Resources);
             }
         }
-        catch
-        {
-        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         void ApplyThemeScopes(ResourceDictionary rootDict)
         {
             if (rootDict == null || rootDict.Source != null || WindowBackdropManager.IsImmutableDictionary(rootDict)) return;
@@ -676,7 +670,7 @@ public static class FresnelPaletteGenerator
             if (ThemeHelper.IsFullscreenPresentationActive &&
                 ThemeHelper.GetEffectiveFullscreenScheme() != FullscreenControlsScheme.Transparent)
             {
-                // Fullscreen Acrylic and Glassy do not use scene-tinted XAML specular borders.
+                // Fullscreen Acrylic and Lumen do not use scene-tinted XAML specular borders.
                 return;
             }
 
@@ -691,7 +685,7 @@ public static class FresnelPaletteGenerator
                         currentSec = player.PlaybackSession.Position.TotalSeconds;
                     }
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (!force && _lastExtractedPath == currentTrack.SourcePath && Math.Abs(currentSec - _lastExtractedSec) < 3.0)
                 {
@@ -704,7 +698,7 @@ public static class FresnelPaletteGenerator
 
                 string path = currentTrack.SourcePath;
                 Color? color = null;
-                if (Display.LiquidGlassVideoFrameService.Instance.TrySampleLiveSceneChromaPixels(out byte[]? liveBgra) && liveBgra != null)
+                if (Display.LumenVideoFrameService.Instance.TrySampleLiveSceneChromaPixels(out byte[]? liveBgra) && liveBgra != null)
                 {
                     color = ExtractDominantChromaFromBgra(liveBgra, 32, 18);
                 }
@@ -721,7 +715,7 @@ public static class FresnelPaletteGenerator
                                 return (Color?)ExtractDominantChromaFromBgra(bgra, 32, 18);
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                         return null;
                     });
                 }
@@ -733,7 +727,7 @@ public static class FresnelPaletteGenerator
                     _lastExtractedSec = currentSec;
                     _lastExtractedPath = path;
 
-                    var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+                    var dispatcher = App.MainDispatcher;
                     dispatcher?.TryEnqueue(() =>
                     {
                         ApplyLiveSceneColorToSpecularBorder(color.Value);

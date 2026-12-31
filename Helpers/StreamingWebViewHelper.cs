@@ -42,11 +42,18 @@ namespace LumiereMediaPlayer.Helpers
         private readonly string _logTag;
         private readonly Func<Task<CoreWebView2Environment>> _getEnvironmentAsync;
         private readonly Func<CoreWebView2, Task>? _configureCoreWebView2Async;
+        private readonly Action<CoreWebView2>? _detachCoreWebView2;
+        private readonly Action<string>? _onSourceChanged;
+        private readonly Action<bool>? _onLoadingChanged;
 
         private WebView2? _webView;
         private bool _isInitialized;
         private bool _isInitializing;
         private bool _isDisposed;
+        private bool _isSuspended;
+        private string? _pendingUrl;
+        private CancellationTokenSource? _navDelayCts;
+        private IDisposable? _memoryTrimToken;
 
         public StreamingWebViewHost(
             Grid webViewContainer,
@@ -57,7 +64,10 @@ namespace LumiereMediaPlayer.Helpers
             Action<bool> setFullscreenPresentation,
             string logTag,
             Func<Task<CoreWebView2Environment>>? getEnvironmentAsync = null,
-            Func<CoreWebView2, Task>? configureCoreWebView2Async = null)
+            Func<CoreWebView2, Task>? configureCoreWebView2Async = null,
+            Action<CoreWebView2>? detachCoreWebView2 = null,
+            Action<string>? onSourceChanged = null,
+            Action<bool>? onLoadingChanged = null)
         {
             _webViewContainer = webViewContainer;
             _loadingOverlay = loadingOverlay;
@@ -68,6 +78,15 @@ namespace LumiereMediaPlayer.Helpers
             _logTag = logTag;
             _getEnvironmentAsync = getEnvironmentAsync ?? StreamingWebViewHelper.GetOrCreateEnvironmentAsync;
             _configureCoreWebView2Async = configureCoreWebView2Async;
+            _detachCoreWebView2 = detachCoreWebView2;
+            _onSourceChanged = onSourceChanged;
+            _onLoadingChanged = onLoadingChanged;
+        }
+
+        private void SetLoadingVisible(bool visible)
+        {
+            _loadingOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            _onLoadingChanged?.Invoke(visible);
         }
 
         public bool CanGoBack => _webView?.CanGoBack ?? false;
@@ -80,24 +99,65 @@ namespace LumiereMediaPlayer.Helpers
             }
         }
 
-        public void MarkActiveAndNavigateIfReady()
+        public void UpdateTheme(bool isDark)
+        {
+            if (_isDisposed || _webView?.CoreWebView2 == null) return;
+            try
+            {
+                _webView.CoreWebView2.Profile.PreferredColorScheme = isDark
+                    ? CoreWebView2PreferredColorScheme.Dark
+                    : CoreWebView2PreferredColorScheme.Light;
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        }
+
+        public async Task SuspendLowMemoryAsync()
+        {
+            if (_isDisposed || _webView?.CoreWebView2 == null) return;
+            bool ok = await StreamingWebViewHelper.TrySuspendLowMemoryAsync(_webView.CoreWebView2, _logTag);
+            if (ok) _isSuspended = true;
+        }
+
+        public void ResumeNormalMemory()
+        {
+            if (_isDisposed || _webView?.CoreWebView2 == null) return;
+            StreamingWebViewHelper.ResumeNormalMemory(_webView.CoreWebView2);
+            _isSuspended = false;
+        }
+
+        public void MarkActiveAndNavigateIfReady(string? overrideUrl = null)
         {
             _isDisposed = false;
+            _hasSucceededNavigation = false;
+            string url = !string.IsNullOrWhiteSpace(overrideUrl) ? overrideUrl : _getTargetUrl();
             if (_isInitialized && _webView?.CoreWebView2 != null)
             {
                 try
                 {
-                    _loadingOverlay.Visibility = Visibility.Visible;
+                    if (_isSuspended)
+                    {
+                        ResumeNormalMemory();
+                    }
+                    else
+                    {
+                        _webView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+                    }
+                    SetLoadingVisible(true);
                     _errorOverlay.Visibility = Visibility.Collapsed;
-                    _webView.CoreWebView2.Navigate(_getTargetUrl());
+                    _webView.CoreWebView2.Navigate(url);
                 }
                 catch (Exception ex)
                 {
                     System.Diagnostics.Debug.WriteLine($"[{_logTag}] Navigate error: {ex.Message}");
                 }
             }
-            else if (!_isInitializing && _webView == null)
+            else if (_isInitializing)
             {
+                _pendingUrl = url;
+            }
+            else if (_webView == null)
+            {
+                _pendingUrl = overrideUrl;
                 _ = InitializeAsync();
             }
         }
@@ -114,13 +174,16 @@ namespace LumiereMediaPlayer.Helpers
         public void Retry()
         {
             _errorOverlay.Visibility = Visibility.Collapsed;
-            _loadingOverlay.Visibility = Visibility.Visible;
-            if (_webView?.CoreWebView2 != null)
+            SetLoadingVisible(true);
+            _hasSucceededNavigation = false;
+            if (_isInitialized && _webView?.CoreWebView2 != null)
             {
+                ResumeNormalMemory();
                 _webView.CoreWebView2.Navigate(_getTargetUrl());
             }
             else
             {
+                _isDisposed = false;
                 _ = InitializeAsync();
             }
         }
@@ -143,7 +206,7 @@ namespace LumiereMediaPlayer.Helpers
                     if (_isDisposed || !ReferenceEquals(_webView, webView))
                     {
                         _webViewContainer.Children.Remove(webView);
-                        try { webView.Close(); } catch { }
+                        try { webView.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         return;
                     }
 
@@ -151,7 +214,7 @@ namespace LumiereMediaPlayer.Helpers
                     if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
                     {
                         _webViewContainer.Children.Remove(webView);
-                        try { webView.Close(); } catch { }
+                        try { webView.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                         return;
                     }
 
@@ -162,7 +225,7 @@ namespace LumiereMediaPlayer.Helpers
                         if (_isDisposed || !ReferenceEquals(_webView, webView) || webView.CoreWebView2 == null)
                         {
                             _webViewContainer.Children.Remove(webView);
-                            try { webView.Close(); } catch { }
+                            try { webView.Close(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                             return;
                         }
                     }
@@ -173,15 +236,30 @@ namespace LumiereMediaPlayer.Helpers
                     webView.CoreWebView2.HistoryChanged += OnWebViewHistoryChanged;
                     webView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
                     webView.CoreWebView2.NewWindowRequested += OnWebViewNewWindowRequested;
+                    if (_onSourceChanged != null)
+                    {
+                        webView.CoreWebView2.SourceChanged += OnWebViewSourceChanged;
+                    }
+                    _memoryTrimToken?.Dispose();
+                    _memoryTrimToken = MemoryTrimHelper.RegisterTrimAction($"StreamingWebViewHost:{_logTag}", tier =>
+                    {
+                        if (tier >= MemoryTrimTier.Deep && !_isDisposed)
+                        {
+                            _dispatcherQueue.TryEnqueue(() => { _ = SuspendLowMemoryAsync(); });
+                        }
+                    });
                     _isInitialized = true;
                 }
 
                 if (_isInitialized && !_isDisposed && _webView?.CoreWebView2 != null)
                 {
+                    string target = !string.IsNullOrWhiteSpace(_pendingUrl) ? _pendingUrl : _getTargetUrl();
+                    _pendingUrl = null;
+                    _hasSucceededNavigation = false;
                     _webViewContainer.InvalidateMeasure();
                     _webView.InvalidateMeasure();
                     _webView.InvalidateArrange();
-                    _webView.CoreWebView2.Navigate(_getTargetUrl());
+                    _webView.CoreWebView2.Navigate(target);
                 }
             }
             catch (Exception ex)
@@ -191,12 +269,12 @@ namespace LumiereMediaPlayer.Helpers
                 {
                     var partial = _webView;
                     _webView = null;
-                    try { _webViewContainer.Children.Remove(partial); } catch { }
-                    try { partial.Close(); } catch { }
+                    try { _webViewContainer.Children.Remove(partial); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
+                    try { partial.Close(); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
                 if (!_isDisposed)
                 {
-                    _loadingOverlay.Visibility = Visibility.Collapsed;
+                    SetLoadingVisible(false);
                     _errorOverlay.Visibility = Visibility.Visible;
                 }
             }
@@ -208,7 +286,15 @@ namespace LumiereMediaPlayer.Helpers
 
         public void Dispose()
         {
+            if (_isDisposed) return;
             _isDisposed = true;
+            _isSuspended = false;
+            _hasSucceededNavigation = false;
+            _pendingUrl = null;
+            CancelPendingNavDelay();
+            SetLoadingVisible(false);
+            try { _memoryTrimToken?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            _memoryTrimToken = null;
             _setFullscreenPresentation(false);
             if (_webView != null)
             {
@@ -226,6 +312,11 @@ namespace LumiereMediaPlayer.Helpers
                         _webView.CoreWebView2.HistoryChanged -= OnWebViewHistoryChanged;
                         _webView.CoreWebView2.ProcessFailed -= OnWebViewProcessFailed;
                         _webView.CoreWebView2.NewWindowRequested -= OnWebViewNewWindowRequested;
+                        if (_onSourceChanged != null)
+                        {
+                            _webView.CoreWebView2.SourceChanged -= OnWebViewSourceChanged;
+                        }
+                        _detachCoreWebView2?.Invoke(_webView.CoreWebView2);
                     }
                     _webView.Close();
                 }
@@ -240,12 +331,40 @@ namespace LumiereMediaPlayer.Helpers
             }
         }
 
+        private void CancelPendingNavDelay()
+        {
+            var cts = Interlocked.Exchange(ref _navDelayCts, null);
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+                cts.Dispose();
+            }
+        }
+
+        private void OnWebViewSourceChanged(CoreWebView2 sender, CoreWebView2SourceChangedEventArgs args)
+        {
+            if (_isDisposed || _onSourceChanged == null) return;
+            string source = sender.Source ?? string.Empty;
+            _dispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_isDisposed) _onSourceChanged(source);
+            });
+        }
+
         private void OnWebViewProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
         {
+            var kind = args.ProcessFailedKind;
             _dispatcherQueue.TryEnqueue(() =>
             {
                 if (_isDisposed) return;
-                _loadingOverlay.Visibility = Visibility.Collapsed;
+                if (kind is CoreWebView2ProcessFailedKind.BrowserProcessExited
+                    or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive
+                    or CoreWebView2ProcessFailedKind.RenderProcessExited)
+                {
+                    Dispose();
+                    _isDisposed = false; // Allow Retry() to rebuild WebView2 cleanly
+                }
+                SetLoadingVisible(false);
                 _errorOverlay.Visibility = Visibility.Visible;
             });
         }
@@ -256,13 +375,14 @@ namespace LumiereMediaPlayer.Helpers
             if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
                 string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
-                try { sender.Navigate(uri.ToString()); } catch { }
+                try { sender.Navigate(uri.ToString()); } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
             }
         }
 
         private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
         {
-            System.Threading.Interlocked.Increment(ref _navigationGeneration);
+            Interlocked.Increment(ref _navigationGeneration);
+            CancelPendingNavDelay();
             _errorOverlay.Visibility = Visibility.Collapsed;
         }
 
@@ -273,12 +393,13 @@ namespace LumiereMediaPlayer.Helpers
             if (args.IsSuccess)
             {
                 _hasSucceededNavigation = true;
+                CancelPendingNavDelay();
                 if (_logTag == "NetflixPage")
                 {
                     _ = NetflixHdrDiagnostics.RecordAsync(sender);
                 }
 
-                _loadingOverlay.Visibility = Visibility.Collapsed;
+                SetLoadingVisible(false);
                 _errorOverlay.Visibility = Visibility.Collapsed;
                 _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                 {
@@ -291,24 +412,30 @@ namespace LumiereMediaPlayer.Helpers
             }
             else if (!StreamingWebViewHelper.IsBenignNavigationCancellation(args.WebErrorStatus))
             {
-                _loadingOverlay.Visibility = Visibility.Collapsed;
+                CancelPendingNavDelay();
+                SetLoadingVisible(false);
                 _errorOverlay.Visibility = Visibility.Visible;
             }
             else if (_loadingOverlay.Visibility == Visibility.Visible)
             {
                 int navGen = _navigationGeneration;
-                _ = System.Threading.Tasks.Task.Delay(750).ContinueWith(_ =>
+                CancelPendingNavDelay();
+                var cts = new CancellationTokenSource();
+                _navDelayCts = cts;
+                CancellationToken ct = cts.Token;
+                _ = Task.Delay(750, ct).ContinueWith(t =>
                 {
+                    if (t.IsCanceled) return;
                     _dispatcherQueue.TryEnqueue(() =>
                     {
                         if (!_isDisposed && !_hasSucceededNavigation && navGen == _navigationGeneration &&
                             _loadingOverlay.Visibility == Visibility.Visible)
                         {
-                            _loadingOverlay.Visibility = Visibility.Collapsed;
+                            SetLoadingVisible(false);
                             _errorOverlay.Visibility = Visibility.Visible;
                         }
                     });
-                }, System.Threading.Tasks.TaskScheduler.Default);
+                }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
             }
         }
 
@@ -472,8 +599,7 @@ namespace LumiereMediaPlayer.Helpers
                             };
                             try {
                                 navigator.mediaCapabilities.decodingInfo = decodingInfoShim;
-                            } catch {
-                            }
+                            } catch {}
                         }
 
                         if (typeof navigator.requestMediaKeySystemAccess === 'function') {
@@ -525,8 +651,7 @@ namespace LumiereMediaPlayer.Helpers
                                 writable: true
                             });
                         }
-                    } catch {
-                    }
+                    } catch {}
                 })();
                 """;
         }
@@ -539,6 +664,40 @@ namespace LumiereMediaPlayer.Helpers
                 _ => ElementTheme.Default
             });
 
+        public static async Task<bool> TrySuspendLowMemoryAsync(CoreWebView2? core, string logTag)
+        {
+            if (core == null) return false;
+            try
+            {
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                bool suspended = await core.TrySuspendAsync().AsTask();
+                if (!suspended)
+                {
+                    Services.Diagnostics.LumiereDiagnosticsLogger.Log($"[{logTag}] TrySuspendAsync returned false.");
+                }
+                return suspended;
+            }
+            catch (Exception ex)
+            {
+                ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
+                return false;
+            }
+        }
+
+        public static void ResumeNormalMemory(CoreWebView2? core)
+        {
+            if (core == null) return;
+            try
+            {
+                core.Resume();
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+            }
+            catch (Exception ex)
+            {
+                ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
+            }
+        }
+
         public static Task<CoreWebView2Environment> GetOrCreateEnvironmentAsync()
         {
             lock (s_envLock)
@@ -549,8 +708,34 @@ namespace LumiereMediaPlayer.Helpers
                 }
 
                 string userDataFolder = Path.Combine(ApplicationData.Current.LocalFolder.Path, "WebView2Data");
-                s_sharedEnvTask = CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, null).AsTask();
-                return s_sharedEnvTask;
+                var options = new CoreWebView2EnvironmentOptions
+                {
+                    AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required --disk-cache-size=104857600"
+                };
+                var task = CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options).AsTask();
+                s_sharedEnvTask = task;
+                _ = task.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        try
+                        {
+                            t.Result.BrowserProcessExited += (_, args) =>
+                            {
+                                Services.Diagnostics.LumiereDiagnosticsLogger.Log($"[WebView2Env] Shared browser exited (kind={args.BrowserProcessExitKind}, pid={args.BrowserProcessId}).");
+                                lock (s_envLock)
+                                {
+                                    if (ReferenceEquals(s_sharedEnvTask, task))
+                                    {
+                                        s_sharedEnvTask = null;
+                                    }
+                                }
+                            };
+                        }
+                        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+                    }
+                }, TaskScheduler.Default);
+                return task;
             }
         }
 
@@ -605,9 +790,7 @@ namespace LumiereMediaPlayer.Helpers
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             return false;
         }
@@ -641,9 +824,7 @@ namespace LumiereMediaPlayer.Helpers
                 };
                 File.WriteAllText(cachePath, System.Text.Json.JsonSerializer.Serialize(payload));
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         internal static (bool PlayReadyAvailable, bool PlayReadySl3000Supported) ParsePlayReadyProbeResult(string? json)
@@ -692,9 +873,12 @@ namespace LumiereMediaPlayer.Helpers
 
             if (!TryReadPlayReadyProbeCache(cachePath, runtimeVersion, osVersion, out bool playReadyAvailable))
             {
-                (playReadyAvailable, bool sl3000Supported) =
-                    await ProbePlayReadySupportAsync(ApplicationData.Current.TemporaryFolder.Path);
-                WritePlayReadyProbeCache(cachePath, runtimeVersion, osVersion, playReadyAvailable, sl3000Supported);
+                var probeResult = await ProbePlayReadySupportAsync(ApplicationData.Current.TemporaryFolder.Path);
+                playReadyAvailable = probeResult.PlayReadyAvailable;
+                if (probeResult.ProbeSucceeded)
+                {
+                    WritePlayReadyProbeCache(cachePath, runtimeVersion, osVersion, playReadyAvailable, probeResult.PlayReadySl3000Supported);
+                }
             }
 
             System.Threading.Volatile.Write(ref s_netflixPlayReadyAvailable, playReadyAvailable);
@@ -707,7 +891,7 @@ namespace LumiereMediaPlayer.Helpers
             return await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options).AsTask();
         }
 
-        private static async Task<(bool PlayReadyAvailable, bool PlayReadySl3000Supported)> ProbePlayReadySupportAsync(
+        private static async Task<(bool PlayReadyAvailable, bool PlayReadySl3000Supported, bool ProbeSucceeded)> ProbePlayReadySupportAsync(
             string tempRoot)
         {
             CleanupStaleProbeFolders(tempRoot);
@@ -719,6 +903,7 @@ namespace LumiereMediaPlayer.Helpers
             CoreWebView2Environment? probeEnv = null;
             CoreWebView2Controller? controller = null;
             CoreWebView2? coreWebView = null;
+            bool probeSucceeded = false;
 
             TaskCompletionSource<bool> navTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<string?> msgTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -767,7 +952,7 @@ namespace LumiereMediaPlayer.Helpers
                     IntPtr.Zero);
                 if (hwnd == IntPtr.Zero)
                 {
-                    return (false, false);
+                    return (false, false, false);
                 }
 
                 probeEnv = await CoreWebView2Environment.CreateWithOptionsAsync(null, probeUserDataFolder, null).AsTask();
@@ -790,7 +975,7 @@ namespace LumiereMediaPlayer.Helpers
                 Task navTimeout = Task.Delay(NetflixPlayReadyProbeTimeoutMs);
                 if (await Task.WhenAny(navTcs.Task, navTimeout) != navTcs.Task || !await navTcs.Task)
                 {
-                    return (false, false);
+                    return (false, false, false);
                 }
 
                 await coreWebView.ExecuteScriptAsync(NetflixPlayReadyProbeScript).AsTask();
@@ -798,15 +983,17 @@ namespace LumiereMediaPlayer.Helpers
                 Task msgTimeout = Task.Delay(NetflixPlayReadyProbeTimeoutMs);
                 if (await Task.WhenAny(msgTcs.Task, msgTimeout) != msgTcs.Task)
                 {
-                    return (false, false);
+                    return (false, false, false);
                 }
 
-                return ParsePlayReadyProbeResult(await msgTcs.Task);
+                var parsed = ParsePlayReadyProbeResult(await msgTcs.Task);
+                probeSucceeded = true;
+                return (parsed.PlayReadyAvailable, parsed.PlayReadySl3000Supported, true);
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[NetflixPage] PlayReady probe failed: {ex.Message}");
-                return (false, false);
+                return (false, false, false);
             }
             finally
             {
@@ -818,18 +1005,14 @@ namespace LumiereMediaPlayer.Helpers
                     {
                         coreWebView.ClearVirtualHostNameToFolderMapping(NetflixProbeVirtualHost);
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
 
                 try
                 {
                     controller?.Close();
                 }
-                catch
-                {
-                }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
                 if (hwnd != IntPtr.Zero)
                 {
@@ -838,6 +1021,11 @@ namespace LumiereMediaPlayer.Helpers
 
                 if (probeEnv == null)
                 {
+                    TryDeleteDirectory(probeRoot);
+                }
+                else if (!probeSucceeded)
+                {
+                    try { probeEnv.BrowserProcessExited -= OnBrowserProcessExited; } catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                     TryDeleteDirectory(probeRoot);
                 }
             }
@@ -857,14 +1045,10 @@ namespace LumiereMediaPlayer.Helpers
                             Directory.Delete(dir, recursive: true);
                         }
                     }
-                    catch
-                    {
-                    }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         private static void TryDeleteDirectory(string path)
@@ -876,9 +1060,7 @@ namespace LumiereMediaPlayer.Helpers
                     Directory.Delete(path, recursive: true);
                 }
             }
-            catch
-            {
-            }
+            catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -937,9 +1119,7 @@ namespace LumiereMediaPlayer.Helpers
                 coreWebView.Settings.AreDevToolsEnabled = false;
 #endif
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         public static async Task ConfigureNetflixCoreWebView2Async(CoreWebView2 coreWebView)
@@ -948,9 +1128,7 @@ namespace LumiereMediaPlayer.Helpers
             {
                 coreWebView.Profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.None;
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             bool useWidevineFallback = !System.Threading.Volatile.Read(ref s_netflixPlayReadyAvailable);
             if (useWidevineFallback)
@@ -963,9 +1141,7 @@ namespace LumiereMediaPlayer.Helpers
                         coreWebView.Settings.UserAgent = chromeUserAgent;
                     }
                 }
-                catch
-                {
-                }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             }
 
             coreWebView.PermissionRequested += OnNetflixPermissionRequested;

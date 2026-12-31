@@ -6,10 +6,149 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    xmlns:local="using:LumiereMediaPlayer.Controls"
     mc:Ignorable="d"
+    UseLayoutRounding="True"
     HorizontalAlignment="Stretch"
     VerticalAlignment="Stretch"
     Margin="0">
+
+    <UserControl.Resources>
+        <!-- Zero-border, layout-rounded transparent hit-test circle over real LumenCluster.cso refraction -->
+        <Style x:Key="LumenPreviewGlassButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid UseLayoutRounding="True">
+                            <Border
+                                x:Name="InnerGlass"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Background="{TemplateBinding Background}"
+                                BorderThickness="0">
+                                <Grid>
+                                    <Border
+                                        x:Name="HoverSheenOverlay"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="#26FFFFFF"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                    <Border
+                                        x:Name="PressedOverlay"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Background="#22000000"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                    <ContentPresenter
+                                        x:Name="ContentPresenter"
+                                        Padding="{TemplateBinding Padding}"
+                                        HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                        Content="{TemplateBinding Content}"
+                                        ContentTemplate="{TemplateBinding ContentTemplate}"
+                                        ContentTransitions="{TemplateBinding ContentTransitions}" />
+                                </Grid>
+                            </Border>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheenOverlay.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheenOverlay.Opacity" Value="0.3" />
+                                            <Setter Target="PressedOverlay.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="InnerGlass.Opacity" Value="0.45" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Crisp single-rim 1px layout-rounded glass circle for surfaces over SwapChainPanel video (Mute / Scroll chevrons) -->
+        <Style x:Key="LumenPreviewMuteGlassButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="RootBorder"
+                            UseLayoutRounding="True"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}">
+                            <Grid>
+                                <Border
+                                    x:Name="HoverSheenOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="#26FFFFFF"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                                <Border
+                                    x:Name="PressedOverlay"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Background="#22000000"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Padding="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}" />
+                            </Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheenOverlay.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="HoverSheenOverlay.Opacity" Value="0.3" />
+                                            <Setter Target="PressedOverlay.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Opacity" Value="0.45" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
 
     <Grid x:Name="RootContainer" Background="{x:Null}">
         <!-- Full-window modal dismissal backdrop & cinematic dim scrim -->
@@ -39,7 +178,7 @@
                     <RowDefinition Height="180" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Border Grid.Row="0" Background="#FF000000">
+                <Border x:Name="OutgoingPosterHost" Grid.Row="0" Background="Transparent">
                     <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                         <Border.Background>
                             <ImageBrush x:Name="OutgoingPosterBrush" Stretch="UniformToFill" />
@@ -127,13 +266,22 @@
                             </Border.Background>
                         </Border>
 
-                        <!-- Live Mini Video Player Element -->
+                        <!-- Live Mini Video Player Element (fallback when frame-server SwapChain is unavailable) -->
                         <MediaPlayerElement
                             x:Name="PreviewVideoPlayer"
                             CornerRadius="0"
-                            Stretch="Uniform"
+                            Stretch="UniformToFill"
                             AreTransportControlsEnabled="False"
                             AutoPlay="False"
+                            Opacity="0"
+                            Visibility="Collapsed"
+                            IsHitTestVisible="False"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch" />
+
+                        <!-- GPU-clipped rounded top-corner Win2D video surface -->
+                        <canvas:CanvasSwapChainPanel
+                            x:Name="PreviewVideoSwapChainPanel"
                             Opacity="0"
                             IsHitTestVisible="False"
                             HorizontalAlignment="Stretch"
@@ -141,6 +289,7 @@
 
                         <!-- Top Scrim Gradient for Badge & Button Contrast -->
                         <Border
+                            x:Name="TopScrimBorder"
                             VerticalAlignment="Top"
                             Height="48"
                             CornerRadius="0"
@@ -231,7 +380,7 @@
                     </Grid>
                 </Border>
 
-                <!-- ── Glassy Optical Refraction Layer behind Metadata Bottom & Episodes Drawer (Rows 1-2) ── -->
+                <!-- ── Lumen Optical Refraction Layer behind Metadata Bottom & Episodes Drawer (Rows 1-2) ── -->
                 <Border
                     x:Name="BottomGlassRefractionHost"
                     Grid.Row="1"
@@ -266,7 +415,16 @@
                             Margin="0,0,0,4" />
 
                         <!-- Row 1: Netflix Quick Action Buttons Row -->
-                        <Grid Grid.Row="1" VerticalAlignment="Center">
+                        <Grid x:Name="ActionButtonsRowGrid" Grid.Row="1" VerticalAlignment="Center">
+                            <!-- Shared LumenCluster.cso real Liquid Glass circular droplets behind all Row 1 buttons -->
+                            <local:LumenContainerCanvas
+                                x:Name="ActionButtonsGlassHost"
+                                Margin="-6,-6,-6,-6"
+                                MergeSpacing="0.01"
+                                OpticalLiftStrength="0.72"
+                                UseCircularSlots="True"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
                             <!-- Left: Play, Watchlist, Like, Multi-Select -->
                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left" VerticalAlignment="Center">
                                 <!-- Circular Play Button (Fluent Accent Style) -->
@@ -281,10 +439,13 @@
                                     ToolTipService.ToolTip="Play"
                                     Click="OnPlayClicked">
                                     <FontIcon
+                                        x:Name="PlayIcon"
                                         FontFamily="{ThemeResource SymbolThemeFontFamily}"
                                         Glyph="&#xF5B0;"
-                                        FontSize="16"
-                                        Margin="2,0,0,0"
+                                        FontSize="15"
+                                        Margin="1,0,0,0"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
                                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                 </Button>
 
@@ -412,6 +573,7 @@
                                         x:Name="EpisodesDropdownIcon"
                                         FontFamily="{ThemeResource SymbolThemeFontFamily}"
                                         FontSize="16"
+                                        Margin="0,-1,0,0"
                                         Glyph="&#xE70D;" />
                                 </Button>
 
@@ -450,10 +612,11 @@
                             <!-- Quality Pill (HD / 4K) -->
                             <Border
                                 x:Name="QualityPillBorder"
+                                UseLayoutRounding="True"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1"
                                 CornerRadius="4"
-                                Padding="4,4,4,4"
+                                Padding="6,2,6,2"
                                 VerticalAlignment="Center">
                                 <TextBlock
                                     x:Name="QualityPillText"
@@ -466,10 +629,11 @@
                             <!-- HDR Pill -->
                             <Border
                                 x:Name="HdrPillBorder"
-                                BorderBrush="#40FFD700"
+                                UseLayoutRounding="True"
+                                BorderBrush="#99FFD700"
                                 BorderThickness="1"
                                 CornerRadius="4"
-                                Padding="4,4,4,4"
+                                Padding="6,2,6,2"
                                 VerticalAlignment="Center"
                                 Visibility="Collapsed">
                                 <TextBlock

@@ -1,5 +1,6 @@
 using System;
 using CommunityToolkit.Mvvm.ComponentModel;
+using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services;
 
@@ -12,6 +13,8 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsService _settingsService;
     private readonly IUiDispatcherQueue _dispatcher;
+    private readonly IShellChromeService _shellChrome;
+    private readonly IAudioEffectsController _audioEffects;
     private readonly EventHandler _settingsChangedHandler;
     private bool _isSyncing;
 
@@ -57,10 +60,16 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
     {
     }
 
-    public AudioSettingsViewModel(ISettingsService settingsService, IUiDispatcherQueue? dispatcherQueue)
+    public AudioSettingsViewModel(
+        ISettingsService settingsService,
+        IUiDispatcherQueue? dispatcherQueue,
+        IShellChromeService? shellChrome = null,
+        IAudioEffectsController? audioEffects = null)
     {
         _settingsService = settingsService;
-        _dispatcher = dispatcherQueue ?? (App.Services != null ? AppServices.Dispatcher : new UiDispatcherQueue());
+        _dispatcher = dispatcherQueue ?? (App.Services?.GetService(typeof(IUiDispatcherQueue)) as IUiDispatcherQueue) ?? new UiDispatcherQueue();
+        _shellChrome = shellChrome ?? (App.Services?.GetService(typeof(IShellChromeService)) as IShellChromeService) ?? new Services.Shell.MainWindowShellAdapter();
+        _audioEffects = audioEffects ?? (App.Services?.GetService(typeof(IAudioEffectsController)) as IAudioEffectsController) ?? new Services.Shell.MediaSettingsBridge();
         SyncFromSettings();
         _settingsChangedHandler = (_, _) =>
         {
@@ -110,13 +119,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CrossfadeDurationText));
         if (App.MainWindowContent != null)
         {
-            try
-            {
-                Microsoft.UI.Xaml.ElementSoundPlayer.State = c.EnableSoundEffects
-                    ? Microsoft.UI.Xaml.ElementSoundPlayerState.On
-                    : Microsoft.UI.Xaml.ElementSoundPlayerState.Off;
-            }
-            catch { }
+            _shellChrome.SetSoundEffectsEnabled(c.EnableSoundEffects);
         }
     }
 
@@ -135,7 +138,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         }
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedEqualizerIndex));
-        try { AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects(); } catch { }
+        _audioEffects.ApplyAudioEffects();
     }
 
     partial void OnDefaultVolumeChanged(double value)
@@ -151,11 +154,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         if (_isSyncing) return;
         _settingsService.Current.EnableSoundEffects = value;
         _settingsService.Save();
-        try
-        {
-            Microsoft.UI.Xaml.ElementSoundPlayer.State = value ? Microsoft.UI.Xaml.ElementSoundPlayerState.On : Microsoft.UI.Xaml.ElementSoundPlayerState.Off;
-        }
-        catch { }
+        _shellChrome.SetSoundEffectsEnabled(value);
     }
 
     partial void OnCrossfadeEnabledChanged(bool value)
@@ -190,7 +189,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.VoiceClarityEnabled = value;
             _settingsService.Save();
-            try { AppServices.PlaybackViewModel?.Session?.ApplyVoiceClarity(value); } catch { }
+            _audioEffects.ApplyVoiceClarity(value);
         }
     }
 
@@ -200,7 +199,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.NightModeEnabled = value;
             _settingsService.Save();
-            try { AppServices.PlaybackViewModel?.Session?.ApplyNightMode(value); } catch { }
+            _audioEffects.ApplyNightMode(value);
         }
     }
 
@@ -210,11 +209,7 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         {
             _settingsService.Current.AiEqualizerMatcherEnabled = value;
             _settingsService.Save();
-            try
-            {
-                (AppServices.PlaybackViewModel?.Session as Services.PlaybackSession)?.RefreshAiEqualizerMatch(value);
-            }
-            catch { }
+            _audioEffects.RefreshAiEqualizerMatch(value);
         }
     }
 
@@ -225,6 +220,6 @@ public partial class AudioSettingsViewModel : ObservableObject, IDisposable
         _settingsService.Current.SelectedReverbPreset = normalized;
         _settingsService.Save();
         OnPropertyChanged(nameof(SelectedReverbPresetIndex));
-        try { AppServices.PlaybackViewModel?.Session?.ApplyAudioEffects(); } catch { }
+        _audioEffects.ApplyAudioEffects();
     }
 }

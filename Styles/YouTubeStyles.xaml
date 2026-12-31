@@ -1,0 +1,448 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Scoped YouTube brand & surface tokens. Never merged into Application.Current.Resources. -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <SolidColorBrush x:Key="YouTubeSoftBadgeFillBrush" Color="#2EFF0000" />
+            <SolidColorBrush x:Key="YouTubeBorderTintBrush" Color="#4DFF4D4D" />
+            <SolidColorBrush x:Key="YouTubeHeaderSurfaceBrush" Color="#1418181B" />
+            <SolidColorBrush x:Key="YouTubeTrackSurfaceBrush" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardSurfaceBrush" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardHoverBrush" Color="#2EFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeChipSurfaceBrush" Color="#22FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeRailSurfaceBrush" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSheetSurfaceBrush" Color="#CC260B0B" />
+            <SolidColorBrush x:Key="YouTubeSidebarSurfaceBrush" Color="#C8200909" />
+            <SolidColorBrush x:Key="YouTubeSurfaceBorderBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeScrollThumbBrush" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeBrush" Color="#FFFF0000" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeBrush" Color="#CC000000" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeMediaWellBrush" Color="#FF0F0F0F" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="#D8C61010" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="#80FF9494" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupSubForegroundBrush" Color="#FFFFD6D6" />
+            <SolidColorBrush x:Key="YouTubeFilterIconBrush" Color="#FFFFA3A3" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="YouTubeSoftBadgeFillBrush" Color="#2EFF0000" />
+            <SolidColorBrush x:Key="YouTubeBorderTintBrush" Color="#4DFF4D4D" />
+            <SolidColorBrush x:Key="YouTubeHeaderSurfaceBrush" Color="#1418181B" />
+            <SolidColorBrush x:Key="YouTubeTrackSurfaceBrush" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardSurfaceBrush" Color="#1CFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardHoverBrush" Color="#2EFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeChipSurfaceBrush" Color="#22FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeRailSurfaceBrush" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSheetSurfaceBrush" Color="#CC260B0B" />
+            <SolidColorBrush x:Key="YouTubeSidebarSurfaceBrush" Color="#C8200909" />
+            <SolidColorBrush x:Key="YouTubeSurfaceBorderBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeScrollThumbBrush" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeBrush" Color="#FFFF0000" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeBrush" Color="#CC000000" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeMediaWellBrush" Color="#FF0F0F0F" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="#D8C61010" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="#80FF9494" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupSubForegroundBrush" Color="#FFFFD6D6" />
+            <SolidColorBrush x:Key="YouTubeFilterIconBrush" Color="#FFFFA3A3" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="YouTubeSoftBadgeFillBrush" Color="#1AFF0000" />
+            <SolidColorBrush x:Key="YouTubeBorderTintBrush" Color="#3BFF0000" />
+            <SolidColorBrush x:Key="YouTubeHeaderSurfaceBrush" Color="#20FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeTrackSurfaceBrush" Color="#2EFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardSurfaceBrush" Color="#48FFFFFF" />
+            <SolidColorBrush x:Key="YouTubeCardHoverBrush" Color="#6EFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeChipSurfaceBrush" Color="#18000000" />
+            <SolidColorBrush x:Key="YouTubeRailSurfaceBrush" Color="#2CFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSheetSurfaceBrush" Color="#D4FFE8E8" />
+            <SolidColorBrush x:Key="YouTubeSidebarSurfaceBrush" Color="#CCFDE4E4" />
+            <SolidColorBrush x:Key="YouTubeSurfaceBorderBrush" Color="#1A000000" />
+            <SolidColorBrush x:Key="YouTubeScrollThumbBrush" Color="#4D000000" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeBrush" Color="#FFFF0000" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeBrush" Color="#CC000000" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeMediaWellBrush" Color="#FF0F0F0F" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="#D8D61414" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="#80FF9494" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupForegroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupSubForegroundBrush" Color="#FFFFE4E6" />
+            <SolidColorBrush x:Key="YouTubeFilterIconBrush" Color="#FFB91C1C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="YouTubeSoftBadgeFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="YouTubeBorderTintBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="YouTubeHeaderSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeTrackSurfaceBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="YouTubeCardSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeCardHoverBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="YouTubeChipSurfaceBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="YouTubeRailSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeSheetSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeSidebarSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeSurfaceBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeScrollThumbBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="YouTubeLiveBadgeForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeOverlayBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeMediaWellBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBgBrush" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="YouTubeTintedSectionBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeSearchPopupSubForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="YouTubeFilterIconBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <SolidColorBrush x:Key="YouTubeBrandBrush" Color="#FFFF0000" />
+    <SolidColorBrush x:Key="YouTubeBrandHoverBrush" Color="#FFD90404" />
+    <SolidColorBrush x:Key="YouTubeBrandPressedBrush" Color="#FFB80000" />
+
+    <!-- Primary YouTube-red accent button (Subscribe, Watch on YouTube, Retry) -->
+    <Style x:Key="YouTubeAccentButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="14,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="{StaticResource YouTubeBrandBrush}" />
+        <Setter Property="Foreground" Value="#FFFFFFFF" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{StaticResource YouTubeBrandHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{StaticResource YouTubeBrandPressedBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Concentric segmented pill option inside h=32 r=10 b=1 p=3 track -> h=24 r=6 -->
+    <Style x:Key="YouTubeSegmentedOptionStyle" TargetType="Button">
+        <Setter Property="Height" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="PillBorder.Opacity" Value="0.88" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="PillBorder.Opacity" Value="0.74" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="PillBorder.Opacity" Value="0.45" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="PillBorder"
+                            Height="{TemplateBinding Height}"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Fluent 2 card button style for YouTube video/channel/playlist tiles (zero per-card Lumen lenses) -->
+    <Style x:Key="YouTubeTileButtonStyle" TargetType="Button">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Background" Value="{ThemeResource YouTubeCardSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource YouTubeSurfaceBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource YouTubeCardHoverBrush}" />
+                                        <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource YouTubeBorderTintBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Background" Value="{ThemeResource YouTubeTrackSurfaceBrush}" />
+                                        <Setter Target="RootBorder.BorderBrush" Value="{StaticResource YouTubeBrandBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootBorder.Opacity" Value="0.55" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Padding="{TemplateBinding Padding}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Squircle action button for header utilities & Watch metadata bar -->
+    <Style x:Key="YouTubeActionButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{ThemeResource YouTubeTrackSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource YouTubeSurfaceBorderBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ActionBorder.Background" Value="{ThemeResource YouTubeSoftBadgeFillBrush}" />
+                                        <Setter Target="ActionBorder.BorderBrush" Value="{ThemeResource YouTubeBorderTintBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ActionBorder.Opacity" Value="0.82" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="ActionBorder.Opacity" Value="0.45" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="ActionBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Borderless circular / pill button for the floating Guide Rail (matches Twitch rail aesthetics) -->
+    <Style x:Key="YouTubeRailButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="36" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="MinWidth" Value="36" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RailBtnBorder.Background" Value="{ThemeResource YouTubeCardHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RailBtnBorder.Background" Value="{ThemeResource YouTubeSoftBadgeFillBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RailBtnBorder.Opacity" Value="0.45" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="RailBtnBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Category / topic chip -->
+    <Style x:Key="YouTubeChipButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{ThemeResource YouTubeSurfaceBorderBrush}" />
+        <Setter Property="Background" Value="{ThemeResource YouTubeChipSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="ChipBorder.Background" Value="{ThemeResource YouTubeSoftBadgeFillBrush}" />
+                                        <Setter Target="ChipBorder.BorderBrush" Value="{ThemeResource YouTubeBorderTintBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ChipBorder.Opacity" Value="0.8" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border
+                            x:Name="ChipBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                            <ContentPresenter
+                                Content="{TemplateBinding Content}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

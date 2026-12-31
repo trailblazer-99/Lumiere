@@ -16,11 +16,12 @@ using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.Services;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using LumiereMediaPlayer.ViewModels.Lumex;
 
 namespace LumiereMediaPlayer.Pages;
 
-public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoStagePage
+public sealed partial class VideoPage : Page, ILumenOverlayRefreshable, IVideoStagePage
 {
     public VideoViewModel ViewModel { get; } = AppServices.VideoViewModel;
     public LumexTelemetryOverlayViewModel LumexTelemetry { get; } = AppServices.LumexTelemetryViewModel;
@@ -52,7 +53,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             uint time = GetDoubleClickTime();
             if (time > 0) return (int)Math.Clamp(time, 250, 750);
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         return 300;
     }
 
@@ -62,7 +63,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _videoTapVersion++;
         if (_videoTapCts != null)
         {
-            try { _videoTapCts.Cancel(); _videoTapCts.Dispose(); } catch { }
+            try { _videoTapCts.Cancel(); _videoTapCts.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             _videoTapCts = null;
         }
     }
@@ -111,7 +112,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             if (PlayerSidebarGrid != null) PlayerSidebarGrid.ColumnSpacing = 0;
             if (VideoListBorder != null) VideoListBorder.Visibility = Visibility.Collapsed;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Collapsed;
-            RefreshQueueToggleGlassyChrome();
+            RefreshQueueToggleLumenChrome();
 
             if (PageContent != null)
             {
@@ -148,7 +149,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 }
             }
             if (ShowQueueButton != null) ShowQueueButton.Visibility = _isQueueVisible ? Visibility.Collapsed : Visibility.Visible;
-            RefreshQueueToggleGlassyChrome();
+            RefreshQueueToggleLumenChrome();
 
             if (PageContent != null)
             {
@@ -234,7 +235,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 return transform.TransformBounds(new Windows.Foundation.Rect(0, 0, (float)VideoPlayerHost.ActualWidth, (float)VideoPlayerHost.ActualHeight));
             }
         }
-        catch { }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
         return Windows.Foundation.Rect.Empty;
     }
@@ -270,7 +271,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             var batch = compositor.CreateScopedBatch(Microsoft.UI.Composition.CompositionBatchTypes.Animation);
             batch.Completed += (_, _) =>
             {
-                try { batch.Dispose(); } catch { }
+                try { batch.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                 DispatcherQueue?.TryEnqueue(() =>
                 {
                     if (VideoListBorder != null)
@@ -312,6 +313,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             PlayerSidebarGrid.ColumnSpacing = 16;
             VideoListBorder.Visibility = Visibility.Visible;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Collapsed;
+            if (LumexPlayerHudBar != null) LumexPlayerHudBar.Margin = new Thickness(16, 16, 16, 0);
         }
         else
         {
@@ -319,8 +321,9 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             PlayerSidebarGrid.ColumnSpacing = 0;
             VideoListBorder.Visibility = Visibility.Collapsed;
             if (ShowQueueButton != null) ShowQueueButton.Visibility = Visibility.Visible;
+            if (LumexPlayerHudBar != null) LumexPlayerHudBar.Margin = new Thickness(16, 16, 112, 0);
         }
-        RefreshQueueToggleGlassyChrome();
+        RefreshQueueToggleLumenChrome();
     }
 
     private void OnToggleQueueClick(object sender, RoutedEventArgs e)
@@ -341,11 +344,23 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             if (width <= 0) return;
         }
 
-        bool shouldBeNarrowHeader = width < 960;
+        bool shouldBeNarrowHeader = width < 1520;
         if (_isNarrowHeader != shouldBeNarrowHeader)
         {
             _isNarrowHeader = shouldBeNarrowHeader;
             VisualStateManager.GoToState(this, shouldBeNarrowHeader ? "NarrowHeader" : "WideHeader", true);
+            ApplyHeaderLayout(shouldBeNarrowHeader);
+        }
+
+        if (PageContent != null)
+        {
+            string marginKey = width < 960 ? "PageContentMarginNarrow" : "PageContentMargin";
+            if (Application.Current?.Resources?.TryGetValue(marginKey, out object? marginObj) == true &&
+                marginObj is Thickness targetMargin &&
+                PageContent.Margin != targetMargin)
+            {
+                PageContent.Margin = targetMargin;
+            }
         }
 
         // When window is narrow or snapped (< 1000px):
@@ -354,6 +369,39 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         {
             bool shouldCollapseQueue = width < 1000;
             SetQueueVisibility(!shouldCollapseQueue);
+        }
+    }
+
+    private void ApplyHeaderLayout(bool isNarrow)
+    {
+        if (HeaderCol0 == null || HeaderCol1 == null || TitlePanel == null || ControlsPanel == null)
+        {
+            return;
+        }
+
+        if (isNarrow)
+        {
+            HeaderCol0.Width = new GridLength(1, GridUnitType.Star);
+            HeaderCol1.Width = new GridLength(0);
+            Grid.SetColumnSpan(TitlePanel, 2);
+            Grid.SetRow(ControlsPanel, 1);
+            Grid.SetColumn(ControlsPanel, 0);
+            Grid.SetColumnSpan(ControlsPanel, 2);
+            ControlsPanel.Margin = new Thickness(0, 12, 0, 0);
+            ControlsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            ControlsPanel.VerticalAlignment = VerticalAlignment.Top;
+        }
+        else
+        {
+            HeaderCol0.Width = GridLength.Auto;
+            HeaderCol1.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumnSpan(TitlePanel, 1);
+            Grid.SetRow(ControlsPanel, 0);
+            Grid.SetColumn(ControlsPanel, 1);
+            Grid.SetColumnSpan(ControlsPanel, 1);
+            ControlsPanel.Margin = new Thickness(0);
+            ControlsPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            ControlsPanel.VerticalAlignment = VerticalAlignment.Center;
         }
     }
 
@@ -484,8 +532,8 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
         if (InternetMetadataPoster != null) InternetMetadataPoster.Source = null;
         SetMetadataModalTracked(false);
-        ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
-        ThemeHelper.UpdateHostLiquidGlassLens(QueueToggleGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(QueueToggleGlassHost, false);
         App.MainWindowInstance?.TvEpisodeQueueOverlay?.Hide();
     }
 
@@ -494,14 +542,14 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         DispatcherQueue?.TryEnqueue(() =>
         {
             UpdateCardOrientationLayout();
-            RefreshGlassyOverlays();
+            RefreshLumenOverlays();
         });
     }
 
-    public void RefreshGlassyOverlays()
+    public void RefreshLumenOverlays()
     {
         VideoSelectionRibbon?.RefreshBackdropTheming();
-        RefreshQueueToggleGlassyChrome();
+        RefreshQueueToggleLumenChrome();
         if (MetadataOverlay != null && VideoMetadataGlassHost != null)
         {
             if (MetadataOverlay.Visibility == Visibility.Visible)
@@ -510,18 +558,18 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
             }
             else
             {
-                ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+                ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
             }
         }
     }
 
-    private void RefreshQueueToggleGlassyChrome()
+    private void RefreshQueueToggleLumenChrome()
     {
         if (ShowQueueButton == null || QueueToggleGlassHost == null) return;
 
         bool isVisible = !_isFullscreen && this.IsLoaded && ShowQueueButton.Visibility == Visibility.Visible;
         bool overVideo = App.MainWindowInstance?.IsVideoPlaybackActive == true;
-        ThemeHelper.ApplyWindowedFloatingSurfaceGlassyChrome(
+        ThemeHelper.ApplyWindowedFloatingSurfaceLumenChrome(
             ShowQueueButton,
             QueueToggleGlassHost,
             isVisible: isVisible,
@@ -537,11 +585,11 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _isMetadataModalTracked = tracked;
         if (tracked)
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.IncrementInPageModalOpen();
+            Services.Display.LumenUiBackdropService.Instance.IncrementInPageModalOpen();
         }
         else
         {
-            Services.Display.LiquidGlassUiBackdropService.Instance.DecrementInPageModalOpen();
+            Services.Display.LumenUiBackdropService.Instance.DecrementInPageModalOpen();
         }
     }
 
@@ -603,7 +651,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         if (_isNavigatedFrom) return;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             AttachEventHandlers();
             if (ViewModel.FilteredVideos.Any(v => v.IsSelected))
             {
@@ -632,7 +680,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch { }
+        try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         this.SizeChanged -= OnPageSizeChanged;
         DetachEventHandlers();
     }
@@ -739,7 +787,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         _isNavigatedFrom = false;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(true); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             AttachEventHandlers();
             if (e.Parameter is string searchParam && !string.IsNullOrWhiteSpace(searchParam))
             {
@@ -766,7 +814,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         VideoPlayerHostLayoutChanged = null;
         try
         {
-            try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch { }
+            try { AppServices.HdrPipeline.SetVideoPageActive(false); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
             VideoSelectionRibbon?.ClearSelection();
             App.MainWindowInstance?.VideoHoverPreviewControl?.ClosePreview();
             var mainWin = App.MainWindowInstance;
@@ -853,7 +901,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         if (video == null || string.IsNullOrWhiteSpace(video.Title)) return;
 
         long reqVer = System.Threading.Interlocked.Increment(ref _metadataRequestVersion);
-        try { _metadataCts?.Cancel(); _metadataCts?.Dispose(); } catch { }
+        try { _metadataCts?.Cancel(); _metadataCts?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         var metadataCts = new System.Threading.CancellationTokenSource();
         _metadataCts = metadataCts;
 
@@ -1032,7 +1080,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     mainWin.FullscreenInternetMetadataProvidersPanel.Visibility = Visibility.Visible;
                 }
             }
-            catch { }
+            catch (Exception innerEx) { ExceptionTelemetry.LogSwallowed(innerEx); }
         }
         finally
         {
@@ -1071,16 +1119,16 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         else
         {
             MetadataOverlay.Visibility = Visibility.Collapsed;
-            ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+            ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
             SetMetadataModalTracked(false);
         }
     }
 
     public void HideMetadataOverlay()
     {
-        AntiGravityLogger.Log("[VideoPage.HideMetadataOverlay] Called.");
+        LumiereDiagnosticsLogger.Log("[VideoPage.HideMetadataOverlay] Called.");
         MetadataOverlay.Visibility = Visibility.Collapsed;
-        ThemeHelper.UpdateHostLiquidGlassLens(VideoMetadataGlassHost, false);
+        ThemeHelper.UpdateHostLumenLens(VideoMetadataGlassHost, false);
         SetMetadataModalTracked(false);
         if (App.MainWindowInstance?.FullscreenMetadataOverlay != null)
         {
@@ -1104,9 +1152,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     return true;
                 }
             }
-            catch
-            {
-            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         DependencyObject? curr = source;
@@ -1142,7 +1188,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
 
     private void OnStreamingDetailsButtonClick(object sender, RoutedEventArgs e)
     {
-        AntiGravityLogger.Log($"[VideoPage.OnStreamingDetailsButtonClick] Clicked! Tag='{(sender as FrameworkElement)?.Tag}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
+        LumiereDiagnosticsLogger.Log($"[VideoPage.OnStreamingDetailsButtonClick] Clicked! Tag='{(sender as FrameworkElement)?.Tag}', CurrentStreamingTargetId='{CurrentStreamingTargetId}'");
         string? target = CurrentStreamingTargetId ?? (sender as FrameworkElement)?.Tag as string ?? App.MainWindowInstance?.CurrentStreamingTargetId;
         if (App.MainWindowInstance != null)
         {
@@ -1190,11 +1236,11 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                 {
                     tapPt = e.GetPosition(this);
                 }
-                catch { }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
                 if (IsSourceInsideMetadataOverlay(e.OriginalSource as DependencyObject, tapPt))
                 {
-                    AntiGravityLogger.Log("[VideoPage.OnVideoTapped] Click inside metadata overlay ignored.");
+                    LumiereDiagnosticsLogger.Log("[VideoPage.OnVideoTapped] Click inside metadata overlay ignored.");
                     return;
                 }
                 if (ViewModel.HasSource && AppServices.PlaybackViewModel.Session.MediaPlayer != null)
@@ -1243,7 +1289,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                         {
                             _videoTapCts = null;
                         }
-                        try { cts.Dispose(); } catch { }
+                        try { cts.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     }
 
                     if (tapVersion != _videoTapVersion || cts.IsCancellationRequested) return;
@@ -1330,7 +1376,7 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
                     positionChanged = true;
                 }
             }
-            catch { }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
         }
 
         if (sizeChanged || positionChanged)
@@ -1699,12 +1745,41 @@ public sealed partial class VideoPage : Page, IGlassyOverlayRefreshable, IVideoS
         {
             DispatcherQueue?.TryEnqueue(UpdateLumexPlayerPresentation);
         }
+        else if (e.PropertyName == nameof(LumexTelemetryOverlayViewModel.IsWarningBannerVisible))
+        {
+            DispatcherQueue?.TryEnqueue(SyncLumexWarningToastVisibility);
+        }
+    }
+
+    private void SyncLumexWarningToastVisibility()
+    {
+        if (LumexWarningToast == null) return;
+        bool visible = LumexTelemetry.IsStreamingRemote && LumexTelemetry.IsWarningBannerVisible;
+        LumexWarningToast.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnDismissLumexWarningClick(object sender, RoutedEventArgs e)
+    {
+        LumexTelemetry.DismissWarning();
+        if (LumexWarningToast != null)
+        {
+            LumexWarningToast.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSwitchToAutoLumexWarningClick(object sender, RoutedEventArgs e)
+    {
+        if (LumexTelemetry.SwitchToVariableFallbackCommand.CanExecute(null))
+        {
+            LumexTelemetry.SwitchToVariableFallbackCommand.Execute(null);
+        }
     }
 
     private void UpdateLumexPlayerPresentation()
     {
         bool isLumex = LumexTelemetry.IsStreamingRemote;
         bool showHud = isLumex && !_isFullscreen;
+        SyncLumexWarningToastVisibility();
 
         if (LumexPlayerHudBar != null)
         {

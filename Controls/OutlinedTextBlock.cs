@@ -13,7 +13,7 @@ namespace LumiereMediaPlayer.Controls;
 /// <summary>
 /// A high-performance XAML text control that renders text with a crisp, high-visibility
 /// 3D directional specular Fresnel border surrounding every glyph. Designed for optimal
-/// legibility over transparent liquid glass surfaces with dynamic video playing beneath.
+/// legibility over transparent Lumen surfaces with dynamic video playing beneath.
 /// </summary>
 public sealed class OutlinedTextBlock : UserControl
 {

@@ -280,19 +280,19 @@ public sealed class HdrToneMappingPipelineTests
             ]
         };
 
-        var qhdProfile = LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var qhdProfile = LumenVideoFrameService.ResolveGpuProfile(
             hybridEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 3840, activeAdapter: activeIgpu, displayPixelWidth: 2560);
         Assert.AreEqual(2560, qhdProfile.MaxCaptureWidth);
 
-        var uhdProfile = LiquidGlassVideoFrameService.ResolveGpuProfile(
+        var uhdProfile = LumenVideoFrameService.ResolveGpuProfile(
             hybridEnv, GpuPreference.Auto, batterySaverActive: false, videoWidth: 3840, activeAdapter: activeIgpu, displayPixelWidth: 3840);
         Assert.AreEqual(3840, uhdProfile.MaxCaptureWidth);
 
-        int fsW = LiquidGlassVideoFrameService.ComputeOptimalCaptureWidth(3840, 2160, 3840, 3840, isFullscreen: true, out int fsH);
+        int fsW = LumenVideoFrameService.ComputeOptimalCaptureWidth(3840, 2160, 3840, 3840, isFullscreen: true, out int fsH);
         Assert.AreEqual(3840, fsW);
         Assert.AreEqual(2160, fsH);
 
-        int winW = LiquidGlassVideoFrameService.ComputeOptimalCaptureWidth(3840, 2160, 3840, 960, isFullscreen: false, out int winH);
+        int winW = LumenVideoFrameService.ComputeOptimalCaptureWidth(3840, 2160, 3840, 960, isFullscreen: false, out int winH);
         Assert.AreEqual(1280, winW);
         Assert.AreEqual(720, winH);
     }
@@ -468,7 +468,7 @@ public sealed class HdrToneMappingPipelineTests
             ]
         };
 
-        var cross = LiquidGlassVideoFrameService.ResolveGpuProfile(env, GpuPreference.HighPerformance, false, 3840, dGpu, 3840, displayAdapterLuid: 0x2222UL);
+        var cross = LumenVideoFrameService.ResolveGpuProfile(env, GpuPreference.HighPerformance, false, 3840, dGpu, 3840, displayAdapterLuid: 0x2222UL);
         Assert.IsTrue(cross.IsCrossAdapterCopy);
         Assert.AreEqual(3840, cross.MaxCaptureWidth);
     }
@@ -533,7 +533,7 @@ public sealed class HdrToneMappingPipelineTests
         Assert.IsNotNull(dir, "Project root must be located.");
 
         string presenterCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "FrameServerPresenterController.cs"));
-        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LiquidGlassVideoFrameService.cs"));
+        string frameServiceCs = File.ReadAllText(Path.Combine(dir.FullName, "Services", "Display", "LumenVideoFrameService.cs"));
         string settingsXaml = File.ReadAllText(Path.Combine(dir.FullName, "Pages", "SettingsPage.xaml"));
         string hdrVmCs = File.ReadAllText(Path.Combine(dir.FullName, "ViewModels", "Settings", "VideoHdrSettingsViewModel.cs"));
 
@@ -545,7 +545,7 @@ public sealed class HdrToneMappingPipelineTests
         Assert.IsTrue(frameServiceCs.Contains("_videoFrostedToneMapEffect") &&
                       frameServiceCs.Contains("ComputeOptimalCaptureWidth") &&
                       frameServiceCs.Contains("RequiresToneMappingShaderOutsideGlass"),
-            "LiquidGlassVideoFrameService must apply shader tone-mapping to frosted glass and optimize capture dimensions.");
+            "LumenVideoFrameService must apply shader tone-mapping to frosted glass and optimize capture dimensions.");
 
         Assert.IsTrue(settingsXaml.Contains("ActiveVideoPipelineSummary") &&
                       hdrVmCs.Contains("DescribeActiveVideoPipeline"),
@@ -569,5 +569,72 @@ public sealed class HdrToneMappingPipelineTests
         Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("HEVC", mpeg2Profile: 2, transferFunction: 15, videoPrimaries: 9));
         Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding("DOLBY_VISION", mpeg2Profile: null, transferFunction: null, videoPrimaries: null));
         Assert.IsFalse(HdrPipelineService.IsConfirmed8BitSdrAvcEncoding(null, mpeg2Profile: null, transferFunction: null, videoPrimaries: null));
+    }
+
+    [TestMethod]
+    public void DescribeFullscreenSchemePipeline_ReportsNativeForTransparentAndGpuShaderForOverrides()
+    {
+        var dm = new Moq.Mock<IDisplayManager>();
+        dm.Setup(m => m.IsHdrActive).Returns(false);
+        dm.Setup(m => m.IsHdrStreamingCapableOnly).Returns(true);
+        dm.Setup(m => m.CanStreamHdr).Returns(true);
+        dm.Setup(m => m.IsWcgActive).Returns(false);
+        dm.Setup(m => m.MaxLuminanceInNits).Returns(300f);
+        dm.Setup(m => m.SdrWhiteLevelInNits).Returns(80f);
+
+        var hdrContent = new Moq.Mock<IHdrPipelineService>();
+        hdrContent.Setup(h => h.ContentFormatLabel).Returns("HDR10");
+
+        var settings = new AppSettings
+        {
+            HdrMode = HdrMode.Auto,
+            ToneMappingMode = ToneMappingMode.DisplayAdaptive,
+            ColorBlindMode = ColorBlindMode.Off
+        };
+
+        string transparentDesc = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            settings, dm.Object, hdrContent.Object, FullscreenControlsScheme.Transparent);
+        Assert.IsTrue(transparentDesc.StartsWith("Native •", StringComparison.Ordinal), $"Expected Native prefix, got: {transparentDesc}");
+        Assert.IsFalse(transparentDesc.Contains("MPO", StringComparison.OrdinalIgnoreCase), $"Unexpected MPO label: {transparentDesc}");
+
+        string acrylicDesc = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            settings, dm.Object, hdrContent.Object, FullscreenControlsScheme.Acrylic);
+        Assert.IsTrue(acrylicDesc.StartsWith("GPU ", StringComparison.Ordinal), $"Expected GPU shader for Acrylic, got: {acrylicDesc}");
+        Assert.IsTrue(acrylicDesc.Contains("Native EDR", StringComparison.Ordinal), $"Expected Native EDR hint, got: {acrylicDesc}");
+        Assert.IsFalse(acrylicDesc.Contains("Acrylic blur", StringComparison.OrdinalIgnoreCase), $"Unexpected fallback suffix: {acrylicDesc}");
+
+        string lumenDesc = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            settings, dm.Object, hdrContent.Object, FullscreenControlsScheme.Lumen);
+        Assert.IsTrue(lumenDesc.StartsWith("GPU ", StringComparison.Ordinal), $"Expected GPU shader for Lumen, got: {lumenDesc}");
+
+        settings.ColorBlindMode = ColorBlindMode.Protanopia;
+        string cbDesc = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            settings, dm.Object, hdrContent.Object, FullscreenControlsScheme.Transparent);
+        Assert.IsTrue(cbDesc.StartsWith("GPU ", StringComparison.Ordinal), $"Expected GPU shader for ColorBlindMode, got: {cbDesc}");
+
+        settings.ColorBlindMode = ColorBlindMode.Off;
+        settings.HdrMode = HdrMode.ForceSdr;
+        string forceSdrDesc = HdrToneMappingCoordinator.DescribeFullscreenSchemePipeline(
+            settings, dm.Object, hdrContent.Object, FullscreenControlsScheme.Transparent);
+        Assert.IsTrue(forceSdrDesc.Contains("Forced SDR", StringComparison.Ordinal), $"Expected Forced SDR label, got: {forceSdrDesc}");
+    }
+
+    [TestMethod]
+    public void ShouldCaptureHdrFloat_RequiresActiveHdrScRgbSwapChain()
+    {
+        // StandardSdr / ForceSdr (non-scRGB swapchain) must capture BGRA8 so MF handles DolbyVision/HDR->sRGB accurately
+        Assert.IsFalse(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: false, frameServerNeeded: true, swapChainUsesHdrScRgb: false, isHdrRelevant: true, fp16Supported: true));
+        // Active HDR/WCG scRGB swapchain keeps FP16 capture when supported and not rejected
+        Assert.IsTrue(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: false, frameServerNeeded: true, swapChainUsesHdrScRgb: true, isHdrRelevant: true, fp16Supported: true));
+        Assert.IsFalse(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: true, frameServerNeeded: true, swapChainUsesHdrScRgb: true, isHdrRelevant: true, fp16Supported: true));
+        Assert.IsFalse(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: false, frameServerNeeded: false, swapChainUsesHdrScRgb: true, isHdrRelevant: true, fp16Supported: true));
+        Assert.IsFalse(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: false, frameServerNeeded: true, swapChainUsesHdrScRgb: true, isHdrRelevant: false, fp16Supported: true));
+        Assert.IsFalse(LumenVideoFrameService.ShouldCaptureHdrFloat(
+            fp16RejectedForTrack: false, frameServerNeeded: true, swapChainUsesHdrScRgb: true, isHdrRelevant: true, fp16Supported: false));
     }
 }

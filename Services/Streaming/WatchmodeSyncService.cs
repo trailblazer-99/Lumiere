@@ -294,7 +294,7 @@ namespace LumiereMediaPlayer.Services.Streaming
 
             libraryModified = true;
 
-            var dispatcher = App.MainDispatcher ?? App.MainWindowInstance?.DispatcherQueue;
+            var dispatcher = App.MainDispatcher;
             if (dispatcher != null && !dispatcher.HasThreadAccess)
             {
                 dispatcher.TryEnqueue(() =>

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models;
 using LumiereMediaPlayer.Services.Streaming;
+using LumiereMediaPlayer.Services.Diagnostics;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -104,7 +105,7 @@ internal sealed class FrameServerModeSwitchCoordinator
         }
         catch (Exception ex)
         {
-            AntiGravityLogger.Log($"[RebindMpoVideoSurface] Handled: {ex.Message}");
+            LumiereDiagnosticsLogger.Log($"[RebindMpoVideoSurface] Handled: {ex.Message}");
         }
     }
 
@@ -120,10 +121,10 @@ internal sealed class FrameServerModeSwitchCoordinator
                 _host.SetSwitchingControlsIndicatorVisible(true);
             }
         }
-        catch { }
+        catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
     }
 
-    internal async Task ApplyLiquidGlassRefractionPreferenceAsync(bool enabled, bool refreshUiTheming = true)
+    internal async Task ApplyLumenRefractionPreferenceAsync(bool enabled, bool refreshUiTheming = true)
     {
         var session = _host.GetSession();
         if (!refreshUiTheming)
@@ -132,12 +133,12 @@ internal sealed class FrameServerModeSwitchCoordinator
             {
                 if (session != null)
                 {
-                    await session.ApplyLiquidGlassRefractionModeAsync(enabled);
+                    await session.ApplyLumenRefractionModeAsync(enabled);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[ApplyLiquidGlassRefractionPreferenceAsync] Handled: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[ApplyLumenRefractionPreferenceAsync] Handled: {ex.Message}");
             }
 
             _host.SyncFrameServerVideoSurface();
@@ -158,18 +159,18 @@ internal sealed class FrameServerModeSwitchCoordinator
             {
                 if (session != null)
                 {
-                    await session.ApplyLiquidGlassRefractionModeAsync(enabled);
+                    await session.ApplyLumenRefractionModeAsync(enabled);
                 }
             }
             catch (Exception ex)
             {
-                AntiGravityLogger.Log($"[ApplyLiquidGlassRefractionPreferenceAsync] Handled: {ex.Message}");
+                LumiereDiagnosticsLogger.Log($"[ApplyLumenRefractionPreferenceAsync] Handled: {ex.Message}");
             }
 
             _host.SyncFrameServerVideoSurface();
             if (enabled)
             {
-                LiquidGlassVideoFrameService.Instance.PrewarmCurrentFullscreenFrostedFrame();
+                LumenVideoFrameService.Instance.PrewarmCurrentFullscreenFrostedFrame();
             }
             return;
         }
@@ -197,7 +198,7 @@ internal sealed class FrameServerModeSwitchCoordinator
 
         _host.SyncFrameServerVideoSurface();
 
-        var frameService = LiquidGlassVideoFrameService.Instance;
+        var frameService = LumenVideoFrameService.Instance;
         if (!frameService.HasReadyPresenterFrame || frameService.FrameVersion <= initialFrameVersion)
         {
             var readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -263,7 +264,7 @@ internal sealed class FrameServerModeSwitchCoordinator
         long? preallocatedGen = null)
     {
         long switchGen = preallocatedGen ?? Interlocked.Increment(ref _schemeSwitchGeneration);
-        long initialFrameVersion = LiquidGlassVideoFrameService.Instance.FrameVersion;
+        long initialFrameVersion = LumenVideoFrameService.Instance.FrameVersion;
         long freezeGen = 0;
         IMediaPlaybackSource? preparedSource = null;
 
@@ -388,7 +389,7 @@ internal sealed class FrameServerModeSwitchCoordinator
             }
 
             bool wasPlaying = false;
-            try { wasPlaying = session.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch { }
+            try { wasPlaying = session.MediaPlayer?.PlaybackSession?.PlaybackState == MediaPlaybackState.Playing; } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
 
             var sourceToCommit = preparedSource;
             preparedSource = null;
@@ -418,14 +419,14 @@ internal sealed class FrameServerModeSwitchCoordinator
                 _host.TryRunHdrPipelineOnFullscreenPlayer();
                 if (targetFrameServer)
                 {
-                    LiquidGlassVideoFrameService.Instance.PrewarmCurrentFullscreenFrostedFrame();
+                    LumenVideoFrameService.Instance.PrewarmCurrentFullscreenFrostedFrame();
                 }
             }
         }
         catch (Exception ex)
         {
             session.DiscardPreparedSource(ref preparedSource);
-            AntiGravityLogger.Log($"[ExecuteBridgedModeSwitchAsync] Live switch handled: {ex.Message}");
+            LumiereDiagnosticsLogger.Log($"[ExecuteBridgedModeSwitchAsync] Live switch handled: {ex.Message}");
             if (freezeGen != 0 && freezeGen == _host.GetTransitionFreezeGeneration())
             {
                 _host.DisposeTransitionFreezeResources(true);

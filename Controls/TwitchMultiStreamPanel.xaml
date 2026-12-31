@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="LumiereMediaPlayer.Controls.TwitchMultiStreamPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    SizeChanged="OnControlSizeChanged">
+
+    <Grid RowSpacing="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Non-overlapping guard banner if viewport falls below >= 400x300 per tile -->
+        <Border
+            x:Name="SizeGuardBanner"
+            Grid.Row="0"
+            Visibility="Collapsed"
+            Margin="8,8,8,0"
+            Padding="10,6"
+            CornerRadius="10"
+            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="SizeGuardText"
+                    Text="Widen the window so each Twitch player keeps at least 400×300 px unobstructed."
+                    Style="{StaticResource CaptionTextStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Button
+                    Grid.Column="1"
+                    Content="Single view"
+                    Height="26"
+                    Padding="10,0"
+                    CornerRadius="8"
+                    AutomationProperties.Name="Return to single stream view"
+                    Click="OnReturnSingleClick" />
+            </Grid>
+        </Border>
+
+        <!-- Dynamic 2-Up / 4-Up grid of official TwitchEmbedPlayerControls (header strictly above each embed) -->
+        <Grid x:Name="TilesGrid" Grid.Row="1" ColumnSpacing="6" RowSpacing="6" />
+    </Grid>
+</UserControl>

@@ -30,8 +30,8 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
                 // Safely clean up any existing controller before creating a new one
                 if (_acrylicController != null)
                 {
-                    try { _acrylicController.RemoveSystemBackdropTarget(connectedTarget); } catch { }
-                    try { _acrylicController.Dispose(); } catch { }
+                    try { _acrylicController.RemoveSystemBackdropTarget(connectedTarget); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
+                    try { _acrylicController.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
                     _acrylicController = null;
                 }
 
@@ -142,14 +142,14 @@ public sealed class CustomAcrylicBackdrop : SystemBackdrop
                     {
                         _acrylicController.RemoveSystemBackdropTarget(disconnectedTarget);
                     }
-                    catch { }
+                    catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
                 }
 
                 try
                 {
                     _acrylicController.Dispose();
                 }
-                catch { }
+                catch (Exception swEx) { ExceptionTelemetry.LogSwallowed(swEx); }
 
                 _acrylicController = null;
             }

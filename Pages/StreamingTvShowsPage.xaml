@@ -10,6 +10,7 @@
     xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     Loaded="OnPageLoaded">
 
+    <Grid x:Name="PageGlassUnderlayHost">
     <Grid x:Name="PageContent" Margin="{StaticResource PageContentMargin}" Opacity="1">
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="PageLayoutStates">
@@ -545,6 +546,7 @@
             </Grid>
         </PivotItem>
         </Pivot>
+    </Grid>
     </Grid>
 </Page>
 
