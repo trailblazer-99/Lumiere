@@ -14,7 +14,6 @@ namespace LumiereMediaPlayer.Controls;
 
 public sealed partial class YouTubeShortsPanel : UserControl
 {
-    private static readonly SolidColorBrush WhiteFgBrush = new(Colors.White);
     private YouTubeViewModel? _viewModel;
     private IntPtr _hostHwnd;
     private string? _loadedShortVideoId;
@@ -115,7 +114,14 @@ public sealed partial class YouTubeShortsPanel : UserControl
         }
     }
 
-    public void UpdateTheme(bool isDark) => ShortsEmbedPlayer.UpdateTheme(isDark);
+    public void UpdateTheme(bool isDark)
+    {
+        RequestedTheme = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? ElementTheme.Default
+            : (isDark ? ElementTheme.Dark : ElementTheme.Light);
+        ShortsEmbedPlayer.UpdateTheme(isDark);
+        SyncShortRatingUi();
+    }
 
     public void Pause() => _ = ShortsEmbedPlayer.PauseAsync();
 
@@ -140,9 +146,9 @@ public sealed partial class YouTubeShortsPanel : UserControl
 
     public void AdjustHeight(double availableHeight)
     {
-        if (availableHeight < 260) return;
-        double h = Math.Clamp(availableHeight - 36, 360, 680);
-        double w = Math.Clamp(Math.Round(h * 9.0 / 16.0), 240, 390);
+        if (availableHeight < 220) return;
+        double h = Math.Clamp(availableHeight - 36, 202, 680);
+        double w = Math.Clamp(Math.Round(h * 9.0 / 16.0), 202, 390);
         ShortsPlayerBorder.Height = h;
         ShortsPlayerBorder.Width = w;
     }
@@ -174,6 +180,7 @@ public sealed partial class YouTubeShortsPanel : UserControl
     {
         bool saved = _viewModel?.LocalWatchLater.Any(w => string.Equals(w.Id, v.Id, StringComparison.Ordinal)) == true;
         ShortSaveBtn.Content = saved ? "Saved" : "Save to Watch Later";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShortSaveBtn, saved ? "Saved to Watch Later — remove" : "Save Short to Watch Later");
     }
 
     public void SyncShortRatingUi()
@@ -181,17 +188,43 @@ public sealed partial class YouTubeShortsPanel : UserControl
         bool show = _viewModel != null && _viewModel.IsSignedIn && _viewModel.HasWriteScope && _viewModel.CurrentShortVideo != null;
         ShortRateRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show || _viewModel == null) return;
-        Brush accentBg = (Brush)Resources["YouTubeBrandBrush"];
-        Brush neutralBg = (Brush)Resources["YouTubeTrackSurfaceBrush"];
-        Brush normalFg = Resources.TryGetValue("TextFillColorPrimaryBrush", out object? fg) && fg is Brush fb
-            ? fb
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
         bool liked = string.Equals(_viewModel.CurrentShortRating, "like", StringComparison.OrdinalIgnoreCase);
         bool disliked = string.Equals(_viewModel.CurrentShortRating, "dislike", StringComparison.OrdinalIgnoreCase);
-        ShortLikeBtn.Background = liked ? accentBg : neutralBg;
-        ShortLikeBtn.Foreground = liked ? WhiteFgBrush : normalFg;
-        ShortDislikeBtn.Background = disliked ? accentBg : neutralBg;
-        ShortDislikeBtn.Foreground = disliked ? WhiteFgBrush : normalFg;
+        ApplyRatingButtonState(ShortLikeBtn, liked, "Like Short", "Liked Short — remove like");
+        ApplyRatingButtonState(ShortDislikeBtn, disliked, "Dislike Short", "Disliked Short — remove dislike");
+    }
+
+    private void ApplyRatingButtonState(Button btn, bool active, string inactiveName, string activeName)
+    {
+        if (active)
+        {
+            btn.Background = ResolveScopedBrush("YouTubeBrandBrush");
+            btn.Foreground = ResolveScopedBrush("YouTubeBrandForegroundBrush");
+            btn.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            btn.ClearValue(Control.BackgroundProperty);
+            btn.ClearValue(Control.ForegroundProperty);
+            btn.ClearValue(Control.BorderThicknessProperty);
+        }
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, active ? activeName : inactiveName);
+    }
+
+    private Brush? ResolveScopedBrush(string key)
+    {
+        string dictKey = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? "HighContrast"
+            : (ActualTheme == ElementTheme.Light ? "Light" : "Default");
+        if (Resources.MergedDictionaries.Count > 0 &&
+            Resources.MergedDictionaries[0].ThemeDictionaries.TryGetValue(dictKey, out object? dictObj) &&
+            dictObj is ResourceDictionary dict &&
+            dict.TryGetValue(key, out object? val) &&
+            val is Brush b)
+        {
+            return b;
+        }
+        return Resources.TryGetValue(key, out object? fallback) && fallback is Brush fb ? fb : null;
     }
 
     private async void OnLikeClick(object sender, RoutedEventArgs e)

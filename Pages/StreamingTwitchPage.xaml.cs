@@ -47,6 +47,22 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     private readonly TwitchViewModel _viewModel;
     private readonly LumenPageSceneHost _sceneHost;
     private readonly UISettings _uiSettings = new();
+    private readonly AccessibilitySettings _accessibilitySettings = new();
+    private WeakReference<Control>? _focusBeforeSettings;
+    private WeakReference<Control>? _focusBeforeFullscreen;
+    private WeakReference<Control>? _focusBeforePip;
+    private readonly SolidColorBrush _lumenHeaderBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenTrackBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenCardBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenCardHoverBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenChipBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenRailBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenChatBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenWatchSheetBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _lumenBorderBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly SolidColorBrush _inactivePillTextMutable = new(Color.FromArgb(228, 255, 255, 255));
+    private readonly SolidColorBrush _inactiveChipBgMutable = new(Color.FromArgb(36, 255, 255, 255));
+    private readonly SolidColorBrush _inactiveChipFgMutable = new(Color.FromArgb(220, 255, 255, 255));
     private StreamingWebViewHost? _webHost;
     private Microsoft.UI.Windowing.AppWindow? _appWindow;
     private static TwitchPipWindow? s_activePipWindow;
@@ -123,7 +139,14 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     private Storyboard? _subNavPillStoryboard;
     private bool _eventsHooked;
 
-    private bool IsNarrowLayout => ActualWidth > 0 && ActualWidth < 860;
+    private bool IsNarrowLayout
+    {
+        get
+        {
+            double w = XamlRoot?.Size.Width ?? ActualWidth;
+            return w > 0 && w < 860;
+        }
+    }
 
     public TwitchViewModel ViewModel => _viewModel;
 
@@ -471,6 +494,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
 
     public void SetFullscreenPresentation(bool isFullScreen)
     {
+        if (isFullScreen && !_isFullscreen && XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+        {
+            _focusBeforeFullscreen = new WeakReference<Control>(focused);
+        }
+        bool wasFullscreen = _isFullscreen;
         _isFullscreen = isFullScreen;
         PageContent.Margin = isFullScreen ? new Thickness(0) : new Thickness(0, 48, 0, 0);
         WebRoot.Margin = isFullScreen ? new Thickness(0) : new Thickness(0, 12, 0, 0);
@@ -497,6 +525,10 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         UpdateWatchGridMargins(hideChat);
         UpdateFollowedRailLayout();
         UpdateWatchPlayerAspectHeight();
+        if (!isFullScreen && wasFullscreen)
+        {
+            RestoreWeakFocus(ref _focusBeforeFullscreen);
+        }
     }
 
     private void UpdateWatchGridMargins(bool hideChat)
@@ -557,7 +589,20 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         {
             AppServices.Settings.SettingsChanged += _settingsChangedHandler;
         }
+        _accessibilitySettings.HighContrastChanged += OnHighContrastChanged;
+        LumenUiBackdropService.Instance.EnvironmentChanged += OnLumenEnvironmentChanged;
     }
+
+    private void OnHighContrastChanged(AccessibilitySettings sender, object args) =>
+        DispatcherQueue?.TryEnqueue(() => { if (!_isDisposed) ApplyTwitchBrandAccent(); });
+
+    private void OnLumenEnvironmentChanged() =>
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (_isDisposed) return;
+            ApplyTwitchBrandAccentIfChanged();
+            SyncLumenSceneHost();
+        });
 
     private void UnhookEvents()
     {
@@ -588,6 +633,8 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         {
             AppServices.Settings.SettingsChanged -= _settingsChangedHandler;
         }
+        _accessibilitySettings.HighContrastChanged -= OnHighContrastChanged;
+        LumenUiBackdropService.Instance.EnvironmentChanged -= OnLumenEnvironmentChanged;
     }
 
     private void HookChatPanelEvents(TwitchChatPanel panel)
@@ -631,7 +678,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         bool isHighContrast = LumenVideoFrameService.IsHighContrastActive || settings?.HighContrastMode == true;
         var key = settings == null
             ? (AppThemeBackdrop.Mica, LumenBackgroundMode.Acrylic, isHighContrast, AppThemeOption.Default, isDark)
-            : (settings.BackdropType, settings.LumenBackgroundMode, settings.HighContrastMode, settings.Theme, isDark);
+            : (settings.BackdropType, settings.LumenBackgroundMode, isHighContrast, settings.Theme, isDark);
         if (_lastThemeSnapshot == key) return;
         ApplyTwitchBrandAccent();
     }
@@ -639,6 +686,8 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     private void ApplyTwitchBrandAccent()
     {
         bool isDark = IsEffectiveDarkTheme();
+        AppSettings? settings = AppServices.Settings?.Current;
+        bool isHighContrast = LumenVideoFrameService.IsHighContrastActive || settings?.HighContrastMode == true;
         var basePalette = FresnelPaletteGenerator.FromBase(TwitchBrandColor);
         ThemeHelper.AccentPalette accentPalette = basePalette;
 
@@ -648,25 +697,47 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         Color textColor = isDark ? TwitchDarkTextColor : TwitchLightTextColor;
         Color softBg = isDark ? Color.FromArgb(46, 145, 70, 255) : Color.FromArgb(26, 145, 70, 255);
         Color softBorder = isDark ? Color.FromArgb(77, 145, 70, 255) : Color.FromArgb(51, 145, 70, 255);
-        AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "AccentTextFillColorPrimaryBrush", textColor);
-        AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "TwitchSoftBadgeFillBrush", softBg);
-        AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "TwitchBorderTintBrush", softBorder);
+        if (isHighContrast)
+        {
+            AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "AccentTextFillColorPrimaryBrush", Color.FromArgb(255, 255, 255, 255));
+            HeroIconWell.ClearValue(Border.BackgroundProperty);
+            HeroIconWell.ClearValue(Border.BorderBrushProperty);
+            ActivationCodeBorder.ClearValue(Border.BackgroundProperty);
+            ActivationCodeBorder.ClearValue(Border.BorderBrushProperty);
+        }
+        else
+        {
+            AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "AccentTextFillColorPrimaryBrush", textColor);
+            AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "TwitchSoftBadgeFillBrush", softBg);
+            AccentPaletteHelper.SetOrCreateBrush(PageRoot.Resources, "TwitchBorderTintBrush", softBorder);
 
-        HeroIconWell.Background = new SolidColorBrush(softBg);
-        HeroIconWell.BorderBrush = new SolidColorBrush(softBorder);
-        ActivationCodeBorder.Background = new SolidColorBrush(softBg);
-        ActivationCodeBorder.BorderBrush = new SolidColorBrush(softBorder);
+            HeroIconWell.Background = PageRoot.Resources["TwitchSoftBadgeFillBrush"] as Brush;
+            HeroIconWell.BorderBrush = PageRoot.Resources["TwitchBorderTintBrush"] as Brush;
+            ActivationCodeBorder.Background = PageRoot.Resources["TwitchSoftBadgeFillBrush"] as Brush;
+            ActivationCodeBorder.BorderBrush = PageRoot.Resources["TwitchBorderTintBrush"] as Brush;
+        }
 
         ApplyAdaptiveSurfaceBrushes(isDark);
 
-        _twitchAccentBrush = TwitchAccentStaticBrush;
-        _whiteBrush = WhiteStaticBrush;
+        _twitchAccentBrush = isHighContrast
+            ? (ResolveAppBrush("SystemColorHighlightColorBrush", TwitchBrandColor) as SolidColorBrush ?? TwitchAccentStaticBrush)
+            : TwitchAccentStaticBrush;
+        _whiteBrush = isHighContrast
+            ? (ResolveAppBrush("SystemColorHighlightTextColorBrush", Microsoft.UI.Colors.White) as SolidColorBrush ?? WhiteStaticBrush)
+            : WhiteStaticBrush;
         _transparentBrush = TransparentStaticBrush;
-        _inactivePillTextBrush = new SolidColorBrush(isDark ? Color.FromArgb(228, 255, 255, 255) : Color.FromArgb(228, 20, 20, 24));
+        _inactivePillTextMutable.Color = isDark ? Color.FromArgb(228, 255, 255, 255) : Color.FromArgb(228, 20, 20, 24);
+        _inactivePillTextBrush = isHighContrast
+            ? (ResolveAppBrush("SystemColorWindowTextColorBrush", Microsoft.UI.Colors.White) as SolidColorBrush ?? WhiteStaticBrush)
+            : _inactivePillTextMutable;
+        _inactiveChipBgMutable.Color = isDark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(26, 0, 0, 0);
         _inactiveChipBgBrush = PageRoot.Resources.TryGetValue("TwitchChipSurfaceBrush", out object? chipRes) && chipRes is SolidColorBrush chipScb
             ? chipScb
-            : new SolidColorBrush(isDark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(26, 0, 0, 0));
-        _inactiveChipFgBrush = new SolidColorBrush(isDark ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(220, 20, 20, 24));
+            : _inactiveChipBgMutable;
+        _inactiveChipFgMutable.Color = isDark ? Color.FromArgb(220, 255, 255, 255) : Color.FromArgb(220, 20, 20, 24);
+        _inactiveChipFgBrush = isHighContrast
+            ? (ResolveAppBrush("SystemColorButtonTextColorBrush", Microsoft.UI.Colors.White) as SolidColorBrush ?? WhiteStaticBrush)
+            : _inactiveChipFgMutable;
 
         UpdateModeToggleVisuals();
         UpdateSubNavVisuals();
@@ -682,7 +753,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         bool isHighContrast = LumenVideoFrameService.IsHighContrastActive || settings?.HighContrastMode == true;
         _lastThemeSnapshot = settings == null
             ? (AppThemeBackdrop.Mica, LumenBackgroundMode.Acrylic, isHighContrast, AppThemeOption.Default, isDark)
-            : (settings.BackdropType, settings.LumenBackgroundMode, settings.HighContrastMode, settings.Theme, isDark);
+            : (settings.BackdropType, settings.LumenBackgroundMode, isHighContrast, settings.Theme, isDark);
         bool isLumen = !isHighContrast && settings?.BackdropType == AppThemeBackdrop.Lumen;
         bool isLumenSolid = isLumen && settings?.LumenBackgroundMode == LumenBackgroundMode.Solid;
 
@@ -712,54 +783,63 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         {
             if (isLumenSolid)
             {
-                headerBg = new SolidColorBrush(isDark ? Color.FromArgb(64, 20, 20, 24) : Color.FromArgb(52, 255, 255, 255));
-                trackBg = new SolidColorBrush(isDark ? Color.FromArgb(88, 34, 34, 42) : Color.FromArgb(124, 255, 255, 255));
-                cardBg = new SolidColorBrush(isDark ? Color.FromArgb(112, 30, 30, 38) : Color.FromArgb(148, 255, 255, 255));
-                cardHoverBg = new SolidColorBrush(isDark ? Color.FromArgb(136, 40, 40, 50) : Color.FromArgb(182, 255, 255, 255));
-                chipBg = new SolidColorBrush(isDark ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0));
-                railBg = new SolidColorBrush(isDark ? Color.FromArgb(72, 22, 22, 28) : Color.FromArgb(80, 255, 255, 255));
-                chatBg = new SolidColorBrush(isDark ? Color.FromArgb(220, 28, 16, 48) : Color.FromArgb(216, 238, 228, 255));
-                watchSheetBg = new SolidColorBrush(isDark ? Color.FromArgb(216, 34, 16, 62) : Color.FromArgb(212, 228, 212, 255));
+                _lumenHeaderBrush.Color = isDark ? Color.FromArgb(64, 20, 20, 24) : Color.FromArgb(52, 255, 255, 255);
+                _lumenTrackBrush.Color = isDark ? Color.FromArgb(88, 34, 34, 42) : Color.FromArgb(124, 255, 255, 255);
+                _lumenCardBrush.Color = isDark ? Color.FromArgb(112, 30, 30, 38) : Color.FromArgb(148, 255, 255, 255);
+                _lumenCardHoverBrush.Color = isDark ? Color.FromArgb(136, 40, 40, 50) : Color.FromArgb(182, 255, 255, 255);
+                _lumenChipBrush.Color = isDark ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
+                _lumenRailBrush.Color = isDark ? Color.FromArgb(72, 22, 22, 28) : Color.FromArgb(80, 255, 255, 255);
+                _lumenChatBrush.Color = isDark ? Color.FromArgb(220, 28, 16, 48) : Color.FromArgb(216, 238, 228, 255);
+                _lumenWatchSheetBrush.Color = isDark ? Color.FromArgb(216, 34, 16, 62) : Color.FromArgb(212, 228, 212, 255);
             }
             else if (isDark)
             {
-                headerBg = new SolidColorBrush(Color.FromArgb(18, 16, 16, 20));
-                trackBg = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
-                cardBg = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
-                cardHoverBg = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
-                chipBg = new SolidColorBrush(Color.FromArgb(44, 255, 255, 255));
-                railBg = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
-                chatBg = new SolidColorBrush(Color.FromArgb(204, 30, 18, 51));
-                watchSheetBg = new SolidColorBrush(Color.FromArgb(196, 35, 16, 66));
+                _lumenHeaderBrush.Color = Color.FromArgb(18, 16, 16, 20);
+                _lumenTrackBrush.Color = Color.FromArgb(26, 255, 255, 255);
+                _lumenCardBrush.Color = Color.FromArgb(28, 255, 255, 255);
+                _lumenCardHoverBrush.Color = Color.FromArgb(46, 255, 255, 255);
+                _lumenChipBrush.Color = Color.FromArgb(44, 255, 255, 255);
+                _lumenRailBrush.Color = Color.FromArgb(18, 255, 255, 255);
+                _lumenChatBrush.Color = Color.FromArgb(204, 30, 18, 51);
+                _lumenWatchSheetBrush.Color = Color.FromArgb(196, 35, 16, 66);
             }
             else
             {
-                headerBg = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
-                trackBg = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
-                cardBg = new SolidColorBrush(Color.FromArgb(76, 255, 255, 255));
-                cardHoverBg = new SolidColorBrush(Color.FromArgb(112, 255, 255, 255));
-                chipBg = new SolidColorBrush(Color.FromArgb(26, 76, 29, 149));
-                railBg = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
-                chatBg = new SolidColorBrush(Color.FromArgb(200, 240, 231, 255));
-                watchSheetBg = new SolidColorBrush(Color.FromArgb(208, 228, 212, 255));
+                _lumenHeaderBrush.Color = Color.FromArgb(18, 255, 255, 255);
+                _lumenTrackBrush.Color = Color.FromArgb(46, 255, 255, 255);
+                _lumenCardBrush.Color = Color.FromArgb(76, 255, 255, 255);
+                _lumenCardHoverBrush.Color = Color.FromArgb(112, 255, 255, 255);
+                _lumenChipBrush.Color = Color.FromArgb(26, 76, 29, 149);
+                _lumenRailBrush.Color = Color.FromArgb(36, 255, 255, 255);
+                _lumenChatBrush.Color = Color.FromArgb(200, 240, 231, 255);
+                _lumenWatchSheetBrush.Color = Color.FromArgb(208, 228, 212, 255);
             }
+            _lumenBorderBrush.Color = isDark ? Color.FromArgb(72, 191, 148, 255) : Color.FromArgb(68, 145, 70, 255);
 
-            surfaceBorder = isDark
-                ? new SolidColorBrush(Color.FromArgb(72, 191, 148, 255))
-                : new SolidColorBrush(Color.FromArgb(68, 145, 70, 255));
+            headerBg = _lumenHeaderBrush;
+            trackBg = _lumenTrackBrush;
+            cardBg = _lumenCardBrush;
+            cardHoverBg = _lumenCardHoverBrush;
+            chipBg = _lumenChipBrush;
+            railBg = _lumenRailBrush;
+            chatBg = _lumenChatBrush;
+            watchSheetBg = _lumenWatchSheetBrush;
+            surfaceBorder = _lumenBorderBrush;
         }
         else
         {
-            // Non-Lumen (Mica, MicaAlt, Acrylic, Solid, BackdropStudio): match active app surfaces with subtle Twitch-purple sheet harmony.
+            // Non-Lumen (Mica, MicaAlt, Acrylic, Solid, BackdropStudio): reuse cached mutable brushes for subtle purple sheet washes.
             cardBg = ResolveAppBrush("CardBackgroundFillColorDefaultBrush", isDark ? Color.FromArgb(212, 46, 46, 53) : Color.FromArgb(255, 255, 255, 255));
             cardHoverBg = ResolveAppBrush("CardBackgroundFillColorSecondaryBrush", isDark ? Color.FromArgb(196, 38, 38, 44) : Color.FromArgb(236, 245, 246, 250));
             trackBg = ResolveAppBrush("ControlFillColorDefaultBrush", isDark ? Color.FromArgb(220, 56, 56, 64) : Color.FromArgb(255, 248, 249, 252));
             chipBg = ResolveAppBrush("ControlFillColorSecondaryBrush", isDark ? Color.FromArgb(232, 66, 66, 75) : Color.FromArgb(255, 239, 241, 246));
             surfaceBorder = ResolveAppBrush("CardStrokeColorDefaultBrush", isDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0));
-            headerBg = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+            headerBg = TransparentStaticBrush;
             railBg = cardBg;
-            chatBg = new SolidColorBrush(isDark ? Color.FromArgb(218, 32, 20, 54) : Color.FromArgb(232, 240, 233, 255));
-            watchSheetBg = new SolidColorBrush(isDark ? Color.FromArgb(216, 35, 18, 62) : Color.FromArgb(228, 232, 220, 255));
+            _lumenChatBrush.Color = isDark ? Color.FromArgb(218, 32, 20, 54) : Color.FromArgb(232, 240, 233, 255);
+            _lumenWatchSheetBrush.Color = isDark ? Color.FromArgb(216, 35, 18, 62) : Color.FromArgb(228, 232, 220, 255);
+            chatBg = _lumenChatBrush;
+            watchSheetBg = _lumenWatchSheetBrush;
         }
 
         PageRoot.Resources["TwitchHeaderSurfaceBrush"] = headerBg;
@@ -790,32 +870,52 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
 
     private void ApplyTwitchTintedSectionsTheme(bool isHighContrast)
     {
-        ElementTheme targetTheme = isHighContrast ? ElementTheme.Default : ElementTheme.Dark;
+        // Option A: remove forced RequestedTheme="Dark" locks; let ThemeDictionaries drive Light/Dark/HighContrast cleanly.
         Brush hcBg = ResolveAppBrush("SystemControlBackgroundChromeMediumBrush", Color.FromArgb(255, 0, 0, 0));
         Brush hcBorder = ResolveAppBrush("SystemControlForegroundBaseHighBrush", Color.FromArgb(255, 255, 255, 255));
-        Brush bg = isHighContrast ? hcBg : TintedSectionBgBrush;
-        Brush border = isHighContrast ? hcBorder : TintedSectionBorderBrush;
 
-        TwitchTintedSectionFilters.RequestedTheme = targetTheme;
-        TwitchTintedSectionFilters.Background = bg;
-        TwitchTintedSectionFilters.BorderBrush = border;
-        TwitchTintedSectionFiltersFooter.RequestedTheme = targetTheme;
-        FlyoutModeBadgeBorder.RequestedTheme = targetTheme;
-        FlyoutModeBadgeBorder.Background = bg;
-        FlyoutModeBadgeBorder.BorderBrush = border;
-        TwitchTintedSectionMetrics.RequestedTheme = targetTheme;
-        TwitchTintedSectionMetrics.Background = bg;
-        TwitchTintedSectionMetrics.BorderBrush = border;
-        TwitchTintedSectionAccount.RequestedTheme = targetTheme;
-        TwitchTintedSectionAccount.Background = bg;
-        TwitchTintedSectionAccount.BorderBrush = border;
+        foreach (Border section in new[] { TwitchTintedSectionFilters, FlyoutModeBadgeBorder, TwitchTintedSectionMetrics, TwitchTintedSectionAccount })
+        {
+            section.RequestedTheme = ElementTheme.Default;
+            if (isHighContrast)
+            {
+                section.Background = hcBg;
+                section.BorderBrush = hcBorder;
+            }
+            else
+            {
+                section.ClearValue(Border.BackgroundProperty);
+                section.ClearValue(Border.BorderBrushProperty);
+            }
+        }
+        TwitchTintedSectionFiltersFooter.RequestedTheme = ElementTheme.Default;
 
         NativeChatPanel.ApplyTintedSectionHighContrast(isHighContrast, hcBg, hcBorder);
         WebDockedChatPanel.ApplyTintedSectionHighContrast(isHighContrast, hcBg, hcBorder);
     }
 
-    private static Brush ResolveAppBrush(string key, Color fallback)
+    private Brush ResolveAppBrush(string key, Color fallback)
     {
+        ElementTheme effective = ThemeHelper.GetEffectiveElementTheme();
+        string dictKey = LumenVideoFrameService.IsHighContrastActive
+            ? "HighContrast"
+            : (effective == ElementTheme.Light ? "Light" : "Default");
+        if (PageRoot?.Resources?.ThemeDictionaries != null &&
+            PageRoot.Resources.ThemeDictionaries.TryGetValue(dictKey, out object? localDictObj) &&
+            localDictObj is ResourceDictionary localDict &&
+            localDict.TryGetValue(key, out object? localVal) &&
+            localVal is Brush localBrush)
+        {
+            return localBrush;
+        }
+        if (Application.Current?.Resources?.ThemeDictionaries != null &&
+            Application.Current.Resources.ThemeDictionaries.TryGetValue(dictKey, out object? appDictObj) &&
+            appDictObj is ResourceDictionary appDict &&
+            appDict.TryGetValue(key, out object? appVal) &&
+            appVal is Brush appBrush)
+        {
+            return appBrush;
+        }
         if (Application.Current?.Resources != null &&
             Application.Current.Resources.TryGetValue(key, out object? val) &&
             val is Brush brush)
@@ -1519,7 +1619,9 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         WatchPinIcon.Foreground = _viewModel.WatchIsPinned
             ? _twitchAccentBrush
             : ResolveAppBrush("TextFillColorPrimaryBrush", Color.FromArgb(255, 255, 255, 255));
-        ToolTipService.SetToolTip(WatchPinBtn, _viewModel.WatchIsPinned ? "Unpin streamer" : "Pin streamer to top");
+        string pinLabel = _viewModel.WatchIsPinned ? "Unpin streamer" : "Pin streamer to top";
+        ToolTipService.SetToolTip(WatchPinBtn, pinLabel);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WatchPinBtn, pinLabel);
         WatchMuteAlertsMenuItem.Text = _viewModel.WatchIsNotificationMuted ? "Unmute go-live alerts" : "Mute go-live alerts";
 
         bool hasFollowText = _viewModel.IsWatchChannelView && !string.IsNullOrWhiteSpace(_viewModel.WatchFollowRelationshipText);
@@ -1576,7 +1678,9 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         double chatW = NativeChatHost.Visibility == Visibility.Visible ? NativeChatColumn.Width.Value : 0.0;
         double playerMarginX = NativePlayerColumnGrid.Margin.Left + NativePlayerColumnGrid.Margin.Right;
         double playerColW = Math.Max(400.0, ActualWidth - railW - chatW - playerMarginX);
-        double availableH = Math.Max(300.0, ActualHeight - 96.0 - 36.0); // 48 titlebar + 48 header + 12 top + 12 gap + 12 bottom
+        double headerH = TwitchHeaderBar.ActualHeight > 0 ? TwitchHeaderBar.ActualHeight : 48.0;
+        double infoH = TwitchInfoBar.IsOpen ? TwitchInfoBar.ActualHeight + 12.0 : 0.0;
+        double availableH = Math.Max(300.0, ActualHeight - 48.0 - headerH - infoH - 36.0);
         double ideal16x9H = playerColW * 9.0 / 16.0;
         double desiredMetaH = _viewModel.IsWatchChannelView ? 336.0 : 140.0;
         double maxPlayerH = Math.Max(300.0, availableH - 120.0);
@@ -1685,6 +1789,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             return;
         }
 
+        double currentX = transform.X;
         double targetX = origin.X;
         double targetWidth = target.ActualWidth;
         bool reduceMotion = AppServices.Settings?.Current?.ReduceMotion == true || !_uiSettings.AnimationsEnabled;
@@ -1698,10 +1803,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             else _subNavPillStoryboard = null;
         }
 
+        transform.X = currentX;
+        thumb.Width = targetWidth;
         if (!animate || reduceMotion)
         {
             transform.X = targetX;
-            thumb.Width = targetWidth;
             return;
         }
 
@@ -1709,16 +1815,17 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         var duration = new Duration(TimeSpan.FromMilliseconds(180));
         var sb = new Storyboard();
 
-        var xAnim = new DoubleAnimation { To = targetX, Duration = duration, EasingFunction = ease };
+        // Compositor-only X animation (zero EnableDependentAnimation layout thrash per frame).
+        var xAnim = new DoubleAnimation { From = currentX, To = targetX, Duration = duration, EasingFunction = ease };
         Storyboard.SetTarget(xAnim, transform);
         Storyboard.SetTargetProperty(xAnim, "X");
 
-        var wAnim = new DoubleAnimation { To = targetWidth, Duration = duration, EasingFunction = ease, EnableDependentAnimation = true };
-        Storyboard.SetTarget(wAnim, thumb);
-        Storyboard.SetTargetProperty(wAnim, "Width");
-
         sb.Children.Add(xAnim);
-        sb.Children.Add(wAnim);
+        sb.Completed += (_, _) =>
+        {
+            if (isModeTrack && ReferenceEquals(_modePillStoryboard, sb)) _modePillStoryboard = null;
+            else if (!isModeTrack && ReferenceEquals(_subNavPillStoryboard, sb)) _subNavPillStoryboard = null;
+        };
         if (isModeTrack) _modePillStoryboard = sb;
         else _subNavPillStoryboard = sb;
         sb.Begin();
@@ -2022,11 +2129,57 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             SettingsClientIdBox.Text = value;
     }
 
-    // ── Context Menus (Right-click) ────────────────────────────────────────────
+    // ── Context Menus (Right-click, Touch hold, Shift+F10 / Menu key) ──────────
 
-    private void OnStreamCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void OnCardContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (sender is not Button { Tag: TwitchStreamItem item } btn) return;
+        if (sender is not Button btn) return;
+        Point? pt = args.TryGetPosition(btn, out Point p) ? p : null;
+        switch (btn.Tag)
+        {
+            case TwitchStreamItem item:
+                ShowStreamCardMenu(btn, item, pt);
+                args.Handled = true;
+                break;
+            case TwitchCategoryItem cat:
+                ShowCategoryCardMenu(btn, cat, pt);
+                args.Handled = true;
+                break;
+            case TwitchOfflineFollowedItem ch:
+                ShowOfflineFollowedMenu(btn, ch, pt);
+                args.Handled = true;
+                break;
+            case TwitchVodBookmark bm:
+                ShowBookmarkCardMenu(btn, bm, pt);
+                args.Handled = true;
+                break;
+            case TwitchChannelItem sch:
+                ShowSearchChannelMenu(btn, sch, pt);
+                args.Handled = true;
+                break;
+            case TwitchVideoItem vod:
+                ShowVideoCardMenu(btn, vod, pt);
+                args.Handled = true;
+                break;
+            case TwitchClipItem clip:
+                ShowClipCardMenu(btn, clip, pt);
+                args.Handled = true;
+                break;
+            case TwitchRecentWatchEntry entry:
+                ShowRecentWatchMenu(btn, entry, pt);
+                args.Handled = true;
+                break;
+        }
+    }
+
+    private static void ShowMenuAt(MenuFlyout menu, FrameworkElement target, Point? pt)
+    {
+        if (pt.HasValue) menu.ShowAt(target, pt.Value);
+        else menu.ShowAt(target);
+    }
+
+    private void ShowStreamCardMenu(Button btn, TwitchStreamItem item, Point? pt)
+    {
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = $"https://www.twitch.tv/{Uri.EscapeDataString(item.UserLogin)}";
 
@@ -2089,7 +2242,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             {
                 _viewModel.AddToMultiStream(item);
                 // Dispose single player before activating Multi-Stream so we never churn a hidden EmbedPlayer.
-                EmbedPlayer.DisposePlayer();
+                if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+            {
+                _focusBeforePip = new WeakReference<Control>(focused);
+            }
+            EmbedPlayer.DisposePlayer();
                 if (!_viewModel.IsWatchChannelView)
                 {
                     await _viewModel.OpenChannelAsync(item.UserLogin, item.UserName, item.Title, item.GameName, item.ViewerCount, item.UserId, true, item.BroadcasterAvatarUrl, item.StartedAt, item.Tags);
@@ -2114,13 +2271,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
-    private void OnCategoryCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowCategoryCardMenu(Button btn, TwitchCategoryItem cat, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchCategoryItem cat } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = TwitchUrlHelper.ToWebUrl(new TwitchRoute(TwitchRouteKind.Category, CategoryDisplayName: cat.Name));
 
@@ -2151,13 +2306,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
-    private void OnOfflineFollowedRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowOfflineFollowedMenu(Button btn, TwitchOfflineFollowedItem ch, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchOfflineFollowedItem ch } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = $"https://www.twitch.tv/{Uri.EscapeDataString(ch.BroadcasterLogin)}";
 
@@ -2204,8 +2357,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
     private void OnFollowedRailToggleClick(object sender, RoutedEventArgs e)
@@ -2227,15 +2379,13 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
-    private void OnBookmarkCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowBookmarkCardMenu(Button btn, TwitchVodBookmark bm, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchVodBookmark bm } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         var removeItem = new MenuFlyoutItem { Text = "Remove bookmark", Icon = new FontIcon { Glyph = "\uE74D" } };
         removeItem.Click += (_, _) => _viewModel.RemoveVodBookmark(bm.VideoId);
         menu.Items.Add(removeItem);
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
     private async void OnBookmarkCurrentVodClick(object sender, RoutedEventArgs e)
@@ -2271,6 +2421,10 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
                 }
             }
 
+            if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+            {
+                _focusBeforePip = new WeakReference<Control>(focused);
+            }
             EmbedPlayer.DisposePlayer();
             MultiStreamPanel.DisposeAll();
             _isPipActive = true;
@@ -2332,6 +2486,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
                     s_activePipWindow = null;
                 }
                 _isPipActive = false;
+                RestoreWeakFocus(ref _focusBeforePip);
                 if (_isDisposed) return;
                 UpdateWatchMetaAndChat();
                 if (route != null && _viewModel.IsWatchView && _viewModel.IsNativeMode &&
@@ -2388,6 +2543,10 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         bool isSplit = _viewModel.MultiStreamMode != TwitchMultiStreamMode.Single && _viewModel.MultiStreamSlots.Count >= 2;
         if (isSplit)
         {
+            if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+            {
+                _focusBeforePip = new WeakReference<Control>(focused);
+            }
             EmbedPlayer.DisposePlayer();
             EmbedPlayer.Visibility = Visibility.Collapsed;
             MultiStreamPanel.Visibility = Visibility.Visible;
@@ -2438,9 +2597,8 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }
 
-    private void OnSearchChannelRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowSearchChannelMenu(Button btn, TwitchChannelItem ch, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchChannelItem ch } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = $"https://www.twitch.tv/{Uri.EscapeDataString(ch.BroadcasterLogin)}";
 
@@ -2456,13 +2614,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
-    private void OnVideoCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowVideoCardMenu(Button btn, TwitchVideoItem vod, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchVideoItem vod } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = TwitchUrlHelper.ToWebUrl(new TwitchRoute(TwitchRouteKind.Video, VideoId: vod.Id));
 
@@ -2502,13 +2658,11 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
-    private void OnClipCardRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowClipCardMenu(Button btn, TwitchClipItem clip, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchClipItem clip } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         string webUrl = !string.IsNullOrWhiteSpace(clip.Url) ? clip.Url : TwitchUrlHelper.ToWebUrl(new TwitchRoute(TwitchRouteKind.Clip, ClipSlug: clip.Id));
 
@@ -2547,8 +2701,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         copyItem.Click += (_, _) => CopyToClipboard(webUrl);
         menu.Items.Add(copyItem);
 
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
     // ── WebView2 Layout Helper ─────────────────────────────────────────────────
@@ -2675,6 +2828,10 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             return;
         }
 
+        if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+        {
+            _focusBeforeSettings = new WeakReference<Control>(focused);
+        }
         _isSettingsOpen = true;
         SyncTwitchSettingsPage();
         SyncUiFromViewModel();
@@ -2684,13 +2841,53 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
 
     private void OnTwitchSettingsBackClick(object sender, RoutedEventArgs e) => CloseSettingsPage();
 
-    private void CloseSettingsPage()
+    private void CloseSettingsPage(bool resumeMedia = true)
     {
         if (!_isSettingsOpen) return;
         _isSettingsOpen = false;
         SyncUiFromViewModel();
-        ResumeMediaFromSettings();
+        if (resumeMedia)
+        {
+            ResumeMediaFromSettings();
+        }
         App.MainWindowInstance?.UpdateBackButtonState();
+        RestoreWeakFocus(ref _focusBeforeSettings);
+    }
+
+    private void RestoreWeakFocus(ref WeakReference<Control>? weakRef)
+    {
+        if (weakRef != null && weakRef.TryGetTarget(out Control? target))
+        {
+            weakRef = null;
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                try { if (!_isDisposed && target.IsLoaded) target.Focus(FocusState.Programmatic); }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            });
+        }
+    }
+
+    private void OnPillTrackKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is not Panel panel) return;
+        if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
+        var items = panel.Children.OfType<Control>().Where(c => c.Visibility == Visibility.Visible && c.IsEnabled).ToList();
+        if (items.Count == 0) return;
+        int current = items.FindIndex(c => c.FocusState != FocusState.Unfocused);
+        if (current < 0) current = 0;
+        int next = e.Key switch
+        {
+            VirtualKey.Left => (current - 1 + items.Count) % items.Count,
+            VirtualKey.Right => (current + 1) % items.Count,
+            VirtualKey.Home => 0,
+            VirtualKey.End => items.Count - 1,
+            _ => current
+        };
+        if (next != current || e.Key is VirtualKey.Home or VirtualKey.End)
+        {
+            items[next].Focus(FocusState.Keyboard);
+            e.Handled = true;
+        }
     }
 
     private void SyncTwitchSettingsPage()
@@ -3023,15 +3220,13 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
-    private void OnRecentWatchRightTapped(object sender, RightTappedRoutedEventArgs e)
+    private void ShowRecentWatchMenu(Button btn, TwitchRecentWatchEntry entry, Point? pt)
     {
-        if (sender is not Button { Tag: TwitchRecentWatchEntry entry } btn) return;
         MenuFlyout menu = CreateStyledMenu();
         var removeItem = new MenuFlyoutItem { Text = "Remove from Continue Watching", Icon = new FontIcon { Glyph = "\uE74D" } };
         removeItem.Click += (_, _) => _viewModel.RemoveRecentWatch(entry.TargetId);
         menu.Items.Add(removeItem);
-        menu.ShowAt(btn, e.GetPosition(btn));
-        e.Handled = true;
+        ShowMenuAt(menu, btn, pt);
     }
 
     private async void OnReauthUpgradeClick(object sender, RoutedEventArgs e)
@@ -3111,7 +3306,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             if (isCtrl && e.Key == VirtualKey.F && _viewModel.IsNativeMode)
             {
                 e.Handled = true;
-                _isSettingsOpen = false;
+                CloseSettingsPage(resumeMedia: false);
                 SetSearchBoxOpen(true);
                 if (!_viewModel.IsSearchView)
                 {
@@ -3136,9 +3331,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
                 e.Handled = true;
                 if (_isSettingsOpen)
                 {
-                    _isSettingsOpen = false;
-                    SyncUiFromViewModel();
-                    App.MainWindowInstance?.UpdateBackButtonState();
+                    CloseSettingsPage();
                 }
                 _viewModel.RequestModeSwitch(_viewModel.IsNativeMode ? TwitchViewMode.Web : TwitchViewMode.Native);
                 return;
@@ -3161,16 +3354,38 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             }
 
             object? focused = XamlRoot != null ? FocusManager.GetFocusedElement(XamlRoot) : null;
-            if (focused is TextBox or AutoSuggestBox or PasswordBox or RichEditBox)
+            if (focused is TextBox or AutoSuggestBox or PasswordBox or RichEditBox or ComboBox or Slider)
             {
-                if (e.Key == VirtualKey.Escape && ReferenceEquals(focused, TwitchSearchBox))
+                if (e.Key == VirtualKey.Escape && focused is DependencyObject focusedDep && IsInsideElement(focusedDep, TwitchSearchBox) && TwitchSearchBox.IsSuggestionListOpen)
                 {
+                    e.Handled = true;
                     TwitchSearchBox.IsSuggestionListOpen = false;
                 }
                 return;
             }
 
-            if (isCtrl || isAlt || !_viewModel.IsNativeMode)
+            if (e.Key == VirtualKey.Escape)
+            {
+                if (_isFullscreen)
+                {
+                    e.Handled = true;
+                    SetFullscreenPresentation(false);
+                    App.MainWindowInstance?.SetFullScreenMode(false);
+                    return;
+                }
+                if (_isSettingsOpen)
+                {
+                    e.Handled = true;
+                    CloseSettingsPage();
+                    return;
+                }
+            }
+
+            if (isCtrl || isAlt || isShift || !_viewModel.IsNativeMode)
+            {
+                return;
+            }
+            if (XamlRoot != null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
             {
                 return;
             }
@@ -3203,6 +3418,17 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+    }
+
+    private static bool IsInsideElement(DependencyObject node, DependencyObject ancestor)
+    {
+        DependencyObject? cur = node;
+        while (cur != null)
+        {
+            if (ReferenceEquals(cur, ancestor)) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     private void OnSearchBoxTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -3251,13 +3477,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     {
         if (_isSettingsOpen)
         {
-            if (_viewModel.IsNativeMode) CloseSettingsPage();
-            else
-            {
-                _isSettingsOpen = false;
-                SyncUiFromViewModel();
-                App.MainWindowInstance?.UpdateBackButtonState();
-            }
+            CloseSettingsPage(resumeMedia: _viewModel.IsNativeMode);
         }
         _viewModel.RequestModeSwitch(TwitchViewMode.Native);
     }
@@ -3266,32 +3486,26 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     {
         if (_isSettingsOpen)
         {
-            if (_viewModel.IsWebMode) CloseSettingsPage();
-            else
-            {
-                _isSettingsOpen = false;
-                SyncUiFromViewModel();
-                App.MainWindowInstance?.UpdateBackButtonState();
-            }
+            CloseSettingsPage(resumeMedia: _viewModel.IsWebMode);
         }
         _viewModel.RequestModeSwitch(TwitchViewMode.Web);
     }
 
     private async void OnNavLiveClick(object sender, RoutedEventArgs e)
     {
-        try { _isSettingsOpen = false; DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Live); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
+        try { CloseSettingsPage(resumeMedia: false); DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Live); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private async void OnNavFollowingClick(object sender, RoutedEventArgs e)
     {
-        try { _isSettingsOpen = false; DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Following); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
+        try { CloseSettingsPage(resumeMedia: false); DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Following); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
     private async void OnNavBrowseClick(object sender, RoutedEventArgs e)
     {
-        try { _isSettingsOpen = false; DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Browse); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
+        try { CloseSettingsPage(resumeMedia: false); DisposeActiveNativePlayers(); await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Browse); SyncUiFromViewModel(); SyncAutoRefreshTimer(); App.MainWindowInstance?.UpdateBackButtonState(); }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex); }
     }
 
@@ -3299,7 +3513,7 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
     {
         try
         {
-            _isSettingsOpen = false;
+            CloseSettingsPage(resumeMedia: false);
             DisposeActiveNativePlayers();
             SetSearchBoxOpen(true);
             await _viewModel.SelectNavSectionAsync(TwitchNativeViewKind.Search);
@@ -3592,7 +3806,65 @@ public sealed partial class StreamingTwitchPage : Page, IStreamingWebViewPage
                 _viewModel.SetHandoffNotice("Playback stats are available while a live stream or VOD is playing.");
                 return;
             }
-            _viewModel.SetHandoffNotice($"Player stats: {raw}");
+            if (XamlRoot == null)
+            {
+                _viewModel.SetHandoffNotice(raw);
+                return;
+            }
+
+            var grid = new Grid { ColumnSpacing = 24, RowSpacing = 8 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            int row = 0;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    foreach (System.Text.Json.JsonProperty prop in doc.RootElement.EnumerateObject())
+                    {
+                        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        var label = new TextBlock
+                        {
+                            Text = prop.Name,
+                            FontSize = 12,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Opacity = 0.72
+                        };
+                        var val = new TextBlock
+                        {
+                            Text = prop.Value.ToString(),
+                            FontSize = 12,
+                            TextWrapping = TextWrapping.Wrap
+                        };
+                        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(val, FontNumeralAlignment.Tabular);
+                        Grid.SetRow(label, row);
+                        Grid.SetColumn(label, 0);
+                        Grid.SetRow(val, row);
+                        Grid.SetColumn(val, 1);
+                        grid.Children.Add(label);
+                        grid.Children.Add(val);
+                        row++;
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var fallback = new TextBlock { Text = raw, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+                Grid.SetColumnSpan(fallback, 2);
+                grid.Children.Add(fallback);
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "Twitch Playback Stats",
+                Content = new ScrollViewer { MaxHeight = 360, Content = grid },
+                CloseButtonText = "Close",
+                RequestedTheme = ActualTheme
+            };
+            await dialog.ShowAsync();
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }

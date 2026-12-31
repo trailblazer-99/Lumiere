@@ -3,8 +3,8 @@ using System.Collections.ObjectModel;
 using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Models.Streaming;
 using LumiereMediaPlayer.ViewModels;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -14,7 +14,6 @@ namespace LumiereMediaPlayer.Controls;
 
 public sealed partial class YouTubeCommentsPanel : UserControl
 {
-    private static readonly SolidColorBrush WhiteFgBrush = new(Colors.White);
     private YouTubeViewModel? _viewModel;
 
     public YouTubeCommentsPanel()
@@ -61,17 +60,28 @@ public sealed partial class YouTubeCommentsPanel : UserControl
             CommentsNoticeText.Visibility = Visibility.Collapsed;
         }
 
-        Brush activeBg = (Brush)Resources["YouTubeBrandBrush"];
-        Brush normalBg = (Brush)Resources["YouTubeChipSurfaceBrush"];
-        Brush normalFg = Resources.TryGetValue("TextFillColorPrimaryBrush", out object? fg) && fg is Brush fb
-            ? fb
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        bool newest = _viewModel.CommentsNewestFirst;
+        SyncSortChipStyles();
+    }
 
-        SortTopBtn.Background = !newest ? activeBg : normalBg;
-        SortTopBtn.Foreground = !newest ? WhiteFgBrush : normalFg;
-        SortNewestBtn.Background = newest ? activeBg : normalBg;
-        SortNewestBtn.Foreground = newest ? WhiteFgBrush : normalFg;
+    public void UpdateTheme(bool isDark)
+    {
+        RequestedTheme = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? ElementTheme.Default
+            : (isDark ? ElementTheme.Dark : ElementTheme.Light);
+        SyncSortChipStyles();
+    }
+
+    private void SyncSortChipStyles()
+    {
+        bool newest = _viewModel?.CommentsNewestFirst == true;
+        ApplyChipState(SortTopBtn, !newest, "Sort comments by top");
+        ApplyChipState(SortNewestBtn, newest, "Sort comments by newest");
+    }
+
+    private void ApplyChipState(Microsoft.UI.Xaml.Controls.Primitives.ToggleButton btn, bool active, string baseName)
+    {
+        btn.IsChecked = active;
+        AutomationProperties.SetName(btn, active ? $"{baseName}, selected" : baseName);
     }
 
     private async void OnSortTopClick(object sender, RoutedEventArgs e)
@@ -113,13 +123,8 @@ public sealed partial class YouTubeCommentsPanel : UserControl
         {
             if (_viewModel == null || sender is not Button btn || btn.Tag is not YouTubeCommentItem comment) return;
             await _viewModel.LoadCommentRepliesAsync(comment);
-            // Refresh ItemsRepeater binding for the updated replies collection.
-            ObservableCollection<YouTubeCommentItem> items = _viewModel.Comments;
-            int idx = items.IndexOf(comment);
-            if (idx >= 0)
-            {
-                items[idx] = comment;
-            }
+            // YouTubeCommentItem raises INotifyPropertyChanged for Replies/IsExpanded,
+            // preserving the ItemsRepeater container and keyboard focus on the button.
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }

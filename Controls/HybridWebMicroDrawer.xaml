@@ -55,11 +55,19 @@
         HorizontalAlignment="Right"
         VerticalAlignment="Stretch"
         Margin="12"
-        CornerRadius="14"
+        CornerRadius="12"
         Background="{ThemeResource HybridDrawerSurfaceAcrylicBrush}"
         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
         BorderThickness="1"
-        Shadow="{x:Null}">
+        Translation="0,0,32"
+        AutomationProperties.Name="Web actions drawer"
+        KeyDown="OnDrawerKeyDown">
+        <Border.Shadow>
+            <ThemeShadow />
+        </Border.Shadow>
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="DrawerSlideTransform" X="0" />
+        </Border.RenderTransform>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="44" />
@@ -68,50 +76,54 @@
 
             <Border
                 Grid.Row="0"
-                CornerRadius="13,13,0,0"
+                CornerRadius="11,11,0,0"
                 Padding="12,0,8,0"
                 Background="{ThemeResource HybridDrawerTitleBarAcrylicBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1">
-                <Grid ColumnSpacing="6">
+                <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE774;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <FontIcon Glyph="&#xE774;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock
                             x:Name="DrawerTitleText"
                             Text="Web Actions"
-                            FontSize="12.5"
+                            Style="{StaticResource CaptionTextStyle}"
                             FontWeight="SemiBold"
                             MaxLines="1"
                             TextTrimming="CharacterEllipsis"
+                            AutomationProperties.HeadingLevel="Level2"
                             VerticalAlignment="Center" />
                     </StackPanel>
                     <Button
                         Grid.Column="1"
-                        Height="28"
-                        Padding="10,0"
-                        CornerRadius="8"
-                        FontSize="11.5"
+                        Height="32"
+                        MinHeight="32"
+                        Padding="12,0"
+                        CornerRadius="4"
+                        FontSize="12"
                         Content="Full Web"
                         VerticalAlignment="Center"
                         ToolTipService.ToolTip="Open this page in full Web mode"
                         AutomationProperties.Name="Open in full Web mode"
                         Click="OnPromoteFullWebClick" />
                     <Button
+                        x:Name="DrawerCloseButton"
                         Grid.Column="2"
-                        Width="30"
-                        Height="30"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Width="32"
+                        Height="32"
                         Padding="0"
-                        CornerRadius="8"
+                        CornerRadius="4"
                         VerticalAlignment="Center"
                         ToolTipService.ToolTip="Close drawer (Esc)"
                         AutomationProperties.Name="Close Web actions drawer"
                         Click="OnCloseClick">
-                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </Button>
                 </Grid>
             </Border>
@@ -120,20 +132,39 @@
                 <Grid x:Name="WebViewHostGrid" />
                 <Border
                     x:Name="DrawerLoadingOverlay"
-                    CornerRadius="0,0,13,13"
-                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    CornerRadius="0,0,11,11"
+                    Background="{ThemeResource HybridDrawerSurfaceAcrylicBrush}"
                     Visibility="Collapsed">
-                    <ProgressRing IsActive="True" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <ProgressRing
+                        IsActive="True"
+                        Width="28"
+                        Height="28"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Loading Web actions drawer" />
                 </Border>
                 <Border
                     x:Name="DrawerErrorOverlay"
-                    CornerRadius="0,0,13,13"
-                    Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    CornerRadius="0,0,11,11"
+                    Background="{ThemeResource HybridDrawerSurfaceAcrylicBrush}"
                     Visibility="Collapsed"
                     Padding="16">
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                        <TextBlock x:Name="DrawerErrorText" Text="Unable to load Web drawer." TextAlignment="Center" TextWrapping="Wrap" FontSize="12.5" />
-                        <Button Content="Retry" HorizontalAlignment="Center" Click="OnRetryClick" />
+                        <TextBlock
+                            x:Name="DrawerErrorText"
+                            Text="Unable to load Web drawer."
+                            TextAlignment="Center"
+                            TextWrapping="Wrap"
+                            Style="{StaticResource CaptionTextStyle}"
+                            AutomationProperties.LiveSetting="Assertive" />
+                        <Button
+                            Content="Retry"
+                            MinHeight="32"
+                            CornerRadius="4"
+                            HorizontalAlignment="Center"
+                            AutomationProperties.Name="Retry loading Web drawer"
+                            ToolTipService.ToolTip="Retry loading Web drawer"
+                            Click="OnRetryClick" />
                     </StackPanel>
                 </Border>
             </Grid>

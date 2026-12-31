@@ -10,6 +10,7 @@ namespace LumiereMediaPlayer.Controls;
 
 public sealed partial class YouTubeLiveChatPanel : UserControl
 {
+    private static readonly Windows.UI.ViewManagement.UISettings s_uiSettings = new();
     private YouTubeViewModel? _viewModel;
 
     public YouTubeLiveChatPanel()
@@ -48,7 +49,8 @@ public sealed partial class YouTubeLiveChatPanel : UserControl
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (_viewModel == null) return;
-                ChatScrollViewer.ChangeView(null, ChatScrollViewer.ScrollableHeight, null, disableAnimation: false);
+                bool disableAnim = AppServices.Settings?.Current?.ReduceMotion == true || !s_uiSettings.AnimationsEnabled;
+                ChatScrollViewer.ChangeView(null, ChatScrollViewer.ScrollableHeight, null, disableAnimation: disableAnim);
             });
         }
     }

@@ -17,24 +17,24 @@
 
     <Grid>
         <!-- SUBSCRIPTIONS -->
-        <ScrollViewer x:Name="SubscriptionsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="12,12,12,88">
+        <ScrollViewer x:Name="SubscriptionsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="12,12,12,128">
             <StackPanel Spacing="12">
-                <Grid ColumnSpacing="10">
+                <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="Subscriptions" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button x:Name="SubsVideosTabBtn" Grid.Column="1" Content="Latest" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSubsVideosTabClick" />
-                    <Button x:Name="SubsChannelsTabBtn" Grid.Column="2" Content="Channels" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSubsChannelsTabClick" />
+                    <ToggleButton x:Name="SubsVideosTabBtn" Grid.Column="1" Content="Latest" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSubsVideosTabClick" />
+                    <ToggleButton x:Name="SubsChannelsTabBtn" Grid.Column="2" Content="Channels" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSubsChannelsTabClick" />
                 </Grid>
 
-                <TextBlock x:Name="SubsNoticeText" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
+                <TextBlock x:Name="SubsNoticeText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" TextWrapping="Wrap" />
 
                 <ItemsRepeater x:Name="SubsVideosRepeater">
                     <ItemsRepeater.Layout>
-                        <UniformGridLayout MinItemWidth="270" MinItemHeight="242" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill" />
+                        <UniformGridLayout MinItemWidth="270" MinItemHeight="258" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="models:YouTubeVideoItem">
@@ -48,10 +48,10 @@
                                         <Grid>
                                             <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource YtSecImg}, ConverterParameter=480x270}" Stretch="UniformToFill" />
                                             <Border Visibility="{x:Bind IsLive}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,6" Padding="6,2" CornerRadius="4" Background="{ThemeResource YouTubeLiveBadgeBrush}">
-                                                <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="#FFFFFFFF" />
+                                                <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource YouTubeLiveBadgeForegroundBrush}" />
                                             </Border>
                                             <Border Visibility="{x:Bind ShowDurationBadge}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,6" Padding="5,2" CornerRadius="4" Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFFFF" />
+                                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                             </Border>
                                         </Grid>
                                     </Border>
@@ -65,7 +65,7 @@
                                         </Border>
                                         <StackPanel Grid.Column="1" Spacing="2">
                                             <TextBlock Text="{x:Bind Title}" FontSize="13" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11.5" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock Text="{x:Bind MetaLine}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>
@@ -91,8 +91,8 @@
                                         <Image Source="{x:Bind AvatarUrl, Converter={StaticResource YtSecImg}, ConverterParameter=96x96}" Stretch="UniformToFill" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="{x:Bind Title}" FontSize="13.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind Handle}" FontSize="11.5" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{x:Bind Handle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                 </Grid>
                             </Button>
@@ -112,8 +112,8 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="You &amp; Library" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button x:Name="LikedVideosShortcutBtn" Grid.Column="1" Content="Liked Videos" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnLikedVideosClick" />
-                    <Button Grid.Column="2" Content="Clear History" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnClearHistoryClick" />
+                    <Button x:Name="LikedVideosShortcutBtn" Grid.Column="1" Content="Liked Videos" Style="{StaticResource YouTubeActionButtonStyle}" AutomationProperties.Name="Open liked videos" Click="OnLikedVideosClick" />
+                    <Button Grid.Column="2" Content="Clear History" Style="{StaticResource YouTubeActionButtonStyle}" AutomationProperties.Name="Clear local watch history" Click="OnClearHistoryClick" />
                 </Grid>
 
                 <!-- Local History -->
@@ -140,12 +140,12 @@
                                                     Height="3"
                                                     Maximum="1"
                                                     Value="{x:Bind ResumeProgress}"
-                                                    Background="#66000000"
+                                                    Background="{ThemeResource YouTubeOverlayBadgeBrush}"
                                                     Foreground="{StaticResource YouTubeBrandBrush}" />
                                             </Grid>
                                         </Border>
                                         <StackPanel Grid.Row="1" Spacing="2">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>
@@ -179,12 +179,12 @@
                                                     Height="3"
                                                     Maximum="1"
                                                     Value="{x:Bind ResumeProgress}"
-                                                    Background="#66000000"
+                                                    Background="{ThemeResource YouTubeOverlayBadgeBrush}"
                                                     Foreground="{StaticResource YouTubeBrandBrush}" />
                                             </Grid>
                                         </Border>
                                         <StackPanel Grid.Row="1" Spacing="2">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="12.5" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>
@@ -213,7 +213,7 @@
                                             <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource YtSecImg}, ConverterParameter=400x225}" Stretch="UniformToFill" />
                                         </Border>
                                         <StackPanel Grid.Row="1" Spacing="2">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{x:Bind ItemCountText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>
@@ -248,24 +248,24 @@
                             <TextBlock x:Name="ChannelStatsText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="ChannelPinBtn" Content="Pin" Style="{StaticResource YouTubeActionButtonStyle}" ToolTipService.ToolTip="Pin channel to top of Subscriptions" Click="OnChannelPinClick" />
-                            <Button x:Name="ChannelSubscribeBtn" Content="Subscribe" Style="{StaticResource YouTubeAccentButtonStyle}" Click="OnChannelSubscribeClick" />
-                            <Button Content="Open on YouTube" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnChannelOpenExternalClick" />
+                            <Button x:Name="ChannelPinBtn" Content="Pin" Style="{StaticResource YouTubeActionButtonStyle}" ToolTipService.ToolTip="Pin channel to top of Subscriptions" AutomationProperties.Name="Pin channel" Click="OnChannelPinClick" />
+                            <Button x:Name="ChannelSubscribeBtn" Content="Subscribe" Style="{StaticResource YouTubeAccentButtonStyle}" AutomationProperties.Name="Subscribe to channel" Click="OnChannelSubscribeClick" />
+                            <Button Content="Open on YouTube" Style="{StaticResource YouTubeActionButtonStyle}" AutomationProperties.Name="Open channel on YouTube" Click="OnChannelOpenExternalClick" />
                         </StackPanel>
                     </Grid>
                 </Border>
                 <!-- Tabs -->
-                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="6">
-                    <Button x:Name="ChTabVideos" Content="Videos" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Videos" Click="OnChannelTabClick" />
-                    <Button x:Name="ChTabShorts" Content="Shorts" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Shorts" Click="OnChannelTabClick" />
-                    <Button x:Name="ChTabLive" Content="Live" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Live" Click="OnChannelTabClick" />
-                    <Button x:Name="ChTabPlaylists" Content="Playlists" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Playlists" Click="OnChannelTabClick" />
-                    <Button x:Name="ChTabAbout" Content="About" Style="{StaticResource YouTubeChipButtonStyle}" Tag="About" Click="OnChannelTabClick" />
+                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                    <ToggleButton x:Name="ChTabVideos" Content="Videos" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Videos" Click="OnChannelTabClick" />
+                    <ToggleButton x:Name="ChTabShorts" Content="Shorts" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Shorts" Click="OnChannelTabClick" />
+                    <ToggleButton x:Name="ChTabLive" Content="Live" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Live" Click="OnChannelTabClick" />
+                    <ToggleButton x:Name="ChTabPlaylists" Content="Playlists" Style="{StaticResource YouTubeChipButtonStyle}" Tag="Playlists" Click="OnChannelTabClick" />
+                    <ToggleButton x:Name="ChTabAbout" Content="About" Style="{StaticResource YouTubeChipButtonStyle}" Tag="About" Click="OnChannelTabClick" />
                 </controls:WrapPanel>
 
                 <ItemsRepeater x:Name="ChannelVideosRepeater">
                     <ItemsRepeater.Layout>
-                        <UniformGridLayout MinItemWidth="270" MinItemHeight="230" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill" />
+                        <UniformGridLayout MinItemWidth="270" MinItemHeight="246" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="models:YouTubeVideoItem">
@@ -279,7 +279,7 @@
                                         <Grid>
                                             <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource YtSecImg}, ConverterParameter=480x270}" Stretch="UniformToFill" />
                                             <Border Visibility="{x:Bind ShowDurationBadge}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,6" Padding="5,2" CornerRadius="4" Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="#FFFFFFFF" />
+                                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                             </Border>
                                         </Grid>
                                     </Border>
@@ -344,7 +344,7 @@
                         <TextBlock x:Name="PlaylistTitleText" FontSize="20" FontWeight="SemiBold" />
                         <TextBlock x:Name="PlaylistMetaText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
-                    <Button Grid.Column="1" Content="Play All" Style="{StaticResource YouTubeAccentButtonStyle}" Click="OnPlaylistPlayAllClick" />
+                    <Button Grid.Column="1" Content="Play All" Style="{StaticResource YouTubeAccentButtonStyle}" AutomationProperties.Name="Play all playlist videos" Click="OnPlaylistPlayAllClick" />
                 </Grid>
                 <ItemsRepeater x:Name="PlaylistVideosRepeater">
                     <ItemsRepeater.Layout>
@@ -367,8 +367,8 @@
                                             <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource YtSecImg}, ConverterParameter=320x180}" Stretch="UniformToFill" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="13.5" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock Text="{x:Bind MetaLine}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>

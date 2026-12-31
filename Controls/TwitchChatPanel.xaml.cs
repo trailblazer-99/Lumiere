@@ -27,12 +27,6 @@ public sealed partial class TwitchChatPanel : UserControl
     private const int BrushEvictBatch = 32;
     private const int MaxSentHistory = 50;
 
-    private static readonly Color TintedSectionBgColor = Color.FromArgb(204, 76, 29, 149);
-    private static readonly Color TintedSectionBorderColor = Color.FromArgb(102, 191, 148, 255);
-
-    private SolidColorBrush? _tintedSectionBgBrush;
-    private SolidColorBrush? _tintedSectionBorderBrush;
-
     private static readonly Dictionary<string, (BitmapImage Image, LinkedListNode<string> Node)> s_imageCache = new(StringComparer.Ordinal);
     private static readonly LinkedList<string> s_imageLru = new();
     private static readonly Dictionary<uint, (SolidColorBrush Brush, LinkedListNode<uint> Node)> s_brushCache = new();
@@ -154,6 +148,15 @@ public sealed partial class TwitchChatPanel : UserControl
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        ActualThemeChanged += OnActualThemeChanged;
+    }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (MessagesListView.ItemsSource != null)
+        {
+            RefreshVisibleRows();
+        }
     }
 
     public void BindMessages(ObservableCollection<TwitchChatMessage>? messages)
@@ -172,17 +175,16 @@ public sealed partial class TwitchChatPanel : UserControl
 
     public void ApplyTintedSectionHighContrast(bool isHighContrast, Brush? hcBackground = null, Brush? hcBorder = null)
     {
+        TwitchTintedSectionEmotes.RequestedTheme = ElementTheme.Default;
         if (isHighContrast)
         {
-            TwitchTintedSectionEmotes.RequestedTheme = ElementTheme.Default;
             if (hcBackground != null) TwitchTintedSectionEmotes.Background = hcBackground;
             if (hcBorder != null) TwitchTintedSectionEmotes.BorderBrush = hcBorder;
         }
         else
         {
-            TwitchTintedSectionEmotes.RequestedTheme = ElementTheme.Dark;
-            TwitchTintedSectionEmotes.Background = _tintedSectionBgBrush ??= new SolidColorBrush(TintedSectionBgColor);
-            TwitchTintedSectionEmotes.BorderBrush = _tintedSectionBorderBrush ??= new SolidColorBrush(TintedSectionBorderColor);
+            TwitchTintedSectionEmotes.ClearValue(Border.BackgroundProperty);
+            TwitchTintedSectionEmotes.ClearValue(Border.BorderBrushProperty);
         }
     }
 
@@ -258,7 +260,7 @@ public sealed partial class TwitchChatPanel : UserControl
         _isDarkTheme = isDarkTheme;
         _showTimestamps = showTimestamps;
         _showBadges = showBadges;
-        _chatFontSize = Math.Clamp(fontSize, 11.0, 18.0);
+        _chatFontSize = Math.Clamp(fontSize, 12.0, 18.0);
         if (pauseOnHover.HasValue) _pauseOnHover = pauseOnHover.Value;
         if (showDeletedMessages.HasValue) _showDeletedMessages = showDeletedMessages.Value;
         if (currentUserLogin != null)
@@ -270,6 +272,7 @@ public sealed partial class TwitchChatPanel : UserControl
         MenuBadgesItem.IsChecked = _showBadges;
         MenuPauseOnHoverItem.IsChecked = _pauseOnHover;
         MenuShowDeletedItem.IsChecked = _showDeletedMessages;
+        SyncFontSizeMenuChecks();
 
         if (needsRefresh && MessagesListView.ItemsSource != null)
         {
@@ -340,6 +343,10 @@ public sealed partial class TwitchChatPanel : UserControl
     {
         if (args.InRecycleQueue)
         {
+            if (args.ItemContainer != null)
+            {
+                args.ItemContainer.ContextRequested -= OnMessageItemContextRequested;
+            }
             if (args.ItemContainer?.ContentTemplateRoot is Border recycledBorder &&
                 recycledBorder.Child is RichTextBlock recycledRtb)
             {
@@ -353,6 +360,8 @@ public sealed partial class TwitchChatPanel : UserControl
             args.ItemContainer?.ContentTemplateRoot is Border rowBorder &&
             rowBorder.Child is RichTextBlock rtb)
         {
+            args.ItemContainer.ContextRequested -= OnMessageItemContextRequested;
+            args.ItemContainer.ContextRequested += OnMessageItemContextRequested;
             rowBorder.Tag = msg;
             RenderMessage(rowBorder, rtb, msg);
         }
@@ -419,7 +428,7 @@ public sealed partial class TwitchChatPanel : UserControl
             titlePara.Inlines.Add(new Run
             {
                 Text = msg.SystemTitle,
-                FontSize = Math.Max(10.5, _chatFontSize - 1.0),
+                FontSize = Math.Max(12.0, _chatFontSize - 1.0),
                 FontWeight = FontWeights.SemiBold,
                 Foreground = GetOrCreateBrush(isDark ? 0xFFE5D4FFu : 0xFF5C16C5u)
             });
@@ -432,7 +441,7 @@ public sealed partial class TwitchChatPanel : UserControl
             replyPara.Inlines.Add(new Run
             {
                 Text = $"↳ Replying to @{msg.ReplyParentUserName}{snippet}",
-                FontSize = Math.Max(10.0, _chatFontSize - 2.0),
+                FontSize = Math.Max(12.0, _chatFontSize - 2.0),
                 Foreground = GetOrCreateBrush(isDark ? 0x99FFFFFFu : 0x99000000u)
             });
             rtb.Blocks.Add(replyPara);
@@ -453,12 +462,14 @@ public sealed partial class TwitchChatPanel : UserControl
 
         if (_showTimestamps)
         {
-            paragraph.Inlines.Add(new Run
+            var tsRun = new Run
             {
                 Text = $"{msg.TimestampText} ",
-                FontSize = Math.Max(10.0, _chatFontSize - 2.0),
+                FontSize = Math.Max(12.0, _chatFontSize - 2.0),
                 Foreground = GetOrCreateBrush(isDark ? 0x90FFFFFFu : 0x90000000u)
-            });
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(tsRun, FontNumeralAlignment.Tabular);
+            paragraph.Inlines.Add(tsRun);
         }
 
         if (_showBadges && msg.Badges.Count > 0)
@@ -482,13 +493,20 @@ public sealed partial class TwitchChatPanel : UserControl
             }
         }
 
-        var (r, g, b) = TwitchUrlHelper.AdjustUsernameColorForTheme(msg.ColorHex, isDark);
+        bool isHc = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
+
+        var (r, g, b) = isHc
+            ? ((byte)255, (byte)255, (byte)255)
+            : TwitchUrlHelper.AdjustUsernameColorForTheme(msg.ColorHex, isDark);
         uint userArgb = 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | b;
+        Brush userBrush = isHc
+            ? (Application.Current.Resources.TryGetValue("SystemControlForegroundBaseHighBrush", out object? hcb) && hcb is Brush b1 ? b1 : GetOrCreateBrush(userArgb))
+            : GetOrCreateBrush(userArgb);
         paragraph.Inlines.Add(new Run
         {
             Text = msg.ChatterUserName,
             FontWeight = FontWeights.SemiBold,
-            Foreground = GetOrCreateBrush(userArgb)
+            Foreground = userBrush
         });
 
         if (msg.IsDeleted)
@@ -497,7 +515,7 @@ public sealed partial class TwitchChatPanel : UserControl
             {
                 Text = ": <message deleted>",
                 FontStyle = FontStyle.Italic,
-                Foreground = GetOrCreateBrush(isDark ? 0x80FFFFFFu : 0x80000000u)
+                Foreground = GetOrCreateBrush(isDark ? 0xA6FFFFFFu : 0xB3000000u)
             });
             rtb.Blocks.Add(paragraph);
             return;
@@ -683,13 +701,36 @@ public sealed partial class TwitchChatPanel : UserControl
         }
     }
 
+    private void OnMessageItemContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (sender is ListViewItem { Content: TwitchChatMessage msg } item && !msg.IsSystemNotice)
+        {
+            args.Handled = true;
+            MenuFlyout menu = BuildMessageContextMenu(msg);
+            if (args.TryGetPosition(item, out Windows.Foundation.Point pt))
+            {
+                menu.ShowAt(item, pt);
+            }
+            else
+            {
+                menu.ShowAt(item);
+            }
+        }
+    }
+
     private void OnMessageRowRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (sender is not Border { Tag: TwitchChatMessage msg } border || msg.IsSystemNotice)
         {
             return;
         }
+        e.Handled = true;
+        MenuFlyout menu = BuildMessageContextMenu(msg);
+        menu.ShowAt(border, e.GetPosition(border));
+    }
 
+    private MenuFlyout BuildMessageContextMenu(TwitchChatMessage msg)
+    {
         var menu = new MenuFlyout
         {
             MenuFlyoutPresenterStyle = Application.Current.Resources.TryGetValue("CinematicMenuFlyoutPresenterStyle", out object? styleObj) && styleObj is Style st ? st : null
@@ -728,23 +769,30 @@ public sealed partial class TwitchChatPanel : UserControl
         var copyMsgItem = new MenuFlyoutItem { Text = "Copy message", Icon = new FontIcon { Glyph = "\uE8C8" } };
         copyMsgItem.Click += (_, _) =>
         {
-            var pkg = new DataPackage();
-            pkg.SetText(msg.RawText);
-            Clipboard.SetContent(pkg);
+            try
+            {
+                var pkg = new DataPackage();
+                pkg.SetText(msg.RawText);
+                Clipboard.SetContent(pkg);
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         };
         menu.Items.Add(copyMsgItem);
 
         var copyUserItem = new MenuFlyoutItem { Text = "Copy username", Icon = new FontIcon { Glyph = "\uE8C8" } };
         copyUserItem.Click += (_, _) =>
         {
-            var pkg = new DataPackage();
-            pkg.SetText(msg.ChatterUserLogin);
-            Clipboard.SetContent(pkg);
+            try
+            {
+                var pkg = new DataPackage();
+                pkg.SetText(msg.ChatterUserLogin);
+                Clipboard.SetContent(pkg);
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
         };
         menu.Items.Add(copyUserItem);
 
-        menu.ShowAt(border, e.GetPosition(border));
-        e.Handled = true;
+        return menu;
     }
 
     private void ApplyAutoScrollMode(bool paused)
@@ -807,6 +855,22 @@ public sealed partial class TwitchChatPanel : UserControl
     {
         if (AutocompleteBorder.Visibility == Visibility.Visible)
         {
+            if (e.Key == VirtualKey.Down && AutocompleteList.Items.Count > 0)
+            {
+                e.Handled = true;
+                int next = (AutocompleteList.SelectedIndex + 1) % AutocompleteList.Items.Count;
+                AutocompleteList.SelectedIndex = next;
+                AutocompleteList.ScrollIntoView(AutocompleteList.Items[next]);
+                return;
+            }
+            if (e.Key == VirtualKey.Up && AutocompleteList.Items.Count > 0)
+            {
+                e.Handled = true;
+                int prev = AutocompleteList.SelectedIndex <= 0 ? AutocompleteList.Items.Count - 1 : AutocompleteList.SelectedIndex - 1;
+                AutocompleteList.SelectedIndex = prev;
+                AutocompleteList.ScrollIntoView(AutocompleteList.Items[prev]);
+                return;
+            }
             if (e.Key is VirtualKey.Tab or VirtualKey.Enter && AutocompleteList.Items.Count > 0)
             {
                 e.Handled = true;
@@ -818,8 +882,15 @@ public sealed partial class TwitchChatPanel : UserControl
             {
                 e.Handled = true;
                 AutocompleteBorder.Visibility = Visibility.Collapsed;
+                AutocompleteList.ItemsSource = null;
                 return;
             }
+        }
+        else if (e.Key == VirtualKey.Escape && ReplyBar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            OnCancelReplyClick(sender, new RoutedEventArgs());
+            return;
         }
 
         if (e.Key == VirtualKey.Enter)
@@ -1031,11 +1102,19 @@ public sealed partial class TwitchChatPanel : UserControl
         ShowDeletedMessagesChanged?.Invoke(this, _showDeletedMessages);
     }
 
+    private void SyncFontSizeMenuChecks()
+    {
+        if (_chatFontSize <= 12.4) MenuFontSmallItem.IsChecked = true;
+        else if (_chatFontSize >= 14.5) MenuFontLargeItem.IsChecked = true;
+        else MenuFontNormalItem.IsChecked = true;
+    }
+
     private void OnSetFontSizeClick(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string raw } && double.TryParse(raw, out double size))
         {
-            _chatFontSize = Math.Clamp(size, 11.0, 18.0);
+            _chatFontSize = Math.Clamp(size, 12.0, 18.0);
+            SyncFontSizeMenuChecks();
             RefreshVisibleRows();
             FontSizePreferenceChanged?.Invoke(this, _chatFontSize);
         }

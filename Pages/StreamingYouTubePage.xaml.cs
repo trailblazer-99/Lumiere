@@ -80,6 +80,15 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     private bool _lastScrolledOccluded;
     private Storyboard? _modePillStoryboard;
     private Storyboard? _subNavPillStoryboard;
+    private static readonly Windows.UI.ViewManagement.UISettings s_uiSettings = new();
+    private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibilitySettings = new();
+    private bool _suppressInfoBarClosed;
+    private bool _wasInfoBarOpenBeforeFullscreen;
+    private WeakReference<Control>? _focusBeforeSettings;
+    private WeakReference<Control>? _focusBeforeFullscreen;
+    private WeakReference<Control>? _focusBeforePip;
+    private MenuFlyout? _sharedCardContextMenu;
+    private YouTubeVideoItem? _contextMenuVideo;
     private DispatcherTimer? _volumeThrottleTimer;
     private double? _pendingVolumeValue;
     private sealed record PlaybackSpeedOption(double Rate, string Label)
@@ -202,7 +211,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         foreach (UIElement child in panel.Children)
         {
-            if (child is Button btn)
+            if (child is ButtonBase btn)
             {
                 btn.Click -= clickHandler;
                 ClearElementImages(btn);
@@ -245,14 +254,44 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         FlyoutHelper.SetLumenTintColor(WatchQuickWebFlyout, tint);
     }
 
+    private Brush ResolveScopedYouTubeBrush(string key, Windows.UI.Color fallback)
+    {
+        string dictKey = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? "HighContrast"
+            : (ActualTheme == ElementTheme.Light ? "Light" : "Default");
+        if (Resources.MergedDictionaries.Count > 0 &&
+            Resources.MergedDictionaries[0].ThemeDictionaries.TryGetValue(dictKey, out object? dictObj) &&
+            dictObj is ResourceDictionary dict &&
+            dict.TryGetValue(key, out object? val) &&
+            val is Brush b)
+        {
+            return b;
+        }
+        return Resources.TryGetValue(key, out object? fallbackObj) && fallbackObj is Brush fb
+            ? fb
+            : new SolidColorBrush(fallback);
+    }
+
     private Brush GetThemePrimaryForegroundBrush()
     {
-        if (Resources.TryGetValue("TextFillColorPrimaryBrush", out object? localObj) && localObj is Brush localBrush)
+        if (LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive)
         {
-            return localBrush;
+            return ResolveScopedYouTubeBrush("YouTubeOverlayBadgeForegroundBrush", Colors.White);
         }
-        bool isDark = StreamingWebViewHelper.IsDarkTheme();
-        return isDark ? WhiteFgBrush : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        ElementTheme effective = ActualTheme == ElementTheme.Default
+            ? ThemeHelper.GetEffectiveElementTheme()
+            : ActualTheme;
+        bool isDark = effective != ElementTheme.Light;
+        string dictKey = isDark ? "Default" : "Light";
+        if (Application.Current?.Resources?.ThemeDictionaries != null &&
+            Application.Current.Resources.ThemeDictionaries.TryGetValue(dictKey, out object? dictObj) &&
+            dictObj is ResourceDictionary dict &&
+            dict.TryGetValue("TextFillColorPrimaryBrush", out object? val) &&
+            val is Brush b)
+        {
+            return b;
+        }
+        return isDark ? WhiteFgBrush : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 27));
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -375,6 +414,8 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         WatchEmbedPlayer.PlaybackTimeUpdated += OnWatchDurationTrackingTick;
         HybridWebDrawer.PromoteToFullWebRequested += OnHybridDrawerPromoteToFullWeb;
         ChaptersRepeater.ElementPrepared += OnChapterElementPrepared;
+        _accessibilitySettings.HighContrastChanged += OnHighContrastOrEnvironmentChanged;
+        Services.Display.LumenUiBackdropService.Instance.EnvironmentChanged += OnLumenEnvironmentChanged;
     }
 
     private void UnhookEvents()
@@ -390,7 +431,20 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         WatchEmbedPlayer.PlaybackTimeUpdated -= OnWatchDurationTrackingTick;
         HybridWebDrawer.PromoteToFullWebRequested -= OnHybridDrawerPromoteToFullWeb;
         ChaptersRepeater.ElementPrepared -= OnChapterElementPrepared;
+        _accessibilitySettings.HighContrastChanged -= OnHighContrastOrEnvironmentChanged;
+        Services.Display.LumenUiBackdropService.Instance.EnvironmentChanged -= OnLumenEnvironmentChanged;
     }
+
+    private void OnHighContrastOrEnvironmentChanged(Windows.UI.ViewManagement.AccessibilitySettings sender, object args) =>
+        DispatcherQueue?.TryEnqueue(() => { if (!_isDisposed) OnPageActualThemeChanged(this, EventArgs.Empty); });
+
+    private void OnLumenEnvironmentChanged() =>
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (_isDisposed) return;
+            SyncLumenSceneHost();
+            OnPageActualThemeChanged(this, EventArgs.Empty);
+        });
 
     private void OnSubscriptionsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
         DispatcherQueue?.TryEnqueue(() => { if (!_isDisposed) SyncGuideRailUi(); });
@@ -434,8 +488,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
                     break;
                 case nameof(YouTubeViewModel.HasHandoffNotice):
                 case nameof(YouTubeViewModel.HandoffNotice):
-                    YouTubeInfoBar.Message = _viewModel.HandoffNotice;
-                    YouTubeInfoBar.IsOpen = _viewModel.HasHandoffNotice;
+                    UpdateErrorCard();
                     break;
                 case nameof(YouTubeViewModel.CurrentWatchVideo):
                     SyncWatchMetadataUi();
@@ -525,10 +578,13 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     private void UpdateModePillThumb(bool animate)
     {
         bool isNative = _viewModel.CurrentMode == YouTubeViewMode.Native;
+        ModeNativeBtn.IsChecked = isNative;
+        ModeWebBtn.IsChecked = !isNative;
         AnimateThumb(ref _modePillStoryboard, ModePillThumbTransform, ModePillThumb, isNative ? ModeNativeBtn : ModeWebBtn, ModePillTrack, animate);
         Brush normalFg = GetThemePrimaryForegroundBrush();
-        ModeNativeBtn.Foreground = isNative ? WhiteFgBrush : normalFg;
-        ModeWebBtn.Foreground = !isNative ? WhiteFgBrush : normalFg;
+        Brush activeFg = ResolveScopedYouTubeBrush("YouTubeBrandForegroundBrush", Colors.White);
+        ModeNativeBtn.Foreground = isNative ? activeFg : normalFg;
+        ModeWebBtn.Foreground = !isNative ? activeFg : normalFg;
     }
 
     private void SyncModeUi(bool animate)
@@ -694,12 +750,15 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         UpdateErrorCard();
     }
 
-    private void UpdateNavTextBrushes(Button active)
+    private void UpdateNavTextBrushes(RadioButton active)
     {
         Brush normal = GetThemePrimaryForegroundBrush();
-        foreach (Button btn in new[] { NavHomeBtn, NavShortsBtn, NavSubsBtn, NavYouBtn, NavSearchBtn })
+        Brush activeFg = ResolveScopedYouTubeBrush("YouTubeBrandForegroundBrush", Colors.White);
+        foreach (RadioButton btn in new[] { NavHomeBtn, NavShortsBtn, NavSubsBtn, NavYouBtn, NavSearchBtn })
         {
-            btn.Foreground = ReferenceEquals(btn, active) ? WhiteFgBrush : normal;
+            bool isActive = ReferenceEquals(btn, active);
+            btn.IsChecked = isActive;
+            btn.Foreground = isActive ? activeFg : normal;
         }
     }
 
@@ -709,18 +768,14 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         foreach (YouTubeCategoryItem cat in _viewModel.Categories)
         {
             bool selected = string.Equals(cat.Id, _viewModel.SelectedCategoryId, StringComparison.Ordinal);
-            var btn = new Button
+            var btn = new ToggleButton
             {
                 Content = cat.Title,
                 Tag = cat.Id,
+                IsChecked = selected,
                 Style = (Style)Resources["YouTubeChipButtonStyle"]
             };
-            if (selected)
-            {
-                btn.Background = (Brush)Resources["YouTubeBrandBrush"];
-                btn.Foreground = WhiteFgBrush;
-                btn.BorderThickness = new Thickness(0);
-            }
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, selected ? $"{cat.Title}, selected" : cat.Title);
             btn.Click += OnCategoryChipClick;
             CategoryChipsPanel.Children.Add(btn);
         }
@@ -746,7 +801,8 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         int delta = e.GetCurrentPoint(CategoryChipsScroll).Properties.MouseWheelDelta;
         if (delta == 0) return;
         double target = Math.Clamp(CategoryChipsScroll.HorizontalOffset - delta, 0, CategoryChipsScroll.ScrollableWidth);
-        CategoryChipsScroll.ChangeView(target, null, null, disableAnimation: false);
+        bool reduceMotion = AppServices.Settings?.Current?.ReduceMotion == true || !s_uiSettings.AnimationsEnabled;
+        CategoryChipsScroll.ChangeView(target, null, null, disableAnimation: reduceMotion);
         UpdateCategoryScrollIndicator(reveal: true);
         e.Handled = true;
     }
@@ -940,12 +996,12 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         if (HomeGridLayout == null) return;
         bool compact = _viewModel.CompactCards;
         HomeGridLayout.MinItemWidth = compact ? 220 : 270;
-        HomeGridLayout.MinItemHeight = compact ? 210 : 242;
+        HomeGridLayout.MinItemHeight = compact ? 226 : 258;
     }
 
     private void UpdateSubNavPillThumb(bool animate)
     {
-        Button activeTab = _viewModel.ActiveView switch
+        RadioButton activeTab = _viewModel.ActiveView switch
         {
             YouTubeNativeViewKind.Shorts => NavShortsBtn,
             YouTubeNativeViewKind.Subscriptions => NavSubsBtn,
@@ -975,10 +1031,13 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
 
             WatchTheaterTopHost.Visibility = theater ? Visibility.Visible : Visibility.Collapsed;
             WatchStandardPlayerHost.Visibility = theater ? Visibility.Collapsed : Visibility.Visible;
-            // Clear local values so NarrowState VisualState setters remain effective when resizing < 860 DIP.
+            _lastAppliedPlayerWidth = -1;
+        }
+        // Clear local values whenever NarrowState applies or theater flips so VisualState setters stay effective.
+        if (theater || layoutChanged || (XamlRoot?.Size.Width ?? ActualWidth) < 860)
+        {
             WatchSideColumn.ClearValue(ColumnDefinition.WidthProperty);
             WatchSidePanel.ClearValue(MarginProperty);
-            _lastAppliedPlayerWidth = -1;
         }
 
         WatchTheaterBtn.Content = theater ? "Default" : "Theater";
@@ -1037,7 +1096,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         SettingsSwitchAccountBtn.Visibility = _viewModel.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
         SettingsSignOutBtn.Visibility = _viewModel.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
 
-        var bmp = TwitchDecodedImageConverter.SharedYouTube.GetOrCreate(_viewModel.AccountAvatarUrl, 48, 0);
+        var bmp = TwitchDecodedImageConverter.SharedYouTube.GetOrCreate(_viewModel.AccountAvatarUrl, 40, 0);
         if (bmp != null)
         {
             AccountAvatarImg.Source = bmp;
@@ -1089,25 +1148,42 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         SettingsStatusInfoBar.Severity = severity;
         SettingsStatusInfoBar.Message = message;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
+            SettingsStatusInfoBar,
+            severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
+                ? Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive
+                : Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         SettingsStatusInfoBar.IsOpen = true;
     }
 
     private void UpdateErrorCard()
     {
         bool isWatchError = _viewModel.HasError && _viewModel.ActiveView == YouTubeNativeViewKind.Watch;
-        if (isWatchError)
+        if (_isPlayerFullScreen)
+        {
+            _wasInfoBarOpenBeforeFullscreen = isWatchError || _viewModel.HasHandoffNotice;
+        }
+        else if (isWatchError)
         {
             YouTubeInfoBar.Severity = InfoBarSeverity.Error;
             YouTubeInfoBar.Message = _viewModel.ErrorMessage;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
+                YouTubeInfoBar,
+                Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive);
             YouTubeInfoBar.IsOpen = true;
-        }
-        else if (!_viewModel.HasHandoffNotice && YouTubeInfoBar.Severity == InfoBarSeverity.Error)
-        {
-            YouTubeInfoBar.IsOpen = false;
-            YouTubeInfoBar.Severity = InfoBarSeverity.Informational;
         }
         else if (_viewModel.HasHandoffNotice)
         {
+            YouTubeInfoBar.Severity = InfoBarSeverity.Informational;
+            YouTubeInfoBar.Message = _viewModel.HandoffNotice;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
+                YouTubeInfoBar,
+                Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+            YouTubeInfoBar.IsOpen = true;
+        }
+        else if (YouTubeInfoBar.IsOpen || YouTubeInfoBar.Severity == InfoBarSeverity.Error)
+        {
+            YouTubeInfoBar.IsOpen = false;
             YouTubeInfoBar.Severity = InfoBarSeverity.Informational;
         }
 
@@ -1153,12 +1229,25 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         YouTubeHeaderBar.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
         if (isFullScreen)
         {
+            if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+            {
+                _focusBeforeFullscreen = new WeakReference<Control>(focused);
+            }
+            _wasInfoBarOpenBeforeFullscreen = YouTubeInfoBar.IsOpen;
+            _suppressInfoBarClosed = true;
             YouTubeInfoBar.IsOpen = false;
             YouTubeInfoBar.Visibility = Visibility.Collapsed;
+            _suppressInfoBarClosed = false;
         }
         else
         {
             YouTubeInfoBar.Visibility = Visibility.Visible;
+            if (_wasInfoBarOpenBeforeFullscreen)
+            {
+                _wasInfoBarOpenBeforeFullscreen = false;
+                UpdateErrorCard();
+            }
+            RestoreWeakFocus(ref _focusBeforeFullscreen);
         }
         WatchControlsStrip.Visibility = isFullScreen ? Visibility.Collapsed : Visibility.Visible;
         WebRoot.Margin = isFullScreen ? new Thickness(0) : new Thickness(0, 12, 0, 0);
@@ -1214,7 +1303,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         }
     }
 
-    private static void AnimateThumb(ref Storyboard? activeStoryboard, TranslateTransform transform, Border thumb, Button target, FrameworkElement track, bool animate)
+    private static void AnimateThumb(ref Storyboard? activeStoryboard, TranslateTransform transform, Border thumb, FrameworkElement target, FrameworkElement track, bool animate)
     {
         if (target.ActualWidth < 1 || track.ActualWidth < 1) return;
         Windows.Foundation.Point pt;
@@ -1228,16 +1317,21 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
             return;
         }
 
+        double currentX = transform.X;
         activeStoryboard?.Stop();
+        transform.X = currentX;
         thumb.Width = target.ActualWidth;
-        if (!animate)
+        bool reduceMotion = AppServices.Settings?.Current?.ReduceMotion == true || !s_uiSettings.AnimationsEnabled;
+        if (!animate || reduceMotion)
         {
             transform.X = pt.X;
+            activeStoryboard = null;
             return;
         }
 
         var anim = new DoubleAnimation
         {
+            From = currentX,
             To = pt.X,
             Duration = TimeSpan.FromMilliseconds(180),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -1255,7 +1349,8 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         if (_isDisposed || !IsLoaded) return;
         if (_viewModel.ActiveView == YouTubeNativeViewKind.Shorts && e.NewSize.Height > 0)
         {
-            _shortsPanel.AdjustHeight(e.NewSize.Height - 108);
+            double chromeH = PageContent.Margin.Top + YouTubeHeaderBar.ActualHeight + (YouTubeInfoBar.IsOpen ? YouTubeInfoBar.ActualHeight + 12.0 : 0.0);
+            _shortsPanel.AdjustHeight(Math.Max(220.0, e.NewSize.Height - chromeH));
         }
         else if (_viewModel.ActiveView == YouTubeNativeViewKind.Watch)
         {
@@ -1381,9 +1476,83 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     private void OnModeNativeClick(object sender, RoutedEventArgs e) => _viewModel.SetMode(YouTubeViewMode.Native);
     private void OnModeWebClick(object sender, RoutedEventArgs e) => _viewModel.SetMode(YouTubeViewMode.Web);
     private void OnEmbedOpenInWebRequested(object? sender, EventArgs e) => _viewModel.SetMode(YouTubeViewMode.Web);
-    private void OnSettingsClick(object sender, RoutedEventArgs e) { AccountFlyout.Hide(); _viewModel.OpenSettings(); SyncSettingsControls(); }
-    private void OnSettingsBackClick(object sender, RoutedEventArgs e) => GoBack();
-    private void OnInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args) => _viewModel.HasHandoffNotice = false;
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+        {
+            _focusBeforeSettings = new WeakReference<Control>(focused);
+        }
+        AccountFlyout.Hide();
+        _viewModel.OpenSettings();
+        SyncSettingsControls();
+    }
+    private void OnSettingsBackClick(object sender, RoutedEventArgs e)
+    {
+        GoBack();
+        RestoreWeakFocus(ref _focusBeforeSettings);
+    }
+    private void OnInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (_suppressInfoBarClosed) return;
+        if (sender.Severity == InfoBarSeverity.Error)
+        {
+            _viewModel.HasError = false;
+            _viewModel.ErrorMessage = string.Empty;
+            sender.Severity = InfoBarSeverity.Informational;
+        }
+        _viewModel.HasHandoffNotice = false;
+    }
+
+    private void RestoreWeakFocus(ref WeakReference<Control>? weakRef)
+    {
+        if (weakRef != null && weakRef.TryGetTarget(out Control? target))
+        {
+            weakRef = null;
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                try { if (!_isDisposed && target.IsLoaded) target.Focus(FocusState.Programmatic); }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            });
+        }
+    }
+
+    private void OnPillTrackKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is Panel panel)
+        {
+            HandleHorizontalFocusNav(panel, e);
+        }
+    }
+
+    private void OnChipStripKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is Panel panel)
+        {
+            HandleHorizontalFocusNav(panel, e);
+        }
+    }
+
+    private static void HandleHorizontalFocusNav(Panel panel, KeyRoutedEventArgs e)
+    {
+        if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)) return;
+        var items = panel.Children.OfType<Control>().Where(c => c.Visibility == Visibility.Visible && c.IsEnabled).ToList();
+        if (items.Count == 0) return;
+        int current = items.FindIndex(c => c.FocusState != FocusState.Unfocused);
+        if (current < 0) current = 0;
+        int next = e.Key switch
+        {
+            VirtualKey.Left => (current - 1 + items.Count) % items.Count,
+            VirtualKey.Right => (current + 1) % items.Count,
+            VirtualKey.Home => 0,
+            VirtualKey.End => items.Count - 1,
+            _ => current
+        };
+        if (next != current || e.Key is VirtualKey.Home or VirtualKey.End)
+        {
+            items[next].Focus(FocusState.Keyboard);
+            e.Handled = true;
+        }
+    }
     private void OnWebViewContainerSizeChanged(object sender, SizeChangedEventArgs e) => _webHost?.InvalidateWebViewLayout();
     private void OnWebRetryClick(object sender, RoutedEventArgs e) => _webHost?.Retry();
 
@@ -1431,7 +1600,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         try
         {
-            if (sender is Button b && b.Tag is string catId)
+            if (sender is ToggleButton b && b.Tag is string catId)
             {
                 await _viewModel.LoadHomeAsync(false, catId);
                 if (!_isDisposed) SyncCategoryChips();
@@ -1444,9 +1613,13 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         try
         {
-            if (sender is Button b && b.Tag is string videoId && !string.IsNullOrWhiteSpace(videoId))
+            if (sender is Button b)
             {
-                await _viewModel.OpenVideoAsync(videoId);
+                string? videoId = b.Tag as string ?? (b.Tag as YouTubeVideoItem)?.Id;
+                if (!string.IsNullOrWhiteSpace(videoId))
+                {
+                    await _viewModel.OpenVideoAsync(videoId);
+                }
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
@@ -1476,6 +1649,60 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
             }
         }
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+    }
+
+    private void OnHomeVideoCardContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (sender is not Button { Tag: YouTubeVideoItem video } btn) return;
+        args.Handled = true;
+        _contextMenuVideo = video;
+        MenuFlyout menu = EnsureSharedCardContextMenu();
+        if (args.TryGetPosition(btn, out Windows.Foundation.Point pt))
+        {
+            menu.ShowAt(btn, pt);
+        }
+        else
+        {
+            menu.ShowAt(btn);
+        }
+    }
+
+    private MenuFlyout EnsureSharedCardContextMenu()
+    {
+        if (_sharedCardContextMenu != null) return _sharedCardContextMenu;
+        var menu = new MenuFlyout
+        {
+            MenuFlyoutPresenterStyle = Resources.TryGetValue("CinematicMenuFlyoutPresenterStyle", out object? stObj) && stObj is Style st ? st : null
+        };
+        FlyoutHelper.SetLumenTintColor(menu, Windows.UI.Color.FromArgb(179, 255, 0, 0));
+        FlyoutHelper.SetFollowBackdrop(menu, true);
+        var wl = new MenuFlyoutItem { Text = "Save to Watch Later" };
+        wl.Click += (_, _) => { if (_contextMenuVideo != null) _viewModel.ToggleLocalWatchLater(_contextMenuVideo); };
+        var ch = new MenuFlyoutItem { Text = "Go to Channel" };
+        ch.Click += async (_, _) =>
+        {
+            try { if (_contextMenuVideo != null && !string.IsNullOrWhiteSpace(_contextMenuVideo.ChannelId)) await _viewModel.OpenChannelAsync(_contextMenuVideo.ChannelId); }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        };
+        var openExt = new MenuFlyoutItem { Text = "Open on YouTube" };
+        openExt.Click += (_, _) =>
+        {
+            if (_contextMenuVideo != null &&
+                Uri.TryCreate(_contextMenuVideo.WatchUrl, UriKind.Absolute, out Uri? uri) &&
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                _ = Launcher.LaunchUriAsync(uri);
+            }
+        };
+        var hide = new MenuFlyoutItem { Text = "Not interested (hide locally)" };
+        hide.Click += (_, _) => { if (_contextMenuVideo != null) _viewModel.HideVideo(_contextMenuVideo); };
+        menu.Items.Add(wl);
+        menu.Items.Add(ch);
+        menu.Items.Add(openExt);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(hide);
+        _sharedCardContextMenu = menu;
+        return menu;
     }
 
     private void OnCardWatchLaterClick(object sender, RoutedEventArgs e)
@@ -1565,7 +1792,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
 
     private void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Escape)
+        if (e.Key == VirtualKey.Escape && YouTubeSearchBox.IsSuggestionListOpen)
         {
             YouTubeSearchBox.IsSuggestionListOpen = false;
             e.Handled = true;
@@ -1660,9 +1887,9 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         ClearDynamicButtonPanel(GuideFlyoutSubsList, OnGuideChannelClick);
         foreach (YouTubeChannelItem ch in _viewModel.SubscriptionChannels.Take(16))
         {
-            var guideAvatar = TwitchDecodedImageConverter.SharedYouTube.GetOrCreate(ch.AvatarUrl, 56, 0);
+            var guideAvatar = TwitchDecodedImageConverter.SharedYouTube.GetOrCreate(ch.AvatarUrl, 40, 0);
 
-            // Compact circular avatar chip inside the top header Guide pill (matches AccountChipBtn 20px avatar & ribbon r=6 button)
+            // Compact circular avatar chip inside the top header Guide pill (matches AccountChipBtn 20px avatar with 32px hit target)
             if (GuideSubsList.Children.Count < 8)
             {
                 var chipAvatar = new Border
@@ -1681,16 +1908,17 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
                     Content = chipAvatar,
                     Tag = ch.Id,
                     Style = (Style)Resources["YouTubeRailButtonStyle"],
-                    Width = 24,
-                    Height = 24,
-                    MinWidth = 24,
-                    MinHeight = 24,
+                    Width = 32,
+                    Height = 32,
+                    MinWidth = 32,
+                    MinHeight = 32,
                     Padding = new Thickness(0),
                     HorizontalContentAlignment = HorizontalAlignment.Center,
                     VerticalContentAlignment = VerticalAlignment.Center,
                     CornerRadius = new CornerRadius(6)
                 };
                 ToolTipService.SetToolTip(chipBtn, ch.Title);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chipBtn, string.IsNullOrWhiteSpace(ch.Title) ? "Subscribed channel" : ch.Title);
                 chipBtn.Click += OnGuideChannelClick;
                 GuideSubsList.Children.Add(chipBtn);
             }
@@ -1712,7 +1940,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
             rowInner.Children.Add(new TextBlock
             {
                 Text = ch.Title,
-                FontSize = 12.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 MaxLines = 1,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -1804,6 +2032,10 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
             int start = cur.HasValue ? (int)Math.Floor(cur.Value) : _viewModel.CurrentWatchStartSeconds;
 
             // Release main WebView2 while PiP runs so only one YouTube player instance is active.
+            if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focused)
+            {
+                _focusBeforePip = new WeakReference<Control>(focused);
+            }
             _loadedWatchKey = null;
             WatchEmbedPlayer.SetOccluded(true);
             WatchEmbedPlayer.DisposePlayer();
@@ -1835,6 +2067,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
                     if (_isDisposed) return;
                     WatchPipPlaceholder.Visibility = Visibility.Collapsed;
                     WatchEmbedPlayer.Visibility = Visibility.Visible;
+                    RestoreWeakFocus(ref _focusBeforePip);
                     if (_viewModel.CurrentMode == YouTubeViewMode.Native &&
                         _viewModel.ActiveView == YouTubeNativeViewKind.Watch &&
                         _viewModel.CurrentWatchVideo?.Id == v.Id)
@@ -1928,8 +2161,16 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         ToggleDescriptionBtn.Content = "Show less";
     }
 
+    private void SyncSideTabChecks(ToggleButton active)
+    {
+        SideUpNextBtn.IsChecked = ReferenceEquals(active, SideUpNextBtn);
+        SideChaptersBtn.IsChecked = ReferenceEquals(active, SideChaptersBtn);
+        SideLiveChatBtn.IsChecked = ReferenceEquals(active, SideLiveChatBtn);
+    }
+
     private void OnSideUpNextClick(object sender, RoutedEventArgs e)
     {
+        SyncSideTabChecks(SideUpNextBtn);
         SideUpNextScroll.Visibility = Visibility.Visible;
         SideChaptersScroll.Visibility = Visibility.Collapsed;
         LiveChatSlotHost.Visibility = Visibility.Collapsed;
@@ -1938,6 +2179,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
 
     private void OnSideChaptersClick(object sender, RoutedEventArgs e)
     {
+        SyncSideTabChecks(SideChaptersBtn);
         SideUpNextScroll.Visibility = Visibility.Collapsed;
         SideChaptersScroll.Visibility = Visibility.Visible;
         LiveChatSlotHost.Visibility = Visibility.Collapsed;
@@ -1975,6 +2217,7 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         try
         {
+            SyncSideTabChecks(SideLiveChatBtn);
             SideUpNextScroll.Visibility = Visibility.Collapsed;
             SideChaptersScroll.Visibility = Visibility.Collapsed;
             LiveChatSlotHost.Visibility = Visibility.Visible;
@@ -2308,6 +2551,18 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         try
         {
+            if (XamlRoot == null) return;
+            var dlg = new ContentDialog
+            {
+                Title = "Disconnect & wipe YouTube data?",
+                Content = "This signs you out and permanently removes your local YouTube watch history, Watch Later list, hidden videos, pinned channels, and saved API credentials.",
+                PrimaryButtonText = "Disconnect & wipe",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme
+            };
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
             await _viewModel.DisconnectAndWipeAllDataAsync();
             if (_isDisposed) return;
             SyncSettingsControls();
@@ -2335,11 +2590,27 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         ShowSettingsStatus("Cleared YouTube API and image cache.");
     }
 
-    private void OnSettingsClearHistoryClick(object sender, RoutedEventArgs e)
+    private async void OnSettingsClearHistoryClick(object sender, RoutedEventArgs e)
     {
-        _viewModel.ClearLocalHistory();
-        SyncLocalDataSummary();
-        ShowSettingsStatus("Cleared local watch history.");
+        try
+        {
+            if (XamlRoot == null) return;
+            var dlg = new ContentDialog
+            {
+                Title = "Clear local YouTube history?",
+                Content = "All local watch progress and resume timestamps will be deleted.",
+                PrimaryButtonText = "Clear history",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme
+            };
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+            _viewModel.ClearLocalHistory();
+            SyncLocalDataSummary();
+            ShowSettingsStatus("Cleared local watch history.");
+        }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }
 
     private async void OnSaveApiKeyClick(object sender, RoutedEventArgs e)
@@ -2464,11 +2735,15 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
         bool isDark = StreamingWebViewHelper.IsDarkTheme();
         WatchEmbedPlayer.UpdateTheme(isDark);
         _shortsPanel.UpdateTheme(isDark);
+        _commentsPanel.UpdateTheme(isDark);
+        _secondaryViewsPanel.UpdateTheme(isDark);
         HybridWebDrawer.UpdateTheme(isDark);
         _webHost?.UpdateTheme(isDark);
         _pipWindow?.UpdateTheme(isDark);
         UpdateModePillThumb(animate: false);
         UpdateSubNavPillThumb(animate: false);
+        SyncCategoryChips();
+        HighlightActiveChapters();
         if (_viewModel.ActiveView == YouTubeNativeViewKind.Watch) SyncWatchMetadataUi();
         UpdateSleepLabel();
         _sceneHost?.MarkDirty();
@@ -2482,10 +2757,31 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
     {
         try
         {
-            if (XamlRoot == null) return;
-            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or ComboBox or NumberBox or RichEditBox) return;
+            if (XamlRoot == null || e.Handled) return;
+            if (e.Key == VirtualKey.Escape && HybridWebDrawer.IsOpen)
+            {
+                e.Handled = true;
+                await HybridWebDrawer.CloseAndSuspendAsync();
+                return;
+            }
+            if (e.Key == VirtualKey.Escape && _isPlayerFullScreen)
+            {
+                e.Handled = true;
+                SetFullscreenPresentation(false);
+                App.MainWindowInstance?.SetFullScreenMode(false);
+                return;
+            }
+            if (e.Key == VirtualKey.F5 && !IsModifierDown(VirtualKey.Control) && !IsModifierDown(VirtualKey.Menu))
+            {
+                e.Handled = true;
+                await RefreshActiveViewAsync();
+                return;
+            }
+            if (FocusManager.GetFocusedElement(XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or ComboBox or NumberBox or RichEditBox or Slider) return;
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0) return;
             if (_viewModel.CurrentMode != YouTubeViewMode.Native) return;
-            if (IsModifierDown(VirtualKey.Control) || IsModifierDown(VirtualKey.Menu)) return;
+            if (IsModifierDown(VirtualKey.Control) || IsModifierDown(VirtualKey.Menu) ||
+                IsModifierDown(VirtualKey.LeftWindows) || IsModifierDown(VirtualKey.RightWindows)) return;
 
             switch (e.Key)
             {
@@ -2578,18 +2874,10 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
                     e.Handled = true;
                     _viewModel.MoveShort(1);
                     break;
-                case VirtualKey.Escape when HybridWebDrawer.IsOpen:
-                    e.Handled = true;
-                    await HybridWebDrawer.CloseAndSuspendAsync();
-                    break;
-                case VirtualKey.Escape when _isPlayerFullScreen:
-                    e.Handled = true;
-                    SetFullscreenPresentation(false);
-                    App.MainWindowInstance?.SetFullScreenMode(false);
-                    break;
                 case VirtualKey.Escape when _viewModel.ActiveView == YouTubeNativeViewKind.Settings:
                     e.Handled = true;
                     GoBack();
+                    RestoreWeakFocus(ref _focusBeforeSettings);
                     break;
             }
         }
@@ -2758,7 +3046,9 @@ public sealed partial class StreamingYouTubePage : Page, IStreamingWebViewPage
                         if (s is MenuFlyoutItem { Tag: string pid })
                         {
                             bool ok = await _viewModel.AddCurrentVideoToPlaylistAsync(pid);
-                            _viewModel.AuthStatusText = ok ? $"Saved to {pl.Title}." : "Sign in with Write scope to save to YouTube playlists.";
+                            _viewModel.HandoffNotice = ok ? $"Saved to {pl.Title}." : "Sign in with Write scope to save to YouTube playlists.";
+                            _viewModel.HasHandoffNotice = true;
+                            UpdateErrorCard();
                         }
                     }
                     catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }

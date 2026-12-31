@@ -518,23 +518,41 @@ public static partial class TwitchUrlHelper
             }
         }
 
-        double luminance = (0.2126 * (r / 255.0)) + (0.7152 * (g / 255.0)) + (0.0722 * (b / 255.0));
-        if (isDarkTheme && luminance < 0.35)
+        static double Linearize(byte c)
         {
-            double boost = 0.55;
-            r = (byte)Math.Clamp(r + (255 - r) * boost, 0, 255);
-            g = (byte)Math.Clamp(g + (255 - g) * boost, 0, 255);
-            b = (byte)Math.Clamp(b + (255 - b) * boost, 0, 255);
-        }
-        else if (!isDarkTheme && luminance > 0.52)
-        {
-            double darken = 0.45;
-            r = (byte)Math.Clamp(r * (1.0 - darken), 0, 255);
-            g = (byte)Math.Clamp(g * (1.0 - darken), 0, 255);
-            b = (byte)Math.Clamp(b * (1.0 - darken), 0, 255);
+            double s = c / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
         }
 
-        return (r, g, b);
+        static double RelativeLuminance(byte cr, byte cg, byte cb)
+            => (0.2126 * Linearize(cr)) + (0.7152 * Linearize(cg)) + (0.0722 * Linearize(cb));
+
+        static double ContrastRatio(double l1, double l2)
+            => (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
+
+        // Actual chat surface luminance: Dark #1E1233 (L≈0.0086), Light #F0E7FF (L≈0.834).
+        double bgLum = isDarkTheme ? RelativeLuminance(0x1E, 0x12, 0x33) : RelativeLuminance(0xF0, 0xE7, 0xFF);
+        double fgLum = RelativeLuminance(r, g, b);
+        if (ContrastRatio(fgLum, bgLum) >= 4.5)
+        {
+            return (r, g, b);
+        }
+
+        double target = isDarkTheme ? 255.0 : 0.0;
+        double baseR = r, baseG = g, baseB = b;
+        for (int step = 1; step <= 20; step++)
+        {
+            double t = step / 20.0;
+            byte nr = (byte)Math.Clamp(Math.Round(baseR + ((target - baseR) * t)), 0, 255);
+            byte ng = (byte)Math.Clamp(Math.Round(baseG + ((target - baseG) * t)), 0, 255);
+            byte nb = (byte)Math.Clamp(Math.Round(baseB + ((target - baseB) * t)), 0, 255);
+            if (ContrastRatio(RelativeLuminance(nr, ng, nb), bgLum) >= 4.5)
+            {
+                return (nr, ng, nb);
+            }
+        }
+
+        return isDarkTheme ? ((byte)245, (byte)240, (byte)255) : ((byte)24, (byte)16, (byte)36);
     }
 
     private static string SlugifyCategory(string categoryName)

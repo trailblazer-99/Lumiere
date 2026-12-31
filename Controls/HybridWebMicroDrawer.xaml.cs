@@ -4,7 +4,12 @@ using LumiereMediaPlayer.Helpers;
 using LumiereMediaPlayer.Services.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Web.WebView2.Core;
+using Windows.System;
+using Windows.UI.ViewManagement;
 
 namespace LumiereMediaPlayer.Controls;
 
@@ -17,10 +22,14 @@ namespace LumiereMediaPlayer.Controls;
 public sealed partial class HybridWebMicroDrawer : UserControl
 {
     private static readonly TimeSpan IdleDisposeGrace = TimeSpan.FromSeconds(15);
+    private static readonly UISettings s_uiSettings = new();
 
     private WebView2? _webView;
     private DispatcherTimer? _idleDisposeTimer;
     private IDisposable? _memoryTrimToken;
+    private Storyboard? _drawerStoryboard;
+    private WeakReference<Control>? _previousFocusedControl;
+    private (string Url, string Title, bool IsDark)? _pendingOpen;
     private int _openGen;
     private bool _isInitializing;
     private bool _isDisposed;
@@ -47,20 +56,52 @@ public sealed partial class HybridWebMicroDrawer : UserControl
             return;
         }
 
+        bool wasOpen = IsOpen;
+        if (!wasOpen && XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is Control focusedCtrl)
+        {
+            _previousFocusedControl = new WeakReference<Control>(focusedCtrl);
+        }
+
         StopIdleDisposeTimer();
+        _drawerStoryboard?.Stop();
+        _drawerStoryboard = null;
         int gen = System.Threading.Interlocked.Increment(ref _openGen);
         _isDisposed = false;
         _isDark = isDark;
         _currentUrl = url;
         DrawerTitleText.Text = string.IsNullOrWhiteSpace(title) ? "Web Actions" : title;
+        ToolTipService.SetToolTip(DrawerTitleText, DrawerTitleText.Text);
         DrawerErrorOverlay.Visibility = Visibility.Collapsed;
         DrawerLoadingOverlay.Visibility = Visibility.Visible;
         UpdateResponsiveWidth();
         Visibility = Visibility.Visible;
+        if (!wasOpen)
+        {
+            PlayDrawerTransition(opening: true, gen);
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (IsOpen && !_isDisposed) DrawerCloseButton.Focus(FocusState.Programmatic);
+            });
+        }
         CompositionWebViewHost.RegisterOverlayExclusion(DrawerSurface);
         EnsureMemoryTrimHook();
 
+        if (_isInitializing)
+        {
+            _pendingOpen = (url, DrawerTitleText.Text, isDark);
+            return;
+        }
+
         bool ready = await EnsureWebViewAsync(isDark);
+        if (_pendingOpen is { } queued && !_isDisposed && IsOpen)
+        {
+            _pendingOpen = null;
+            if (!string.Equals(queued.Url, url, StringComparison.Ordinal))
+            {
+                await OpenAsync(queued.Url, queued.Title, queued.IsDark);
+                return;
+            }
+        }
         if (!ready || _isDisposed || gen != System.Threading.Volatile.Read(ref _openGen) || !IsOpen || _webView?.CoreWebView2 == null)
         {
             if (_webView?.CoreWebView2 != null && !IsOpen && !_isDisposed)
@@ -125,9 +166,18 @@ public sealed partial class HybridWebMicroDrawer : UserControl
 
     public async Task CloseAndSuspendAsync()
     {
-        System.Threading.Interlocked.Increment(ref _openGen);
-        Visibility = Visibility.Collapsed;
-        CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+        int gen = System.Threading.Interlocked.Increment(ref _openGen);
+        _pendingOpen = null;
+        if (IsOpen)
+        {
+            PlayDrawerTransition(opening: false, gen);
+        }
+        else
+        {
+            Visibility = Visibility.Collapsed;
+            CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+        }
+        RestorePreviousFocus();
         CoreWebView2? core = _webView?.CoreWebView2;
         if (core != null && !_isDisposed)
         {
@@ -141,16 +191,82 @@ public sealed partial class HybridWebMicroDrawer : UserControl
         DrawerClosed?.Invoke(this, EventArgs.Empty);
     }
 
-    public void DisposeDrawer()
+    private void PlayDrawerTransition(bool opening, int gen)
     {
-        System.Threading.Interlocked.Increment(ref _openGen);
-        StopIdleDisposeTimer();
-        try { _memoryTrimToken?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
-        _memoryTrimToken = null;
-        _isDisposed = true;
-        _isSuspended = false;
-        Visibility = Visibility.Collapsed;
-        CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+        _drawerStoryboard?.Stop();
+        _drawerStoryboard = null;
+        bool reduceMotion = AppServices.Settings?.Current?.ReduceMotion == true || !s_uiSettings.AnimationsEnabled;
+        if (reduceMotion)
+        {
+            DrawerSlideTransform.X = 0;
+            DrawerSurface.Opacity = opening ? 1.0 : 0.0;
+            if (!opening)
+            {
+                Visibility = Visibility.Collapsed;
+                CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+            }
+            return;
+        }
+
+        double fromX = opening ? 32.0 : DrawerSlideTransform.X;
+        double toX = opening ? 0.0 : 32.0;
+        double fromOpacity = opening ? 0.0 : DrawerSurface.Opacity;
+        double toOpacity = opening ? 1.0 : 0.0;
+        var duration = new Duration(TimeSpan.FromMilliseconds(opening ? 220 : 160));
+        var ease = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn };
+
+        DrawerSlideTransform.X = fromX;
+        DrawerSurface.Opacity = fromOpacity;
+
+        var sb = new Storyboard();
+        var xAnim = new DoubleAnimation { From = fromX, To = toX, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(xAnim, DrawerSlideTransform);
+        Storyboard.SetTargetProperty(xAnim, "X");
+        var opAnim = new DoubleAnimation { From = fromOpacity, To = toOpacity, Duration = duration, EasingFunction = ease };
+        Storyboard.SetTarget(opAnim, DrawerSurface);
+        Storyboard.SetTargetProperty(opAnim, "Opacity");
+        sb.Children.Add(xAnim);
+        sb.Children.Add(opAnim);
+        sb.Completed += (_, _) =>
+        {
+            if (ReferenceEquals(_drawerStoryboard, sb)) _drawerStoryboard = null;
+            if (!opening && gen == System.Threading.Volatile.Read(ref _openGen))
+            {
+                Visibility = Visibility.Collapsed;
+                DrawerSlideTransform.X = 0;
+                DrawerSurface.Opacity = 1.0;
+                CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+                if (!_isDisposed && _webView != null) StartIdleDisposeTimer();
+            }
+        };
+        _drawerStoryboard = sb;
+        sb.Begin();
+    }
+
+    private void RestorePreviousFocus()
+    {
+        if (_previousFocusedControl != null && _previousFocusedControl.TryGetTarget(out Control? target))
+        {
+            _previousFocusedControl = null;
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                try { target.Focus(FocusState.Programmatic); }
+                catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+            });
+        }
+    }
+
+    private void OnDrawerKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape && IsOpen)
+        {
+            e.Handled = true;
+            _ = CloseAndSuspendAsync();
+        }
+    }
+
+    private void DisposeWebViewOnly()
+    {
         WebView2? wv = _webView;
         _webView = null;
         if (wv != null)
@@ -162,6 +278,7 @@ public sealed partial class HybridWebMicroDrawer : UserControl
                     wv.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
                     wv.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
                     wv.CoreWebView2.ProcessFailed -= OnProcessFailed;
+                    wv.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
                 }
                 wv.Close();
             }
@@ -171,6 +288,24 @@ public sealed partial class HybridWebMicroDrawer : UserControl
             }
             WebViewHostGrid.Children.Remove(wv);
         }
+    }
+
+    public void DisposeDrawer()
+    {
+        System.Threading.Interlocked.Increment(ref _openGen);
+        _pendingOpen = null;
+        _drawerStoryboard?.Stop();
+        _drawerStoryboard = null;
+        StopIdleDisposeTimer();
+        try { _memoryTrimToken?.Dispose(); } catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+        _memoryTrimToken = null;
+        _isDisposed = true;
+        _isSuspended = false;
+        Visibility = Visibility.Collapsed;
+        DrawerSlideTransform.X = 0;
+        DrawerSurface.Opacity = 1.0;
+        CompositionWebViewHost.UnregisterOverlayExclusion(DrawerSurface);
+        DisposeWebViewOnly();
     }
 
     private void EnsureMemoryTrimHook()
@@ -253,12 +388,23 @@ public sealed partial class HybridWebMicroDrawer : UserControl
             created.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
             created.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             created.CoreWebView2.ProcessFailed += OnProcessFailed;
+            created.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+            // Forward unhandled Escape when WebView2 owns HWND focus (lets web modals close first).
+            try
+            {
+                await created.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (window.top === window) { document.addEventListener('keydown', function(e) { " +
+                    "if (e.key === 'Escape' && !e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey && !document.fullscreenElement) { " +
+                    "var ev = e; setTimeout(function() { if (!ev.defaultPrevented && window.chrome && window.chrome.webview) { " +
+                    "window.chrome.webview.postMessage('__lumiere_drawer_escape__'); } }, 0); } }, false); }");
+            }
+            catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
             return true;
         }
         catch (Exception ex)
         {
             ExceptionTelemetry.LogSwallowed(ex, isExpected: true);
-            DisposeDrawer();
+            DisposeWebViewOnly();
             DrawerLoadingOverlay.Visibility = Visibility.Collapsed;
             DrawerErrorText.Text = "Unable to initialize the Web actions drawer.";
             DrawerErrorOverlay.Visibility = Visibility.Visible;
@@ -273,7 +419,7 @@ public sealed partial class HybridWebMicroDrawer : UserControl
     private void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         if (_isDisposed) return;
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue?.TryEnqueue(() =>
         {
             if (_isDisposed) return;
             DrawerLoadingOverlay.Visibility = Visibility.Collapsed;
@@ -304,9 +450,34 @@ public sealed partial class HybridWebMicroDrawer : UserControl
         }
     }
 
+    private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (_isDisposed || !IsOpen) return;
+        if (!Uri.TryCreate(args.Source, UriKind.Absolute, out Uri? src) ||
+            !string.Equals(src.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        try
+        {
+            if (string.Equals(args.TryGetWebMessageAsString(), "__lumiere_drawer_escape__", StringComparison.Ordinal))
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_isDisposed && IsOpen)
+                    {
+                        _ = CloseAndSuspendAsync();
+                    }
+                });
+            }
+        }
+        catch (ArgumentException) { /* non-string payload */ }
+        catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
+    }
+
     private void OnProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
     {
-        DispatcherQueue.TryEnqueue(() =>
+        DispatcherQueue?.TryEnqueue(() =>
         {
             if (_isDisposed) return;
             DrawerLoadingOverlay.Visibility = Visibility.Collapsed;

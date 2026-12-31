@@ -54,6 +54,7 @@
                 Style="{StaticResource CaptionTextStyle}"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 MaxLines="1"
+                AutomationProperties.LiveSetting="Polite"
                 VerticalAlignment="Center" />
             <Button
                 x:Name="ChatOptionsButton"
@@ -82,9 +83,9 @@
                             <MenuFlyoutSubItem.Icon>
                                 <FontIcon Glyph="&#xE8E9;" />
                             </MenuFlyoutSubItem.Icon>
-                            <MenuFlyoutItem Text="Small (12px)" Tag="12" Click="OnSetFontSizeClick" />
-                            <MenuFlyoutItem Text="Normal (13px)" Tag="13" Click="OnSetFontSizeClick" />
-                            <MenuFlyoutItem Text="Large (15px)" Tag="15" Click="OnSetFontSizeClick" />
+                            <RadioMenuFlyoutItem x:Name="MenuFontSmallItem" Text="Small (12px)" Tag="12" GroupName="TwitchChatTextSize" Click="OnSetFontSizeClick" />
+                            <RadioMenuFlyoutItem x:Name="MenuFontNormalItem" Text="Normal (13px)" Tag="13" GroupName="TwitchChatTextSize" Click="OnSetFontSizeClick" />
+                            <RadioMenuFlyoutItem x:Name="MenuFontLargeItem" Text="Large (15px)" Tag="15" GroupName="TwitchChatTextSize" Click="OnSetFontSizeClick" />
                         </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="Reconnect chat" Click="OnReconnectClick">
@@ -121,8 +122,8 @@
                 </ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="x:String">
-                        <Border Height="18" CornerRadius="6" Padding="8,0" Background="{ThemeResource ControlFillColorSecondaryBrush}" UseLayoutRounding="True">
-                            <TextBlock Text="{x:Bind}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        <Border Height="20" CornerRadius="6" Padding="8,0" Background="{ThemeResource ControlFillColorSecondaryBrush}" UseLayoutRounding="True">
+                            <TextBlock Text="{x:Bind}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                         </Border>
                     </DataTemplate>
                 </ItemsRepeater.ItemTemplate>
@@ -148,9 +149,11 @@
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="6,3" />
+                    <Setter Property="Padding" Value="8,4" />
                     <Setter Property="MinHeight" Value="0" />
                     <Setter Property="Margin" Value="0,1" />
+                    <Setter Property="IsTabStop" Value="True" />
+                    <Setter Property="UseSystemFocusVisuals" Value="True" />
                 </Style>
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
@@ -178,11 +181,12 @@
             Content="Resume live scroll"
             HorizontalAlignment="Center"
             VerticalAlignment="Bottom"
-            Margin="0,0,0,10"
-            Height="30"
+            Margin="0,0,0,12"
+            Height="32"
             CornerRadius="10"
-            Padding="14,0"
+            Padding="16,0"
             FontSize="12"
+            Translation="0,0,16"
             UseLayoutRounding="True"
             Visibility="Collapsed"
             Style="{StaticResource AccentButtonStyle}"
@@ -190,7 +194,11 @@
             Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}"
             helpers:SpringAnimationHelper.EnableHoverSpring="True"
             helpers:SpringAnimationHelper.HoverScale="1.04"
-            Click="OnResumeScrollClick" />
+            Click="OnResumeScrollClick">
+            <Button.Shadow>
+                <ThemeShadow />
+            </Button.Shadow>
+        </Button>
 
         <!-- Subtle Chat Notice -->
         <Border
@@ -225,9 +233,13 @@
                 Visibility="Collapsed"
                 MaxHeight="132"
                 CornerRadius="8"
+                Translation="0,0,24"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
                 <ListView
                     x:Name="AutocompleteList"
                     SelectionMode="Single"
@@ -269,14 +281,14 @@
                     <Button
                         Grid.Column="1"
                         Style="{StaticResource SubtleButtonStyle}"
-                        Width="22"
-                        Height="22"
+                        Width="32"
+                        Height="32"
                         Padding="0"
-                        CornerRadius="6"
-                        ToolTipService.ToolTip="Cancel reply"
+                        CornerRadius="4"
+                        ToolTipService.ToolTip="Cancel reply (Esc)"
                         AutomationProperties.Name="Cancel reply"
                         Click="OnCancelReplyClick">
-                        <FontIcon Glyph="&#xE711;" FontSize="10" />
+                        <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </Button>
                 </Grid>
             </Border>
@@ -310,22 +322,21 @@
                             Closed="OnEmotePickerClosed">
                             <Flyout.FlyoutPresenterStyle>
                                 <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
-                                    <Setter Property="Padding" Value="12" />
+                                    <Setter Property="Padding" Value="0" />
                                     <Setter Property="Background" Value="{ThemeResource VolumeFlyoutPresenterBackground}" />
                                     <Setter Property="BorderBrush" Value="{ThemeResource VolumeFlyoutPresenterBorderBrush}" />
                                     <Setter Property="BorderThickness" Value="1" />
-                                    <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+                                    <Setter Property="CornerRadius" Value="12" />
                                     <Setter Property="Template" Value="{StaticResource CinematicFlyoutPresenterTemplate}" />
                                 </Style>
                             </Flyout.FlyoutPresenterStyle>
                             <Border
                                 x:Name="TwitchTintedSectionEmotes"
-                                RequestedTheme="Dark"
                                 Background="{ThemeResource TwitchTintedSectionBgBrush}"
                                 BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="10">
+                                BorderThickness="0"
+                                CornerRadius="11"
+                                Padding="12">
                                 <Border.Resources>
                                     <ResourceDictionary>
                                         <ResourceDictionary.MergedDictionaries>
@@ -340,22 +351,24 @@
                                         PlaceholderText="Filter Twitch, BTTV, FFZ &amp; 7TV emotes..."
                                         Height="30"
                                         CornerRadius="8"
+                                        AutomationProperties.Name="Filter emotes"
                                         TextChanged="OnEmoteSearchTextChanged" />
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <StackPanel x:Name="EmoteGroupChipsPanel" Orientation="Horizontal" Spacing="4">
-                                            <Button Content="All" Tag="" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="Yours" Tag="Your Emotes" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="Channel" Tag="Channel" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="BTTV" Tag="BTTV" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="FFZ" Tag="FFZ" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="7TV" Tag="7TV" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
-                                            <Button Content="Global" Tag="Global" Height="22" Padding="8,0" FontSize="10.5" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="All" Tag="" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Yours" Tag="Your Emotes" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Channel" Tag="Channel" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="BTTV" Tag="BTTV" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="FFZ" Tag="FFZ" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="7TV" Tag="7TV" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
+                                            <Button Content="Global" Tag="Global" Height="32" MinHeight="32" Padding="8,0" FontSize="12" CornerRadius="6" Click="OnEmoteGroupFilterClick" />
                                         </StackPanel>
                                     </ScrollViewer>
                                     <TextBlock
                                         x:Name="EmoteGroupHeaderText"
                                         Text="All emotes"
-                                        FontSize="10.5"
+                                        FontSize="12"
+                                        Typography.NumeralAlignment="Tabular"
                                         FontWeight="SemiBold"
                                         Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
                                     <TextBlock
@@ -367,7 +380,7 @@
                                         Visibility="Collapsed" />
                                     <ProgressRing x:Name="EmoteLoadingRing" IsActive="False" Width="20" Height="20" Foreground="{ThemeResource TwitchTintedRingBrush}" HorizontalAlignment="Center" Visibility="Collapsed" />
                                     <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
-                                        <ItemsRepeater x:Name="EmotePickerRepeater">
+                                        <ItemsRepeater x:Name="EmotePickerRepeater" AutomationProperties.Name="Emote picker list">
                                             <ItemsRepeater.Layout>
                                                 <UniformGridLayout MinItemWidth="40" MinItemHeight="40" MinColumnSpacing="4" MinRowSpacing="4" />
                                             </ItemsRepeater.Layout>
@@ -411,6 +424,7 @@
                     MaxLength="500"
                     AcceptsReturn="False"
                     CornerRadius="10"
+                    AutomationProperties.Name="Chat message"
                     KeyDown="OnComposerKeyDown"
                     TextChanged="OnComposerTextChanged" />
                 <Button
@@ -434,7 +448,8 @@
                 x:Name="CharCountText"
                 HorizontalAlignment="Right"
                 Style="{StaticResource CaptionTextStyle}"
-                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Typography.NumeralAlignment="Tabular"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Visibility="Collapsed" />
         </StackPanel>
         </Grid>

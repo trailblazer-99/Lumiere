@@ -47,33 +47,37 @@
                             HorizontalAlignment="Left"
                             Visibility="Collapsed"
                             Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
-                            <TextBlock x:Name="ShortSourceText" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource YouTubeBrandBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ShortSourceText" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource YouTubeBrandBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                         </Border>
-                        <TextBlock x:Name="ShortTitleText" FontSize="13.5" FontWeight="SemiBold" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="ShortTitleText" FontSize="14" FontWeight="SemiBold" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="ShortChannelText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="ShortStatsText" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ShortStatsText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </Border>
 
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="Prev" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnPrevClick" />
-                    <TextBlock x:Name="ShortCounterText" Text="0 / 0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" MinWidth="46" TextAlignment="Center" />
-                    <Button Content="Next" Style="{StaticResource YouTubeAccentButtonStyle}" Click="OnNextClick" />
+                    <Button Content="Prev" Style="{StaticResource YouTubeActionButtonStyle}" AutomationProperties.Name="Previous Short" Click="OnPrevClick" />
+                    <TextBlock x:Name="ShortCounterText" Text="0 / 0" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" MinWidth="46" TextAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    <Button Content="Next" Style="{StaticResource YouTubeAccentButtonStyle}" AutomationProperties.Name="Next Short" Click="OnNextClick" />
                 </StackPanel>
-                <StackPanel x:Name="ShortRateRow" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                    <Button x:Name="ShortLikeBtn" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" Click="OnLikeClick">
+                <Grid x:Name="ShortRateRow" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="ShortLikeBtn" Grid.Column="0" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" AutomationProperties.Name="Like Short" Click="OnLikeClick">
                         <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE8E1;" FontSize="13" />
+                            <FontIcon Glyph="&#xE8E1;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                             <TextBlock Text="Like" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="ShortDislikeBtn" Style="{StaticResource YouTubeActionButtonStyle}" ToolTipService.ToolTip="Dislike Short (public count omitted per YouTube API policy)" AutomationProperties.Name="Dislike Short" Click="OnDislikeClick">
-                        <FontIcon Glyph="&#xE8E0;" FontSize="13" />
+                    <Button x:Name="ShortDislikeBtn" Grid.Column="1" Style="{StaticResource YouTubeActionButtonStyle}" ToolTipService.ToolTip="Dislike Short (public count omitted per YouTube API policy)" AutomationProperties.Name="Dislike Short" Click="OnDislikeClick">
+                        <FontIcon Glyph="&#xE8E0;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                     </Button>
-                </StackPanel>
-                <Button x:Name="ShortSaveBtn" Content="Save to Watch Later" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" Click="OnSaveClick" />
-                <Button Content="Open Channel" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" Click="OnChannelClick" />
-                <Button Content="Watch on YouTube" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" Click="OnOpenExternalClick" />
+                </Grid>
+                <Button x:Name="ShortSaveBtn" Content="Save to Watch Later" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" AutomationProperties.Name="Save Short to Watch Later" Click="OnSaveClick" />
+                <Button Content="Open Channel" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" AutomationProperties.Name="Open Short channel" Click="OnChannelClick" />
+                <Button Content="Watch on YouTube" Style="{StaticResource YouTubeActionButtonStyle}" HorizontalAlignment="Stretch" AutomationProperties.Name="Watch Short on YouTube" Click="OnOpenExternalClick" />
             </StackPanel>
         </StackPanel>
     </Grid>

@@ -33,6 +33,7 @@
                     Style="{StaticResource CaptionTextStyle}"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Assertive"
                     TextWrapping="Wrap" />
                 <Button
                     Grid.Column="1"
@@ -46,6 +47,6 @@
         </Border>
 
         <!-- Dynamic 2-Up / 4-Up grid of official TwitchEmbedPlayerControls (header strictly above each embed) -->
-        <Grid x:Name="TilesGrid" Grid.Row="1" ColumnSpacing="6" RowSpacing="6" />
+        <Grid x:Name="TilesGrid" Grid.Row="1" ColumnSpacing="6" RowSpacing="6" AutomationProperties.Name="Multi-stream players" />
     </Grid>
 </UserControl>

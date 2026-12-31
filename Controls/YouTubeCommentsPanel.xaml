@@ -29,8 +29,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="CommentsHeaderText" Text="Comments" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <Button x:Name="SortTopBtn" Grid.Column="1" Content="Top" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSortTopClick" />
-                <Button x:Name="SortNewestBtn" Grid.Column="2" Content="Newest" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSortNewestClick" />
+                <ToggleButton x:Name="SortTopBtn" Grid.Column="1" Content="Top" Style="{StaticResource YouTubeChipButtonStyle}" AutomationProperties.Name="Sort comments by top" Click="OnSortTopClick" />
+                <ToggleButton x:Name="SortNewestBtn" Grid.Column="2" Content="Newest" Style="{StaticResource YouTubeChipButtonStyle}" AutomationProperties.Name="Sort comments by newest" Click="OnSortNewestClick" />
             </Grid>
 
             <!-- Composer (requires youtube.force-ssl write scope) -->
@@ -43,13 +43,15 @@
                     x:Name="CommentInputBox"
                     Grid.Column="0"
                     CornerRadius="10"
-                    PlaceholderText="Add a comment (requires Google sign-in + write scope)..."
+                    PlaceholderText="Add a comment..."
+                    AutomationProperties.Name="Add a comment"
                     KeyDown="OnCommentInputKeyDown" />
                 <Button
                     x:Name="PostCommentBtn"
                     Grid.Column="1"
                     Content="Comment"
                     Style="{StaticResource YouTubeAccentButtonStyle}"
+                    AutomationProperties.Name="Post comment"
                     Click="OnPostCommentClick" />
             </Grid>
 
@@ -58,15 +60,17 @@
                 FontSize="12"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 Visibility="Collapsed"
+                AutomationProperties.LiveSetting="Polite"
                 TextWrapping="Wrap" />
 
             <ProgressBar
                 x:Name="CommentsProgressBar"
                 IsIndeterminate="True"
                 Visibility="Collapsed"
+                AutomationProperties.Name="Loading comments"
                 Foreground="{StaticResource YouTubeBrandBrush}" />
 
-            <ItemsRepeater x:Name="CommentsRepeater">
+            <ItemsRepeater x:Name="CommentsRepeater" AutomationProperties.Name="Comments list">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="12" />
                 </ItemsRepeater.Layout>
@@ -80,29 +84,30 @@
                             <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" VerticalAlignment="Top" Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
                                 <Image Source="{x:Bind AuthorAvatarUrl, Converter={StaticResource YtCommentImg}, ConverterParameter=64x64}" Stretch="UniformToFill" />
                             </Border>
-                            <StackPanel Grid.Column="1" Spacing="3">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="{x:Bind AuthorName}" FontSize="12" FontWeight="SemiBold" />
-                                    <TextBlock Text="{x:Bind PublishedRelativeText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind PublishedRelativeText}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
-                                <TextBlock Text="{x:Bind Text}" FontSize="12.5" TextWrapping="Wrap" />
-                                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <FontIcon Glyph="&#xE8E1;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock Text="{x:Bind LikeCountText}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="{x:Bind Text}" FontSize="12" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,4,0,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8E1;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{x:Bind LikeCountText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <Button
                                         Tag="{x:Bind}"
                                         Content="{x:Bind RepliesLabel}"
                                         Visibility="{x:Bind HasReplies}"
                                         Style="{StaticResource YouTubeActionButtonStyle}"
-                                        Height="24"
-                                        MinHeight="24"
-                                        Padding="8,0"
-                                        FontSize="11"
+                                        Height="32"
+                                        MinHeight="32"
+                                        Padding="12,0"
+                                        FontSize="12"
+                                        AutomationProperties.Name="{x:Bind RepliesLabel}"
                                         Click="OnExpandRepliesClick" />
                                 </StackPanel>
-                                <ItemsRepeater ItemsSource="{x:Bind Replies}" Margin="0,6,0,0">
+                                <ItemsRepeater ItemsSource="{x:Bind Replies, Mode=OneWay}" Margin="0,8,0,0">
                                     <ItemsRepeater.Layout>
                                         <StackLayout Spacing="8" />
                                     </ItemsRepeater.Layout>
@@ -116,10 +121,10 @@
                                                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" VerticalAlignment="Top" Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
                                                     <Image Source="{x:Bind AuthorAvatarUrl, Converter={StaticResource YtCommentImg}, ConverterParameter=48x48}" Stretch="UniformToFill" />
                                                 </Border>
-                                                <StackPanel Grid.Column="1" Spacing="2">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <TextBlock Text="{x:Bind AuthorName}" FontSize="11.5" FontWeight="SemiBold" />
-                                                        <TextBlock Text="{x:Bind PublishedRelativeText}" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <StackPanel Grid.Column="1" Spacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock Text="{x:Bind AuthorName}" FontSize="12" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{x:Bind PublishedRelativeText}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                     </StackPanel>
                                                     <TextBlock Text="{x:Bind Text}" FontSize="12" TextWrapping="Wrap" />
                                                 </StackPanel>
@@ -139,6 +144,7 @@
                 Style="{StaticResource YouTubeActionButtonStyle}"
                 HorizontalAlignment="Center"
                 Visibility="Collapsed"
+                AutomationProperties.Name="Load more comments"
                 Click="OnLoadMoreCommentsClick" />
         </StackPanel>
     </Border>

@@ -316,6 +316,8 @@ public sealed partial class YouTubeEmbedPlayerControl : UserControl
     public void UpdateTheme(bool isDark)
     {
         _lastIsDark = isDark;
+        bool isHc = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
+        RequestedTheme = isHc ? ElementTheme.Default : (isDark ? ElementTheme.Dark : ElementTheme.Light);
         _compositionHost?.UpdateTheme(isDark);
         if (_compositionHost?.CoreWebView2 != null && !_isDisposed)
         {

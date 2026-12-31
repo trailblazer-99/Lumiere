@@ -2210,8 +2210,17 @@ public sealed class PlaybackSession : IPlaybackSession
                 _requestedPlaybackPlaying = null;
             }
             Log($"OnMediaPlayerStateChanged triggered. State={state}");
-            Diagnostics.LumiereDiagnosticsLogger.Log(
-                $"[Playback.State] state={state} pos={sender.Position:hh\\:mm\\:ss\\.ff} buf={sender.BufferingProgress:P0}");
+            try
+            {
+                Diagnostics.LumiereDiagnosticsLogger.Log(
+                    $"[Playback.State] state={state} pos={sender.Position:hh\\:mm\\:ss\\.ff} buf={sender.BufferingProgress:P0}");
+            }
+            catch (Exception diagEx)
+            {
+                // MediaPlaybackSession can throw E_NOINTERFACE (0x80004002) when queried on the callback thread during transitions;
+                // keep state propagation (DSP sync, display request, RaiseStateChanged) running uninterrupted.
+                Diagnostics.LumiereDiagnosticsLogger.Log($"[Playback.State] state={state} (telemetry unavailable: 0x{diagEx.HResult:X8})");
+            }
 
             if (_dspHandlesAudio && !_isCrossfading)
             {

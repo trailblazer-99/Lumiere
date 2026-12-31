@@ -87,7 +87,7 @@
                 Background="{ThemeResource YouTubeHeaderSurfaceBrush}"
                 BorderBrush="{ThemeResource YouTubeSurfaceBorderBrush}"
                 BorderThickness="1">
-                <Grid Margin="12,6,12,6" ColumnSpacing="12">
+                <Grid Margin="12,8,12,8" ColumnSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -118,7 +118,7 @@
                                 <PathIcon
                                     Width="9"
                                     Height="10"
-                                    Foreground="#FFFFFFFF"
+                                    Foreground="{ThemeResource YouTubeLiveBadgeForegroundBrush}"
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
                                     Data="M 0,0 L 9,5 L 0,10 Z" />
@@ -174,12 +174,12 @@
                                         <TranslateTransform x:Name="SubNavPillThumbTransform" />
                                     </Border.RenderTransform>
                                 </Border>
-                                <StackPanel Orientation="Horizontal" Spacing="2">
-                                    <Button x:Name="NavHomeBtn" Content="Home" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavHomeClick" />
-                                    <Button x:Name="NavShortsBtn" Content="Shorts" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavShortsClick" />
-                                    <Button x:Name="NavSubsBtn" Content="Subscriptions" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavSubscriptionsClick" />
-                                    <Button x:Name="NavYouBtn" Content="You" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavYouClick" />
-                                    <Button x:Name="NavSearchBtn" Content="Search" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavSearchTabClick" />
+                                <StackPanel Orientation="Horizontal" Spacing="2" KeyDown="OnPillTrackKeyDown">
+                                    <RadioButton x:Name="NavHomeBtn" Content="Home" GroupName="YtSubNav" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavHomeClick" />
+                                    <RadioButton x:Name="NavShortsBtn" Content="Shorts" GroupName="YtSubNav" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavShortsClick" />
+                                    <RadioButton x:Name="NavSubsBtn" Content="Subscriptions" GroupName="YtSubNav" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavSubscriptionsClick" />
+                                    <RadioButton x:Name="NavYouBtn" Content="You" GroupName="YtSubNav" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavYouClick" />
+                                    <RadioButton x:Name="NavSearchBtn" Content="Search" GroupName="YtSubNav" Style="{StaticResource YouTubeSegmentedOptionStyle}" Click="OnNavSearchTabClick" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -219,25 +219,15 @@
                                             <SolidColorBrush x:Key="TextControlButtonForegroundPointerOver" Color="#FFD90404" />
                                             <SolidColorBrush x:Key="TextControlButtonForegroundPressed" Color="#FFB80000" />
                                         </ResourceDictionary>
-                                        <ResourceDictionary x:Key="Dark">
-                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#E64A0E0E" />
-                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#99FF8A8A" />
-                                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#59FF0000" />
-                                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#80CC0000" />
-                                            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFFF0000" />
-                                            <SolidColorBrush x:Key="TextControlButtonForeground" Color="#FFFF0000" />
-                                            <SolidColorBrush x:Key="TextControlButtonForegroundPointerOver" Color="#FFD90404" />
-                                            <SolidColorBrush x:Key="TextControlButtonForegroundPressed" Color="#FFB80000" />
-                                        </ResourceDictionary>
                                         <ResourceDictionary x:Key="Light">
-                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#E66E1414" />
-                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#99FF8A8A" />
-                                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#59FF0000" />
-                                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#80CC0000" />
-                                            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFFF0000" />
-                                            <SolidColorBrush x:Key="TextControlButtonForeground" Color="#FFFF0000" />
-                                            <SolidColorBrush x:Key="TextControlButtonForegroundPointerOver" Color="#FFD90404" />
-                                            <SolidColorBrush x:Key="TextControlButtonForegroundPressed" Color="#FFB80000" />
+                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#F5FFFFFF" />
+                                            <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#66DC2626" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#1ADC2626" />
+                                            <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#2EBB1D1D" />
+                                            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFD90404" />
+                                            <SolidColorBrush x:Key="TextControlButtonForeground" Color="#FFB91C1C" />
+                                            <SolidColorBrush x:Key="TextControlButtonForegroundPointerOver" Color="#FF991B1B" />
+                                            <SolidColorBrush x:Key="TextControlButtonForegroundPressed" Color="#FF7F1D1D" />
                                         </ResourceDictionary>
                                         <ResourceDictionary x:Key="HighContrast">
                                             <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="{ThemeResource SystemColorWindowColor}" />
@@ -279,8 +269,8 @@
                                             <FontIcon Glyph="&#xE721;" FontSize="12" Foreground="{ThemeResource YouTubeSearchPopupForegroundBrush}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                            <TextBlock Text="{x:Bind Label}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeSearchPopupForegroundBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind Subtitle}" FontSize="10.5" Foreground="{ThemeResource YouTubeSearchPopupSubForegroundBrush}" MaxLines="1" />
+                                            <TextBlock Text="{x:Bind Label}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeSearchPopupForegroundBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Subtitle}" FontSize="12" Foreground="{ThemeResource YouTubeSearchPopupSubForegroundBrush}" MaxLines="1" />
                                         </StackPanel>
                                     </Grid>
                                 </DataTemplate>
@@ -381,7 +371,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Spacing="1" VerticalAlignment="Center">
                                                         <TextBlock Text="Live only" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeTintedPrimaryTextBrush}" />
-                                                        <TextBlock Text="Show active livestreams" FontSize="11" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
+                                                        <TextBlock Text="Show active livestreams" FontSize="12" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
                                                     </StackPanel>
                                                     <ToggleSwitch x:Name="FilterLiveToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="Live only" Toggled="OnSearchFilterToggled" />
                                                 </Grid>
@@ -395,7 +385,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Spacing="1" VerticalAlignment="Center">
                                                         <TextBlock Text="HD only" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeTintedPrimaryTextBrush}" />
-                                                        <TextBlock Text="High-definition videos" FontSize="11" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
+                                                        <TextBlock Text="High-definition videos" FontSize="12" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
                                                     </StackPanel>
                                                     <ToggleSwitch x:Name="FilterHdToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="HD only" Toggled="OnSearchFilterToggled" />
                                                 </Grid>
@@ -409,7 +399,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Spacing="1" VerticalAlignment="Center">
                                                         <TextBlock Text="Captions (CC) only" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeTintedPrimaryTextBrush}" />
-                                                        <TextBlock Text="Videos with closed captions" FontSize="11" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
+                                                        <TextBlock Text="Videos with closed captions" FontSize="12" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
                                                     </StackPanel>
                                                     <ToggleSwitch x:Name="FilterCaptionsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="Captions (CC) only" Toggled="OnSearchFilterToggled" />
                                                 </Grid>
@@ -486,27 +476,27 @@
                                                 </Style>
                                             </Flyout.FlyoutPresenterStyle>
                                             <StackPanel Width="240" Spacing="6">
-                                                <TextBlock Text="Library" FontSize="11" FontWeight="SemiBold" Margin="6,0,0,2" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                <Button Style="{StaticResource YouTubeRailButtonStyle}" Height="34" MinHeight="34" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,0" Click="OnGuideLibraryClick">
-                                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                                        <FontIcon Glyph="&#xE81C;" FontSize="13" />
-                                                        <TextBlock Text="History" FontSize="12.5" VerticalAlignment="Center" />
+                                                <TextBlock Text="Library" FontSize="12" FontWeight="SemiBold" Margin="8,0,0,4" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <Button Style="{StaticResource YouTubeRailButtonStyle}" Height="36" MinHeight="36" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,0" Click="OnGuideLibraryClick">
+                                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                                        <FontIcon Glyph="&#xE81C;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        <TextBlock Text="History" FontSize="14" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
-                                                <Button Style="{StaticResource YouTubeRailButtonStyle}" Height="34" MinHeight="34" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,0" Click="OnGuideLibraryClick">
-                                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                                        <FontIcon Glyph="&#xE728;" FontSize="13" />
-                                                        <TextBlock Text="Watch Later" FontSize="12.5" VerticalAlignment="Center" />
+                                                <Button Style="{StaticResource YouTubeRailButtonStyle}" Height="36" MinHeight="36" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,0" Click="OnGuideLibraryClick">
+                                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                                        <FontIcon Glyph="&#xE728;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        <TextBlock Text="Watch Later" FontSize="14" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
-                                                <Button x:Name="GuideLikedBtn" Style="{StaticResource YouTubeRailButtonStyle}" Height="34" MinHeight="34" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,0" Visibility="Collapsed" Click="OnGuideLikedVideosClick">
-                                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                                        <FontIcon Glyph="&#xE8E1;" FontSize="13" />
-                                                        <TextBlock Text="Liked Videos" FontSize="12.5" VerticalAlignment="Center" />
+                                                <Button x:Name="GuideLikedBtn" Style="{StaticResource YouTubeRailButtonStyle}" Height="36" MinHeight="36" CornerRadius="10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,0" Visibility="Collapsed" Click="OnGuideLikedVideosClick">
+                                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                                        <FontIcon Glyph="&#xE8E1;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                        <TextBlock Text="Liked Videos" FontSize="14" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
                                                 <Rectangle x:Name="GuideSubsDivider" Height="1" Fill="{ThemeResource YouTubeSurfaceBorderBrush}" Margin="4,4" Opacity="0.7" Visibility="Collapsed" />
-                                                <TextBlock x:Name="GuideSubsHeader" Text="Subscriptions" FontSize="11" FontWeight="SemiBold" Margin="6,0,0,2" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                                                <TextBlock x:Name="GuideSubsHeader" Text="Subscriptions" FontSize="12" FontWeight="SemiBold" Margin="8,0,0,4" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
                                                 <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                                     <StackPanel x:Name="GuideFlyoutSubsList" Spacing="4" />
                                                 </ScrollViewer>
@@ -541,7 +531,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <Border Width="20" Height="20" CornerRadius="10" Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
                                     <Grid>
-                                        <FontIcon x:Name="AccountFallbackIcon" Glyph="&#xE77B;" FontSize="11" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                        <FontIcon x:Name="AccountFallbackIcon" Glyph="&#xE77B;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                         <Image x:Name="AccountAvatarImg" Width="20" Height="20" Stretch="UniformToFill" Visibility="Collapsed" />
                                     </Grid>
                                 </Border>
@@ -588,7 +578,7 @@
                                                 <TextBlock x:Name="FlyoutTierBadge" Text="Proxy (Limited)" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeTintedPrimaryTextBrush}" />
                                                 <Rectangle Height="1" Fill="{ThemeResource YouTubeTintedDividerBrush}" />
                                                 <StackPanel Spacing="4">
-                                                    <TextBlock x:Name="FlyoutQuotaText" Text="API: 0/10,000 · Search: 0/100" FontSize="11" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
+                                                    <TextBlock x:Name="FlyoutQuotaText" Text="API: 0/10,000 · Search: 0/100" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource YouTubeTintedSubTextBrush}" />
                                                     <ProgressBar x:Name="FlyoutDefaultQuotaBar" Maximum="1" Value="0" Height="4" Foreground="#FFFFFFFF" />
                                                     <ProgressBar x:Name="FlyoutSearchQuotaBar" Maximum="1" Value="0" Height="4" Foreground="#FFFFB8B8" />
                                                 </StackPanel>
@@ -648,9 +638,9 @@
                                         <TranslateTransform x:Name="ModePillThumbTransform" />
                                     </Border.RenderTransform>
                                 </Border>
-                                <StackPanel Orientation="Horizontal" Spacing="2">
-                                    <Button x:Name="ModeNativeBtn" Content="Native" Style="{StaticResource YouTubeSegmentedOptionStyle}" Width="58" Padding="0" Click="OnModeNativeClick" />
-                                    <Button x:Name="ModeWebBtn" Content="Web" Style="{StaticResource YouTubeSegmentedOptionStyle}" Width="54" Padding="0" Click="OnModeWebClick" />
+                                <StackPanel Orientation="Horizontal" Spacing="2" KeyDown="OnPillTrackKeyDown">
+                                    <RadioButton x:Name="ModeNativeBtn" Content="Native" GroupName="YtMode" Style="{StaticResource YouTubeSegmentedOptionStyle}" MinWidth="54" Padding="12,0" Click="OnModeNativeClick" />
+                                    <RadioButton x:Name="ModeWebBtn" Content="Web" GroupName="YtMode" Style="{StaticResource YouTubeSegmentedOptionStyle}" MinWidth="54" Padding="12,0" Click="OnModeWebClick" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -684,7 +674,7 @@
                             Foreground="{StaticResource YouTubeBrandBrush}" />
 
                         <!-- VIEW: HOME -->
-                        <ScrollViewer x:Name="HomeView" VerticalScrollBarVisibility="Auto" Padding="12,12,12,88">
+                        <ScrollViewer x:Name="HomeView" VerticalScrollBarVisibility="Auto" Padding="12,12,12,128">
                             <StackPanel Spacing="12">
                                 <!-- Category Chips + Uniform Non-Overlapping Horizontal Indicator -->
                                 <StackPanel Spacing="6">
@@ -697,7 +687,7 @@
                                         ViewChanged="OnCategoryChipsViewChanged"
                                         SizeChanged="OnCategoryChipsSizeChanged"
                                         PointerWheelChanged="OnCategoryChipsPointerWheelChanged">
-                                        <StackPanel x:Name="CategoryChipsPanel" Orientation="Horizontal" Spacing="8" />
+                                        <StackPanel x:Name="CategoryChipsPanel" Orientation="Horizontal" Spacing="8" KeyDown="OnChipStripKeyDown" />
                                     </ScrollViewer>
                                     <Border
                                         x:Name="CategoryScrollIndicatorTrack"
@@ -753,13 +743,13 @@
                                                                         Height="3"
                                                                         Maximum="1"
                                                                         Value="{x:Bind ResumeProgress}"
-                                                                        Background="#66000000"
+                                                                        Background="{ThemeResource YouTubeOverlayBadgeBrush}"
                                                                         Foreground="{StaticResource YouTubeBrandBrush}" />
                                                                 </Grid>
                                                             </Border>
-                                                            <StackPanel Grid.Row="1" Spacing="1">
-                                                                <TextBlock Text="{x:Bind Title}" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <StackPanel Grid.Row="1" Spacing="2">
+                                                                <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                             </StackPanel>
                                                         </Grid>
                                                     </Button>
@@ -800,14 +790,14 @@
                                                                         Padding="5,2"
                                                                         CornerRadius="4"
                                                                         Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                                        <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
+                                                                        <TextBlock Text="{x:Bind DurationText}" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                                                     </Border>
                                                                 </Grid>
                                                             </Border>
-                                                            <StackPanel Grid.Row="1" Spacing="1">
-                                                                <TextBlock Text="{x:Bind Title}" FontSize="12.5" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                <TextBlock Text="{x:Bind MetaLine}" FontSize="10.5" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <StackPanel Grid.Row="1" Spacing="2">
+                                                                <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                <TextBlock Text="{x:Bind MetaLine}" FontSize="12" Typography.NumeralAlignment="Tabular" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                             </StackPanel>
                                                         </Grid>
                                                     </Button>
@@ -833,7 +823,7 @@
                                         Padding="8,2"
                                         CornerRadius="6"
                                         Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
-                                        <TextBlock x:Name="HomeFeedSubtitleText" FontSize="11" Foreground="{StaticResource YouTubeBrandBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="HomeFeedSubtitleText" FontSize="12" Foreground="{ThemeResource YouTubeBrandTextBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                     </Border>
                                 </Grid>
 
@@ -843,7 +833,7 @@
                                         <UniformGridLayout
                                             x:Name="HomeGridLayout"
                                             MinItemWidth="270"
-                                            MinItemHeight="242"
+                                            MinItemHeight="258"
                                             MinColumnSpacing="12"
                                             MinRowSpacing="12"
                                             ItemsStretch="Fill" />
@@ -852,20 +842,9 @@
                                         <DataTemplate x:DataType="models:YouTubeVideoItem">
                                             <Button
                                                 Style="{StaticResource YouTubeTileButtonStyle}"
-                                                Tag="{x:Bind Id}"
+                                                Tag="{x:Bind}"
+                                                ContextRequested="OnHomeVideoCardContextRequested"
                                                 Click="OnVideoCardClick">
-                                                <Button.ContextFlyout>
-                                                    <MenuFlyout
-                                                        helpers:FlyoutHelper.LumenTintColor="#B3FF0000"
-                                                        helpers:FlyoutHelper.FollowBackdrop="True"
-                                                        MenuFlyoutPresenterStyle="{StaticResource CinematicMenuFlyoutPresenterStyle}">
-                                                        <MenuFlyoutItem Text="Save to Watch Later" Tag="{x:Bind}" Click="OnCardWatchLaterClick" />
-                                                        <MenuFlyoutItem Text="Go to Channel" Tag="{x:Bind ChannelId}" Click="OnCardChannelClick" />
-                                                        <MenuFlyoutItem Text="Open on YouTube" Tag="{x:Bind WatchUrl}" Click="OnCardOpenExternalClick" />
-                                                        <MenuFlyoutSeparator />
-                                                        <MenuFlyoutItem Text="Not interested (hide locally)" Tag="{x:Bind}" Click="OnCardHideClick" />
-                                                    </MenuFlyout>
-                                                </Button.ContextFlyout>
                                                 <Grid RowSpacing="8" Padding="8">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="152" />
@@ -884,18 +863,18 @@
                                                                 Padding="6,2"
                                                                 CornerRadius="4"
                                                                 Background="{ThemeResource YouTubeLiveBadgeBrush}">
-                                                                <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource YouTubeLiveBadgeForegroundBrush}" />
+                                                                <TextBlock Text="LIVE" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource YouTubeLiveBadgeForegroundBrush}" />
                                                             </Border>
                                                             <!-- Duration badge -->
                                                             <Border
                                                                 Visibility="{x:Bind ShowDurationBadge}"
                                                                 HorizontalAlignment="Right"
                                                                 VerticalAlignment="Bottom"
-                                                                Margin="0,0,6,6"
-                                                                Padding="5,2"
+                                                                Margin="0,0,8,8"
+                                                                Padding="6,2"
                                                                 CornerRadius="4"
                                                                 Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                                <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
+                                                                <TextBlock Text="{x:Bind DurationText}" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                                             </Border>
                                                             <!-- Thin local resume progress bar -->
                                                             <ProgressBar
@@ -904,7 +883,7 @@
                                                                 Height="3"
                                                                 Maximum="1"
                                                                 Value="{x:Bind ResumeProgress}"
-                                                                Background="#66000000"
+                                                                Background="{ThemeResource YouTubeOverlayBadgeBrush}"
                                                                 Foreground="{StaticResource YouTubeBrandBrush}" />
                                                         </Grid>
                                                     </Border>
@@ -918,9 +897,9 @@
                                                             <Image Source="{x:Bind ChannelAvatarUrl, Converter={StaticResource YtDecodedImg}, ConverterParameter=48x0}" Stretch="UniformToFill" />
                                                         </Border>
                                                         <StackPanel Grid.Column="1" Spacing="2">
-                                                            <TextBlock Text="{x:Bind Title}" FontSize="13" FontWeight="SemiBold" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11.5" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <TextBlock Text="{x:Bind MetaLine}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                            <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind MetaLine}" FontSize="12" Typography.NumeralAlignment="Tabular" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         </StackPanel>
                                                     </Grid>
                                                 </Grid>
@@ -940,7 +919,7 @@
                         </ScrollViewer>
 
                         <!-- VIEW: SEARCH -->
-                        <ScrollViewer x:Name="SearchView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="12,12,12,88">
+                        <ScrollViewer x:Name="SearchView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="12,12,12,128">
                             <StackPanel Spacing="12">
                                 <Border Padding="12" CornerRadius="12" Background="{ThemeResource YouTubeCardSurfaceBrush}" BorderBrush="{ThemeResource YouTubeSurfaceBorderBrush}" BorderThickness="1">
                                     <Grid ColumnSpacing="12">
@@ -950,7 +929,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2">
                                             <TextBlock x:Name="SearchHeadingText" Text="Search YouTube" FontSize="15" FontWeight="SemiBold" />
-                                            <TextBlock x:Name="SearchQuotaHintText" Text="Press Enter to search (type-ahead uses local history only to protect your 100 calls/day quota)." FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="SearchQuotaHintText" Text="Press Enter to search (type-ahead uses local history only to protect your 100 calls/day quota)." FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Content="Open in Web" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnModeWebClick" />
                                     </Grid>
@@ -979,8 +958,8 @@
                                                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                                             <TextBlock Text="{x:Bind VideoTitle}" FontSize="14" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{x:Bind VideoChannelTitle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <TextBlock Text="{x:Bind VideoMetaLine}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <TextBlock Text="{x:Bind VideoDescription}" FontSize="11.5" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind VideoMetaLine}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind VideoDescription}" FontSize="12" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         </StackPanel>
                                                     </Grid>
                                                     <!-- Channel result -->
@@ -995,7 +974,7 @@
                                                         <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                                             <TextBlock Text="{x:Bind ChannelTitle}" FontSize="15" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{x:Bind ChannelHandle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <TextBlock Text="{x:Bind ChannelDescription}" FontSize="11.5" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind ChannelDescription}" FontSize="12" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         </StackPanel>
                                                     </Grid>
                                                     <!-- Playlist result -->
@@ -1008,14 +987,14 @@
                                                             <Grid>
                                                                 <Image Source="{x:Bind PlaylistThumbnailUrl, Converter={StaticResource YtDecodedImg}, ConverterParameter=320x0}" Stretch="UniformToFill" />
                                                                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,6" Padding="6,2" CornerRadius="4" Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                                    <TextBlock Text="PLAYLIST" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
+                                                                    <TextBlock Text="PLAYLIST" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                                                 </Border>
                                                             </Grid>
                                                         </Border>
                                                         <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                                             <TextBlock Text="{x:Bind PlaylistTitle}" FontSize="14" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
                                                             <TextBlock Text="{x:Bind PlaylistChannelTitle}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            <TextBlock Text="{x:Bind PlaylistItemCountText}" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock Text="{x:Bind PlaylistItemCountText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         </StackPanel>
                                                     </Grid>
                                                 </Grid>
@@ -1041,7 +1020,7 @@
                             ViewChanged="OnWatchScrollViewChanged">
                             <StackPanel
                                 x:Name="WatchContentStack"
-                                Padding="16,12,16,76"
+                                Padding="16,12,16,128"
                                 Spacing="14">
                                 <!-- Theater Full-Width Top Slot (empty in Standard mode) -->
                                 <Grid x:Name="WatchTheaterTopHost" Visibility="Collapsed" />
@@ -1117,16 +1096,16 @@
                                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                             <Button
                                                                 x:Name="WatchMuteBtn"
-                                                                Width="30"
-                                                                Height="30"
-                                                                MinHeight="30"
+                                                                Width="32"
+                                                                Height="32"
+                                                                MinHeight="32"
                                                                 Padding="0"
-                                                                CornerRadius="15"
+                                                                CornerRadius="16"
                                                                 Style="{StaticResource YouTubeActionButtonStyle}"
                                                                 ToolTipService.ToolTip="Mute / Unmute (M)"
                                                                 AutomationProperties.Name="Mute or unmute video"
                                                                 Click="OnWatchMuteClick">
-                                                                <FontIcon x:Name="WatchMuteIcon" Glyph="&#xE767;" FontSize="13" />
+                                                                <FontIcon x:Name="WatchMuteIcon" Glyph="&#xE767;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                             </Button>
                                                             <Slider
                                                                 x:Name="WatchVolumeSlider"
@@ -1139,27 +1118,49 @@
                                                                 AutomationProperties.Name="Player volume"
                                                                 ValueChanged="OnWatchVolumeSliderChanged">
                                                                 <Slider.Resources>
-                                                                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFFF0000" />
-                                                                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFD90404" />
-                                                                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFB80000" />
-                                                                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFFF0000" />
-                                                                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFD90404" />
-                                                                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FFB80000" />
+                                                                    <ResourceDictionary>
+                                                                        <ResourceDictionary.ThemeDictionaries>
+                                                                            <ResourceDictionary x:Key="Default">
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFD90404" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFFF2B2B" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFB80000" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFD90404" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFFF2B2B" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FFB80000" />
+                                                                            </ResourceDictionary>
+                                                                            <ResourceDictionary x:Key="Light">
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFC40000" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF991B1B" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF7F1D1D" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFC40000" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF991B1B" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF7F1D1D" />
+                                                                            </ResourceDictionary>
+                                                                            <ResourceDictionary x:Key="HighContrast">
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackground" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                                <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                                            </ResourceDictionary>
+                                                                        </ResourceDictionary.ThemeDictionaries>
+                                                                    </ResourceDictionary>
                                                                 </Slider.Resources>
                                                             </Slider>
                                                         </StackPanel>
 
                                                         <Button
                                                             x:Name="WatchSpeedBtn"
-                                                            Height="30"
-                                                            MinHeight="30"
-                                                            Padding="10,0"
+                                                            Height="32"
+                                                            MinHeight="32"
+                                                            Padding="12,0"
                                                             Style="{StaticResource YouTubeActionButtonStyle}"
                                                             ToolTipService.ToolTip="Playback speed"
                                                             AutomationProperties.Name="Playback speed">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xEC4A;" FontSize="12" />
-                                                                <TextBlock x:Name="WatchSpeedLabel" Text="1×" FontSize="12" FontWeight="SemiBold" />
+                                                                <FontIcon Glyph="&#xEC4A;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                <TextBlock x:Name="WatchSpeedLabel" Text="1×" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                                             </StackPanel>
                                                             <Button.Flyout>
                                                                 <MenuFlyout x:Name="WatchSpeedFlyout" helpers:FlyoutHelper.LumenTintColor="#B3FF0000" helpers:FlyoutHelper.FollowBackdrop="True" Opened="OnOverlayFlyoutOpened" Closed="OnOverlayFlyoutClosed">
@@ -1177,38 +1178,38 @@
 
                                                         <Button
                                                             x:Name="WatchSleepBtn"
-                                                            Height="30"
-                                                            MinHeight="30"
-                                                            Padding="10,0"
+                                                            Height="32"
+                                                            MinHeight="32"
+                                                            Padding="12,0"
                                                             Style="{StaticResource YouTubeActionButtonStyle}"
                                                             ToolTipService.ToolTip="Sleep timer (pause automatically)"
                                                             AutomationProperties.Name="Sleep timer">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE708;" FontSize="12" />
-                                                                <TextBlock x:Name="WatchSleepLabel" Text="Sleep" FontSize="12" />
+                                                                <FontIcon Glyph="&#xE708;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                                <TextBlock x:Name="WatchSleepLabel" Text="Sleep" FontSize="12" Typography.NumeralAlignment="Tabular" />
                                                             </StackPanel>
                                                             <Button.Flyout>
                                                                 <MenuFlyout x:Name="WatchSleepFlyout" helpers:FlyoutHelper.LumenTintColor="#B3FF0000" helpers:FlyoutHelper.FollowBackdrop="True" Opened="OnOverlayFlyoutOpened" Closed="OnOverlayFlyoutClosed">
-                                                                    <MenuFlyoutItem Text="Off" Tag="off" Click="OnSleepTimerOptionClick" />
-                                                                    <MenuFlyoutItem Text="15 minutes" Tag="15" Click="OnSleepTimerOptionClick" />
-                                                                    <MenuFlyoutItem Text="30 minutes" Tag="30" Click="OnSleepTimerOptionClick" />
-                                                                    <MenuFlyoutItem Text="60 minutes" Tag="60" Click="OnSleepTimerOptionClick" />
+                                                                    <RadioMenuFlyoutItem Text="Off" Tag="off" GroupName="WatchSleep" IsChecked="True" Click="OnSleepTimerOptionClick" />
+                                                                    <RadioMenuFlyoutItem Text="15 minutes" Tag="15" GroupName="WatchSleep" Click="OnSleepTimerOptionClick" />
+                                                                    <RadioMenuFlyoutItem Text="30 minutes" Tag="30" GroupName="WatchSleep" Click="OnSleepTimerOptionClick" />
+                                                                    <RadioMenuFlyoutItem Text="60 minutes" Tag="60" GroupName="WatchSleep" Click="OnSleepTimerOptionClick" />
                                                                     <MenuFlyoutSeparator />
-                                                                    <MenuFlyoutItem Text="End of video" Tag="end" Click="OnSleepTimerOptionClick" />
+                                                                    <RadioMenuFlyoutItem Text="End of video" Tag="end" GroupName="WatchSleep" Click="OnSleepTimerOptionClick" />
                                                                 </MenuFlyout>
                                                             </Button.Flyout>
                                                         </Button>
 
                                                         <Button
                                                             x:Name="WatchCaptionsBtn"
-                                                            Height="30"
-                                                            MinHeight="30"
-                                                            Padding="10,0"
+                                                            Height="32"
+                                                            MinHeight="32"
+                                                            Padding="12,0"
                                                             Style="{StaticResource YouTubeActionButtonStyle}"
                                                             ToolTipService.ToolTip="Subtitles / Closed Captions (C)"
                                                             AutomationProperties.Name="Closed captions">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE7F0;" FontSize="12" />
+                                                                <FontIcon Glyph="&#xE7F0;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                                 <TextBlock Text="CC" FontSize="12" FontWeight="SemiBold" />
                                                             </StackPanel>
                                                             <Button.Flyout>
@@ -1218,14 +1219,14 @@
 
                                                         <Button
                                                             x:Name="WatchSavePlaylistBtn"
-                                                            Height="30"
-                                                            MinHeight="30"
-                                                            Padding="10,0"
+                                                            Height="32"
+                                                            MinHeight="32"
+                                                            Padding="12,0"
                                                             Style="{StaticResource YouTubeActionButtonStyle}"
                                                             ToolTipService.ToolTip="Save video to playlist"
                                                             AutomationProperties.Name="Save to playlist">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE8F1;" FontSize="12" />
+                                                                <FontIcon Glyph="&#xE8F1;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                                 <TextBlock Text="Save" FontSize="12" />
                                                             </StackPanel>
                                                             <Button.Flyout>
@@ -1235,14 +1236,14 @@
 
                                                         <Button
                                                             x:Name="WatchQuickWebBtn"
-                                                            Height="30"
-                                                            MinHeight="30"
-                                                            Padding="10,0"
+                                                            Height="32"
+                                                            MinHeight="32"
+                                                            Padding="12,0"
                                                             Style="{StaticResource YouTubeActionButtonStyle}"
                                                             ToolTipService.ToolTip="Community, bell notifications &amp; memberships in Web drawer"
                                                             AutomationProperties.Name="Quick Web actions">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <FontIcon Glyph="&#xE774;" FontSize="12" />
+                                                                <FontIcon Glyph="&#xE774;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                                 <TextBlock Text="Web Drawer" FontSize="12" />
                                                             </StackPanel>
                                                             <Button.Flyout>
@@ -1265,8 +1266,8 @@
                                                             BorderThickness="1"
                                                             ToolTipService.ToolTip="Active quality reported by YouTube adaptive bitrate. Use the player gear menu to override.">
                                                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                                <FontIcon Glyph="&#xE7F4;" FontSize="11.5" Foreground="{StaticResource YouTubeBrandBrush}" />
-                                                                <TextBlock x:Name="WatchQualityText" Text="Auto" FontSize="11.5" FontWeight="SemiBold" />
+                                                                <FontIcon Glyph="&#xE7F4;" FontSize="12" Foreground="{ThemeResource YouTubeBrandTextBrush}" />
+                                                                <TextBlock x:Name="WatchQualityText" Text="Auto" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" />
                                                             </StackPanel>
                                                         </Border>
                                                     </StackPanel>
@@ -1297,7 +1298,7 @@
                                                         </Border>
                                                         <StackPanel VerticalAlignment="Center">
                                                             <TextBlock x:Name="WatchChannelName" FontSize="13" FontWeight="SemiBold" />
-                                                            <TextBlock x:Name="WatchMetaStats" FontSize="11.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                            <TextBlock x:Name="WatchMetaStats" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Button>
@@ -1305,16 +1306,16 @@
                                                     <Button x:Name="WatchSubscribeBtn" Content="Subscribe" Style="{StaticResource YouTubeAccentButtonStyle}" Click="OnWatchSubscribeClick" />
                                                     <Button x:Name="WatchLikeBtn" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnWatchLikeClick">
                                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <FontIcon Glyph="&#xE8E1;" FontSize="13" />
-                                                            <TextBlock x:Name="WatchLikeCountText" Text="Like" />
+                                                            <FontIcon Glyph="&#xE8E1;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                            <TextBlock x:Name="WatchLikeCountText" Text="Like" Typography.NumeralAlignment="Tabular" />
                                                         </StackPanel>
                                                     </Button>
                                                     <Button x:Name="WatchDislikeBtn" Style="{StaticResource YouTubeActionButtonStyle}" ToolTipService.ToolTip="Dislike (public dislike count omitted per YouTube API policy)" AutomationProperties.Name="Dislike video" Click="OnWatchDislikeClick">
-                                                        <FontIcon Glyph="&#xE8E0;" FontSize="13" />
+                                                        <FontIcon Glyph="&#xE8E0;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                     </Button>
                                                     <Button x:Name="WatchSaveBtn" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnWatchSaveLocalClick">
                                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <FontIcon Glyph="&#xE728;" FontSize="13" />
+                                                            <FontIcon Glyph="&#xE728;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                                             <TextBlock x:Name="WatchSaveText" Text="Save" />
                                                         </StackPanel>
                                                     </Button>
@@ -1331,10 +1332,10 @@
                                                 Background="{ThemeResource YouTubeTrackSurfaceBrush}"
                                                 BorderBrush="{ThemeResource YouTubeSurfaceBorderBrush}"
                                                 BorderThickness="1">
-                                                <StackPanel Spacing="6">
-                                                    <TextBlock x:Name="WatchDescriptionText" FontSize="12.5" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                    <RichTextBlock x:Name="WatchDescriptionRich" FontSize="12.5" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                                    <Button x:Name="ToggleDescriptionBtn" Content="Show more" Style="{StaticResource YouTubeActionButtonStyle}" Height="26" MinHeight="26" Padding="10,0" HorizontalAlignment="Left" Click="OnToggleDescriptionClick" />
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock x:Name="WatchDescriptionText" FontSize="14" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    <RichTextBlock x:Name="WatchDescriptionRich" FontSize="14" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                    <Button x:Name="ToggleDescriptionBtn" Content="Show more" Style="{StaticResource YouTubeActionButtonStyle}" Height="32" MinHeight="32" Padding="12,0" HorizontalAlignment="Left" Click="OnToggleDescriptionClick" />
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
@@ -1359,10 +1360,10 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="SideUpNextBtn" Content="Up Next" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSideUpNextClick" />
-                                        <Button x:Name="SideChaptersBtn" Content="Chapters" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSideChaptersClick" />
-                                        <Button x:Name="SideLiveChatBtn" Content="Live Chat" Style="{StaticResource YouTubeChipButtonStyle}" Visibility="Collapsed" Click="OnSideLiveChatClick" />
+                                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" KeyDown="OnChipStripKeyDown">
+                                        <ToggleButton x:Name="SideUpNextBtn" Content="Up Next" IsChecked="True" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSideUpNextClick" />
+                                        <ToggleButton x:Name="SideChaptersBtn" Content="Chapters" Style="{StaticResource YouTubeChipButtonStyle}" Click="OnSideChaptersClick" />
+                                        <ToggleButton x:Name="SideLiveChatBtn" Content="Live Chat" Style="{StaticResource YouTubeChipButtonStyle}" Visibility="Collapsed" Click="OnSideLiveChatClick" />
                                     </StackPanel>
 
                                     <Grid x:Name="SideUpNextScroll" Grid.Row="1">
@@ -1382,14 +1383,14 @@
                                                                 <Grid>
                                                                     <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource YtDecodedImg}, ConverterParameter=192x0}" Stretch="UniformToFill" />
                                                                     <Border Visibility="{x:Bind ShowDurationBadge}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,4" Padding="4,1" CornerRadius="4" Background="{ThemeResource YouTubeOverlayBadgeBrush}">
-                                                                        <TextBlock Text="{x:Bind DurationText}" FontSize="9.5" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
+                                                                        <TextBlock Text="{x:Bind DurationText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource YouTubeOverlayBadgeForegroundBrush}" />
                                                                     </Border>
                                                                 </Grid>
                                                             </Border>
                                                             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                                 <TextBlock Text="{x:Bind Title}" FontSize="12" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                <TextBlock Text="{x:Bind MetaLine}" FontSize="10.5" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                <TextBlock Text="{x:Bind ChannelTitle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                <TextBlock Text="{x:Bind MetaLine}" FontSize="12" Typography.NumeralAlignment="Tabular" MaxLines="1" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                             </StackPanel>
                                                         </Grid>
                                                     </Button>
@@ -1411,7 +1412,7 @@
                                                                 <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
-                                                            <TextBlock Grid.Column="0" Text="{x:Bind FormattedTime}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource YouTubeBrandBrush}" />
+                                                            <TextBlock Grid.Column="0" Text="{x:Bind FormattedTime}" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeBrandTextBrush}" />
                                                             <TextBlock Grid.Column="1" Text="{x:Bind Title}" FontSize="12" TextTrimming="CharacterEllipsis" />
                                                         </Grid>
                                                     </Button>
@@ -1438,7 +1439,7 @@
                             HorizontalScrollMode="Disabled"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">
-                            <StackPanel MaxWidth="780" HorizontalAlignment="Center" Padding="24,20,24,88" Spacing="20">
+                            <StackPanel MaxWidth="780" HorizontalAlignment="Center" Padding="24,20,24,128" Spacing="20">
                                 <!-- Settings Header (Twitch Back pill + Lumex AnimatedIcon title + Save Changes CTA) -->
                                 <Grid ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
@@ -1515,7 +1516,7 @@
                                                         Padding="7,2"
                                                         CornerRadius="6"
                                                         Background="{ThemeResource YouTubeSoftBadgeFillBrush}">
-                                                        <TextBlock Text="Signed in · OAuth" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource YouTubeBrandBrush}" />
+                                                        <TextBlock Text="Signed in · OAuth" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource YouTubeBrandTextBrush}" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock x:Name="SettingsAuthStatusText" Text="Tier: Proxy (Limited) · Official OAuth 2.0 Loopback + PKCE" Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" />
@@ -1761,7 +1762,7 @@
                                             <StackPanel Grid.Column="1" Spacing="8">
                                                 <StackPanel Spacing="2">
                                                     <TextBlock Text="Daily API Quota Telemetry" Style="{StaticResource SettingsCardTitleTextStyle}" FontWeight="SemiBold" />
-                                                    <TextBlock x:Name="SettingsQuotaSummaryText" Text="API: 0/10,000 · Search: 0/100 · resets midnight PT" Style="{StaticResource SubtleCaptionTextStyle}" />
+                                                    <TextBlock x:Name="SettingsQuotaSummaryText" Text="API: 0/10,000 · Search: 0/100 · resets midnight PT" Typography.NumeralAlignment="Tabular" Style="{StaticResource SubtleCaptionTextStyle}" />
                                                 </StackPanel>
                                                 <StackPanel Spacing="4">
                                                     <TextBlock Text="Default pool (videos, channels, playlists, comments, live chat)" Style="{StaticResource SubtleCaptionTextStyle}" />
@@ -1785,7 +1786,7 @@
                                             <FontIcon Grid.Column="0" FontSize="20" Glyph="&#xE74D;" Foreground="{StaticResource YouTubeBrandBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                 <TextBlock Text="Local data &amp; disconnection" Style="{StaticResource SettingsCardTitleTextStyle}" FontWeight="SemiBold" />
-                                                <TextBlock x:Name="SettingsLocalDataSummary" Text="0 history · 0 Watch Later · 0 hidden" Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="SettingsLocalDataSummary" Text="0 history · 0 Watch Later · 0 hidden" Typography.NumeralAlignment="Tabular" Style="{StaticResource SubtleCaptionTextStyle}" TextWrapping="Wrap" />
                                             </StackPanel>
                                             <controls:WrapPanel Grid.Column="2" HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
                                                 <Button Content="Clear cache" Style="{StaticResource YouTubeActionButtonStyle}" Click="OnSettingsClearCacheClick" />

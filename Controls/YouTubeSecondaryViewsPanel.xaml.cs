@@ -14,7 +14,6 @@ namespace LumiereMediaPlayer.Controls;
 
 public sealed partial class YouTubeSecondaryViewsPanel : UserControl
 {
-    private static readonly SolidColorBrush WhiteFgBrush = new(Colors.White);
     private YouTubeViewModel? _viewModel;
     private bool _showingSubsChannels;
 
@@ -48,6 +47,7 @@ public sealed partial class YouTubeSecondaryViewsPanel : UserControl
         MyPlaylistsRepeater.ItemsSource = null;
         ChannelVideosRepeater.ItemsSource = null;
         ChannelPlaylistsRepeater.ItemsSource = null;
+        PlaylistVideosRepeater.ItemsSource = null;
         ChannelAvatarImg.Source = null;
         ChannelBannerImg.Source = null;
         _viewModel = null;
@@ -157,13 +157,26 @@ public sealed partial class YouTubeSecondaryViewsPanel : UserControl
         catch (Exception ex) { ExceptionTelemetry.LogSwallowed(ex, isExpected: true); }
     }
 
-    private void SetChipActive(Button btn, bool active)
+    public void UpdateTheme(bool isDark)
     {
-        btn.Background = active ? (Brush)Resources["YouTubeBrandBrush"] : (Brush)Resources["YouTubeChipSurfaceBrush"];
-        Brush normalFg = Resources.TryGetValue("TextFillColorPrimaryBrush", out object? fg) && fg is Brush fb
-            ? fb
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        btn.Foreground = active ? WhiteFgBrush : normalFg;
+        RequestedTheme = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? ElementTheme.Default
+            : (isDark ? ElementTheme.Dark : ElementTheme.Light);
+        SyncSubsTabStyles();
+        if (_viewModel != null)
+        {
+            SyncChannelTabContent();
+        }
+    }
+
+    private void SetChipActive(Microsoft.UI.Xaml.Controls.Primitives.ToggleButton btn, bool active)
+    {
+        btn.IsChecked = active;
+        string label = btn.Content?.ToString() ?? string.Empty;
+        if (!string.IsNullOrEmpty(label))
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, active ? $"{label}, selected" : label);
+        }
     }
 
     private void OnSubsVideosTabClick(object sender, RoutedEventArgs e) { _showingSubsChannels = false; SyncSubsTabStyles(); }
@@ -244,7 +257,7 @@ public sealed partial class YouTubeSecondaryViewsPanel : UserControl
     {
         try
         {
-            if (_viewModel != null && sender is Button b && b.Tag is string tag &&
+            if (_viewModel != null && sender is Microsoft.UI.Xaml.Controls.Primitives.ToggleButton b && b.Tag is string tag &&
                 Enum.TryParse<YouTubeChannelTab>(tag, out var tab))
             {
                 await _viewModel.LoadChannelTabAsync(tab);

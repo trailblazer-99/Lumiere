@@ -25,11 +25,12 @@
             x:Name="ChatStatusText"
             Grid.Row="0"
             Text="Live chat paused"
-            FontSize="11.5"
+            FontSize="12"
+            AutomationProperties.LiveSetting="Polite"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
         <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <ItemsRepeater x:Name="ChatMessagesRepeater">
+            <ItemsRepeater x:Name="ChatMessagesRepeater" AutomationProperties.Name="Live chat messages">
                 <ItemsRepeater.Layout>
                     <StackLayout Spacing="6" />
                 </ItemsRepeater.Layout>
@@ -39,7 +40,7 @@
                             Padding="8,6"
                             CornerRadius="8"
                             Background="{ThemeResource YouTubeTrackSurfaceBrush}"
-                            BorderBrush="#FFFFC107"
+                            BorderBrush="{ThemeResource YouTubeSuperChatAccentBrush}"
                             BorderThickness="{x:Bind SuperChatBorderThickness}">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -52,7 +53,7 @@
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
                                         <TextBlock Text="{x:Bind TimestampText}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind AuthorName}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind AuthorName}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <FontIcon
                                             Glyph="&#xE73E;"
                                             FontSize="10"
@@ -60,8 +61,8 @@
                                             Visibility="{x:Bind VerifiedVisibility}"
                                             ToolTipService.ToolTip="Verified channel"
                                             VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind BadgeText}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource YouTubeBrandBrush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{x:Bind SuperChatAmount}" FontSize="10.5" FontWeight="Bold" Foreground="#FFFFC107" Visibility="{x:Bind SuperChatVisibility}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind BadgeText}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource YouTubeBrandBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{x:Bind SuperChatAmount}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource YouTubeSuperChatAccentBrush}" Visibility="{x:Bind SuperChatVisibility}" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock Text="{x:Bind MessageText}" FontSize="12" TextWrapping="Wrap" />
                                 </StackPanel>
@@ -77,8 +78,8 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="ChatInputBox" Grid.Column="0" CornerRadius="8" PlaceholderText="Chat message..." KeyDown="OnChatInputKeyDown" />
-            <Button x:Name="ChatSendBtn" Grid.Column="1" Content="Send" Style="{StaticResource YouTubeAccentButtonStyle}" Click="OnChatSendClick" />
+            <TextBox x:Name="ChatInputBox" Grid.Column="0" CornerRadius="8" PlaceholderText="Chat message..." AutomationProperties.Name="Live chat message" KeyDown="OnChatInputKeyDown" />
+            <Button x:Name="ChatSendBtn" Grid.Column="1" Content="Send" Style="{StaticResource YouTubeAccentButtonStyle}" AutomationProperties.Name="Send live chat message" Click="OnChatSendClick" />
         </Grid>
     </Grid>
 </UserControl>

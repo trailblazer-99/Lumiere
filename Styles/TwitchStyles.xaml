@@ -13,8 +13,8 @@
             <SolidColorBrush x:Key="TwitchCardHoverBrush" Color="#2EFFFFFF" />
             <SolidColorBrush x:Key="TwitchChipSurfaceBrush" Color="#24FFFFFF" />
             <SolidColorBrush x:Key="TwitchRailSurfaceBrush" Color="#14FFFFFF" />
-            <SolidColorBrush x:Key="TwitchChatSurfaceBrush" Color="#D41E1233" />
-            <SolidColorBrush x:Key="TwitchWatchSheetBrush" Color="#CC231042" />
+            <SolidColorBrush x:Key="TwitchChatSurfaceBrush" Color="#C21E1233" />
+            <SolidColorBrush x:Key="TwitchWatchSheetBrush" Color="#B8231042" />
             <SolidColorBrush x:Key="TwitchSurfaceBorderBrush" Color="#33BF94FF" />
             <SolidColorBrush x:Key="TwitchLiveBadgeBrush" Color="#FFEB0400" />
             <SolidColorBrush x:Key="TwitchLiveBadgeForegroundBrush" Color="#FFFFFFFF" />
@@ -23,6 +23,8 @@
             <SolidColorBrush x:Key="TwitchOverlayBadgeBrush" Color="#CC000000" />
             <SolidColorBrush x:Key="TwitchOverlayBadgeForegroundBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="TwitchBrandDotBrush" Color="#FF9146FF" />
+            <SolidColorBrush x:Key="TwitchIconAccentBrush" Color="#FFD8B4FE" />
+            <SolidColorBrush x:Key="TwitchChipHoverForegroundBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="TwitchFilterIconBrush" Color="#FFD8B4FE" />
             <SolidColorBrush x:Key="TwitchSearchPopupBackgroundBrush" Color="#E64C1D95" />
             <SolidColorBrush x:Key="TwitchSearchPopupBorderBrush" Color="#99BF94FF" />
@@ -40,8 +42,8 @@
             <SolidColorBrush x:Key="TwitchCardHoverBrush" Color="#66FFFFFF" />
             <SolidColorBrush x:Key="TwitchChipSurfaceBrush" Color="#18000000" />
             <SolidColorBrush x:Key="TwitchRailSurfaceBrush" Color="#28FFFFFF" />
-            <SolidColorBrush x:Key="TwitchChatSurfaceBrush" Color="#CCF0E7FF" />
-            <SolidColorBrush x:Key="TwitchWatchSheetBrush" Color="#D4E4D4FF" />
+            <SolidColorBrush x:Key="TwitchChatSurfaceBrush" Color="#B8F0E7FF" />
+            <SolidColorBrush x:Key="TwitchWatchSheetBrush" Color="#B8E4D4FF" />
             <SolidColorBrush x:Key="TwitchSurfaceBorderBrush" Color="#3D9146FF" />
             <SolidColorBrush x:Key="TwitchLiveBadgeBrush" Color="#FFEB0400" />
             <SolidColorBrush x:Key="TwitchLiveBadgeForegroundBrush" Color="#FFFFFFFF" />
@@ -49,14 +51,16 @@
             <SolidColorBrush x:Key="TwitchMediaPlaceholderBrush" Color="#CC232329" />
             <SolidColorBrush x:Key="TwitchOverlayBadgeBrush" Color="#CC000000" />
             <SolidColorBrush x:Key="TwitchOverlayBadgeForegroundBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="TwitchBrandDotBrush" Color="#FF9146FF" />
+            <SolidColorBrush x:Key="TwitchBrandDotBrush" Color="#FF7C3AED" />
+            <SolidColorBrush x:Key="TwitchIconAccentBrush" Color="#FF6D28D9" />
+            <SolidColorBrush x:Key="TwitchChipHoverForegroundBrush" Color="#FF18181B" />
             <SolidColorBrush x:Key="TwitchFilterIconBrush" Color="#FF6D28D9" />
-            <SolidColorBrush x:Key="TwitchSearchPopupBackgroundBrush" Color="#E64C1D95" />
-            <SolidColorBrush x:Key="TwitchSearchPopupBorderBrush" Color="#99BF94FF" />
-            <SolidColorBrush x:Key="TwitchSearchPopupForegroundBrush" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="TwitchSearchPopupSubForegroundBrush" Color="#FFE9D5FF" />
-            <SolidColorBrush x:Key="TwitchTintedSectionBgBrush" Color="#CC4C1D95" />
-            <SolidColorBrush x:Key="TwitchTintedSectionBorderBrush" Color="#66BF94FF" />
+            <SolidColorBrush x:Key="TwitchSearchPopupBackgroundBrush" Color="#F5FFFFFF" />
+            <SolidColorBrush x:Key="TwitchSearchPopupBorderBrush" Color="#667C3AED" />
+            <SolidColorBrush x:Key="TwitchSearchPopupForegroundBrush" Color="#FF18181B" />
+            <SolidColorBrush x:Key="TwitchSearchPopupSubForegroundBrush" Color="#FF52525B" />
+            <SolidColorBrush x:Key="TwitchTintedSectionBgBrush" Color="#1A7C3AED" />
+            <SolidColorBrush x:Key="TwitchTintedSectionBorderBrush" Color="#4D7C3AED" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <SolidColorBrush x:Key="TwitchSoftBadgeFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -77,6 +81,8 @@
             <SolidColorBrush x:Key="TwitchOverlayBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="TwitchOverlayBadgeForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="TwitchBrandDotBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TwitchIconAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TwitchChipHoverForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
             <SolidColorBrush x:Key="TwitchFilterIconBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="TwitchSearchPopupBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="TwitchSearchPopupBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -204,20 +210,22 @@
         </Setter>
     </Style>
 
-    <!-- Soft category / tag squircle chip (22px -> r=6 matching header inner squircles) -->
+    <!-- Soft category / tag squircle chip (32px hit target -> r=6 visual alignment) -->
     <Style x:Key="TwitchTagChipButtonStyle" TargetType="Button">
-        <Setter Property="Height" Value="22" />
-        <Setter Property="MinHeight" Value="22" />
-        <Setter Property="Padding" Value="9,0" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="4" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{ThemeResource TwitchSurfaceBorderBrush}" />
         <Setter Property="Background" Value="{ThemeResource TwitchChipSurfaceBrush}" />
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -229,11 +237,18 @@
                                     <VisualState.Setters>
                                         <Setter Target="ChipBorder.Background" Value="{ThemeResource TwitchSoftBadgeFillBrush}" />
                                         <Setter Target="ChipBorder.BorderBrush" Value="{ThemeResource TwitchBorderTintBrush}" />
+                                        <Setter Target="ChipContent.Foreground" Value="{ThemeResource TwitchChipHoverForegroundBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
                                         <Setter Target="ChipBorder.Opacity" Value="0.8" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="ChipBorder.Background" Value="{ThemeResource ControlFillColorDisabledBrush}" />
+                                        <Setter Target="ChipContent.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
@@ -246,7 +261,10 @@
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Padding="{TemplateBinding Padding}">
                             <ContentPresenter
+                                x:Name="ChipContent"
                                 Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center" />
                         </Border>
@@ -282,6 +300,7 @@
                                     <VisualState.Setters>
                                         <Setter Target="ActionBorder.Background" Value="{ThemeResource TwitchSoftBadgeFillBrush}" />
                                         <Setter Target="ActionBorder.BorderBrush" Value="{ThemeResource TwitchBorderTintBrush}" />
+                                        <Setter Target="ActionContent.Foreground" Value="{ThemeResource TwitchChipHoverForegroundBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
@@ -291,7 +310,8 @@
                                 </VisualState>
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters>
-                                        <Setter Target="ActionBorder.Opacity" Value="0.45" />
+                                        <Setter Target="ActionBorder.Background" Value="{ThemeResource ControlFillColorDisabledBrush}" />
+                                        <Setter Target="ActionContent.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
@@ -304,7 +324,9 @@
                             CornerRadius="{TemplateBinding CornerRadius}"
                             Padding="{TemplateBinding Padding}">
                             <ContentPresenter
+                                x:Name="ActionContent"
                                 Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Foreground="{TemplateBinding Foreground}" />

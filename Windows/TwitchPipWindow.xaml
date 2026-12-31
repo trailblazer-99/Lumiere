@@ -6,7 +6,7 @@
     xmlns:controls="using:LumiereMediaPlayer.Controls"
     Title="Twitch Picture-in-Picture">
 
-    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyDown="OnRootKeyDown">
         <Grid.Resources>
             <ResourceDictionary>
                 <ResourceDictionary.MergedDictionaries>
@@ -15,7 +15,7 @@
             </ResourceDictionary>
         </Grid.Resources>
         <Grid.RowDefinitions>
-            <RowDefinition Height="30" />
+            <RowDefinition Height="32" />
             <RowDefinition Height="*" MinHeight="300" />
         </Grid.RowDefinitions>
 
@@ -23,23 +23,29 @@
         <Grid
             x:Name="PipTitleBar"
             Grid.Row="0"
-            Padding="10,0,4,0"
+            Padding="12,0,4,0"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1"
-            ColumnSpacing="6">
+            ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Ellipse Grid.Column="0" Width="7" Height="7" Fill="{ThemeResource TwitchBrandDotBrush}" VerticalAlignment="Center" />
+            <Ellipse
+                Grid.Column="0"
+                Width="8"
+                Height="8"
+                Fill="{ThemeResource TwitchBrandDotBrush}"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="Twitch Picture-in-Picture active" />
             <TextBlock
                 x:Name="PipTitleText"
                 Grid.Column="1"
                 Text="Twitch"
-                FontSize="12"
+                Style="{StaticResource CaptionTextStyle}"
                 FontWeight="SemiBold"
                 MaxLines="1"
                 TextTrimming="CharacterEllipsis"
@@ -47,26 +53,26 @@
             <Button
                 Grid.Column="2"
                 Style="{StaticResource SubtleButtonStyle}"
-                Width="26"
-                Height="24"
+                Width="32"
+                Height="32"
                 Padding="0"
-                CornerRadius="6"
+                CornerRadius="4"
                 ToolTipService.ToolTip="Return to main window"
                 AutomationProperties.Name="Return to main window"
                 Click="OnRestoreClick">
-                <FontIcon Glyph="&#xE944;" FontSize="11" />
+                <FontIcon Glyph="&#xE944;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
             </Button>
             <Button
                 Grid.Column="3"
                 Style="{StaticResource SubtleButtonStyle}"
-                Width="26"
-                Height="24"
+                Width="32"
+                Height="32"
                 Padding="0"
-                CornerRadius="6"
-                ToolTipService.ToolTip="Close Picture-in-Picture"
-                AutomationProperties.Name="Close Picture-in-Picture"
+                CornerRadius="4"
+                ToolTipService.ToolTip="Close Picture-in-Picture and return to main window"
+                AutomationProperties.Name="Close Picture-in-Picture and return to main window"
                 Click="OnCloseClick">
-                <FontIcon Glyph="&#xE711;" FontSize="11" />
+                <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
             </Button>
         </Grid>
 

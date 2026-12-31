@@ -59,8 +59,9 @@
                         <Setter Target="NativeCenterControls.(Grid.ColumnSpan)" Value="3" />
                         <Setter Target="NativeCenterControls.Margin" Value="0,8,0,0" />
                         <Setter Target="NativeCenterControls.HorizontalAlignment" Value="Left" />
-                        <Setter Target="NativeGridContent.Padding" Value="12,12,12,88" />
+                        <Setter Target="NativeGridContent.Padding" Value="12,12,12,128" />
                         <Setter Target="TwitchInfoBar.Margin" Value="12,12,12,0" />
+                        <Setter Target="NativePlayerColumnGrid.Margin" Value="12,12,12,0" />
                         <Setter Target="NativeChatColumn.Width" Value="0" />
                         <Setter Target="NativeChatRow.Height" Value="300" />
                         <Setter Target="NativeChatHost.(Grid.Row)" Value="1" />
@@ -154,7 +155,7 @@
                                         <TranslateTransform x:Name="SubNavPillThumbTransform" />
                                     </Border.RenderTransform>
                                 </Border>
-                                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Stretch">
+                                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Stretch" KeyDown="OnPillTrackKeyDown">
                                     <Button x:Name="NavLiveBtn" Content="Live" Style="{StaticResource TwitchSegmentedOptionStyle}" Height="24" MinHeight="24" Padding="12,0" CornerRadius="6" AutomationProperties.Name="Show live Twitch channels" Click="OnNavLiveClick" />
                                     <Button x:Name="NavFollowingBtn" Content="Following" Style="{StaticResource TwitchSegmentedOptionStyle}" Height="24" MinHeight="24" Padding="12,0" CornerRadius="6" AutomationProperties.Name="Show followed Twitch channels" Click="OnNavFollowingClick" />
                                     <Button x:Name="NavBrowseBtn" Content="Browse" Style="{StaticResource TwitchSegmentedOptionStyle}" Height="24" MinHeight="24" Padding="12,0" CornerRadius="6" AutomationProperties.Name="Browse Twitch categories" Click="OnNavBrowseClick" />
@@ -192,6 +193,12 @@
                                                 <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#99BF94FF" />
                                                 <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#599146FF" />
                                                 <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#7A7C3AED" />
+                                            </ResourceDictionary>
+                                            <ResourceDictionary x:Key="Light">
+                                                <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="#F5FFFFFF" />
+                                                <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="#667C3AED" />
+                                                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#1A7C3AED" />
+                                                <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#2E6D28D9" />
                                             </ResourceDictionary>
                                             <ResourceDictionary x:Key="HighContrast">
                                                 <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="{ThemeResource SystemColorWindowColor}" />
@@ -252,13 +259,13 @@
                                                 Background="Transparent"
                                                 BorderBrush="{ThemeResource TwitchSearchPopupBorderBrush}"
                                                 BorderThickness="1">
-                                                <TextBlock Text="{x:Bind TypeBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TwitchSearchPopupSubForegroundBrush}" />
+                                                <TextBlock Text="{x:Bind TypeBadgeText}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TwitchSearchPopupSubForegroundBrush}" />
                                             </Border>
                                             <Button
                                                 Grid.Column="3"
                                                 Style="{StaticResource SubtleButtonStyle}"
-                                                Width="24"
-                                                Height="24"
+                                                Width="32"
+                                                Height="32"
                                                 Padding="0"
                                                 CornerRadius="6"
                                                 VerticalAlignment="Center"
@@ -267,7 +274,7 @@
                                                 ToolTipService.ToolTip="Remove recent search"
                                                 AutomationProperties.Name="Remove recent search"
                                                 Click="OnRemoveRecentSearchClick">
-                                                <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TwitchSearchPopupSubForegroundBrush}" />
+                                                <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource TwitchSearchPopupSubForegroundBrush}" />
                                             </Button>
                                         </Grid>
                                     </DataTemplate>
@@ -296,13 +303,13 @@
                                 <Border
                                     x:Name="ActiveFiltersBadge"
                                     Visibility="Collapsed"
-                                    MinWidth="18"
-                                    Height="18"
-                                    Padding="5,0"
+                                    MinWidth="20"
+                                    Height="20"
+                                    Padding="6,0"
                                     CornerRadius="6"
                                     Background="{StaticResource TwitchBrandBrush}"
                                     VerticalAlignment="Center">
-                                    <TextBlock x:Name="ActiveFiltersCountText" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ActiveFiltersCountText" Text="0" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
                             </StackPanel>
                             <Button.Flyout>
@@ -331,12 +338,11 @@
                                         </StackPanel>
                                         <Border
                                             x:Name="TwitchTintedSectionFilters"
-                                            RequestedTheme="Dark"
                                             Background="{ThemeResource TwitchTintedSectionBgBrush}"
                                             BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="14,12">
+                                            CornerRadius="8"
+                                            Padding="12">
                                             <Border.Resources>
                                                 <ResourceDictionary>
                                                     <ResourceDictionary.MergedDictionaries>
@@ -358,7 +364,7 @@
                                                         SelectionChanged="OnLanguageFilterChanged" />
                                                     <TextBlock
                                                         x:Name="FiltersLanguageHintText"
-                                                        FontSize="11"
+                                                        FontSize="12"
                                                         Foreground="{ThemeResource TwitchTintedSubTextBrush}"
                                                         TextWrapping="Wrap"
                                                         Visibility="Collapsed" />
@@ -373,7 +379,7 @@
                                                     </Grid.ColumnDefinitions>
                                                     <StackPanel Spacing="1" VerticalAlignment="Center">
                                                         <TextBlock Text="Live channels only" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" />
-                                                        <TextBlock Text="Hide offline channels in search" FontSize="11" Foreground="{ThemeResource TwitchTintedSubTextBrush}" TextWrapping="Wrap" />
+                                                        <TextBlock Text="Hide offline channels in search" FontSize="12" Foreground="{ThemeResource TwitchTintedSubTextBrush}" TextWrapping="Wrap" />
                                                     </StackPanel>
                                                     <ToggleSwitch
                                                         x:Name="SearchLiveOnlyToggle"
@@ -405,7 +411,7 @@
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
-                                        <Grid x:Name="TwitchTintedSectionFiltersFooter" RequestedTheme="Dark">
+                                        <Grid x:Name="TwitchTintedSectionFiltersFooter">
                                             <Grid.Resources>
                                                 <ResourceDictionary>
                                                     <ResourceDictionary.MergedDictionaries>
@@ -472,7 +478,7 @@
                             AutomationProperties.Name="Twitch account and live status"
                             ToolTipService.ToolTip="Account, EventSub chat status, and API cache metrics">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <FontIcon x:Name="AccountBtnIcon" Glyph="&#xE77B;" FontSize="13" Foreground="{StaticResource TwitchBrandBrush}" />
+                                <FontIcon x:Name="AccountBtnIcon" Glyph="&#xE77B;" FontSize="12" Foreground="{ThemeResource TwitchIconAccentBrush}" />
                                 <PersonPicture x:Name="AccountBtnAvatar" Width="20" Height="20" Visibility="Collapsed" VerticalAlignment="Center" />
                                 <TextBlock x:Name="AccountBtnText" Text="Sign in" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="120" VerticalAlignment="Center" />
                             </StackPanel>
@@ -509,40 +515,24 @@
                                             <Border
                                                 x:Name="FlyoutModeBadgeBorder"
                                                 Grid.Column="1"
-                                                RequestedTheme="Dark"
                                                 Background="{ThemeResource TwitchTintedSectionBgBrush}"
                                                 BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
                                                 BorderThickness="1"
-                                                CornerRadius="6"
-                                                Padding="8,3"
+                                                CornerRadius="4"
+                                                Padding="8,2"
                                                 VerticalAlignment="Top">
-                                                <Border.Resources>
-                                                    <ResourceDictionary>
-                                                        <ResourceDictionary.MergedDictionaries>
-                                                            <ResourceDictionary Source="ms-appx:///Styles/TwitchTintedControls.xaml" />
-                                                        </ResourceDictionary.MergedDictionaries>
-                                                    </ResourceDictionary>
-                                                </Border.Resources>
-                                                <TextBlock x:Name="FlyoutModeBadge" Text="Native" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" />
+                                                <TextBlock x:Name="FlyoutModeBadge" Text="Native" Style="{StaticResource CaptionTextStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                             </Border>
                                         </Grid>
 
-                                        <!-- 2x2 Telemetry Sub-Section (deeper Twitch-purple glass with white ink) -->
+                                        <!-- 2x2 Telemetry Sub-Section (Option A: rich purple in Dark, soft lavender in Light) -->
                                         <Border
                                             x:Name="TwitchTintedSectionMetrics"
-                                            RequestedTheme="Dark"
                                             Background="{ThemeResource TwitchTintedSectionBgBrush}"
                                             BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8"
                                             Padding="10">
-                                            <Border.Resources>
-                                                <ResourceDictionary>
-                                                    <ResourceDictionary.MergedDictionaries>
-                                                        <ResourceDictionary Source="ms-appx:///Styles/TwitchTintedControls.xaml" />
-                                                    </ResourceDictionary.MergedDictionaries>
-                                                </ResourceDictionary>
-                                            </Border.Resources>
                                             <Grid ColumnSpacing="8" RowSpacing="8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -552,42 +542,41 @@
                                                     <RowDefinition Height="Auto" />
                                                     <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
-                                                <Border Grid.Row="0" Grid.Column="0" Background="{ThemeResource TwitchTintedCellBgBrush}" BorderBrush="{ThemeResource TwitchTintedCellBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                                <Border Grid.Row="0" Grid.Column="0" Background="{ThemeResource TwitchSoftBadgeFillBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                                                     <StackPanel Spacing="2">
-                                                        <TextBlock Text="Live Chat" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
-                                                        <TextBlock x:Name="MetricChatStateText" Text="Idle" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="Live Chat" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock x:Name="MetricChatStateText" Text="Idle" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Grid.Row="0" Grid.Column="1" Background="{ThemeResource TwitchTintedCellBgBrush}" BorderBrush="{ThemeResource TwitchTintedCellBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                                <Border Grid.Row="0" Grid.Column="1" Background="{ThemeResource TwitchSoftBadgeFillBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                                                     <StackPanel Spacing="2">
-                                                        <TextBlock Text="Embed Source" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
-                                                        <TextBlock x:Name="MetricEmbedSourceText" Text="Hosted (github.io)" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="Embed Source" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock x:Name="MetricEmbedSourceText" Text="Hosted (github.io)" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Grid.Row="1" Grid.Column="0" Background="{ThemeResource TwitchTintedCellBgBrush}" BorderBrush="{ThemeResource TwitchTintedCellBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                                <Border Grid.Row="1" Grid.Column="0" Background="{ThemeResource TwitchSoftBadgeFillBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                                                     <StackPanel Spacing="2">
-                                                        <TextBlock Text="Helix Cache" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
-                                                        <TextBlock x:Name="MetricCacheText" Text="0 cached · 0 hits" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="Helix Cache" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock x:Name="MetricCacheText" Text="0 cached · 0 hits" Style="{StaticResource BodyStrongTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Grid.Row="1" Grid.Column="1" Background="{ThemeResource TwitchTintedCellBgBrush}" BorderBrush="{ThemeResource TwitchTintedCellBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                                <Border Grid.Row="1" Grid.Column="1" Background="{ThemeResource TwitchSoftBadgeFillBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
                                                     <StackPanel Spacing="2">
-                                                        <TextBlock Text="Last Sync" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
-                                                        <TextBlock x:Name="MetricLastSyncText" Text="Not yet" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="Last Sync" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock x:Name="MetricLastSyncText" Text="Not yet" Style="{StaticResource BodyStrongTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Border>
                                             </Grid>
                                         </Border>
 
-                                        <!-- Account Action Sub-Section (deeper Twitch-purple glass with white ink) -->
+                                        <!-- Account Action Sub-Section (Option A: rich purple in Dark, soft lavender in Light) -->
                                         <Border
                                             x:Name="TwitchTintedSectionAccount"
-                                            RequestedTheme="Dark"
                                             Background="{ThemeResource TwitchTintedSectionBgBrush}"
                                             BorderBrush="{ThemeResource TwitchTintedSectionBorderBrush}"
                                             BorderThickness="1"
                                             CornerRadius="8"
-                                            Padding="12,10">
+                                            Padding="12">
                                             <Border.Resources>
                                                 <ResourceDictionary>
                                                     <ResourceDictionary.MergedDictionaries>
@@ -609,7 +598,7 @@
                                                 <StackPanel x:Name="FlyoutActivationPanel" Spacing="8" Visibility="Collapsed">
                                                     <TextBlock Text="Enter this code at twitch.tv/activate:" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TwitchTintedSubTextBrush}" />
                                                     <Border x:Name="ActivationCodeBorder" Padding="12,8" CornerRadius="8" BorderThickness="1">
-                                                        <TextBlock x:Name="ActivationCodeText" FontSize="22" FontWeight="Bold" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" CharacterSpacing="160" HorizontalAlignment="Center" />
+                                                        <TextBlock x:Name="ActivationCodeText" FontSize="22" FontWeight="Bold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TwitchTintedPrimaryTextBrush}" CharacterSpacing="160" HorizontalAlignment="Center" />
                                                     </Border>
                                                     <Grid ColumnSpacing="8">
                                                         <Grid.ColumnDefinitions>
@@ -737,7 +726,7 @@
                                         <TranslateTransform x:Name="ModePillThumbTransform" />
                                     </Border.RenderTransform>
                                 </Border>
-                                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Stretch">
+                                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Stretch" KeyDown="OnPillTrackKeyDown">
                                     <Button
                                         x:Name="NativeModeBtn"
                                         Content="Native"
@@ -832,9 +821,9 @@
                                         VerticalAlignment="Center" />
                                     <Border
                                         x:Name="FollowedRailCountBadge"
-                                        Height="18"
-                                        MinWidth="18"
-                                        Padding="5,0"
+                                        Height="20"
+                                        MinWidth="20"
+                                        Padding="6,0"
                                         CornerRadius="6"
                                         Background="{ThemeResource TwitchSoftBadgeFillBrush}"
                                         BorderBrush="{ThemeResource TwitchBorderTintBrush}"
@@ -843,7 +832,8 @@
                                         <TextBlock
                                             x:Name="FollowedRailCountText"
                                             Text="0"
-                                            FontSize="10"
+                                            FontSize="12"
+                                            Typography.NumeralAlignment="Tabular"
                                             FontWeight="SemiBold"
                                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                             HorizontalAlignment="Center"
@@ -854,8 +844,8 @@
                                     x:Name="FollowedRailToggleBtn"
                                     Grid.Column="1"
                                     Style="{StaticResource SubtleButtonStyle}"
-                                    Width="28"
-                                    Height="28"
+                                    Width="32"
+                                    Height="32"
                                     Padding="0"
                                     CornerRadius="8"
                                     HorizontalAlignment="Right"
@@ -863,7 +853,7 @@
                                     ToolTipService.ToolTip="Expand or collapse Followed Live card"
                                     AutomationProperties.Name="Toggle Followed Live card"
                                     Click="OnFollowedRailToggleClick">
-                                    <FontIcon x:Name="FollowedRailChevron" Glyph="&#xE76C;" FontSize="11" />
+                                    <FontIcon x:Name="FollowedRailChevron" Glyph="&#xE76C;" FontSize="12" />
                                 </Button>
                             </Grid>
                             <Border
@@ -894,8 +884,8 @@
                                                 helpers:SpringAnimationHelper.EnableHoverSpring="True"
                                                 helpers:SpringAnimationHelper.HoverScale="1.02"
                                                 Click="OnStreamCardClick"
-                                                RightTapped="OnStreamCardRightTapped">
-                                                <Grid ColumnSpacing="9">
+                                                ContextRequested="OnCardContextRequested">
+                                                <Grid RowSpacing="0" ColumnSpacing="8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="32" />
                                                         <ColumnDefinition Width="*" />
@@ -903,18 +893,18 @@
                                                     <Grid Width="32" Height="32">
                                                         <Border Width="32" Height="32" CornerRadius="16" Background="{ThemeResource TwitchSoftBadgeFillBrush}">
                                                             <Grid>
-                                                                <TextBlock Text="{x:Bind MonogramInitials}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{x:Bind MonogramInitials}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                 <Image Source="{x:Bind BroadcasterAvatarUrl, Mode=OneWay, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=64x64}" Stretch="UniformToFill" Visibility="{x:Bind HasBroadcasterAvatar, Mode=OneWay}" />
                                                             </Grid>
                                                         </Border>
                                                         <Ellipse Width="9" Height="9" Fill="{ThemeResource TwitchLiveBadgeBrush}" Stroke="{ThemeResource CardBackgroundFillColorDefaultBrush}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Bottom" />
                                                     </Grid>
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,0,2,0">
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,0,2,0">
                                                         <StackPanel Orientation="Horizontal" Spacing="4">
-                                                            <FontIcon Glyph="&#xE718;" FontSize="9" Foreground="{StaticResource TwitchBrandBrush}" Visibility="{x:Bind IsPinned, Mode=OneWay}" />
+                                                            <FontIcon Glyph="&#xE718;" FontSize="12" Foreground="{StaticResource TwitchBrandBrush}" Visibility="{x:Bind IsPinned, Mode=OneWay}" />
                                                             <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
-                                                        <TextBlock Text="{x:Bind DisplayGame}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{x:Bind DisplayGame}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Grid>
                                             </Button>
@@ -962,7 +952,7 @@
                                     <Button Content="Use Web mode" Style="{StaticResource DefaultButtonStyle}" Height="34" Padding="16,0" CornerRadius="10" helpers:SpringAnimationHelper.EnableHoverSpring="True" helpers:SpringAnimationHelper.HoverScale="1.04" Click="OnWebModeClick" />
                                 </StackPanel>
                                 <StackPanel x:Name="HeroActivationPanel" Spacing="8" Visibility="Collapsed" HorizontalAlignment="Stretch">
-                                    <TextBlock x:Name="HeroCodeText" FontSize="24" FontWeight="Bold" CharacterSpacing="160" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="HeroCodeText" FontSize="24" FontWeight="Bold" Typography.NumeralAlignment="Tabular" CharacterSpacing="160" HorizontalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                                         <Button Content="Copy code" Click="OnCopyActivationCodeClick" />
                                         <Button Content="Open twitch.tv/activate" Style="{StaticResource AccentButtonStyle}" Click="OnOpenActivateSiteClick" />
@@ -1040,8 +1030,8 @@
                                                         helpers:SpringAnimationHelper.HoverScale="1.02"
                                                         Tag="{x:Bind}"
                                                         Click="OnStreamCardClick"
-                                                        RightTapped="OnStreamCardRightTapped">
-                                                        <Grid RowSpacing="6">
+                                                        ContextRequested="OnCardContextRequested">
+                                                        <Grid RowSpacing="8">
                                                             <Grid.RowDefinitions>
                                                                 <RowDefinition Height="132" />
                                                                 <RowDefinition Height="*" />
@@ -1050,19 +1040,19 @@
                                                                 <Image Source="{x:Bind ResolvedThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=480x270}" Stretch="UniformToFill" />
                                                                 <StackPanel Orientation="Horizontal" Spacing="4" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
                                                                     <Border Background="{ThemeResource TwitchLiveBadgeBrush}" CornerRadius="6" Padding="6,2">
-                                                                        <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
+                                                                        <TextBlock Text="LIVE" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
                                                                     </Border>
-                                                                    <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="5,1" Visibility="{x:Bind IsModerator, Mode=OneWay}">
-                                                                        <TextBlock Text="MOD" FontSize="9" FontWeight="Bold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                                    <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" BorderBrush="{ThemeResource TwitchBorderTintBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2" Visibility="{x:Bind IsModerator, Mode=OneWay}">
+                                                                        <TextBlock Text="MOD" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
                                                                     </Border>
                                                                 </StackPanel>
                                                                 <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
-                                                                    <TextBlock Text="{x:Bind ViewerCountText}" FontSize="10" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                                    <TextBlock Text="{x:Bind ViewerCountText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
                                                                 </Border>
                                                             </Grid>
-                                                            <StackPanel Grid.Row="1" Padding="10,0,10,9" Spacing="2">
+                                                            <StackPanel Grid.Row="1" Padding="12,0,12,8" Spacing="2">
                                                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind UserName}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                                 <TextBlock Text="{x:Bind DisplayGame}" Style="{StaticResource CaptionTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Grid>
@@ -1091,7 +1081,7 @@
                                                         helpers:SpringAnimationHelper.HoverScale="1.02"
                                                         Tag="{x:Bind}"
                                                         Click="OnRecentWatchClick"
-                                                        RightTapped="OnRecentWatchRightTapped">
+                                                        ContextRequested="OnCardContextRequested">
                                                         <Grid ColumnSpacing="10">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="38" />
@@ -1132,8 +1122,8 @@
                                                         helpers:SpringAnimationHelper.HoverScale="1.02"
                                                         Tag="{x:Bind}"
                                                         Click="OnStreamCardClick"
-                                                        RightTapped="OnStreamCardRightTapped">
-                                                        <Grid RowSpacing="6">
+                                                        ContextRequested="OnCardContextRequested">
+                                                        <Grid RowSpacing="8">
                                                             <Grid.RowDefinitions>
                                                                 <RowDefinition Height="132" />
                                                                 <RowDefinition Height="*" />
@@ -1141,15 +1131,15 @@
                                                             <Grid Grid.Row="0" CornerRadius="7,7,0,0" Background="{ThemeResource TwitchMediaWellBrush}">
                                                                 <Image Source="{x:Bind ResolvedThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=480x270}" Stretch="UniformToFill" />
                                                                 <Border Background="{ThemeResource TwitchLiveBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
-                                                                    <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
+                                                                    <TextBlock Text="LIVE" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
                                                                 </Border>
                                                                 <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
-                                                                    <TextBlock Text="{x:Bind ViewerCountText}" FontSize="10" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                                    <TextBlock Text="{x:Bind ViewerCountText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
                                                                 </Border>
                                                             </Grid>
-                                                            <StackPanel Grid.Row="1" Padding="10,0,10,9" Spacing="2">
+                                                            <StackPanel Grid.Row="1" Padding="12,0,12,8" Spacing="2">
                                                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{x:Bind UserName}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                                 <TextBlock Text="{x:Bind DisplayGame}" Style="{StaticResource CaptionTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Grid>
@@ -1218,55 +1208,63 @@
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="models:TwitchStreamItem">
-                                        <Button
-                                            Style="{StaticResource TwitchTileButtonStyle}"
-                                            helpers:SpringAnimationHelper.EnableHoverSpring="True"
-                                            helpers:SpringAnimationHelper.HoverScale="1.02"
-                                            Tag="{x:Bind}"
-                                            Click="OnStreamCardClick"
-                                            RightTapped="OnStreamCardRightTapped">
-                                            <Grid RowSpacing="8">
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="158" />
-                                                    <RowDefinition Height="*" />
-                                                </Grid.RowDefinitions>
-                                                <Grid Grid.Row="0" CornerRadius="7,7,0,0" Background="{ThemeResource TwitchMediaWellBrush}">
-                                                    <Image Source="{x:Bind ResolvedThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=480x270}" Stretch="UniformToFill" />
-                                                    <Border Background="{ThemeResource TwitchLiveBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
-                                                        <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
-                                                    </Border>
-                                                    <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{x:Bind HasUptime}">
-                                                        <TextBlock Text="{x:Bind UptimeText, Mode=OneWay}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
-                                                    </Border>
-                                                    <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
-                                                        <TextBlock Text="{x:Bind ViewerCountText}" FontSize="11" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
-                                                    </Border>
-                                                </Grid>
-                                                <Grid Grid.Row="1" Padding="10,0,10,10" ColumnSpacing="10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="32" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="16" Background="{ThemeResource TwitchSoftBadgeFillBrush}" VerticalAlignment="Top" Margin="0,2,0,0">
-                                                        <Grid>
-                                                            <TextBlock Text="{x:Bind MonogramInitials}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                            <Image Source="{x:Bind BroadcasterAvatarUrl, Mode=OneWay, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=64x64}" Stretch="UniformToFill" Visibility="{x:Bind HasBroadcasterAvatar, Mode=OneWay}" />
-                                                        </Grid>
-                                                    </Border>
-                                                    <StackPanel Grid.Column="1" Spacing="3">
-                                                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" FontSize="13" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                                            <Button
-                                                                Style="{StaticResource TwitchTagChipButtonStyle}"
-                                                                Content="{x:Bind DisplayGame}"
-                                                                Tag="{x:Bind DisplayGame}"
-                                                                Click="OnCategoryChipClick" />
+                                        <Grid>
+                                            <Button
+                                                Style="{StaticResource TwitchTileButtonStyle}"
+                                                helpers:SpringAnimationHelper.EnableHoverSpring="True"
+                                                helpers:SpringAnimationHelper.HoverScale="1.02"
+                                                HorizontalAlignment="Stretch"
+                                                VerticalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch"
+                                                VerticalContentAlignment="Stretch"
+                                                AutomationProperties.Name="{x:Bind Title}"
+                                                Tag="{x:Bind}"
+                                                Click="OnStreamCardClick"
+                                                ContextRequested="OnCardContextRequested">
+                                                <Grid RowSpacing="8">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="158" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <Grid Grid.Row="0" CornerRadius="7,7,0,0" Background="{ThemeResource TwitchMediaWellBrush}">
+                                                        <Image Source="{x:Bind ResolvedThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=480x270}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
+                                                        <Border Background="{ThemeResource TwitchLiveBadgeBrush}" CornerRadius="4" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                                            <TextBlock Text="LIVE" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" />
+                                                        </Border>
+                                                        <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="4" Padding="6,2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{x:Bind HasUptime}">
+                                                            <TextBlock Text="{x:Bind UptimeText, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                        </Border>
+                                                        <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="4" Padding="6,2" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+                                                            <TextBlock Text="{x:Bind ViewerCountText}" FontSize="12" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <Grid Grid.Row="1" Padding="12,0,12,36" ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="32" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" Width="32" Height="32" CornerRadius="16" Background="{ThemeResource TwitchSoftBadgeFillBrush}" VerticalAlignment="Top" Margin="0,2,0,0">
+                                                            <Grid>
+                                                                <TextBlock Text="{x:Bind MonogramInitials}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                <Image Source="{x:Bind BroadcasterAvatarUrl, Mode=OneWay, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=64x64}" Stretch="UniformToFill" Visibility="{x:Bind HasBroadcasterAvatar, Mode=OneWay}" AutomationProperties.AccessibilityView="Raw" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Spacing="2">
+                                                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
-                                                    </StackPanel>
+                                                    </Grid>
                                                 </Grid>
-                                            </Grid>
-                                        </Button>
+                                            </Button>
+                                            <Button
+                                                Style="{StaticResource TwitchTagChipButtonStyle}"
+                                                Content="{x:Bind DisplayGame}"
+                                                Tag="{x:Bind DisplayGame}"
+                                                Margin="52,0,10,8"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Bottom"
+                                                Click="OnCategoryChipClick" />
+                                        </Grid>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
@@ -1292,7 +1290,7 @@
                                                 helpers:SpringAnimationHelper.HoverScale="1.02"
                                                 Tag="{x:Bind}"
                                                 Click="OnBookmarkCardClick"
-                                                RightTapped="OnBookmarkCardRightTapped">
+                                                ContextRequested="OnCardContextRequested">
                                                 <Grid ColumnSpacing="10">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="72" />
@@ -1333,7 +1331,7 @@
                                                 helpers:SpringAnimationHelper.HoverScale="1.02"
                                                 Tag="{x:Bind}"
                                                 Click="OnOfflineFollowedClick"
-                                                RightTapped="OnOfflineFollowedRightTapped">
+                                                ContextRequested="OnCardContextRequested">
                                                 <Grid ColumnSpacing="10">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="40" />
@@ -1350,7 +1348,7 @@
                                                         <TextBlock Text="{x:Bind BroadcasterName}" Style="{StaticResource BodyStrongTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock Text="{x:Bind Subtitle}" Style="{StaticResource CaptionTextStyle}" MaxLines="1" />
                                                     </StackPanel>
-                                                    <Ellipse Grid.Column="2" Width="7" Height="7" Fill="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                                    <Ellipse Grid.Column="2" Width="8" Height="8" Fill="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                 </Grid>
                                             </Button>
                                         </DataTemplate>
@@ -1376,7 +1374,7 @@
                                             helpers:SpringAnimationHelper.HoverScale="1.03"
                                             Tag="{x:Bind}"
                                             Click="OnCategoryCardClick"
-                                            RightTapped="OnCategoryCardRightTapped">
+                                            ContextRequested="OnCardContextRequested">
                                             <Grid>
                                                 <Grid.RowDefinitions>
                                                     <RowDefinition Height="216" />
@@ -1421,7 +1419,7 @@
                                                 helpers:SpringAnimationHelper.HoverScale="1.02"
                                                 Tag="{x:Bind}"
                                                 Click="OnSearchChannelClick"
-                                                RightTapped="OnSearchChannelRightTapped">
+                                                ContextRequested="OnCardContextRequested">
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="48" />
@@ -1436,7 +1434,7 @@
                                                         <TextBlock Text="{x:Bind GameName}" Style="{StaticResource CaptionTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                     <Border Grid.Column="2" VerticalAlignment="Center" CornerRadius="6" Padding="6,2" Background="{ThemeResource TwitchChipSurfaceBrush}" BorderBrush="{ThemeResource TwitchSurfaceBorderBrush}" BorderThickness="1">
-                                                        <TextBlock Text="{x:Bind LiveBadgeText}" FontSize="10" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{x:Bind LiveBadgeText}" FontSize="12" FontWeight="SemiBold" />
                                                     </Border>
                                                 </Grid>
                                             </Button>
@@ -1462,7 +1460,7 @@
                                                 helpers:SpringAnimationHelper.HoverScale="1.03"
                                                 Tag="{x:Bind}"
                                                 Click="OnCategoryCardClick"
-                                                RightTapped="OnCategoryCardRightTapped">
+                                                ContextRequested="OnCardContextRequested">
                                                 <Grid>
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="216" />
@@ -1597,80 +1595,80 @@
                                                     <controls:WrapPanel HorizontalSpacing="6" VerticalSpacing="4">
                                                         <Border
                                                             x:Name="WatchLiveBadge"
-                                                            Height="18"
-                                                            Padding="6,0"
+                                                            Height="22"
+                                                            Padding="8,0"
                                                             CornerRadius="6"
                                                             Background="{ThemeResource TwitchLiveBadgeBrush}"
                                                             VerticalAlignment="Center"
                                                             Visibility="Collapsed">
-                                                            <TextBlock Text="LIVE" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="LIVE" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TwitchLiveBadgeForegroundBrush}" VerticalAlignment="Center" />
                                                         </Border>
                                                         <TextBlock x:Name="WatchBroadcasterText" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                         <Border
                                                             x:Name="WatchFollowPill"
-                                                            Height="20"
-                                                            Padding="7,0"
+                                                            Height="22"
+                                                            Padding="8,0"
                                                             CornerRadius="6"
                                                             Background="{ThemeResource TwitchChipSurfaceBrush}"
                                                             BorderBrush="{ThemeResource TwitchSurfaceBorderBrush}"
                                                             BorderThickness="1"
                                                             VerticalAlignment="Center"
                                                             Visibility="Collapsed">
-                                                            <TextBlock x:Name="WatchFollowPillText" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="WatchFollowPillText" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                         </Border>
                                                         <Border
                                                             x:Name="WatchSubPill"
-                                                            Height="20"
-                                                            Padding="7,0"
+                                                            Height="22"
+                                                            Padding="8,0"
                                                             CornerRadius="6"
                                                             Background="{ThemeResource TwitchSoftBadgeFillBrush}"
                                                             BorderBrush="{ThemeResource TwitchBorderTintBrush}"
                                                             BorderThickness="1"
                                                             VerticalAlignment="Center"
                                                             Visibility="Collapsed">
-                                                            <TextBlock x:Name="WatchSubPillText" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="WatchSubPillText" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                         </Border>
                                                         <Border
                                                             x:Name="WatchModPill"
-                                                            Height="20"
-                                                            Padding="7,0"
+                                                            Height="22"
+                                                            Padding="8,0"
                                                             CornerRadius="6"
                                                             Background="{ThemeResource TwitchSoftBadgeFillBrush}"
                                                             BorderBrush="{ThemeResource TwitchBorderTintBrush}"
                                                             BorderThickness="1"
                                                             VerticalAlignment="Center"
                                                             Visibility="Collapsed">
-                                                            <TextBlock Text="MOD" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="MOD" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                         </Border>
                                                         <Border
                                                             x:Name="WatchPartnerPill"
-                                                            Height="20"
-                                                            Padding="7,0"
+                                                            Height="22"
+                                                            Padding="8,0"
                                                             CornerRadius="6"
                                                             Background="{ThemeResource TwitchSoftBadgeFillBrush}"
                                                             BorderBrush="{ThemeResource TwitchBorderTintBrush}"
                                                             BorderThickness="1"
                                                             VerticalAlignment="Center"
                                                             Visibility="Collapsed">
-                                                            <TextBlock x:Name="WatchPartnerPillText" Text="PARTNER" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="WatchPartnerPillText" Text="PARTNER" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                         </Border>
                                                         <Button
                                                             x:Name="WatchCategoryChipBtn"
                                                             Style="{StaticResource TwitchTagChipButtonStyle}"
                                                             Click="OnWatchCategoryChipClick" />
-                                                        <TextBlock x:Name="WatchViewersSeparator" Text="·" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
-                                                        <TextBlock x:Name="WatchViewersText" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                                        <TextBlock x:Name="WatchUptimeSeparator" Text="·" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
-                                                        <TextBlock x:Name="WatchUptimeText" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="WatchViewersSeparator" Text="·" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="WatchViewersText" Style="{StaticResource CaptionTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="WatchUptimeSeparator" Text="·" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                                        <TextBlock x:Name="WatchUptimeText" Style="{StaticResource CaptionTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     </controls:WrapPanel>
-                                                    <ItemsRepeater x:Name="WatchTagsRepeater" Margin="0,1,0,0">
+                                                    <ItemsRepeater x:Name="WatchTagsRepeater" Margin="0,2,0,0">
                                                         <ItemsRepeater.Layout>
-                                                            <StackLayout Orientation="Horizontal" Spacing="6" />
+                                                            <StackLayout Orientation="Horizontal" Spacing="8" />
                                                         </ItemsRepeater.Layout>
                                                         <ItemsRepeater.ItemTemplate>
                                                             <DataTemplate x:DataType="x:String">
-                                                                <Border Height="22" Background="{ThemeResource TwitchChipSurfaceBrush}" BorderBrush="{ThemeResource TwitchSurfaceBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,0" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{x:Bind}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                                                <Border Height="24" Background="{ThemeResource TwitchChipSurfaceBrush}" BorderBrush="{ThemeResource TwitchSurfaceBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,0" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{x:Bind}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                                                 </Border>
                                                             </DataTemplate>
                                                         </ItemsRepeater.ItemTemplate>
@@ -1799,13 +1797,33 @@
                                         </Border>
 
                                         <!-- Channel Pivot: VODs | Clips | About -->
-                                        <Pivot x:Name="ChannelPivot" Margin="-8,-6,0,0" SelectionChanged="OnChannelPivotSelectionChanged">
+                                        <Pivot x:Name="ChannelPivot" Margin="0" AutomationProperties.Name="Channel sections" SelectionChanged="OnChannelPivotSelectionChanged">
                                             <Pivot.Resources>
-                                                <SolidColorBrush x:Key="PivotHeaderItemSelectedPipeFill" Color="#FF9146FF" />
-                                                <SolidColorBrush x:Key="PivotHeaderForegroundSelectedBrush" Color="{ThemeResource SystemBaseHighColor}" />
-                                                <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedBrush" Color="{ThemeResource SystemBaseMediumColor}" />
-                                                <SolidColorBrush x:Key="PivotHeaderForegroundSelectedPointerOverBrush" Color="{ThemeResource SystemBaseHighColor}" />
-                                                <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedPointerOverBrush" Color="{ThemeResource SystemBaseHighColor}" />
+                                                <ResourceDictionary>
+                                                    <ResourceDictionary.ThemeDictionaries>
+                                                        <ResourceDictionary x:Key="Default">
+                                                            <SolidColorBrush x:Key="PivotHeaderItemSelectedPipeFill" Color="#FF9146FF" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedBrush" Color="#FFFFFFFF" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedBrush" Color="#C0FFFFFF" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedPointerOverBrush" Color="#FFFFFFFF" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedPointerOverBrush" Color="#FFFFFFFF" />
+                                                        </ResourceDictionary>
+                                                        <ResourceDictionary x:Key="Light">
+                                                            <SolidColorBrush x:Key="PivotHeaderItemSelectedPipeFill" Color="#FF772CE8" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedBrush" Color="#FF18181B" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedBrush" Color="#FF52525B" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedPointerOverBrush" Color="#FF18181B" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedPointerOverBrush" Color="#FF18181B" />
+                                                        </ResourceDictionary>
+                                                        <ResourceDictionary x:Key="HighContrast">
+                                                            <SolidColorBrush x:Key="PivotHeaderItemSelectedPipeFill" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundSelectedPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                            <SolidColorBrush x:Key="PivotHeaderForegroundUnselectedPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                                                        </ResourceDictionary>
+                                                    </ResourceDictionary.ThemeDictionaries>
+                                                </ResourceDictionary>
                                             </Pivot.Resources>
                                             <PivotItem Header="Recent VODs">
                                                 <StackPanel Spacing="10" Margin="0,8,0,0">
@@ -1845,18 +1863,18 @@
                                                                         helpers:SpringAnimationHelper.HoverScale="1.02"
                                                                         Tag="{x:Bind}"
                                                                         Click="OnVideoCardClick"
-                                                                        RightTapped="OnVideoCardRightTapped">
+                                                                        ContextRequested="OnCardContextRequested">
                                                                         <StackPanel>
                                                                             <Grid Height="116" Background="{ThemeResource TwitchMediaPlaceholderBrush}" CornerRadius="7,7,0,0">
                                                                                 <FontIcon Glyph="&#xE714;" FontSize="24" Opacity="0.35" Foreground="{ThemeResource TextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                                 <Image Source="{x:Bind ResolvedThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=416x232}" Stretch="UniformToFill" />
-                                                                                <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="5,1" Margin="6" HorizontalAlignment="Right" VerticalAlignment="Bottom">
-                                                                                    <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                                                <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                                                                    <TextBlock Text="{x:Bind DurationText}" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
                                                                                 </Border>
                                                                             </Grid>
-                                                                            <StackPanel Padding="9,7" Spacing="2">
+                                                                            <StackPanel Padding="8,8" Spacing="2">
                                                                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                                <TextBlock Text="{x:Bind ViewsText}" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                                <TextBlock Text="{x:Bind ViewsText}" Style="{StaticResource CaptionTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                                             </StackPanel>
                                                                         </StackPanel>
                                                                     </Button>
@@ -1896,18 +1914,18 @@
                                                                         helpers:SpringAnimationHelper.HoverScale="1.02"
                                                                         Tag="{x:Bind}"
                                                                         Click="OnClipCardClick"
-                                                                        RightTapped="OnClipCardRightTapped">
+                                                                        ContextRequested="OnCardContextRequested">
                                                                         <StackPanel>
                                                                             <Grid Height="116" Background="{ThemeResource TwitchMediaPlaceholderBrush}" CornerRadius="7,7,0,0">
                                                                                 <FontIcon Glyph="&#xE714;" FontSize="24" Opacity="0.35" Foreground="{ThemeResource TextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                                 <Image Source="{x:Bind ThumbnailUrl, Converter={StaticResource TwitchDecodedImg}, ConverterParameter=416x232}" Stretch="UniformToFill" />
-                                                                                <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="5,1" Margin="6" HorizontalAlignment="Right" VerticalAlignment="Bottom">
-                                                                                    <TextBlock Text="{x:Bind DurationText}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
+                                                                                <Border Background="{ThemeResource TwitchOverlayBadgeBrush}" CornerRadius="6" Padding="6,2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                                                                    <TextBlock Text="{x:Bind DurationText}" FontSize="12" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{ThemeResource TwitchOverlayBadgeForegroundBrush}" />
                                                                                 </Border>
                                                                             </Grid>
-                                                                            <StackPanel Padding="9,7" Spacing="2">
+                                                                            <StackPanel Padding="8,8" Spacing="2">
                                                                                 <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" FontSize="12" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                                                <TextBlock Text="{x:Bind ViewsText}" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                                <TextBlock Text="{x:Bind ViewsText}" Style="{StaticResource CaptionTextStyle}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                                             </StackPanel>
                                                                         </StackPanel>
                                                                     </Button>
@@ -2172,7 +2190,7 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2" VerticalAlignment="Center">
                                             <TextBlock Text="Expand Followed Live sidebar by default" Style="{StaticResource BodyStrongTextStyle}" />
-                                            <TextBlock Text="Show streamer names and categories instead of the compact 48px avatar rail." Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            <TextBlock Text="Show streamer names and categories instead of the compact 54px avatar rail." Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <ToggleSwitch x:Name="SettingsFollowedRailToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Expand Followed Live sidebar by default" Toggled="OnSettingsFollowedRailToggled" />
                                     </Grid>
@@ -2273,7 +2291,7 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2" VerticalAlignment="Center">
                                             <TextBlock Text="Helix cache &amp; local data" Style="{StaticResource BodyStrongTextStyle}" />
-                                            <TextBlock x:Name="SettingsLocalDataSummary" Text="0 pinned streamers · 0 VOD bookmarks" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock x:Name="SettingsLocalDataSummary" Text="0 pinned streamers · 0 VOD bookmarks" Typography.NumeralAlignment="Tabular" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <Button Content="Clear cache" AutomationProperties.Name="Clear Twitch API and thumbnail cache" Click="OnClearCacheClick" />

@@ -27,7 +27,7 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
     {
         public required TwitchStreamItem Stream { get; init; }
         public required Border Root { get; init; }
-        public required Grid HeaderGrid { get; init; }
+        public required Border HeaderBorder { get; init; }
         public required FontIcon AudioIcon { get; init; }
         public required TwitchEmbedPlayerControl Player { get; init; }
         public required Button FocusButton { get; init; }
@@ -76,7 +76,7 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
         _borderSurfaceBrush = border;
         foreach (TileHost tile in _tiles)
         {
-            tile.HeaderGrid.Background = headerBackground;
+            tile.HeaderBorder.Background = headerBackground;
         }
         UpdateAudioFocusVisuals();
     }
@@ -155,13 +155,33 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
     public void UpdateTheme(bool isDark)
     {
         _isDark = isDark;
-        Brush headerBg = _headerSurfaceBrush ?? (isDark ? DarkHeaderBrush : LightHeaderBrush);
+        Brush headerBg = ResolveThemeBrush("CardBackgroundFillColorDefaultBrush", isDark ? DarkHeaderBrush : LightHeaderBrush);
+        _headerSurfaceBrush = headerBg;
         foreach (TileHost tile in _tiles)
         {
-            tile.HeaderGrid.Background = headerBg;
+            tile.HeaderBorder.Background = headerBg;
             tile.Player.UpdateTheme(isDark);
         }
         UpdateAudioFocusVisuals();
+    }
+
+    private Brush ResolveThemeBrush(string key, Brush fallback)
+    {
+        ElementTheme effective = ActualTheme == ElementTheme.Default
+            ? ThemeHelper.GetEffectiveElementTheme()
+            : ActualTheme;
+        string dictKey = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive
+            ? "HighContrast"
+            : (effective == ElementTheme.Light ? "Light" : "Default");
+        if (Application.Current?.Resources?.ThemeDictionaries != null &&
+            Application.Current.Resources.ThemeDictionaries.TryGetValue(dictKey, out object? dObj) &&
+            dObj is ResourceDictionary dict &&
+            dict.TryGetValue(key, out object? val) &&
+            val is Brush b)
+        {
+            return b;
+        }
+        return fallback;
     }
 
     public void SetOccluded(bool occluded)
@@ -228,13 +248,19 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
 
         var headerGrid = new Grid
         {
-            Height = TwitchMultiStreamLayoutMath.TileHeaderHeightDip,
+            Height = Math.Max(32.0, TwitchMultiStreamLayoutMath.TileHeaderHeightDip),
             Padding = new Thickness(8, 0, 4, 0),
-            ColumnSpacing = 6,
-            Background = _headerSurfaceBrush ?? (_isDark ? DarkHeaderBrush : LightHeaderBrush)
+            ColumnSpacing = 4
         };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var headerBorder = new Border
+        {
+            CornerRadius = new CornerRadius(9, 9, 0, 0),
+            Background = _headerSurfaceBrush ?? ResolveThemeBrush("CardBackgroundFillColorDefaultBrush", _isDark ? DarkHeaderBrush : LightHeaderBrush),
+            Child = headerGrid
+        };
 
         var focusBtn = new Button
         {
@@ -275,11 +301,11 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
         {
             Background = TransparentBrush,
             BorderThickness = new Thickness(0),
-            Width = 26,
-            Height = 24,
+            Width = 32,
+            Height = 32,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6),
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 10 }
+            CornerRadius = new CornerRadius(4),
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }
         };
         ToolTipService.SetToolTip(removeBtn, "Remove stream");
         AutomationProperties.SetName(removeBtn, $"Remove {stream.UserName} from multi-stream");
@@ -304,9 +330,9 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
         var contentGrid = new Grid();
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        Grid.SetRow(headerGrid, 0);
+        Grid.SetRow(headerBorder, 0);
         Grid.SetRow(player, 1);
-        contentGrid.Children.Add(headerGrid);
+        contentGrid.Children.Add(headerBorder);
         contentGrid.Children.Add(player);
 
         var root = new Border
@@ -321,7 +347,7 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
         {
             Stream = stream,
             Root = root,
-            HeaderGrid = headerGrid,
+            HeaderBorder = headerBorder,
             AudioIcon = audioIcon,
             Player = player,
             FocusButton = focusBtn,
@@ -359,8 +385,10 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
     {
         _focusedLogin = target.UserLogin;
         UpdateAudioFocusVisuals();
-        foreach (TileHost tile in _tiles)
+        TileHost[] snapshot = _tiles.ToArray();
+        foreach (TileHost tile in snapshot)
         {
+            if (!_tiles.Contains(tile)) continue;
             bool isFocused = string.Equals(tile.Stream.UserLogin, _focusedLogin, StringComparison.OrdinalIgnoreCase);
             tile.DesiredMuted = !isFocused;
             await tile.Player.SetMutedAsync(tile.DesiredMuted);
@@ -370,13 +398,28 @@ public sealed partial class TwitchMultiStreamPanel : UserControl
 
     private void UpdateAudioFocusVisuals()
     {
-        Brush inactiveBorder = _borderSurfaceBrush ?? MutedBorderBrush;
+        bool isHc = LumiereMediaPlayer.Services.Display.LumenVideoFrameService.IsHighContrastActive;
+        Brush activeBrush = isHc
+            ? ResolveThemeBrush("SystemColorHighlightColorBrush", ActiveAccentBrush)
+            : ResolveThemeBrush("AccentFillColorDefaultBrush", ActiveAccentBrush);
+        if (!isHc) activeBrush = ActiveAccentBrush;
+        Brush inactiveIcon = isHc
+            ? ResolveThemeBrush("SystemColorWindowTextColorBrush", MutedIconBrush)
+            : ResolveThemeBrush("TextFillColorSecondaryBrush", MutedIconBrush);
+        Brush inactiveBorder = isHc
+            ? ResolveThemeBrush("SystemColorWindowTextColorBrush", MutedBorderBrush)
+            : (_borderSurfaceBrush ?? ResolveThemeBrush("CardStrokeColorDefaultBrush", MutedBorderBrush));
         foreach (TileHost tile in _tiles)
         {
             bool focused = string.Equals(tile.Stream.UserLogin, _focusedLogin, StringComparison.OrdinalIgnoreCase);
             tile.AudioIcon.Glyph = focused ? "\uE767" : "\uE74F";
-            tile.AudioIcon.Foreground = focused ? ActiveAccentBrush : MutedIconBrush;
-            tile.Root.BorderBrush = focused ? ActiveAccentBrush : inactiveBorder;
+            tile.AudioIcon.Foreground = focused ? activeBrush : inactiveIcon;
+            tile.Root.BorderBrush = focused ? activeBrush : inactiveBorder;
+            string stateLabel = focused
+                ? $"{tile.Stream.UserName} — audio focused"
+                : $"Focus audio and chat on {tile.Stream.UserName} (currently muted)";
+            AutomationProperties.SetName(tile.FocusButton, stateLabel);
+            ToolTipService.SetToolTip(tile.FocusButton, stateLabel);
         }
     }
 

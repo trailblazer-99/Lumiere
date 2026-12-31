@@ -17,9 +17,12 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
 {
     private static readonly TimeSpan HostedUnavailableCooldown = TimeSpan.FromHours(24);
     private static readonly TimeSpan HostedErrorCooldown = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan ReadyFallbackTimeout = TimeSpan.FromSeconds(8);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> s_hostedUnavailableUntilUtc = new(StringComparer.OrdinalIgnoreCase);
 
     private TwitchCompositionWebViewHost? _compositionHost;
+    private DispatcherTimer? _readyFallbackTimer;
+    private int _readyTimerGeneration;
     private IntPtr _hostWindowHandle;
     private int _loadGeneration;
     private bool _isInitialized;
@@ -138,7 +141,37 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
 
     private void OnControlUnloaded(object sender, RoutedEventArgs e)
     {
+        StopReadyFallbackTimer();
         Services.Display.LumenUiBackdropService.Instance.SetEmbeddedCaptureSuppressed(_captureSuppressToken, false);
+    }
+
+    private void StartReadyFallbackTimer()
+    {
+        _readyTimerGeneration = System.Threading.Volatile.Read(ref _loadGeneration);
+        if (_readyFallbackTimer == null)
+        {
+            _readyFallbackTimer = new DispatcherTimer { Interval = ReadyFallbackTimeout };
+            _readyFallbackTimer.Tick += OnReadyFallbackTimerTick;
+        }
+        _readyFallbackTimer.Stop();
+        _readyFallbackTimer.Start();
+    }
+
+    private void StopReadyFallbackTimer()
+    {
+        _readyFallbackTimer?.Stop();
+    }
+
+    private void OnReadyFallbackTimerTick(object? sender, object e)
+    {
+        StopReadyFallbackTimer();
+        if (_isDisposed) return;
+        if (_readyTimerGeneration != System.Threading.Volatile.Read(ref _loadGeneration)) return;
+        if (ErrorPanel.Visibility != Visibility.Visible)
+        {
+            LoadingPanel.Visibility = Visibility.Collapsed;
+            _compositionHost?.SetOccluded(_isExternallyOccluded);
+        }
     }
 
     public Task ReloadFromHostedAsync()
@@ -167,6 +200,7 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
         _lastIsDark = isDark;
         _initialMuted = initialMuted;
         _usedLocalFallbackForCurrentRoute = false;
+        StopReadyFallbackTimer();
 
         if (_isInitializing)
         {
@@ -369,6 +403,12 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
     {
         System.Threading.Interlocked.Increment(ref _loadGeneration);
         _isDisposed = true;
+        StopReadyFallbackTimer();
+        if (_readyFallbackTimer != null)
+        {
+            _readyFallbackTimer.Tick -= OnReadyFallbackTimerTick;
+            _readyFallbackTimer = null;
+        }
         Services.Display.LumenUiBackdropService.Instance.SetEmbeddedCaptureSuppressed(_captureSuppressToken, false);
         _isInitializing = false;
         _isPlaying = false;
@@ -557,6 +597,7 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
                 return;
             }
 
+            StopReadyFallbackTimer();
             LoadingPanel.Visibility = Visibility.Collapsed;
             ErrorText.Text = "Unable to load the Twitch player. Check your connection and retry.";
             ErrorPanel.Visibility = Visibility.Visible;
@@ -564,9 +605,12 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
             return;
         }
 
-        LoadingPanel.Visibility = Visibility.Collapsed;
+        // Keep LoadingPanel visible until the Twitch Embed SDK emits "ready" (with safety fallback timer)
+        // so users don't see a blank dark flash between HTML load and SDK initialization.
         ErrorPanel.Visibility = Visibility.Collapsed;
-        _compositionHost?.SetOccluded(_isExternallyOccluded);
+        LoadingPanel.Visibility = Visibility.Visible;
+        _compositionHost?.SetOccluded(true);
+        StartReadyFallbackTimer();
     }
 
     private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -602,6 +646,7 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
                     DispatcherQueue.TryEnqueue(() =>
                     {
                         if (_isDisposed || msgGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
+                        StopReadyFallbackTimer();
                         _isPlaying = false;
                         LoadingPanel.Visibility = Visibility.Collapsed;
                         ErrorText.Text = "Twitch Embed SDK could not load. Check network access or retry.";
@@ -632,6 +677,7 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
                     DispatcherQueue.TryEnqueue(() =>
                     {
                         if (_isDisposed || msgGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
+                        StopReadyFallbackTimer();
                         CurrentQuality = activeQuality;
                         AvailableQualities = qualities;
                         LoadingPanel.Visibility = Visibility.Collapsed;
@@ -671,6 +717,8 @@ public sealed partial class TwitchEmbedPlayerControl : UserControl
                     {
                         if (!_isDisposed && msgGen == System.Threading.Volatile.Read(ref _loadGeneration))
                         {
+                            StopReadyFallbackTimer();
+                            LoadingPanel.Visibility = Visibility.Collapsed;
                             _isPlaying = false;
                             PlayingStateChanged?.Invoke(this, false);
                             StreamOfflineChanged?.Invoke(this, true);

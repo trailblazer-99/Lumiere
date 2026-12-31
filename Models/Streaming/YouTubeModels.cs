@@ -237,8 +237,13 @@ public sealed class YouTubeSearchResultItem
     public string PlaylistItemCountText => Playlist?.ItemCountText ?? string.Empty;
 }
 
-public sealed class YouTubeCommentItem
+public sealed class YouTubeCommentItem : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool _isExpanded;
+    private List<YouTubeCommentItem> _replies = [];
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     public string Id { get; set; } = string.Empty;
     public string ThreadId { get; set; } = string.Empty;
     public string AuthorName { get; set; } = string.Empty;
@@ -251,8 +256,25 @@ public sealed class YouTubeCommentItem
     public DateTimeOffset? PublishedAtUtc { get; set; }
     public string PublishedRelativeText { get; set; } = string.Empty;
     public bool IsReply { get; set; }
-    public bool IsExpanded { get; set; }
-    public List<YouTubeCommentItem> Replies { get; set; } = [];
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (_isExpanded == value) return;
+            _isExpanded = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsExpanded)));
+        }
+    }
+    public List<YouTubeCommentItem> Replies
+    {
+        get => _replies;
+        set
+        {
+            _replies = value ?? [];
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Replies)));
+        }
+    }
     public bool HasReplies => TotalReplyCount > 0;
     public string RepliesLabel => TotalReplyCount == 1 ? "1 reply" : $"{TotalReplyCount} replies";
 }
